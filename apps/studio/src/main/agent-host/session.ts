@@ -5,8 +5,11 @@ import { wslProject } from '../env/wsl.js';
 import { isWindows } from '../env/platform.js';
 import { startWslAgent } from './wsl.js';
 import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
+import { ClaudePlanUsage } from './plan-usage.js';
+import { obj } from './coerce.js';
 import { t } from '@studio/i18n';
-import { claudeConnectors, ConnectorMonitor } from './connectors.js';
+import { CLAUDE_STARTING_RECHECK, claudeConnectors, ConnectorMonitor } from './connectors.js';
+import { isOnlookMcpAddress, onlookBridgeCommands, onlookMcpAddresses, onlookMcpDenials } from '../mcp/own-addresses.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
 import { recordConnectorActivity } from './connector-telemetry.js';
 import { claudeConnectorSignIn } from './claude-connector-sign-in.js';
@@ -79,11 +82,11 @@ import {
 } from './reduce.js';
 import type { SessionEndSummary, TurnSummary } from './event-log.js';
 import { canvasSinksFrom, DETACHED_CANVAS_SINKS, noCanvas, type CanvasToolSinks } from './canvas-tools.js';
-import type { ArtifactToolReport } from './artifact-tools.js';
+import type { SampleToolReport } from './sample-tools.js';
 import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { briefing, type StarterBriefing } from '../../instructions/context.js';
 import { sessionBriefingContext } from './briefing-context.js';
-import { DELETE_PROJECT_FILE_TOOL, STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL, SHARE_CANVAS_ITEM_TOOL, STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
 import { validateDeleteProjectFiles } from './delete-project-file.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, settleWithin } from './close-limits.js';
 import {
@@ -126,6 +129,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   starter?: StarterBriefing;
   keepRaw?: boolean;
   query?: typeof query;
+  expectedQuotaAccount?: () => string | null | undefined;
   onEvent: (event: StudioEvent) => void;
   onState: (state: BackendState) => void;
   onConnection: (connection: AgentConnection) => void;
@@ -145,7 +149,8 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   onCreateProjectTab?: CreateProjectTabReport;
   onSuggestNextTasks?: NextTasksReport;
   onClipNextTaskPictures?: import('./studio-tools.js').StudioToolSinks['onClipNextTaskPictures'];
-  onArtifact?: ArtifactToolReport;
+  onArtifact?: SampleToolReport;
+  shareCanvasItem?: import('./share-tool.js').ShareTool;
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: import('./studio-tools.js').StudioToolSinks['onSaveAttachment'];
   onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
@@ -348,6 +353,7 @@ export class AgentSession {
   private get turnOpen(): boolean { return this.lifecycle.turnOpen; }
   private get interrupting(): boolean { return this.lifecycle.interrupting; }
   private connectors?: ConnectorMonitor;
+  private planUsage?: ClaudePlanUsage;
   private connectorSignIn?: ConnectorSignIn;
   private savedAt: string | undefined;
   private retryEventsFrom = 0;
@@ -439,6 +445,10 @@ export class AgentSession {
     this.log.restore(rows);
   }
 
+  invalidatePlanUsage(account: string | null | undefined, revokePending: boolean): boolean {
+    return this.planUsage?.invalidateUnless(account, revokePending) ?? false;
+  }
+
   get lastSeq(): number {
     return this.log.lastSeq;
   }
@@ -492,6 +502,7 @@ export class AgentSession {
   /** Spawns at connect with no prompt (ONL-1866); idempotent. `system:init` only arrives after a first prompt, so there is no promptless read-back of the model. */
   open(): void {
     if (this.closed || this.q) return;
+    this.planUsage?.close();
     this.connectors?.close();
     this.connectorSignIn?.close();
     this.start();
@@ -505,6 +516,7 @@ export class AgentSession {
       permissionModes: [...CLAUDE_PERMISSION_MODES],
     });
     void this.publishModels();
+    void this.planUsage?.refresh();
     void this.publishSkills();
     this.monitorConnectors();
     void this.setEffort(this.effort ?? DEFAULT_EFFORT).catch(() => {
@@ -518,9 +530,15 @@ export class AgentSession {
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
     this.connectors = new ConnectorMonitor(async () => {
       if (connectorQuery === undefined) throw new Error('Session not ready');
-      return claudeConnectors(await connectorQuery.mcpServerStatus());
-    }, (connectors) => this.connectorSignIn?.update(connectors));
+      const own = onlookMcpAddresses();
+      return claudeConnectors(await connectorQuery.mcpServerStatus(), (url) => isOnlookMcpAddress(url, own));
+    }, (connectors) => this.connectorSignIn?.update(connectors), { startingRecheck: CLAUDE_STARTING_RECHECK });
+    this.connectorSignIn?.whenSettled((server) => this.connectors?.settle(server));
     void this.connectors.refresh();
+  }
+
+  refreshConnectors(): void {
+    if (flagOn('connectors') && !this.closed) void this.connectors?.revalidate();
   }
 
   addConnector(provider: import('@studio/events').FeaturedConnector): boolean {
@@ -619,6 +637,9 @@ export class AgentSession {
     }
 
     const { signal, toolUseID, requestId, agentID, suggestions } = opts;
+    const share = toolName === SHARE_CANVAS_ITEM_TOOL;
+    const runShare = share ? await this.opts.shareCanvasItem?.prepare(input['nodeId'], signal) : undefined;
+    if (share && !runShare) return { behavior: 'deny', message: 'Share is unavailable.' };
 
     // The request routinely beats the assistant's `tool_use` block; announce now so the approval UI has a row.
     this.parked.add(toolUseID);
@@ -655,7 +676,7 @@ export class AgentSession {
 
     const presentation = toolPresentation(toolName, input, this.cwd);
     const destructive = destructiveClassOf(toolName, input, this.opts.placement);
-    const always = askedEveryTime(toolName, input, destructive, opts.matchedAskRule)
+    const always = share || askedEveryTime(toolName, input, destructive, opts.matchedAskRule)
       ? undefined
       : alwaysAllowGrant(suggestions, opts.suppressAlwaysAllowRule, toolName === 'Bash' && typeof input['command'] === 'string' ? input['command'] : undefined);
     this.log.push({
@@ -665,7 +686,7 @@ export class AgentSession {
       toolName,
       title: opts.title ?? `Claude wants to run ${presentation.title}`,
       displayName: opts.displayName ?? presentation.title,
-      description: opts.description,
+      description: runShare?.title ?? opts.description,
       decisionReason: opts.decisionReason,
       blockedPath: opts.blockedPath,
       input,
@@ -711,7 +732,7 @@ export class AgentSession {
     const outcome: PermissionOutcome =
       grant !== undefined
         ? 'allow_always'
-        : optionId === 'allow' || optionId === 'allow_always'
+        : optionId === 'allow' || (!share && optionId === 'allow_always')
           ? 'allow_once'
           : 'deny';
 
@@ -731,6 +752,11 @@ export class AgentSession {
       this.log.endTool(toolUseID, 'denied', { errorMessage: 'Denied by user' });
       // The SDK also synthesizes a `tool_result`; the log's terminal-once rule drops it.
       return { behavior: 'deny', message: 'User denied this action.' };
+    }
+    if (runShare) {
+      const approval = this.opts.shareCanvasItem?.approve(runShare, signal);
+      if (!approval) return { behavior: 'deny', message: 'Share was cancelled.' };
+      return { behavior: 'allow', updatedInput: { nodeId: input['nodeId'], approval } };
     }
 
     this.log.push({
@@ -782,6 +808,10 @@ export class AgentSession {
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
     }
+    if (input.tool_name === SHARE_CANVAS_ITEM_TOOL) return {
+      continue: true,
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'Share needs your approval.' },
+    };
     // The SDK reloads user settings, but copied rules belong to this spawn. Recheck to deny newly restricted calls until the next spawn.
     const currentShellPolicy = isWindows() && input.tool_name?.toLowerCase() === 'powershell'
       ? windowsShellPermissions(shellPolicy.env) : undefined;
@@ -1046,6 +1076,7 @@ export class AgentSession {
   }
 
   async interrupt(): Promise<void> {
+    const turnId = this.log.turnId;
     this.lifecycle.dispatch({ type: 'interrupt' });
     this.log.interruptFileChanges();
     this.stopLatch = STOP_LATCH_BUDGET;
@@ -1065,7 +1096,7 @@ export class AgentSession {
     } catch {
       // An interrupt that throws is still an interrupt; `result` ends the turn.
     }
-    this.setStreaming(false);
+    if (this.log.turnId === turnId) this.setStreaming(false);
   }
 
   private discardLocalPrompts(): void {
@@ -1091,6 +1122,7 @@ export class AgentSession {
 
   async close(): Promise<void> {
     if (this.closed) return;
+    this.planUsage?.close();
     this.lifecycle.dispatch({ type: 'close' });
     this.cancelModelChanges();
     this.log.closeFileChanges();
@@ -1188,6 +1220,7 @@ export class AgentSession {
             ...(this.opts.projectSetup ? { projectSetup: this.opts.projectSetup } : {}),
             ...(this.opts.onSaveAttachment ? { onSaveAttachment: this.opts.onSaveAttachment } : {}),
             ...(this.opts.onDeleteProjectFile ? { onDeleteProjectFile: this.opts.onDeleteProjectFile } : {}),
+            ...(this.opts.shareCanvasItem ? { shareCanvasItem: this.opts.shareCanvasItem } : {}),
             onArtifact: (verb, input) => this.opts.onArtifact?.(verb, input) ??
               Promise.resolve({ ok: false as const, reason: 'No project is attached to this artifact session.' }),
             // Both forward: dropping `cwd` collapsed a monorepo's apps into one server-book entry with every suite green (ONL-1995).
@@ -1215,6 +1248,7 @@ export class AgentSession {
         ...(Object.keys(project.agents).length === 0 ? {} : { agents: project.agents }),
         // A `Read` deny also blocks `cat`/`head`/`grep` on the path, and nothing more: `sh -c "cat .env"` still reads it; a boundary needs `sandbox.enabled` (ONL-1921).
         settings: {
+          deniedMcpServers: onlookMcpDenials(onlookMcpAddresses(), onlookBridgeCommands(env)),
           permissions: {
             deny: ['Read(./.env)', 'Read(./.env.*)', 'Read(**/.env)', 'Read(**/.env.*)', ...shellPermissions.deny],
             ask: [...windowsShellRules([...EXTERNALLY_VISIBLE_GIT_RULES, ...DESTRUCTIVE_GIT_RULES, 'mcp__studio__save_attachment']), ...shellPermissions.ask],
@@ -1241,15 +1275,24 @@ export class AgentSession {
       },
     );
 
+    this.planUsage = new ClaudePlanUsage(
+      this.q,
+      (update) => this.log.push({ type: 'usage.limits', ...update }, { liveQuota: true }),
+      (account) => this.log.push({ type: 'usage.account', account }, { liveQuota: true }),
+      { ...(this.opts.expectedQuotaAccount === undefined ? {} : { expectedAccount: this.opts.expectedQuotaAccount }), persist: wsl === undefined },
+    );
     void this.pump();
   }
 
   private async pump(): Promise<void> {
     if (!this.q) return;
+    const planUsage = this.planUsage;
     try {
       for await (const msg of this.q) {
         // Drained, never reduced: a late `result` would land behind `session.ended` (ONL-2254).
         if (this.closed) continue;
+        if (msg.type === 'rate_limit_event') planUsage?.acceptEvent(obj(msg.rate_limit_info) ?? {});
+        if (msg.type === 'system' && msg.subtype === 'init') void planUsage?.refresh();
         if (msg.type === 'system' && (msg.subtype === 'commands_changed' || msg.subtype === 'init')) void this.publishSkills();
         // Before the streaming check, so a latched kill holds the state down.
         if (
@@ -1308,6 +1351,7 @@ export class AgentSession {
         }
 
         if (msg.type === 'result') {
+          void planUsage?.refresh();
           this.retryEventsFrom = this.log.events.length;
           settleUndelivered(this.log, this.undelivered, 'delivered');
           this.lastResultSubtype = msg.subtype;
@@ -1352,6 +1396,7 @@ export class AgentSession {
         this.opts.onConnection({ status: classifyError(message), detail: message, harness: 'claude' });
       }
     } finally {
+      planUsage?.close();
       this.connectors?.close();
       this.connectorSignIn?.close();
       if (!this.closed) this.log.push({ type: 'session.settings', connectors: { servers: [], unavailable: true } });

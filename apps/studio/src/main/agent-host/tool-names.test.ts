@@ -5,27 +5,27 @@ import { STUDIO_AUTO_APPROVED_TOOLS, STUDIO_MCP_SERVER, STUDIO_TOOL_NAMES, STUDI
 const RUNS_WITHOUT_A_CARD = [
   'capture_frame',
   'clear_frame_quote',
-  'create_artifact',
   'create_frame',
   'create_image',
   'create_page',
   'create_project_tab',
+  'create_sample',
   'create_section',
   'create_text',
   'duplicate_frames',
   'evaluate_in_frame',
-  'fork_artifact',
+  'fork_sample',
   'frame_working',
   'get_project_setup',
-  'import_artifact',
+  'import_sample',
   'list_frames',
   'list_pages',
   'move_frame',
   'move_frames',
   'move_nodes_to_page',
-  'place_artifact',
-  'read_artifact',
+  'place_sample',
   'read_frame',
+  'read_sample',
   'remove_frame',
   'remove_frames',
   'rename_frame',
@@ -34,14 +34,14 @@ const RUNS_WITHOUT_A_CARD = [
   'reorder_frame',
   'reorder_page',
   'server_running',
-  'set_artifact',
   'set_frame_url',
+  'set_sample',
   'set_text',
   'suggest_next_tasks',
   'waiting_on',
 ];
 
-const ASKS_FIRST = ['delete_page', 'delete_project_file', 'redo_canvas', 'save_attachment', 'undo_canvas'];
+const ASKS_FIRST = ['delete_page', 'delete_project_file', 'redo_canvas', 'save_attachment', 'share_canvas_item', 'undo_canvas'];
 
 const ASKS_ONCE_SETUP_IS_VERIFIED = ['run_project_setup', 'save_project_setup'];
 

@@ -221,6 +221,16 @@ describe('the family read from structure (ONL-2496)', () => {
     expect(refused).toMatchObject({ detail: 'turn-agent-error', facts: { sentence: 'API Error: Your organization has disabled Claude Code access.' } });
   });
 
+  it('keeps event-only utilization interpretation unchanged when classifying a limit', async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    for (const utilization of [0.4, 1, 82, 100]) {
+      const event = { type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', status: 'allowed', utilization, resetsAt } };
+      expect(await verdictFor({ messages: [event, ASSISTANT('rate_limit'), RESULT({ api_error_status: 429 })] })).toMatchObject({
+        detail: utilization === 100 ? 'turn-usage-limit' : 'turn-rate-limited',
+      });
+    }
+  });
+
   it('an unknown kind with a 400 is turn-agent-error', async () => {
     expect(await verdictFor({ messages: [ASSISTANT('unknown'), RESULT({ api_error_status: 400 })] })).toMatchObject({
       outcome: 'failed',

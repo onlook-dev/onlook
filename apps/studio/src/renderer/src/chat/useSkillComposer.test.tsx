@@ -58,7 +58,7 @@ afterEach(async () => {
 });
 
 async function mountComposer(): Promise<Surface> {
-  installBridge({});
+  installBridge({ telemetryEvent: () => {} });
   takeComplaints();
   const out: { current?: Surface } = {};
   container = document.createElement('div');
@@ -85,12 +85,45 @@ function tokens(): Element[] {
   return Array.from(container!.querySelectorAll('[contenteditable="true"] [data-astryx-token-value="/brand-voice"]'));
 }
 
+function paste(text: string): void {
+  const editable = container!.querySelector<HTMLElement>('[contenteditable="true"]')!;
+  const clipboardData = new DataTransfer();
+  clipboardData.setData('text/plain', text);
+  editable.focus();
+  editable.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+}
+
 async function restoreDraftWithSkill(composer: Surface): Promise<void> {
   await step(() => {
     composer.setText(DRAFT);
     composer.skill.setSelected(ATTACHED);
   });
 }
+
+describe('pasting into the skill composer', () => {
+  const prompt = [
+    'Make the headings shorter and easier to scan, especially on small screens.',
+    'Keep the existing section order and check that each heading still describes the content under it.',
+    'Leave the links and buttons unchanged so the navigation stays familiar.',
+  ].join('\n');
+
+  for (const body of ['Make the headings shorter.', prompt]) {
+    it(`attaches the skill and keeps the prompt from a ${body === prompt ? 'long' : 'short'} paste`, async () => {
+      const composer = await mountComposer();
+      await step(() => { paste(`/brand-voice ${body}`); });
+      expect(composer.skill.selected).toEqual(ATTACHED);
+      expect(tokens()).toHaveLength(1);
+      expect(composer.input?.getValue().trimEnd()).toBe(`/brand-voice\u00A0${body}`);
+    });
+  }
+
+  it('keeps a long paste without a skill command in a paste token', async () => {
+    const composer = await mountComposer();
+    await step(() => { paste(prompt); });
+    expect(composer.skill.selected).toBeUndefined();
+    expect(container!.querySelector('[data-astryx-token]')?.getAttribute('data-astryx-token-value')).toBe(prompt);
+  });
+});
 
 describe('the inline skill token over a restored draft (ONL-2744)', () => {
   it('chooses a skill against live source text after plain edits skip the parent', async () => {

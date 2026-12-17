@@ -3,7 +3,7 @@ import type { ShortcutId } from '../../shortcuts/registry.js';
 import type { StringKey } from '@studio/i18n';
 import { t } from '@studio/i18n';
 import {
-  ArtifactToolPreview,
+  SampleToolPreview,
   FrameToolPreview,
   SectionToolPreview,
   ImageToolPreview,
@@ -39,7 +39,7 @@ export const PREVIEWS = [
   { id: 'frame', lines: oneLine('canvas.tool.frame.preview'), shortcut: 'canvas.tool-frame', Content: FrameToolPreview },
   { id: 'section', lines: oneLine('canvas.tool.section.preview'), shortcut: 'canvas.tool-section', Content: SectionToolPreview },
   { id: 'text', lines: oneLine('canvas.tool.text.preview'), shortcut: 'canvas.tool-text', Content: TextToolPreview },
-  { id: 'artifact', lines: oneLine('canvas.tool.artifact.preview'), shortcut: 'canvas.tool-artifact', Content: ArtifactToolPreview },
+  { id: 'artifact', lines: oneLine('canvas.tool.artifact.preview'), shortcut: 'canvas.tool-artifact', Content: SampleToolPreview },
   { id: 'image', lines: oneLine('canvas.tool.image.preview'), shortcut: 'canvas.place-image', Content: ImageToolPreview },
   {
     id: 'run',

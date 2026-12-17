@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
-import type { McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
-import { foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles, makeStateRoot } from '@studio/fixtures';
+import type { McpSdkServerConfigWithInstance, Query, SDKControlGetUsageResponse, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
+import { CLAUDE_LOGIN_COMMAND, foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
 import type { AgentConnection, ModelSelection, PermissionMode, StudioEvent } from '@studio/events';
 import { existsSync, rmSync, symlinkSync } from 'node:fs';
 import * as fs from 'node:fs';
@@ -25,15 +25,20 @@ import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER }
 import { t } from '@studio/i18n';
 import { writeFileSync } from 'node:fs';
 import { WINDOWS_ADVERSARIAL_COMMANDS } from './windows-shell.test-cases.js';
+import { AgentHost } from './index.js';
+import { SessionMap } from './session-map.js';
+import { readStateFile } from '../state/file.js';
+import { claudeAccountKey } from './claude-quota.js';
+import { CLAUDE_STARTING_RECHECK } from './connectors.js';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
-function interceptConnectorPolls() {
+function interceptConnectorTimers(captured: number) {
   const scheduled: (() => void)[] = [];
   const nativeTimeout = globalThis.setTimeout;
   const schedule = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
     const timer = nativeTimeout(callback, delay, ...args);
-    if (delay === 5000) {
+    if (delay === captured) {
       const unref = timer.unref.bind(timer);
       let captured = false;
       timer.unref = () => {
@@ -53,7 +58,7 @@ function interceptConnectorPolls() {
         await new Promise<void>((resolve) => nativeTimeout(resolve, 0));
       }
       const poll = scheduled.shift();
-      if (poll === undefined) throw new Error('Connector inventory did not schedule its next poll');
+      if (poll === undefined) throw new Error('Connector inventory did not schedule its next read');
       return poll;
     },
     restore(): void { schedule.mockRestore(); },
@@ -61,13 +66,19 @@ function interceptConnectorPolls() {
 }
 
 const savedFlags = process.env['STUDIO_FLAGS'];
+const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
+beforeAll(() => { process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'claude-session' }); });
 beforeEach(() => { process.env['STUDIO_FLAGS'] = 'connectors'; });
 afterEach(() => {
   if (savedFlags === undefined) delete process.env['STUDIO_FLAGS'];
   else process.env['STUDIO_FLAGS'] = savedFlags;
 });
 
-afterAll(cleanupTempFixtures);
+afterAll(() => {
+  if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
+  else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
+  cleanupTempFixtures();
+});
 
 describe('Claude skill discovery and invocation', () => {
   it('keeps the answer and context with a skill submitted to an open question', async () => {
@@ -141,9 +152,13 @@ type PreToolUse = (
   toolUseID?: string,
 ) => Promise<unknown>;
 
+let nextQuotaFixture = 0;
+
 function fakeSdk(
-  options: { inputReady?: Promise<void>; interruptHangs?: boolean; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { accountInfo?: Query['accountInfo']; usage?: () => Promise<SDKControlGetUsageResponse>; inputReady?: Promise<void>; interruptReady?: Promise<void>; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; scope?: string; config?: { type: 'http' | 'claudeai-proxy'; url: string } }[] } = {},
 ) {
+  const quotaEmail = `session-test-${++nextQuotaFixture}@example.test`;
+  const accountInfo = options.accountInfo ?? (async () => options.usage === undefined ? {} : { email: quotaEmail });
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
   let done = false;
@@ -162,13 +177,14 @@ function fakeSdk(
   const mcpPermissionModes: [string, string][] = [];
   const spawnModels: unknown[] = [];
   let executionPolicy: { settingSources?: string[]; strictMcpConfig?: boolean } | undefined;
+  let deniedMcpServers: unknown;
   let projectOptions: { systemPrompt?: unknown; agents?: unknown } | undefined;
 
   const queryFn = ((args: {
     prompt: AsyncIterable<SDKUserMessage>;
     options: {
       canUseTool: CanUseTool;
-      settings?: { permissions?: { ask?: string[]; deny?: string[]; allow?: string[] } };
+      settings?: { deniedMcpServers?: unknown; permissions?: { ask?: string[]; deny?: string[]; allow?: string[] } };
       hooks?: { PreToolUse?: { hooks: PreToolUse[] }[]; SessionStart?: { hooks: ((input: { transcript_path?: string }) => Promise<unknown>)[] }[] };
       model?: unknown;
       settingSources?: string[];
@@ -184,6 +200,7 @@ function fakeSdk(
     projectOptions = { systemPrompt: args.options.systemPrompt, agents: args.options.agents };
     canUseTool = args.options.canUseTool;
     permissions = args.options.settings?.permissions;
+    deniedMcpServers = args.options.settings?.deniedMcpServers;
     preToolUse = args.options.hooks?.PreToolUse?.[0]?.hooks[0];
     sessionStart = args.options.hooks?.SessionStart?.[0]?.hooks[0];
     studioServer = args.options.mcpServers?.[STUDIO_MCP_SERVER];
@@ -215,7 +232,7 @@ function fakeSdk(
       },
       interrupt: async (): Promise<void> => {
         interrupts += 1;
-        if (options.interruptHangs) await new Promise<void>(() => undefined);
+        if (options.interruptReady) await options.interruptReady;
       },
       setModel: async (model: string): Promise<void> => {
         if (options.modelRefused !== undefined) throw new Error(options.modelRefused);
@@ -226,6 +243,8 @@ function fakeSdk(
       },
       applyFlagSettings: async (): Promise<void> => undefined,
       supportedModels: async (): Promise<unknown[]> => options.models ?? [],
+      accountInfo,
+      ...(options.usage === undefined ? {} : { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: options.usage }),
       mcpServerStatus: async () => { connectorReads += 1; return options.connectors ?? []; },
       mcpAuthenticate: async (name: string) => {
         authenticated.push(name);
@@ -251,6 +270,7 @@ function fakeSdk(
     get connectorReads() { return connectorReads; },
     recover(): void { failure = undefined; },
     get executionPolicy() { return executionPolicy; },
+    get deniedMcpServers() { return deniedMcpServers; },
     get projectOptions() { return projectOptions; },
     mcpPermissionModes,
     get studioServer() {
@@ -404,6 +424,30 @@ it('omits queued connector context and authentication-failure rewrites when the 
   }
 });
 
+it("keeps every route to Onlook's own MCP server out of the chat's Claude and its connectors (ONL-3703)", async () => {
+  const bridge = ['/usr/local/bin/node', '/any/install/state/mcp-bridge.mjs'];
+  const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+  process.env['CLAUDE_CONFIG_DIR'] = makeDirWithFiles({ name: 'own-bridge', files: { '.claude.json': JSON.stringify({ mcpServers: { onlook: { type: 'stdio', command: bridge[0], args: bridge.slice(1) } } }) } });
+  try {
+    const { session, sdk, emitted } = makeSession({ connectors: [
+      { name: 'claude.ai Onlook', source: 'claudeai', scope: 'claudeai', status: 'connected', config: { type: 'claudeai-proxy', url: 'https://mcp.onlook.com/mcp' } },
+      { name: 'onlook', source: 'user', status: 'connected', config: { type: 'http', url: 'http://127.0.0.1:47820/mcp' } },
+      { name: 'onlook', source: 'project', status: 'connected', config: { type: 'http', url: 'https://example.com/mcp' } },
+    ] });
+    session.open();
+    await drain();
+    expect(sdk.deniedMcpServers).toContainEqual({ serverUrl: 'https://mcp.onlook.com/*' });
+    expect(sdk.deniedMcpServers).toContainEqual({ serverUrl: 'http://127.0.0.1:47820/mcp' });
+    expect(sdk.deniedMcpServers).toContainEqual({ serverCommand: bridge });
+    expect(foldSessionState(emitted).connectors?.servers.map((server) => server.id)).toEqual(['onlook']);
+    await session.close();
+    sdk.end();
+  } finally {
+    if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+  }
+});
+
 it('inherits user MCP configuration while excluding project Claude execution settings', async () => {
   const { session, sdk } = makeSession();
   session.open();
@@ -413,37 +457,48 @@ it('inherits user MCP configuration while excluding project Claude execution set
   sdk.end();
 });
 
-it('retires Claude connector monitors across query failures, retries and close', async () => {
-  const polls = interceptConnectorPolls();
-  const retired: (() => void)[] = [];
+it('reads Claude connectors when the query opens and again only when asked', async () => {
+  const settle = async (): Promise<void> => { for (let i = 0; i < 20; i += 1) await new Promise<void>((resolve) => setImmediate(resolve)); };
+  jest.useFakeTimers();
+  const { session, sdk } = makeSession({ connectors: [{ name: 'search', source: 'user', status: 'connected' }] });
+  try {
+    session.open();
+    await settle();
+    expect(sdk.connectorReads).toBe(1);
+    jest.advanceTimersByTime(10 * 60_000);
+    await settle();
+    expect(sdk.connectorReads).toBe(1);
+    session.refreshConnectors();
+    await settle();
+    expect(sdk.connectorReads).toBe(2);
+  } finally {
+    jest.useRealTimers();
+    await session.close();
+    sdk.end();
+  }
+});
+
+it('rechecks a starting Claude connector, and a recheck that fires after close reads nothing', async () => {
+  const timers = interceptConnectorTimers(CLAUDE_STARTING_RECHECK.everyMs);
   let made: ReturnType<typeof makeSession> | undefined;
   try {
-    made = makeSession();
+    made = makeSession({ connectors: [{ name: 'search', source: 'user', status: 'pending' }] });
     const { session, sdk, emitted } = made;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      session.open();
-      await drain();
-      retired.push(await polls.next());
-      expect(sdk.connectorReads).toBe(attempt + 1);
-      sdk.fail('Claude Code process exited with code 1');
-      await drain();
-      expect(foldSessionState(emitted).connectors).toEqual({ servers: [], unavailable: true });
-      for (const callback of retired) callback();
-      await drain();
-      expect(sdk.connectorReads).toBe(attempt + 1);
-      sdk.recover();
-    }
     session.open();
     await drain();
-    retired.push(await polls.next());
+    expect(foldSessionState(emitted).connectors?.servers[0]?.state).toBe('starting');
+    (await timers.next())();
+    await drain();
+    expect(sdk.connectorReads).toBe(2);
+    const late = await timers.next();
     await session.close();
     const publications = emitted.length;
-    for (const callback of retired) callback();
+    late();
     await drain();
-    expect(sdk.connectorReads).toBe(3);
+    expect(sdk.connectorReads).toBe(2);
     expect(emitted).toHaveLength(publications);
   } finally {
-    polls.restore();
+    timers.restore();
     if (made !== undefined) {
       try {
         await made.session.close();
@@ -484,8 +539,10 @@ it('security preserves project conventions and selected skill text while excludi
 
 function makeSession(
   options: {
+    accountInfo?: Query['accountInfo'];
+    usage?: () => Promise<SDKControlGetUsageResponse>;
     inputReady?: Promise<void>;
-    interruptHangs?: boolean;
+    interruptReady?: Promise<void>;
     promptBackpressure?: Promise<void>;
     models?: unknown[] | Promise<unknown[]>;
     permissionMode?: PermissionMode;
@@ -495,7 +552,7 @@ function makeSession(
     model?: string;
     resume?: string;
     commands?: { name: string; description: string; builtin?: boolean }[];
-    connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[];
+    connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; scope?: string; config?: { type: 'http' | 'claudeai-proxy'; url: string } }[];
     cwd?: string;
     projectSetup?: ProjectSetupToolSinks;
     onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
@@ -547,6 +604,193 @@ function makeSession(
   });
   return { sdk, session, emitted, states, turns, starts, stalls, endings, order, granted };
 }
+
+it('restores saved quota only for the verified Claude account and drops reads on switch and sign-out', async () => {
+  const previousRoot = process.env['STUDIO_STATE_ROOT'];
+  process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'claude-owned-quota' });
+  const accounts = new SessionMap();
+  const host = new AgentHost(false, accounts);
+  const emailA = 'quota-a@example.test';
+  const emailB = 'quota-b@example.test';
+  const cacheKeyA = claudeAccountKey(emailA)!;
+  const cacheKeyB = claudeAccountKey(emailB)!;
+  const response = { rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: '2099-01-01T12:00:00Z' } } } as SDKControlGetUsageResponse;
+  const seed = makeSession({ accountInfo: async () => ({ email: emailA }), usage: async () => response });
+  const readA = Promise.withResolvers<SDKControlGetUsageResponse>();
+  const renewalRead = Promise.withResolvers<SDKControlGetUsageResponse>();
+  const readB = Promise.withResolvers<SDKControlGetUsageResponse>();
+  const same = makeSession({ accountInfo: async () => ({ email: emailA }), usage: () => readA.promise });
+  const renewed = makeSession({ accountInfo: async () => ({ email: emailA }), usage: () => renewalRead.promise });
+  let readsB = 0;
+  const other = makeSession({ accountInfo: async () => ({ email: emailB }), usage: () => ++readsB === 1 ? Promise.resolve(response) : readB.promise });
+  const signedIn = (email: string) => host.noteClaudeSetup({ status: 'signed-in', command: CLAUDE_LOGIN_COMMAND, email }, { afterLogin: false });
+  const quota = (session: AgentSession) => foldSessionState(session.eventsSince());
+  const savedQuota = () => readStateFile(join(process.env['STUDIO_STATE_ROOT']!, 'claude-quota.json'), 1);
+  const late = { ...response, rate_limits: { five_hour: { ...response.rate_limits?.five_hour, utilization: 91 } } } as SDKControlGetUsageResponse;
+  try {
+    signedIn(emailA);
+    seed.session.open();
+    await drain();
+    expect(quota(seed.session).limits?.[0]?.usedPercent).toBe(32);
+    const firstToken = quota(seed.session).usageAccount;
+    await seed.session.close();
+
+    accounts.set(same.session);
+    same.session.open();
+    await drain();
+    expect(quota(same.session).limits?.[0]?.usedPercent).toBe(32);
+    const accountA = quota(same.session).usageAccount;
+    expect(accountA).toMatch(/^[\da-f-]{36}$/);
+    expect(accountA).not.toBe(firstToken);
+    expect(JSON.stringify(same.session.eventsSince())).not.toContain(emailA);
+    expect(JSON.stringify(same.session.eventsSince())).not.toContain(cacheKeyA);
+    expect(same.session.events.some((event) => event.type === 'usage.limits')).toBe(false);
+    expect(savedQuota()).toMatchObject({ kind: 'data', data: { account: cacheKeyA, windows: [{ window: { usedPercent: 32 } }] } });
+
+    for (const status of ['checking', 'verifying'] as const) {
+      host.noteClaudeSetup({ status, command: CLAUDE_LOGIN_COMMAND }, { afterLogin: true });
+      expect(quota(same.session).limits?.[0]?.usedPercent).toBe(32);
+    }
+    host.noteClaudeSetup({ status: 'signing-in', command: CLAUDE_LOGIN_COMMAND }, { afterLogin: true });
+    expect(quota(same.session)).toMatchObject({ usageAccount: null, limits: [] });
+    signedIn(emailA);
+    readA.resolve(late);
+    await drain();
+    expect(same.emitted.at(-1)).toMatchObject({ type: 'usage.account', account: null });
+    expect(savedQuota()).toMatchObject({ kind: 'data', data: { account: cacheKeyA, windows: [{ window: { usedPercent: 32 } }] } });
+
+    accounts.set(renewed.session);
+    renewed.session.open();
+    await drain();
+    expect(quota(renewed.session).limits?.[0]?.usedPercent).toBe(32);
+
+    signedIn(emailB);
+    renewalRead.resolve(late);
+    await drain();
+    expect(quota(renewed.session)).toMatchObject({ usageAccount: null, limits: [] });
+    expect(renewed.emitted.at(-1)).toMatchObject({ type: 'usage.account', account: null });
+    expect(savedQuota()).toEqual({ kind: 'missing' });
+
+    accounts.set(other.session);
+    other.session.restoreTranscript(seed.emitted.flatMap((event) => event.type === 'usage.limits' ? [{ ...event, account: undefined }] : []));
+    expect(other.emitted).toEqual([]);
+    other.session.open();
+    await drain();
+    expect(quota(other.session).usageAccount).not.toBe(accountA);
+    expect(other.emitted.filter((event) => event.type === 'usage.limits')).toHaveLength(1);
+    expect(savedQuota()).toMatchObject({ kind: 'data', data: { account: cacheKeyB, windows: [{ window: { usedPercent: 32 } }] } });
+    other.sdk.push({ type: 'system', subtype: 'init' });
+    await drain();
+    expect(readsB).toBe(2);
+    host.noteClaudeSetup({ status: 'signed-out', command: CLAUDE_LOGIN_COMMAND }, { afterLogin: false });
+    readB.resolve(late);
+    await drain();
+    expect(quota(other.session)).toMatchObject({ usageAccount: null });
+    expect(other.emitted.filter((event) => event.type === 'usage.limits')).toHaveLength(1);
+    expect(savedQuota()).toEqual({ kind: 'missing' });
+  } finally {
+    await Promise.all([seed.session.close(), same.session.close(), renewed.session.close(), other.session.close()]);
+    if (previousRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
+    else process.env['STUDIO_STATE_ROOT'] = previousRoot;
+  }
+});
+
+it('refreshes Claude plan usage at open before a prompt, initialization, and settled turns', async () => {
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: async () => {
+    reads += 1;
+    return { rate_limits_available: true, rate_limits: { five_hour: { utilization: reads * 10, resets_at: '2030-01-02T12:00:00Z' } } } as SDKControlGetUsageResponse;
+  } });
+  session.open();
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(10);
+  expect(sdk.sent).toEqual([]);
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(20);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(30);
+  await session.close();
+  sdk.end();
+});
+
+it('discards a Claude usage snapshot when a newer live limit event arrives', async () => {
+  let resolve!: (response: SDKControlGetUsageResponse) => void;
+  const reading = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+  const { session, sdk, emitted } = makeSession({ usage: () => reading });
+  session.open();
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+  await drain();
+  sdk.push({ type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', utilization: 0.9, status: 'allowed_warning' } });
+  await drain();
+  resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: null } } } as SDKControlGetUsageResponse);
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(0.9);
+  await session.close();
+  sdk.end();
+});
+
+for (const ending of ['close', 'stream-end'] as const) {
+  it(`discards a Claude usage snapshot after ${ending}`, async () => {
+    let resolve!: (response: SDKControlGetUsageResponse) => void;
+    const reading = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+    const { session, sdk, emitted } = makeSession({ usage: () => reading });
+    session.open();
+    sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+    await drain();
+    if (ending === 'close') await session.close();
+    else { sdk.end(); await drain(); }
+    resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: null } } } as SDKControlGetUsageResponse);
+    await drain();
+    expect(emitted.filter((event) => event.type === 'usage.limits')).toEqual([]);
+    await session.close();
+    sdk.end();
+  });
+}
+
+it('keeps a replacement Query independent of the old pending usage read', async () => {
+  let resolve!: (response: SDKControlGetUsageResponse) => void;
+  const pending = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: () => {
+    reads += 1;
+    return reads === 1 ? pending : Promise.resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 45, resets_at: null } } } as SDKControlGetUsageResponse);
+  } });
+  session.open();
+  await drain();
+  sdk.fail('Claude Code process exited with code 1');
+  await drain();
+  sdk.recover();
+  session.open();
+  await drain();
+  expect(reads).toBe(2);
+  resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 1, resets_at: null } } } as SDKControlGetUsageResponse);
+  await drain();
+  expect(foldSessionState(emitted).limits).toEqual([{ kind: 'five_hour', usedPercent: 45 }]);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(reads).toBe(3);
+  await session.close();
+  sdk.end();
+});
+
+it('publishes unavailable Claude plan readings without erasing held windows', async () => {
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: async () => {
+    reads += 1;
+    return { rate_limits_available: reads === 1, rate_limits: reads === 1 ? { five_hour: { utilization: 32, resets_at: null } } : null } as SDKControlGetUsageResponse;
+  } });
+  session.open();
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(32);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(foldSessionState(emitted).limits).toEqual([{ kind: 'five_hour', usedPercent: 32 }]);
+  expect(foldSessionState(emitted).limitsAvailability).toBe('account_unavailable');
+  await session.close();
+  sdk.end();
+});
 
 describe('explicit Claude turn coordination', () => {
   it('an interrupt during teardown cannot resume the turn or release a held prompt', async () => {
@@ -1130,6 +1374,42 @@ describe('a classified wire failure names its runtime (ONL-2247)', () => {
 });
 
 describe('Stop means stop (ONL-2180)', () => {
+  it('ends the next turn successfully after Stop between turns', async () => {
+    const { sdk, session, emitted } = open();
+    session.prompt('First request');
+    await sdk.firstPrompt;
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+    expect(session.isTurnLive).toBe(false);
+
+    await session.interrupt();
+    expect(sdk.interrupts).toBe(1);
+    session.prompt('Another request');
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+
+    expect(ofType(emitted, 'turn.ended').map((event) => event.stopReason)).toEqual(['success', 'success']);
+  });
+
+  it('keeps a new turn streaming when an earlier Stop finishes late', async () => {
+    const interruptReady = Promise.withResolvers<void>();
+    const { sdk, session, emitted } = open({ interruptReady: interruptReady.promise });
+    session.prompt('First request');
+    await sdk.firstPrompt;
+    const stopped = session.interrupt();
+    sdk.push(RESULT_ABORTED);
+    await drain();
+    expect(session.isTurnLive).toBe(false);
+
+    session.prompt('Another request');
+    interruptReady.resolve();
+    await stopped;
+    expect(session.isStreaming).toBe(true);
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+    expect(ofType(emitted, 'turn.ended').map((event) => event.stopReason)).toEqual(['interrupted', 'success']);
+  });
+
   it('settles an unhanded first prompt without interrupting the idle SDK, then starts a clean turn', async () => {
     const inputReady = Promise.withResolvers<void>();
     const completed = Promise.withResolvers<void>();
@@ -1332,7 +1612,7 @@ describe("close() bounds its interrupt (ONL-2254)", () => {
   });
 
   it('a hung SDK interrupt still ends the session within the limit: session.ended last, onEnded once, reason read from before the interrupt', async () => {
-    const { sdk, session, emitted, endings, states } = open({ interruptHangs: true });
+    const { sdk, session, emitted, endings, states } = open({ interruptReady: Promise.withResolvers<void>().promise });
     session.prompt('first');
     sdk.push(MESSAGE_START());
     await drain();
@@ -1351,7 +1631,7 @@ describe("close() bounds its interrupt (ONL-2254)", () => {
   });
 
   it('a result that lands after close() gave up on the interrupt pushes nothing behind session.ended', async () => {
-    const { sdk, session, emitted, turns, order } = open({ interruptHangs: true });
+    const { sdk, session, emitted, turns, order } = open({ interruptReady: Promise.withResolvers<void>().promise });
     session.prompt('first');
     sdk.push(MESSAGE_START());
     await drain();

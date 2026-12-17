@@ -52,8 +52,8 @@ mock.module('./useAgentSession.js', () => ({ useAgentSession: () => {
 } }));
 
 let previewRenders = 0;
-mock.module('../canvas/artifact/ArtifactChipPreview.js', () => ({
-  ArtifactChipPreview: ({ children }: { children: ReactNode }) => {
+mock.module('../canvas/sample/SampleChipPreview.js', () => ({
+  SampleChipPreview: ({ children }: { children: ReactNode }) => {
     previewRenders += 1;
     return <>{children}</>;
   },

@@ -16,6 +16,7 @@ import { recordProjectPreviewDiagnostics } from '../workspace/preview-diagnostic
 import { log } from '../log/index.js';
 import { savePreviewUrl } from './preview-settings.js';
 import { portHeldByOtherProject } from '../server/book.js';
+import { projectHarness } from '../agent-host/project-harness.js';
 
 const logger = log('project-setup');
 
@@ -52,11 +53,11 @@ function initialize(): void {
 const askProjectSetup = createProjectSetupAsk({
   read: (cwd) => projectSetupService().read(cwd),
   busy: isSessionStreaming,
+  harness: projectHarness,
   detect: async (cwd) => {
     const project = registeredProject(cwd);
     if (project === undefined) return undefined;
     const { detectionContextFor } = await import('../workspace/detect.js');
-    const { projectHarness } = await import('../agent-host/project-harness.js');
     try {
       const outcome = await detectionContextFor({
         worktree: project.workspacePath, sourcePath: project.sourcePath,

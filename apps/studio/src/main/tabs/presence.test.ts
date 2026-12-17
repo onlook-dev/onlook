@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test';
 import type { WebContents, WebContentsView } from 'electron';
 import { IPC_EMIT } from '@studio/events';
+import { testSelection } from './selection.test-support.js';
 
 const shown: [string, string][] = [];
 mock.module('../telemetry/turn-seen.js', () => ({
@@ -17,7 +18,7 @@ function rig(isFocused: boolean, refreshServerVisibility?: () => void) {
   const sent: [number, string, unknown][] = [];
   const contents = (id: number) => ({ id, isDestroyed: () => false, send: (channel: string, payload: unknown) => { sent.push([id, channel, payload]); } });
   const view = (id: number) => ({ webContents: contents(id) }) as unknown as WebContentsView;
-  const book = new TabBook(undefined);
+  const book = new TabBook(undefined, testSelection());
   book.enter({ id: 'home', isWorking: false, view: view(1) });
   book.enter({ id: 'a', isWorking: false, workspacePath: '/p/a', view: view(2) });
   book.enter({ id: 'cold', isWorking: false, workspacePath: '/p/cold' });

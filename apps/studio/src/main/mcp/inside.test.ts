@@ -10,7 +10,7 @@ import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import { REACT_ADAPTER } from '../starter/adapters/react.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
-import { fileToolsReach, imageInsideProject, madeBlank, whyNoFileTools } from './inside.js';
+import { fileToolsReach, imageInsideProject, madeBlank, servedAsPlainPage, whyNoFileTools } from './inside.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -43,7 +43,7 @@ describe('where an outside agent may put a picture on the canvas from', () => {
   });
 });
 
-describe("which Projects Onlook's file tools reach", () => {
+describe("which Projects a cloud agent's file tools reach", () => {
   afterAll(() => {
     restoreWorkspaceRoot();
     cleanupTempFixtures();
@@ -64,7 +64,7 @@ describe("which Projects Onlook's file tools reach", () => {
     expect(madeBlank(blank.workspacePath)).toBe(true);
     expect(madeBlank(imported)).toBe(false);
     expect(madeBlank(join(root, 'nowhere'))).toBe(false);
-    expect([whyNoFileTools(imported), whyNoFileTools(join(root, 'nowhere'))]).toEqual(['copy', 'unknown']);
+    expect([whyNoFileTools(imported, 'cloud'), whyNoFileTools(join(root, 'nowhere'), 'cloud')]).toEqual(['copy', 'unknown']);
   });
 
   const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];
@@ -99,55 +99,72 @@ describe("which Projects Onlook's file tools reach", () => {
   }
 
   it('reach a blank Project on the plain-page starter, whose files Onlook only serves', () => {
-    expect(fileToolsReach(blankProject(staticServer))).toBe(true);
+    expect(fileToolsReach(blankProject(staticServer), 'cloud')).toBe(true);
   });
 
   it('not a blank Project whose starter Onlook retired for a dev server of its own', () => {
-    expect(fileToolsReach(blankProject(staticServer, {}, false))).toBe(false);
+    expect(fileToolsReach(blankProject(staticServer, {}, false), 'cloud')).toBe(false);
   });
 
   it('not a blank Project with a saved setup, which Onlook runs on the next open', () => {
     const cwd = blankProject(staticServer);
     setupState.write(cwd, savedSetup());
-    expect(fileToolsReach(cwd)).toBe(false);
+    expect(fileToolsReach(cwd, 'cloud')).toBe(false);
   });
 
   it('not a blank Project whose setup record Onlook could not read', () => {
     const cwd = blankProject(staticServer);
     writeFileSync(join(process.env['STUDIO_STATE_ROOT']!, 'project-setup.json'), '{ not json');
     setupState.reset();
-    expect(fileToolsReach(cwd)).toBe(false);
+    expect(fileToolsReach(cwd, 'cloud')).toBe(false);
   });
 
   it('not a blank Project with a package.json, which a build or package manager runs', () => {
-    expect(fileToolsReach(blankProject(staticServer, { 'package.json': '{"scripts":{"dev":"vite"}}' }))).toBe(false);
+    expect(fileToolsReach(blankProject(staticServer, { 'package.json': '{"scripts":{"dev":"vite"}}' }), 'cloud')).toBe(false);
   });
 
   it('not a blank Project turned into a Vite app on the plain-page server, by its package.json alone', () => {
-    expect(fileToolsReach(blankProject(staticServer, { 'vite.config.ts': 'export default {}', 'package.json': '{"scripts":{"dev":"vite"}}' }))).toBe(false);
+    expect(fileToolsReach(blankProject(staticServer, { 'vite.config.ts': 'export default {}', 'package.json': '{"scripts":{"dev":"vite"}}' }), 'cloud')).toBe(false);
   });
 
   it('not a blank Project turned into a Vite app on the plain-page server, by its saved setup alone', () => {
     const cwd = blankProject(staticServer, { 'vite.config.ts': 'export default {}' });
     setupState.write(cwd, savedSetup());
-    expect(fileToolsReach(cwd)).toBe(false);
+    expect(fileToolsReach(cwd, 'cloud')).toBe(false);
   });
 
   it('a Project it reached stops being reached once a package.json appears mid-session', () => {
     const cwd = blankProject(staticServer);
-    expect(fileToolsReach(cwd)).toBe(true);
+    expect(fileToolsReach(cwd, 'cloud')).toBe(true);
     writeFileSync(join(cwd, 'package.json'), '{}');
-    expect(fileToolsReach(cwd)).toBe(false);
+    expect(fileToolsReach(cwd, 'cloud')).toBe(false);
   });
 
   it('not a blank Project on the React starter, whose files Onlook runs as code', () => {
     const react = REACT_ADAPTER.files();
     const cwd = blankProject(react[STARTER_SERVER_FILE]!, { 'src/routeTree.gen.ts': react['src/routeTree.gen.ts']!, 'src/routes/index.tsx': 'x' });
     expect(madeBlank(cwd)).toBe(true);
-    expect(fileToolsReach(cwd)).toBe(false);
+    expect(fileToolsReach(cwd, 'cloud')).toBe(false);
   });
 
   it('not a blank Project whose server file is no longer Onlook\'s', () => {
-    expect(fileToolsReach(blankProject('planted'))).toBe(false);
+    expect(fileToolsReach(blankProject('planted'), 'cloud')).toBe(false);
+  });
+
+  it('a local agent reaches every Project Onlook holds, where a cloud agent reaches only those Onlook serves as a plain page', () => {
+    const withPackage = blankProject(staticServer, { 'package.json': '{}' });
+    const root = process.env['STUDIO_WORKSPACE_ROOT']!;
+    const copy = join(root, 'github-com-someone-site', 'teal-wren');
+    mkdirSync(copy, { recursive: true });
+    rememberProject({ ...blankWithoutHistory(claimedBucket()), origin: undefined, workspacePath: copy, sourcePath: join(root, 'site'), sourceRepoRoot: join(root, 'site'), repoIdentity: 'github.com/someone/site', workspaceName: 'teal-wren' });
+    const reached = (via: 'local' | 'cloud' | undefined) => [withPackage, copy, join(root, 'nowhere')].map((cwd) => fileToolsReach(cwd, via));
+    expect({ local: reached('local'), cloud: reached('cloud'), unnamed: reached(undefined) }).toEqual({ local: [true, true, false], cloud: [false, false, false], unnamed: [false, false, false] });
+    expect([servedAsPlainPage(withPackage), servedAsPlainPage(copy)]).toEqual([false, false]);
   });
 });
+
+function claimedBucket() {
+  const claimed = claimBlankBucket();
+  if (!claimed.ok) throw new Error('bucket not claimed');
+  return claimed.claim;
+}

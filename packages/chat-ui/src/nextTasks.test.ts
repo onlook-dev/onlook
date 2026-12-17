@@ -57,7 +57,7 @@ describe('where a next-tasks card sits and what it lets the designer do (ONL-289
 
   test('a sent card is also found by the suggestion row that sent it, with the reply that offered it, and an unsent one is not (ONL-2901)', () => {
     const items = [...EDITED, user('u2', 'Show the page on mobile', 'suggestion'), reply('a3')];
-    expect(placeSentTasks(items, false)).toEqual(new Map([['u2', { card: { toolCallId: 's1', tasks: TITLED, state: { kind: 'sent', index: 1 } }, reply: { kind: 'assistant-text', id: 'a1', text: 'Done.', isStreaming: false } }]]));
+    expect(placeSentTasks(items, false)).toEqual(new Map([['u2', { kind: 'pinned', card: { toolCallId: 's1', tasks: TITLED, state: { kind: 'sent', index: 1 } }, reply: { kind: 'assistant-text', id: 'a1', text: 'Done.', isStreaming: false } }]]));
     const replyless = [user('u1', 'Make it warmer'), tools('g1', offer('s1')), user('u2', 'Show the page on mobile', 'suggestion')];
     expect(placeSentTasks(replyless, false).get('u2')?.reply).toBeUndefined();
     expect(placeSentTasks(EDITED, false).size).toBe(0);
@@ -71,7 +71,7 @@ describe('where a next-tasks card sits and what it lets the designer do (ONL-289
     expect([...resent.keys()]).toEqual(['u2', 'u3']);
     expect(resent.get('u3')).toEqual(resent.get('u2'));
     const stoppedAfterOffer = [...tapped, reply('a2'), tools('g3', offer('s2', { tasks: ['Something else'] })), user('u3', 'Show the page on mobile', 'suggestion')];
-    expect(placeSentTasks(stoppedAfterOffer, false).get('u3')?.card.toolCallId).toBe('s1');
+    expect(placeSentTasks(stoppedAfterOffer, false).get('u3')?.card?.toolCallId).toBe('s1');
     expect([...placeNextTasks(stoppedAfterOffer, false).keys()]).toEqual(['a1']);
   });
 

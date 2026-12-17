@@ -7,13 +7,14 @@ import { artifactStore } from '../artifacts/instance.js';
 import { importArtifactFromProject } from '../artifacts/import.js';
 import { MAX_ARTIFACT_RASTER_PIXELS } from '../artifacts/assets.js';
 import { artifactGrantSessionId, artifactSessionGrants, rememberArtifactSessionGrant } from '../artifacts/grants.js';
-import type { ArtifactToolReport } from './artifact-tools.js';
+import type { SampleToolReport } from './sample-tools.js';
 import { ARTIFACT_TOOL_NAMES } from './tool-names.js';
 import type { ArtifactToolResult, DebugArtifactToolRequest } from '@studio/events';
 import { electronImageOps } from '../canvas/thumbnail/compose.js';
 import { handle } from '../ipc/bridge.js';
 import { flagOn } from '../flags/index.js';
 import {
+  claudeDetailNeedsSignIn,
   isCredentialRejected,
   isSignInFixable,
   failedOnService,
@@ -52,7 +53,7 @@ import {
 } from '@studio/events';
 import {
   applyAgentCreateFrame,
-  applyAgentCreateArtifact,
+  applyAgentCreateSample,
   canvasSnapshotFor,
   applyAgentCreateImage,
   applyAgentCreatePage,
@@ -86,6 +87,9 @@ import {
 } from '../canvas/index.js';
 import { inspirationOpeningFor } from './inspiration.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
+import { canvasSharing } from '../cloud/share.js';
+import { createCanvasShare } from '../canvas/share.js';
+import { createShareTool } from './share-tool.js';
 import { projectKey, type ProjectKey } from '../project/key.js';
 import { projectMap, projectSet } from '../project/state.js';
 import { deleteProjectFiles } from './delete-project-file.js';
@@ -104,7 +108,7 @@ import { previousChatInstruction } from '../../instructions/handoff.js';
 import { dismissedQuestionsContext } from '../../instructions/dismissed-questions.js';
 import { starterBriefingFor } from '../starter/adapter.js';
 import { starterHost } from '../starter/index.js';
-import { resolveReportedFolder } from '../server/owner.js';
+import { reportRunningServer } from '../server/report-running.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
 import { observeTabClosed } from '../tabs/closed.js';
 import { observeSessionResumable } from '../tabs/resumable.js';
@@ -114,11 +118,10 @@ import { registerView, views } from '../tabs/views.js';
 import type { HeldPromptOutcome } from '../telemetry/events.js';
 import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryProperties, recordAgentCost } from '../telemetry/index.js';
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
-import { rememberReportedApp } from '../workspace/detect.js';
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
-import { noteSetupEvent, noteSetupParked, noteSetupReport, noteSetupStreaming, noteSetupTabClosed, noteSetupTurnStopped } from '../workspace/setup-signals.js';
+import { noteSetupEvent, noteSetupParked, noteSetupReport, noteSetupStreaming, noteSetupTabClosed, noteSetupTurnStopped, observeSetupCommand } from '../workspace/setup-signals.js';
 import { setProjectHarness, workspaceOrigin } from '../workspace/store.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
 import { codexSetupStatus } from '../codex/index.js';
@@ -130,6 +133,8 @@ import { canvasHistorySinks } from './canvas-history-sinks.js';
 import { DISPOSE_SESSION_LIMIT_MS, settleWithin } from './close-limits.js';
 import { holdStartForProof, installLandingProofHook } from './landing-proof.js';
 import { deriveClaudeConnection, marksSessionsStale, sameConnection } from './claude-connection.js';
+import { claudeAccountKey, clearClaudeQuotaUnless } from './claude-quota.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { overlayMove, WorkingFrames, type FrameChangeWords } from './working-frames.js';
 import { probeCodexConnection } from './codex-connection.js';
 import { recordProjectOpened } from './project-opened.js';
@@ -311,6 +316,7 @@ export class AgentHost {
   /** Kept apart from `machine`, which sessions and the setup machines overwrite. */
   private probed: AgentConnection | undefined;
   private claudeSetup: ClaudeSetupStatus = 'idle';
+  private claudeQuotaAccount: string | null | undefined;
   /** Sessions started before a credential landed; their next prompt restarts them (ONL-2186). */
   private readonly stale = projectSet('agent.stale');
   /** Outlives the session that met it: a new codex session connects fine on the same credential (ONL-2114). */
@@ -322,7 +328,7 @@ export class AgentHost {
   private readonly lifecycle = createKeyedQueue<string>();
   private readonly idleProcesses: IdleProcesses<AgentBackend>;
   private readonly workingFrames = projectMap<WorkingFrames>('agent.working-frames');
-  private readonly artifactReporters = projectMap<ArtifactToolReport>('agent.artifact-reporter');
+  private readonly artifactReporters = projectMap<SampleToolReport>('agent.sample-reporter');
   /** A prompt waiting in main; it becomes a `message.user` row only once it is sent (ONL-2294). */
   private readonly pens = projectMap<PenSlot>('agent.pen');
   private readonly inspirationsOpened = new Set<string>();
@@ -444,6 +450,18 @@ export class AgentHost {
     // Into the restore's own sends while one is still crossing: a session pushes its first live row in the
     // same task as the restore, and the chat must not show it above the conversation it continues (ONL-3441).
     const restoring = own === undefined ? undefined : this.restorations.get(own);
+    if (isQuotaEvent(event)) {
+      if (restoring === undefined) views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
+      else {
+        if (event.type === 'usage.account') {
+          for (let index = restoring.length - 1; index >= 0; index -= 1) {
+            if (isQuotaEvent(restoring[index]!)) restoring.splice(index, 1);
+          }
+        }
+        restoring.push(event);
+      }
+      return;
+    }
     if (restoring !== undefined) restoring.push(event);
     else views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
     if (event.cwd !== undefined) {
@@ -982,7 +1000,16 @@ export class AgentHost {
   noteClaudeSetup(state: ClaudeSetupState, meta: { afterLogin: boolean }): void {
     const previous = this.claudeSetup;
     if (state.status !== 'checking' && state.status !== 'verifying') this.claudeSetup = state.status;
-    if (marksSessionsStale(previous, state.status, meta.afterLogin)) {
+    const restarted = marksSessionsStale(previous, state.status, meta.afterLogin);
+    if (state.status === 'signed-in') {
+      const account = claudeAccountKey(state.email);
+      if (account !== undefined || this.claudeQuotaAccount === null) this.bindClaudeQuota(account);
+      if (account !== undefined) clearClaudeQuotaUnless(account);
+    } else if (state.status === 'signing-in' || state.status === 'signed-out' || claudeDetailNeedsSignIn(state.detail)) {
+      this.bindClaudeQuota(null);
+      if (state.status === 'signed-out') clearClaudeQuotaUnless(null);
+    }
+    if (restarted) {
       for (const session of this.sessions.values()) {
         if (session.harness === 'claude' && wslProject(session.cwd) === undefined) this.stale.add(projectKey(session.cwd));
       }
@@ -994,6 +1021,16 @@ export class AgentHost {
     // A held Claude session error makes it a change: a recovery finds the machine already `ok`.
     if (sameConnection(derived, this.machine) && !this.holdsError('claude')) return;
     this.emitMachine(derived, 'claude');
+  }
+
+  private bindClaudeQuota(account: string | null | undefined): void {
+    const previous = this.claudeQuotaAccount;
+    this.claudeQuotaAccount = account;
+    const revokePending = account === null || (previous !== undefined && previous !== account);
+    for (const session of this.sessions.values()) {
+      if (!(session instanceof AgentSession) || wslProject(session.cwd) !== undefined) continue;
+      if (session.invalidatePlanUsage(account, revokePending)) this.stale.add(projectKey(session.cwd));
+    }
   }
 
   async noteHarnessDefaultChanged(): Promise<void> {
@@ -1185,6 +1222,7 @@ export class AgentHost {
       case 'connectors.open': {
         if (!flagOn('connectors') || session === undefined || (command.source !== 'plug' && command.source !== 'add-menu' && command.source !== 'notice')) return { accepted: false };
         capture('connector_menu_opened', connectorMenuProperties(harness, command.source, this.connectorInventories.get(session)));
+        session.refreshConnectors?.();
         return { accepted: true };
       }
       case 'connectors.act':
@@ -1363,7 +1401,7 @@ export class AgentHost {
   }
 
   async diagnosticArtifactTool(request: DebugArtifactToolRequest): Promise<ArtifactToolResult> {
-    if (!this.isDev || typeof request !== 'object' || request === null || typeof request.worktreePath !== 'string') return { ok: false, reason: 'No artifact session is available.' };
+    if (!this.isDev || typeof request !== 'object' || request === null || typeof request.worktreePath !== 'string') return { ok: false, reason: 'No Sample session is available.' };
     const session = this.sessions.get(request.worktreePath);
     const reporter = this.artifactReporters.get(projectKey(request.worktreePath));
     if (session === undefined || reporter === undefined || !this.isWanted(request.worktreePath) || !Object.keys(ARTIFACT_TOOL_NAMES).includes(request.verb)) return { ok: false, reason: 'Choose an open registered project first.' };
@@ -1505,7 +1543,9 @@ export class AgentHost {
       projectSetup: respectServerStop(cwd, {
         read: () => projectSetupService().read(cwd),
         save: (definition, expectedRevision) => projectSetupService().save(cwd, definition, expectedRevision),
-        run: (action) => projectSetupService().run(cwd, action),
+        run: (action) => action.action === 'stop'
+          ? projectSetupService().run(cwd, action)
+          : observeSetupCommand(cwd, () => projectSetupService().run(cwd, action)),
       }),
       onSaveAttachment: (id, path) => saveAttachment(cwd, this.sessions.get(cwd)?.events ?? [], id, path),
       onDeleteProjectFile: (paths, signal) => deleteProjectFiles(projectKey(cwd), paths, signal),
@@ -1515,14 +1555,14 @@ export class AgentHost {
           const session = this.sessions.get(cwd);
           return [
             ...(session === undefined ? [] : artifactSessionGrants(cwd, artifactGrantSessionId(session, storedAppServerThread(cwd)))),
-            ...Object.values((await canvasSnapshotFor(cwd)).doc?.nodes ?? {}).flatMap((node) => node.kind === 'artifact' ? [node.content.artifactId] : []),
+            ...Object.values((await canvasSnapshotFor(cwd)).doc?.nodes ?? {}).flatMap((node) => node.kind === 'sample' ? [node.content.sampleId] : []),
             ...(this.sessions.get(cwd)?.events ?? restored).flatMap((event) => event.type === 'message.user' ? splitAttachments(event.attachments ?? []).artifacts.map((attachment) => attachment.artifactId) : []),
           ];
         },
-        place: async ({ quote, ...input }) => {
-          const outcome = await applyAgentCreateArtifact(cwd, input);
-          if (outcome.ok && quote !== undefined && flagOn('frame-covers') && outcome.node.kind === 'artifact') {
-            this.placeFrameQuote(cwd, { id: outcome.node.id, kind: 'artifact', artifactId: outcome.node.content.artifactId }, quote, 'agent');
+        place: async ({ quote, artifactId, ...input }) => {
+          const outcome = await applyAgentCreateSample(cwd, { ...input, sampleId: artifactId });
+          if (outcome.ok && quote !== undefined && flagOn('frame-covers') && outcome.node.kind === 'sample') {
+            this.placeFrameQuote(cwd, { id: outcome.node.id, kind: 'artifact', artifactId: outcome.node.content.sampleId }, quote, 'agent');
             markFrame(outcome.node.id);
           }
           return outcome;
@@ -1545,7 +1585,7 @@ export class AgentHost {
           // The nodes showing it count as worked on, so their titles shimmer like a frame's (ONL-2593).
           void canvasSnapshotFor(cwd).then((snapshot) => {
             for (const node of Object.values(snapshot.doc?.nodes ?? {})) {
-              if (node.kind === 'artifact' && node.content.artifactId === artifactId) markFrame(node.id);
+              if (node.kind === 'sample' && node.content.sampleId === artifactId) markFrame(node.id);
             }
           }, () => undefined);
         },
@@ -1555,21 +1595,9 @@ export class AgentHost {
       }),
       onServerRunning: async (port, reportedCwd) => {
         if (own.current !== undefined && this.sessions.get(cwd) !== own.current) return;
-        const folder = resolveReportedFolder(cwd, reportedCwd);
-        // Read BEFORE the report: the report is the thing that retires it.
-        const starterPortAtReport = starterHost()?.portFor(cwd);
-        const reported = serverHost()?.report(cwd, folder, port, workspaceTelemetryProperties(workspace.repoIdentity));
-        void rememberReportedApp({ worktree: cwd, repoIdentity: workspace.repoIdentity, folder, port }).catch(
-          (err: unknown) => {
-            logger.warn('app choice not remembered', { error: err });
-          },
-        );
+        const { seated, starterPortAtReport, folder } = reportRunningServer(cwd, workspace.repoIdentity, port, reportedCwd);
         // After the report has seated the server: the machine's next move is `awaitRunning`.
-        const frame = await (reported ?? Promise.resolve())
-          .catch((err: unknown) => {
-            logger.error('server_running report failed', { error: err });
-          })
-          .then(() => noteSetupReport(cwd, resolveProjectPreview(cwd, port ?? DEFAULT_DEV_PORT, folder)));
+        const frame = await seated.then(() => noteSetupReport(cwd, resolveProjectPreview(cwd, port ?? DEFAULT_DEV_PORT, folder)));
         return starterPortAtReport === undefined || starterPortAtReport === port
           ? { frame }
           : { retiringStarterPort: starterPortAtReport, frame };
@@ -1690,12 +1718,12 @@ export class AgentHost {
         // An artifact shows one name, its own title; renaming its node renames the artifact (ONL-2593).
         try {
           const node = (await canvasSnapshotFor(cwd)).doc?.nodes[request.frameId];
-          if (node?.kind === 'artifact') {
-            const read = await artifactStore().read(node.content.artifactId);
+          if (node?.kind === 'sample') {
+            const read = await artifactStore().read(node.content.sampleId);
             const title = request.name.trim();
             if (read.outcome === 'resolved' && !read.readOnly && title !== '' && title !== read.manifest.title) {
-              const renamed = await artifactStore().rename(node.content.artifactId, title, read.manifest.updatedAt);
-              if ('ok' in renamed) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: node.content.artifactId });
+              const renamed = await artifactStore().rename(node.content.sampleId, title, read.manifest.updatedAt);
+              if ('ok' in renamed) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: node.content.sampleId });
               else logger.warn('agent artifact rename refused', { code: renamed.code });
             }
           }
@@ -1750,6 +1778,11 @@ export class AgentHost {
 
     const sessionId: { current?: string } = {};
     const own: { current?: AgentBackend } = {};
+    if (canvasSharing()) {
+      const prepare = createCanvasShare({ available: canvasSharing, snapshot: canvasSnapshotFor });
+      studioSinks.shareCanvasItem = createShareTool((nodeId, signal) => prepare(cwd, nodeId, signal, () =>
+        own.current !== undefined && this.sessions.get(cwd) === own.current && !this.superseded.has(own.current)));
+    }
     const publishState = this.makeEmitState(cwd, sessionId, sessionWorkingFrames);
     const emitState = (state: BackendState): void => {
       if (own.current !== undefined && this.superseded.has(own.current)) return;
@@ -1833,6 +1866,7 @@ export class AgentHost {
     const session = new AgentSession({
       cwd,
       model,
+      ...(wslProject(cwd) === undefined ? { expectedQuotaAccount: () => this.claudeQuotaAccount } : {}),
       ...effort,
       ...permissionMode,
       ...allowRules,
@@ -1877,8 +1911,12 @@ export class AgentHost {
       },
       onError: (code, apiErrorStatus) => {
         recordAgentError(ref, { code, apiErrorStatus });
-        if (isSignInFixable(code)) this.onClaudeUnauthenticated('signed-out');
-        else if (isCredentialRejected(code)) this.onClaudeUnauthenticated('rejected');
+        const auth = isSignInFixable(code) ? 'signed-out' : isCredentialRejected(code) ? 'rejected' : undefined;
+        if (auth !== undefined) {
+          if (wslProject(cwd) === undefined) this.bindClaudeQuota(null);
+          else session.invalidatePlanUsage(null, true);
+          this.onClaudeUnauthenticated(auth);
+        }
       },
       ...studioSinks,
     });
@@ -2111,7 +2149,7 @@ export function disposeAgentHost(): Promise<void> {
 }
 
 export function diagnosticArtifactTool(request: DebugArtifactToolRequest): Promise<ArtifactToolResult> {
-  return host?.diagnosticArtifactTool(request) ?? Promise.resolve({ ok: false, reason: 'No artifact session is available.' });
+  return host?.diagnosticArtifactTool(request) ?? Promise.resolve({ ok: false, reason: 'No Sample session is available.' });
 }
 
 /** A fresh start clears the stored transcript (ONL-1913), so cooling asks this before it frees anything (ONL-2210). */

@@ -13,7 +13,7 @@ import type { GitPrFailure } from './git-status.js';
 export const TIPS_OPEN_SOURCES = ['button', 'shortcut', 'help', 'pill', 'rail_tip'] as const;
 
 /** `menu` is main's app-command dispatch, behind the rail mark, Windows' app menu and a cloud build's account menu; `sidebar` is the Projects row (ONL-2499). */
-export const SETTINGS_OPEN_SOURCES = ['menu', 'sidebar'] as const;
+export const SETTINGS_OPEN_SOURCES = ['menu', 'sidebar', 'agent-setup-card'] as const;
 export type SettingsOpenSource = (typeof SETTINGS_OPEN_SOURCES)[number];
 
 /** How the code panel came to be showing this file. */
@@ -411,6 +411,17 @@ export interface RendererTelemetryEventMap {
     client_kind?: OutsideAgentClientKind;
     error_class?: OutsideAgentSetupError;
   };
+
+  /** Once per opening of setup: each app's row as the person first had it (ONL-3612). */
+  outside_agent_setup_apps_shown: {
+    entry_point: OutsideAgentSetupEntryPoint;
+    /** With no local server there is nothing to connect an app on this computer to, and no prompt to copy. Absent when the list was never read. */
+    has_local_server?: boolean;
+    claude_code: OutsideAgentAppShown;
+    codex: OutsideAgentAppShown;
+    claude_desktop: OutsideAgentAppShown;
+    antigravity: OutsideAgentAppShown;
+  };
 }
 
 export const PREVIEW_RECOVERY_ACTIONS = ['ask-agent', 'restart', 'start', 'try-again', 'back'] as const;
@@ -520,13 +531,18 @@ export const OUTSIDE_AGENT_CLIENT_KINDS = ['claude-code', 'codex', 'claude-deskt
 export type OutsideAgentClientKind = (typeof OUTSIDE_AGENT_CLIENT_KINDS)[number];
 
 /** `connected` is Onlook seeing the chosen app connect while setup is open; `prompt_copied` hands setup to the person's own agent (ONL-3472). */
-export const OUTSIDE_AGENT_SETUP_STEPS = ['opened', 'client_chosen', 'config_written', 'config_failed', 'prompt_copied', 'connected', 'closed'] as const;
+export const OUTSIDE_AGENT_SETUP_STEPS = ['opened', 'client_chosen', 'config_written', 'config_failed', 'prompt_copied', 'help_opened', 'connected', 'sign_in_started', 'sign_in_failed', 'removed', 'remove_failed', 'closed'] as const;
 export type OutsideAgentSetupStep = (typeof OUTSIDE_AGENT_SETUP_STEPS)[number];
 
 export const OUTSIDE_AGENT_SETUP_ENTRY_POINTS = ['onboarding', 'projects', 'settings'] as const;
 export type OutsideAgentSetupEntryPoint = (typeof OUTSIDE_AGENT_SETUP_ENTRY_POINTS)[number];
 
-export const OUTSIDE_AGENT_SETUP_ERRORS = ['permission', 'not_installed', 'unreadable_config', 'other'] as const;
+/** `installed` offered Connect; `needs_attention` is a row set up wrong or left over; `unknown` is one Onlook had not finished checking, or could not. */
+export const OUTSIDE_AGENT_APPS_SHOWN = ['not_listed', 'not_installed', 'installed', 'no_server', 'needs_sign_in', 'connected', 'needs_attention', 'unknown'] as const;
+export type OutsideAgentAppShown = (typeof OUTSIDE_AGENT_APPS_SHOWN)[number];
+
+/** `sign_in_exited` and `sign_in_timed_out` tell a sign-in whose CLI quit from one Onlook stopped after waiting. */
+export const OUTSIDE_AGENT_SETUP_ERRORS = ['permission', 'not_installed', 'unreadable_config', 'sign_in_exited', 'sign_in_timed_out', 'other'] as const;
 export type OutsideAgentSetupError = (typeof OUTSIDE_AGENT_SETUP_ERRORS)[number];
 
 export const ARTIFACT_EXPORT_BATCH_OUTCOMES = ['saved', 'cancelled', 'refused', 'closed', 'failed'] as const;
@@ -559,7 +575,7 @@ export interface ReplaySessionReport {
   sessionId: string | null;
 }
 
-export const RENDERER_EXCEPTION_SURFACES = ['tab', 'chrome', 'task-manager', 'frame-preload'] as const;
+export const RENDERER_EXCEPTION_SURFACES = ['tab', 'chrome', 'task-manager', 'preview', 'frame-preload'] as const;
 export type RendererExceptionSurface = (typeof RENDERER_EXCEPTION_SURFACES)[number];
 
 /** `value` is empty for a React boundary: a region renders model output, which quotes code (ONL-2348). */

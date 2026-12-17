@@ -4,17 +4,17 @@ import type { GuestImageResult, ThumbnailGuestDeps } from './cdp.js';
 import { captureFrame, captureFrameForThumbnail, evaluateInFrame, readFrame, type OffPage } from './gate.js';
 import type { FrameMirrorReader } from './mirror.js';
 
-it('admits only its own artifact URL and forwards the document-owned identity to both guest tools', async () => {
-  const artifactId = 'artifact-a';
+it('admits only its own Sample URL and forwards the document-owned identity to both guest tools', async () => {
+  const sampleId = 'artifact-a';
   const mirror = mirrorWith('studio-artifact://artifact-a/pages/index.html', 19);
   let evaluated: unknown;
   let captured: unknown;
-  expect(await evaluateInFrame({ mirror, docId: 'doc', frameId: 'art', artifactId, script: '1', run: async (deps) => { evaluated = deps; return { ok: true, value: '1' }; } })).toMatchObject({ ok: true });
-  expect(await captureFrame({ mirror, docId: 'doc', frameId: 'art', artifactId, run: async (deps) => { captured = deps; return { ok: true, pngBase64: '' }; } })).toMatchObject({ ok: true });
-  expect(evaluated).toMatchObject({ artifactId, webContentsId: 19 });
-  expect(captured).toMatchObject({ artifactId, webContentsId: 19 });
+  expect(await evaluateInFrame({ mirror, docId: 'doc', frameId: 'art', sampleId, script: '1', run: async (deps) => { evaluated = deps; return { ok: true, value: '1' }; } })).toMatchObject({ ok: true });
+  expect(await captureFrame({ mirror, docId: 'doc', frameId: 'art', sampleId, run: async (deps) => { captured = deps; return { ok: true, pngBase64: '' }; } })).toMatchObject({ ok: true });
+  expect(evaluated).toMatchObject({ sampleId, webContentsId: 19 });
+  expect(captured).toMatchObject({ sampleId, webContentsId: 19 });
   for (const identity of [undefined, 'artifact-b']) {
-    expect(await evaluateInFrame({ mirror, docId: 'doc', frameId: 'art', script: '1', ...(identity === undefined ? {} : { artifactId: identity }) })).toMatchObject({ ok: false });
+    expect(await evaluateInFrame({ mirror, docId: 'doc', frameId: 'art', script: '1', ...(identity === undefined ? {} : { sampleId: identity }) })).toMatchObject({ ok: false });
   }
 });
 

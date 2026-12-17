@@ -531,19 +531,19 @@ const deps = (guest: FakeGuest | undefined, webContentsId?: number) => ({
 
 const addressable = (guest: FakeGuest | undefined) => deps(guest, 7);
 
-describe('artifact canvas guests', () => {
-  it('evaluates and captures only the artifact the canvas object owns', async () => {
+describe('Sample canvas guests', () => {
+  it('evaluates and captures only the Sample the canvas object owns', async () => {
     const guest = fakeGuest({ session: session.fromPartition(ARTIFACTS_PARTITION), url: 'studio-artifact://artifact-a/pages/index.html' });
-    const own = { ...addressable(guest), artifactId: 'artifact-a' };
+    const own = { ...addressable(guest), sampleId: 'artifact-a' };
     expect((await evaluateInGuest(own, '1')).ok).toBe(true);
     expect((await captureGuest(own)).ok).toBe(true);
-    for (const artifactId of [undefined, 'artifact-b']) {
-      const wrong = { ...addressable(guest), ...(artifactId === undefined ? {} : { artifactId }) };
+    for (const sampleId of [undefined, 'artifact-b']) {
+      const wrong = { ...addressable(guest), ...(sampleId === undefined ? {} : { sampleId }) };
       expect((await evaluateInGuest(wrong, '1')).ok).toBe(false);
       expect((await captureGuest(wrong)).ok).toBe(false);
     }
   });
-  it('rejects artifact identities on frames, other sessions, and other URL authorities', async () => {
+  it('rejects Sample identities on frames, other sessions, and other URL authorities', async () => {
     for (const options of [
       { url: 'studio-artifact://artifact-a/pages/index.html' },
       { session: session.fromPartition(ARTIFACTS_PARTITION), url: 'http://localhost:3000/' },
@@ -551,7 +551,7 @@ describe('artifact canvas guests', () => {
       { session: session.fromPartition(ARTIFACTS_PARTITION), url: 'studio-artifact://user@artifact-a/pages/index.html' },
     ]) {
       const guest = fakeGuest(options);
-      const asked = { ...addressable(guest), artifactId: 'artifact-a' };
+      const asked = { ...addressable(guest), sampleId: 'artifact-a' };
       expect((await evaluateInGuest(asked, '1')).ok).toBe(false);
       expect((await captureGuest(asked)).ok).toBe(false);
       expect(guest.attachCount).toBe(0);
@@ -1367,4 +1367,34 @@ describe("reading what a page is showing", () => {
     expect(guest.attachCount).toBe(0);
     expect(guest.isolatedReads).toBe(1);
   });
+});
+
+it('an evaluation that fails says whether the script, the Frame or Onlook is why (ONL-3612)', async () => {
+  const evaluating = async (guest: FakeGuest, more: object = {}) => {
+    const result = await evaluateInGuest({ ...deps(guest, 1), ...more }, 'document');
+    return result.ok ? 'ok' : result.failure;
+  };
+  const lost = (message: string): Promise<never> => Promise.reject(new Error(message));
+
+  expect(await evaluating(fakeGuest({ respond: async () => ({ exceptionDetails: { text: 'Uncaught' } }) }))).toBe('script_error');
+  expect(await evaluating(fakeGuest({ respond: () => lost('Object reference chain is too long') }))).toBe('script_error');
+  expect(await evaluating(fakeGuest({ alreadyAttached: true }))).toBe('onlook_failed');
+  expect(await evaluating(fakeGuest({ destroyed: true }))).toBe('frame_not_loaded');
+  expect(await evaluating(fakeGuest({ url: 'chrome-error://chromewebdata/' }))).toBe('frame_not_loaded');
+
+  const closing = fakeGuest({ respond: () => { closing.destroyed = true; return lost('Target closed'); } });
+  expect(await evaluating(closing)).toBe('frame_not_loaded');
+
+  const loading = fakeGuest({ respond: () => { loading.loading = true; return lost('Execution context was destroyed'); } });
+  expect(await evaluating(loading, { navigationLoadMs: 1 })).toBe('page_not_responding');
+});
+
+it('a page that never answers is told apart from a capture Onlook could not take (ONL-3612)', async () => {
+  const hung = fakeGuest({ capture: () => new Promise<never>(() => undefined) });
+  expect(await captureGuest({ ...deps(hung, 1), deadlineMs: 1 })).toMatchObject({ ok: false, failure: 'page_not_responding' });
+  const broken = fakeGuest({ capture: () => Promise.reject(new Error('UnknownVizError')) });
+  expect(await captureGuest(deps(broken, 1))).toMatchObject({ ok: false, failure: 'onlook_failed' });
+  const stuck = fakeGuest();
+  stuck.executeJavaScriptInIsolatedWorld = () => new Promise<never>(() => undefined);
+  expect(await readGuestFrame({ ...deps(stuck, 1), deadlineMs: 1 })).toMatchObject({ ok: false, failure: 'page_not_responding' });
 });

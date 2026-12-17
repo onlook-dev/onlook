@@ -121,7 +121,9 @@ export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
 export type { OutsideAgentClientKind } from '@studio/events';
 
-export type OutsideAgentClientApp = 'vscode' | 'zed';
+export type OutsideAgentClientApp = 'vscode' | 'zed' | 'opencode' | 'hermes-agent' | 'joycode' | 'roo-code' | 'kilo-code' | 'continue' | 'cline' | 'gemini-cli';
+
+export type OutsideAgentGuideReader = 'claude-code' | 'claude' | 'codex' | 'opencode' | 'gemini' | 'powershell' | 'curl' | 'wget' | 'python' | 'node' | 'bun' | 'go' | 'browser' | 'other' | 'none';
 
 export type OutsideAgentTool =
   | 'get_onlook_guide'
@@ -129,6 +131,7 @@ export type OutsideAgentTool =
   | 'list_projects'
   | 'open_project'
   | 'create_project'
+  | 'rename_project'
   | 'list_tabs'
   | 'close_tabs'
   | 'list_project_files'
@@ -166,7 +169,60 @@ export type OutsideAgentTool =
   | 'point_at'
   | 'park_cursor'
   | 'show_frame'
-  | 'get_view';
+  | 'get_view'
+  | 'get_project_setup'
+  | 'save_project_setup'
+  | 'run_project_setup'
+  | 'server_running';
+
+/** Why Onlook did not do what an outside agent's call asked. Each value is set where the refusal is written; none is read back from its text. */
+export type OutsideAgentErrorReason =
+  | 'unknown_project'
+  | 'path_missing'
+  | 'invalid_input'
+  | 'no_window'
+  | 'tab_limit'
+  | 'person_busy'
+  | 'tab_failed'
+  | 'canvas_timeout'
+  | 'busy'
+  | 'forbidden_folder'
+  | 'needs_git_init'
+  | 'needs_first_commit'
+  | 'name_the_folder'
+  | 'unsupported_repository'
+  | 'git_missing'
+  | 'git_not_trusted'
+  | 'git_failed'
+  | 'project_list_unreadable'
+  | 'project_gone'
+  | 'nested_not_opened'
+  | 'project_not_open'
+  | 'not_found'
+  | 'not_allowed'
+  | 'files_out_of_reach'
+  | 'text_not_matched'
+  | 'not_set_up'
+  | 'signed_out'
+  | 'create_failed'
+  | 'setup_failed'
+  | 'server_stopped'
+  | 'frame_not_loaded'
+  /** The Frame is on a canvas page the person isn't viewing. */
+  | 'frame_on_other_page'
+  /** The script the agent sent threw or couldn't return its result. */
+  | 'script_error'
+  | 'page_not_responding'
+  | 'onlook_failed'
+  /** A canvas tool other than evaluate, read and capture declined the change. */
+  | 'canvas_refused'
+  /** Onlook's own code threw; every other value is a refusal it wrote. */
+  | 'threw';
+
+export type OutsideAgentCallEnd = { outcome: 'ok'; error_reason?: never } | { outcome: 'error'; error_reason: OutsideAgentErrorReason };
+
+/** On a canvas object an agent app made through Onlook's MCP; absent when a person or the Onlook Agent made it (ONL-3612). */
+export type OutsideAgentMade = Pick<TelemetryEventMap['frame_created'], 'client_kind' | 'client_app' | 'via'>;
 
 export interface WorkspaceTelemetryProperties {
   project_id: string;
@@ -279,6 +335,9 @@ export interface TelemetryEventMap {
   };
   sign_in_completed: {
     method: import('@studio/events').OnlookSignInMethod;
+  };
+  flags_turned_on_after_sign_in: {
+    flags: import('@studio/events').FlagKey[];
   };
   sign_in_failed: {
     method: import('@studio/events').OnlookSignInMethod;
@@ -606,7 +665,10 @@ export interface TelemetryEventMap {
   /** The name does not ship (ONL-2181). */
   project_renamed: {
     project_id: string;
-    by: 'agent' | 'user';
+    by: 'agent' | 'user' | 'outside-agent';
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** Covers unarchiving too: `archived` is the state the card moved to. */
@@ -655,7 +717,10 @@ export interface TelemetryEventMap {
   frame_created: {
     project_id?: string;
     method: FrameCreateMethod;
-    source: FrameSource;
+    source: FrameSource | 'outside_agent';
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   first_run_shown: Forwarded<'first_run_shown'>;
@@ -706,6 +771,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: 'tool' | 'paste' | 'duplicate' | 'agent';
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
   canvas_menu_used: Forwarded<'canvas_menu_used'>;
 
@@ -714,6 +782,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: CanvasTextCreateMethod;
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** The artifact exists, by whichever path made it; never its title, which is text the user authored (ONL-2568). */
@@ -765,6 +836,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: CanvasImageCreateMethod;
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** `reason` is the classifier's id or the gesture's own, never a sentence and never a filename (ONL-2486). */
@@ -1121,6 +1195,8 @@ export interface TelemetryEventMap {
   app_resources_sampled: AppResourcesSample;
 
   /** Window → Task Manager opened its window, or brought it forward (ONL-3112). */
+  preview_opened: Record<string, never>;
+  preview_window_changed: { placement: 'tab' | 'window' };
   task_manager_opened: { open_tabs: number; was_open: boolean };
 
   /** The Task Manager window closed: how long it was open, what the person did in it, and which group held the most CPU and memory at its last reading (ONL-3112). */
@@ -1160,13 +1236,64 @@ export interface TelemetryEventMap {
 
   outside_agent_connected: {
     client_kind: OutsideAgentClientKind;
-    /** Only on `other`, for the editors `appOf` knows (ONL-3465). */
+    /** Onlook had no record of this app connecting on this Mac before; absent when the record began after apps could already connect and doesn't have this one. */
+    is_first_on_mac?: boolean;
+    /** Only on `other`, for the apps `appOf` knows (ONL-3465). */
     client_app?: OutsideAgentClientApp;
+    /** `sign_in`: the person allowed this app; `connection_file`: it brought the token Onlook keeps on disk, as the bridge and an agent's own script do. */
+    auth: 'sign_in' | 'connection_file';
+    /** The random part of the session's id, on its calls too. */
+    mcp_session_id?: string;
+  };
+
+  /** The setup guide served from this computer, once per kind of reader each launch: an agent that read it could reach Onlook's server. */
+  outside_agent_setup_guide_read: {
+    reader: OutsideAgentGuideReader;
+  };
+
+  /** An app signing in to the local MCP server without its token; `connect` is a sign-in Onlook's Connect answered itself. */
+  outside_agent_local_sign_in: {
+    client_kind: OutsideAgentClientKind;
+    outcome: 'approved' | 'denied' | 'timed-out' | 'cancelled';
+    via: 'dialog' | 'connect';
   };
 
   outside_agent_tool_called: {
     client_kind: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
     tool: OutsideAgentTool;
+    duration_ms: number;
+    /** Local calls only: a hosted agent sends no connection to join. */
+    mcp_session_id?: string;
+    /** Local calls only: a hash of the session and the request's JSON-RPC id, so a request counted twice shows as one id. */
+    call_id?: string;
+    /** `cloud`: relayed from Onlook's hosted MCP server (ONL-2765). */
+    via: 'cloud' | 'local';
+  } & OutsideAgentCallEnd;
+
+  /** One local agent session's calls on one Project, from its first call naming the Project until it ended. */
+  outside_agent_visit_ended: {
+    client_kind: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via: 'local';
+    mcp_session_id?: string;
+    project_id: string;
+    duration_ms: number;
+    tool_calls: number;
+    canvas_edits: number;
+    onlook_file_edits: number;
+    /** Absent when Onlook could not see the Project's files: no git repository of its own, no commit, a snapshot that failed, or a visit ended by quit. */
+    files_changed?: number;
+    lines_added?: number;
+    lines_removed?: number;
+    /** Absent when no canvas edit was made and the files were not seen. */
+    had_visible_edit?: boolean;
+    ended_by: 'idle' | 'session_end' | 'quit';
+  };
+
+  /** The person cut an agent app off from their Onlook account in Settings; `error` left it signed in (ONL-3564). */
+  outside_agent_access_revoked: {
+    client_kind: OutsideAgentClientKind;
     outcome: 'ok' | 'error';
   };
 
@@ -1278,6 +1405,9 @@ export interface TelemetryEventMap {
   page_created: {
     project_id?: string;
     method: CanvasPageCreateMethod;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** Of the page arrived at, zero included; the `_held_` pair is read before its nodes mount, so each counts what is already held rather than what painted. `ms_since_open` is what the within-a-minute signal reads (ONL-2488, ONL-2791). */
@@ -1309,6 +1439,8 @@ export interface TelemetryEventMap {
   discover_cta_resolved: Forwarded<'discover_cta_resolved'>;
 
   outside_agent_setup_step: Forwarded<'outside_agent_setup_step'>;
+
+  outside_agent_setup_apps_shown: Forwarded<'outside_agent_setup_apps_shown'>;
 
   agent_setup_card_shown: Record<string, never>;
 

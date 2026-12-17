@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { AppServerTurnLifecycle } from './turn-lifecycle.js';
-import { codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
+import { CODEX_STARTING_RECHECK, codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
 import { ConnectorSignIn } from '../connector-sign-in.js';
 import { recordConnectorActivity } from '../connector-telemetry.js';
 import { CodexConnectorSignIn } from './connector-sign-in.js';
+import { onlookEntryOverride, readCodexConfig } from './onlook-entry.js';
 import { flagOn } from '../../flags/index.js';
 
 import type {
   AgentConnection,
+  AgentConnector,
   EffortLevel,
   ElementEvidence,
   MidTurnPolicy,
@@ -27,7 +29,8 @@ import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
 import { withheldSetupTool } from '../../project-setup/approval.js';
 import { validateDeleteProjectFiles } from '../delete-project-file.js';
-import { DELETE_PROJECT_FILE_TOOL_NAME } from '../tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL_NAME, SHARE_CANVAS_ITEM_TOOL_NAME } from '../tool-names.js';
+import type { PreparedShare } from '../../canvas/share.js';
 
 import { briefing, type StarterBriefing } from '../../../instructions/context.js';
 import { sessionBriefingContext } from '../briefing-context.js';
@@ -73,9 +76,9 @@ import { retryTelemetry } from '../../telemetry/retries.js';
 import { APPSERVER_PRESENTATION } from './presentation.js';
 import type { FrameCapture } from './capture.js';
 import { checkHealth, resolveCodex } from './resolve.js';
-import { createAppServerTurnState, handleAppServerFrame, mergeRateLimits, type AppServerAccountState } from './translate.js';
-import { obj } from '../coerce.js';
-import type { AppServerTurnState } from './translate.js';
+import { createAppServerTurnState, handleAppServerFrame, mergeRateLimits, publishRateLimits, type AppServerAccountState } from './translate.js';
+import { filledStr, obj } from '../coerce.js';
+import type { AppServerQuotaOwner, AppServerTurnState } from './translate.js';
 import { rememberAppServerThread, storedAppServerThread } from '../sessions.js';
 import { clearTranscript } from '../transcript.js';
 import { scheduleGc } from '../../images/store.js';
@@ -91,6 +94,14 @@ export type SessionTransport = Pick<
   AppServerTransport,
   'request' | 'notify' | 'respond' | 'respondError' | 'close'
 >;
+
+type PlanUsagePhase =
+  | { phase: 'booting' | 'unverified' | 'stopped' }
+  | { phase: 'verifying-account' }
+  | VerifyingQuota
+  | AppServerAccountState;
+
+type VerifyingQuota = { phase: 'verifying-quota'; owner: AppServerQuotaOwner; needsReread: boolean };
 
 export interface AppServerSessionOptions {
   readonly cwd: string;
@@ -174,7 +185,7 @@ export class AppServerSession implements AgentBackend {
   private readonly opts: AppServerSessionOptions;
   private readonly registry = new ChangeRegistry();
   private readonly pendingApprovals = new Map<string, PendingApproval>();
-  private readonly pendingToolCalls = new Map<string, HostToolCall>();
+  private readonly pendingToolCalls = new Map<string, HostToolCall & { share?: { run: PreparedShare; signal: AbortSignal } }>();
   private readonly pendingQuestions = new Map<
     string,
     { wireRequestId: string | number; itemId: string; idByText: Map<string, string> }
@@ -190,8 +201,7 @@ export class AppServerSession implements AgentBackend {
   private readonly publishedSkills: PublishedSkills = { fingerprint: undefined };
   private capture: FrameCapture = NO_CAPTURE;
   private turn: AppServerTurnState = createAppServerTurnState();
-  /** Survives `run()`'s turn reset: the rate-limit snapshot is account-scoped (ONL-2197). */
-  private readonly account: AppServerAccountState = {};
+  private planUsage: PlanUsagePhase = { phase: 'booting' };
   private threadId?: string;
   private turnId?: string;
   private turnOrigin: PromptOrigin = 'user';
@@ -520,7 +530,7 @@ export class AppServerSession implements AgentBackend {
     if (parkedTool !== undefined) {
       this.pendingToolCalls.delete(requestId);
       this.emitState();
-      const allowed = optionId === 'allow_once' || optionId === 'allow_always';
+      const allowed = optionId === 'allow_once' || (!parkedTool.share && optionId === 'allow_always');
       this.log.push({
         type: 'permission.resolved',
         requestId,
@@ -528,7 +538,12 @@ export class AppServerSession implements AgentBackend {
         outcome: allowed ? 'allow_once' : 'deny',
         optionId,
       });
-      if (allowed) void this.executeTool(parkedTool);
+      if (allowed) {
+        if (parkedTool.share) {
+          const approval = this.opts.tools?.shareCanvasItem?.approve(parkedTool.share.run, parkedTool.share.signal);
+          void this.executeTool({ ...parkedTool, args: { approval } });
+        } else void this.executeTool(parkedTool);
+      }
       // Ends `denied` before answering: the `item/completed` that follows would end it `failed` first (ONL-2304).
       else {
         this.turn.openToolCalls.delete(parkedTool.callId);
@@ -628,6 +643,7 @@ export class AppServerSession implements AgentBackend {
     if (this.closed) return;
     this.log.closeFileChanges();
     this.lifecycle.dispatch({ type: 'close' });
+    this.stopPlanUsage();
     this.cancelRunningTools();
     // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
     this.toolCancels.abort();
@@ -873,6 +889,17 @@ export class AppServerSession implements AgentBackend {
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
   }
 
+  refreshConnectors(): void {
+    if (flagOn('connectors') && !this.closed) void this.connectors?.revalidate();
+  }
+
+  /** Reads the one server by name, which reuses the thread's connection instead of opening a new one (ONL-3718). */
+  private onServerStartup(params: unknown): void {
+    const update = params as { threadId?: unknown; name?: unknown } | null;
+    if (update === null || typeof update !== 'object' || typeof update.name !== 'string' || update.threadId !== this.threadId) return;
+    void this.connectors?.refreshServer(update.name);
+  }
+
   private publishSkillCatalog(skills: AgentSkill[], unavailable: boolean): void {
     this.skills = skills;
     publishChangedSkills(this.log, this.publishedSkills, skills, unavailable);
@@ -917,6 +944,59 @@ export class AppServerSession implements AgentBackend {
     return true;
   }
 
+  private stopPlanUsage(): void {
+    const hadOwner = this.planUsage.phase === 'current';
+    this.planUsage = { phase: 'stopped' };
+    if (hadOwner) this.log.push({ type: 'usage.account', account: null }, { liveQuota: true });
+  }
+
+  private async refreshPlanUsage(transport: SessionTransport): Promise<void> {
+    if (this.planUsage.phase === 'stopped') return;
+    const initial = this.planUsage.phase === 'booting';
+    const checkingAccount = { phase: 'verifying-account' } as const;
+    this.planUsage = checkingAccount;
+    if (!initial) this.log.push({ type: 'usage.account', account: null }, { liveQuota: true });
+
+    const identity = await transport.request('account/read', {}, 5000).then(obj, () => undefined);
+    if (this.planUsage !== checkingAccount) return;
+    if (obj(identity?.['account'])?.['type'] !== 'chatgpt') {
+      this.planUsage = { phase: 'unverified' };
+      return;
+    }
+
+    const owner = {
+      token: randomUUID(),
+      workspaceId: filledStr(obj(identity?.['workspaceRouting'])?.['chatgptAccountId']),
+    };
+    const checkingQuota: AppServerAccountState | VerifyingQuota = initial
+      ? { phase: 'priming', owner, rateLimits: {} }
+      : { phase: 'verifying-quota', owner, needsReread: false };
+    this.planUsage = checkingQuota;
+    const readSnapshot = () => transport.request('account/rateLimits/read', {}, 5000).then(obj, () => undefined);
+    let snapshot = await readSnapshot();
+    if (this.planUsage !== checkingQuota) return;
+    if (checkingQuota.phase === 'verifying-quota' && checkingQuota.needsReread) {
+      snapshot = await readSnapshot();
+      if (this.planUsage !== checkingQuota) return;
+    }
+
+    const snapshotAccountId = filledStr(snapshot?.['accountId']);
+    const rateLimits = obj(snapshot?.['rateLimits']);
+    if ((owner.workspaceId !== undefined && snapshotAccountId !== undefined && owner.workspaceId !== snapshotAccountId)
+      || (checkingQuota.phase === 'verifying-quota' && rateLimits === undefined)) {
+      this.planUsage = { phase: 'unverified' };
+      return;
+    }
+    const windows = mergeRateLimits(undefined, rateLimits);
+    if (checkingQuota.phase === 'priming') {
+      for (const [kind, window] of Object.entries(checkingQuota.rateLimits)) windows[kind] = { ...windows[kind], ...window };
+    }
+    const account = { phase: 'current', owner, rateLimits: windows } as const;
+    this.planUsage = account;
+    this.log.push({ type: 'usage.account', account: owner.token }, { liveQuota: true });
+    publishRateLimits(this.log, account);
+  }
+
   private async start(): Promise<void> {
     const preparation = await this.opts.prepare?.();
     if (this.closed) return;
@@ -949,9 +1029,16 @@ export class AppServerSession implements AgentBackend {
         // Not the exited phase: `exit` can beat the last of stdout, and those rows are the
         // agent's last words before the crash (ONL-3104).
         if (this.closed) return;
-        this.capture.write('in', frame);
+        const result = obj(frame.result);
+        if (!frame.method?.startsWith('account/') && result?.['requiresOpenaiAuth'] === undefined && result?.['rateLimits'] === undefined) {
+          this.capture.write('in', frame);
+        }
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
+        if (this.threadId !== undefined && (frame.method === 'turn/started' || frame.method === 'turn/completed')) {
+          const threadId = obj(frame.params)?.['threadId'];
+          if (typeof threadId === 'string' && threadId !== this.threadId) return;
+        }
         const retries = frame.method === 'turn/completed' ? retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts) : undefined;
         if (frame.method === 'thread/status/changed') {
           const params = frame.params as { threadId?: string; status?: { type?: string } } | undefined;
@@ -1000,12 +1087,21 @@ export class AppServerSession implements AgentBackend {
           this.settleTurn();
         }
         if (frame.method !== undefined && frame.id === undefined) {
+          if (frame.method === 'account/updated') {
+            if (this.planUsage.phase !== 'booting' && this.transport !== undefined) void this.refreshPlanUsage(this.transport);
+            return;
+          }
+          if (frame.method === 'account/rateLimits/updated' && this.planUsage.phase === 'verifying-quota') {
+            this.planUsage.needsReread = true;
+            return;
+          }
           if (frame.method === 'mcpServer/oauthLogin/completed') this.connectorAdapter?.completed(frame.params);
+          if (frame.method === 'mcpServer/startupStatus/updated') this.onServerStartup(frame.params);
           if (frame.method === 'skills/changed') void this.publishSkills();
           handleAppServerFrame(this.log, bag, this.turn, {
             connectors: flagOn('connectors'),
             internalMcpServers: this.internalMcpServers,
-            account: this.account,
+            ...(this.planUsage.phase === 'priming' || this.planUsage.phase === 'current' ? { account: this.planUsage } : {}),
             onConnection: this.opts.onConnection,
             onTurnEnded: (summary) => {
               this.opts.onTurnEnded?.({ ...summary, origin: this.turnOrigin,
@@ -1032,6 +1128,7 @@ export class AppServerSession implements AgentBackend {
           this.stopStreaming();
           return;
         }
+        this.stopPlanUsage();
         this.log.push({ type: 'session.settings', connectors: { servers: [], unavailable: true } });
         // A dead child owes no answer: without this the card answers into a transport that drops it (ONL-2190).
         this.settleParked();
@@ -1064,7 +1161,12 @@ export class AppServerSession implements AgentBackend {
       },
     };
     // No `codexHome`: a scratch one strips the user's auth, config.toml, MCP servers and skills.
-    const spawn = async (): Promise<SpawnOptions> => ({ bin: resolved.bin, cwd: this.cwd, config, env: await userEnv() });
+    // Inside WSL codex reads its own Linux config, which this side cannot see (ONL-3701).
+    const spawn = async (): Promise<SpawnOptions> => {
+      const env = await userEnv();
+      const onlookEntry = onlookEntryOverride(wsl === undefined ? readCodexConfig(env) : undefined, wsl !== undefined);
+      return { bin: resolved.bin, cwd: this.cwd, config: { ...config, ...onlookEntry }, env };
+    };
     this.transport =
       this.opts.connect === undefined
         ? new AppServerTransport(await spawn(), handlers)
@@ -1077,17 +1179,7 @@ export class AppServerSession implements AgentBackend {
     });
     if (this.abandoned()) return;
     this.transport.notify('initialized');
-
-    try {
-      const snapshot = await this.transport.request('account/rateLimits/read', {}, 5000);
-      if (this.abandoned()) return;
-      const windows = mergeRateLimits(undefined, obj(obj(snapshot)?.['rateLimits']));
-      for (const [kind, window] of Object.entries(this.account.rateLimits ?? {})) {
-        windows[kind] = { ...windows[kind], ...window };
-      }
-      this.account.rateLimits = windows;
-      if (Object.keys(windows).length > 0) this.log.push({ type: 'usage.limits', windows: Object.values(windows) });
-    } catch {}
+    void this.refreshPlanUsage(this.transport);
 
     await this.publishModels();
     await this.publishSkills();
@@ -1119,7 +1211,7 @@ export class AppServerSession implements AgentBackend {
     let thread: ThreadResponse | undefined;
     if (resumeId !== undefined) {
       thread = (await this.transport
-        .request('thread/resume', { threadId: resumeId, ...params })
+        .request('thread/resume', { ...params, threadId: resumeId, excludeTurns: true })
         .catch((error: Error) => {
           logger.warn('thread/resume refused; starting fresh', { error });
           return undefined;
@@ -1184,7 +1276,14 @@ export class AppServerSession implements AgentBackend {
       };
       this.connectorAdapter = new CodexConnectorSignIn(this.transport, threadId, this.cwd, readServers);
       this.connectorSignIn = new ConnectorSignIn(this.connectorAdapter, (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('appserver', activity));
-      this.connectors = new ConnectorMonitor(async () => codexConnectors(await readServers()), (connectors) => this.connectorSignIn?.update(connectors));
+      const readServer = async (name: string): Promise<AgentConnector | undefined> => {
+        const result = await this.transport!.request('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly', serverName: name }, 15000) as { data: CodexServer[] };
+        const server = result.data.find((candidate) => candidate.name === name);
+        if (server !== undefined && codexInternalServer(server.name, server.pluginId)) this.internalMcpServers.add(server.name);
+        return server === undefined ? undefined : codexConnectors([server])[0];
+      };
+      this.connectors = new ConnectorMonitor(async () => codexConnectors(await readServers()), (connectors) => this.connectorSignIn?.update(connectors), { readOne: readServer, startingRecheck: CODEX_STARTING_RECHECK });
+      this.connectorSignIn.whenSettled((server) => this.connectors?.settle(server));
       void this.connectors.refresh();
     }
     if (this.threadId !== undefined) {
@@ -1205,7 +1304,7 @@ export class AppServerSession implements AgentBackend {
     const handled = dispatchServerRequest(method, id, params, this.registry, {
       onApproval: (pending) => this.pushApproval(pending),
       onQuestion: (ask) => this.onQuestion(ask),
-      ...(this.runTool === undefined ? {} : { onHostTool: (call) => this.onHostTool(call) }),
+      ...(this.runTool === undefined ? {} : { onHostTool: (call) => { void this.onHostTool(call); } }),
       respond: (rid, result) => this.transport?.respond(rid, result),
       respondError: (rid, message) => this.transport?.respondError(rid, message),
     });
@@ -1215,7 +1314,18 @@ export class AppServerSession implements AgentBackend {
     }
   }
 
-  private onHostTool(call: HostToolCall): void {
+  private async onHostTool(call: HostToolCall): Promise<void> {
+    let share: { run: PreparedShare; signal: AbortSignal } | undefined;
+    if (call.tool === SHARE_CANVAS_ITEM_TOOL_NAME) {
+      const signal = this.toolCancels.signal;
+      const args = call.args as { nodeId?: unknown } | undefined;
+      const run = await this.opts.tools?.shareCanvasItem?.prepare(args?.nodeId, signal).catch(() => undefined);
+      if (!run || signal.aborted) {
+        this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: 'Share is unavailable.' }] });
+        return;
+      }
+      share = { run, signal };
+    }
     const deletion = call.tool === DELETE_PROJECT_FILE_TOOL_NAME ? validateDeleteProjectFiles(this.cwd, call.args) : undefined;
     if (deletion?.ok === false) {
       this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: deletion.reason }] });
@@ -1235,14 +1345,14 @@ export class AppServerSession implements AgentBackend {
       return;
     }
     const requestId = randomUUID();
-    this.pendingToolCalls.set(requestId, call);
+    this.pendingToolCalls.set(requestId, { ...call, ...(share ? { share } : {}) });
     this.emitState();
     this.log.push({
       type: 'permission.requested',
       requestId,
       toolCallId: call.callId,
       toolName: call.tool,
-      description: (deletePaths?.length ?? 0) > 1 ? t('chat.permission.deleteFiles') : this.toolTitles[call.tool] ?? call.tool,
+      description: share?.run.title ?? ((deletePaths?.length ?? 0) > 1 ? t('chat.permission.deleteFiles') : this.toolTitles[call.tool] ?? call.tool),
       input: (call.args ?? {}) as Record<string, unknown>,
       ...(deletePaths === undefined ? {} : { deletePaths }),
       options: [

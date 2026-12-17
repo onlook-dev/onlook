@@ -43,7 +43,7 @@ function docWith(nodes: Record<string, { homeUrl: string } | { artifactId: strin
         node === 'text'
           ? { id, kind: 'text' }
           : 'artifactId' in node
-            ? { id, kind: 'artifact', content: { artifactId: node.artifactId, title: 'Card' } }
+            ? { id, kind: 'sample', content: { sampleId: node.artifactId, title: 'Card' } }
             : { id, kind: 'browser', content: { homeUrl: node.homeUrl } },
       ]),
     ),
@@ -549,7 +549,7 @@ describe('what a quote can stand over (ONL-2960)', () => {
   it('is a frame by its address and an artifact by its id, and nothing else on the canvas', () => {
     const base = { pageId: 'page-1', name: 'Home', x: 0, y: 0, width: 100, height: 100, order: 0 };
     expect(quoteTargetOf({ ...base, id: 'f', kind: 'browser', content: { homeUrl: 'http://localhost:4700' } })).toEqual({ id: 'f', kind: 'frame', homeUrl: 'http://localhost:4700' });
-    expect(quoteTargetOf({ ...base, id: 'a', kind: 'artifact', content: { artifactId: 'art-1', title: 'Board' } })).toEqual({ id: 'a', kind: 'artifact', artifactId: 'art-1' });
+    expect(quoteTargetOf({ ...base, id: 'a', kind: 'sample', content: { sampleId: 'art-1', title: 'Board' } })).toEqual({ id: 'a', kind: 'artifact', artifactId: 'art-1' });
     expect(quoteTargetOf({ ...base, id: 's', kind: 'section', content: {} })).toBeUndefined();
   });
 });

@@ -24,6 +24,7 @@ export interface ToolGroupedCommandsProps {
   /** Published only as the shimmer's key; the sentence is `strings.commandsVerb`. */
   verb: string;
   items: ToolGroupedCommandsItem[];
+  failedCount?: number;
   status: ToolRowStatus;
   defaultOpen?: boolean;
   chevronIcon: IconType;
@@ -33,12 +34,15 @@ export interface ToolGroupedCommandsProps {
 export function ToolGroupedCommands({
   verb,
   items,
+  failedCount = 0,
   status,
   defaultOpen = false,
   chevronIcon,
   strings,
 }: ToolGroupedCommandsProps): React.JSX.Element {
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const commandCount = items.length;
+  const showsFailureCount = status === 'error' && failedCount > 0;
 
   return (
     <VStack gap={1} width="100%" data-testid="tool-grouped-commands" data-status={status}>
@@ -51,6 +55,7 @@ export function ToolGroupedCommands({
         className={ROW_CLASS}
         data-expandable="true"
         data-status={status}
+        data-wrap-sentence={showsFailureCount ? '' : undefined}
         aria-expanded={isOpen}
         onClick={() => setIsOpen((open) => !open)}
         style={{ minWidth: 0 }}
@@ -62,11 +67,15 @@ export function ToolGroupedCommands({
           base={SHIMMER_BASE}
           crest={SHIMMER_CREST}
         >
-          <RowSentence
-            verb={status === 'running' ? strings.commandsVerb.running : strings.commandsVerb.done}
-            target={fill(strings.commandCount, { count: items.length })}
-            suffix={suffixFor(status, strings)}
-          />
+          {showsFailureCount ? (
+            <RowSentence verb={fill(strings.commandsFailed, { count: commandCount, failed: failedCount })} />
+          ) : (
+            <RowSentence
+              verb={status === 'running' ? strings.commandsVerb.running : strings.commandsVerb.done}
+              target={fill(strings.commandCount, { count: commandCount })}
+              suffix={suffixFor(status, strings)}
+            />
+          )}
         </ShimmerText>
         <RowChevron icon={chevronIcon} isOpen={isOpen} />
       </HStack>

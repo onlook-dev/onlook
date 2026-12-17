@@ -44,11 +44,13 @@ export class ClaudeTurnLifecycle {
       return;
     }
     switch (event.type) {
-      case 'begin':
-        this.phase = phase.kind === 'interrupting'
+      case 'begin': {
+        const startsFresh = event.handoff === 'local' && !this.turnOpen;
+        this.phase = phase.kind === 'interrupting' && !startsFresh
           ? { ...phase, turn: 'open', handoff: event.handoff }
           : { kind: 'working', streaming: phase.streaming, boundary: 'waiting', handoff: event.handoff };
         return;
+      }
       case 'prompt-pushed':
         if ('boundary' in phase) this.phase = { ...phase, boundary: 'waiting' };
         return;

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { cp, mkdir, rm } from 'node:fs/promises';
-import { workspaceDisplayName, type CanvasDoc, type HeldOrigin, type PreviewClaim, type WorkspaceCreateResult, type WorkspacePlan } from '@studio/events';
+import { isInPlaceWorkspace, workspaceDisplayName, type CanvasDoc, type HeldOrigin, type PreviewClaim, type WorkspaceCreateResult, type WorkspacePlan } from '@studio/events';
 import { t } from '@studio/i18n';
 import { pathSpellings } from '../lib/canonical-path.js';
 import { readCanvasPageCameras, readStoredCurrentPage, writeCanvasCamera, writeCurrentPage, forgetCanvasCamera } from '../canvas/camera.js';
@@ -17,7 +17,7 @@ import { copyEnvFiles } from './env-files.js';
 import { addWorktree, branchExists, captureDiskSnapshot, git, materializeDiskSnapshot, removeWorktree, type DiskSnapshot } from './git.js';
 import type { ReadyWorkspacePlan } from './index.js';
 import { nextCopyName } from './naming.js';
-import { knownProject, normalizePath, projectsOfRepo, setWorkspaceArchived, workspaceHeldOrigin, workspacePathFor, type ProjectRecord } from './store.js';
+import { knownProject, madeWithoutHistory, normalizePath, projectHasNoHistory, projectsOfRepo, setWorkspaceArchived, workspaceHeldOrigin, workspacePathFor, type ProjectRecord } from './store.js';
 
 interface DuplicateCut {
   history?: 'none';
@@ -50,7 +50,7 @@ export async function planDuplicate(sourcePath: string): Promise<WorkspacePlan> 
   const sourcePort = server?.ports.find((port) => port.measured === 'live') ?? server?.ports[0];
   const heldOrigin = workspaceHeldOrigin(source);
   const cut: DuplicateCut = {
-    ...(source.history === 'none' && heldOrigin === 'blank' ? { history: 'none' as const } : {}),
+    ...((isInPlaceWorkspace(source) ? projectHasNoHistory(source.workspacePath) : madeWithoutHistory(source)) ? { history: 'none' as const } : {}),
     source: structuredClone(source), name, docId: randomUUID(), ownsWorktree: false, imageIds: [],
     sourcePreview: sourcePort?.preview,
     heldOrigin,
@@ -85,6 +85,7 @@ export async function fabricateDuplicate(plan: ReadyWorkspacePlan): Promise<Work
     if (existsSync(plan.workspacePath)) throw new Error(t('projects.copy.error.folderExists'));
     let copiedEnvFiles: string[] = [];
     if (cut.history === 'none') {
+      if (cut.heldOrigin === undefined) await mkdir(dirname(plan.workspacePath), { recursive: true });
       await mkdir(plan.workspacePath);
       cut.ownsWorktree = true;
       await cp(cut.source.workspacePath, plan.workspacePath, { recursive: true, force: false, errorOnExist: false, verbatimSymlinks: true,
@@ -92,7 +93,7 @@ export async function fabricateDuplicate(plan: ReadyWorkspacePlan): Promise<Work
     } else {
       if (await branchExists(cut.source.sourceRepoRoot, plan.branchName)) throw new Error(t('projects.copy.error.branchExists'));
       if (!existsSync(join(cut.source.sourceRepoRoot, '.git'))) throw new Error(t('projects.copy.error.repositoryUnavailable'));
-      if (cut.heldOrigin === undefined) await mkdir(dirname(plan.workspacePath), { recursive: true });
+
       cut.ownsWorktree = true;
       const snapshot = cut.snapshot!;
       const added = await addWorktree({ root: cut.source.sourceRepoRoot, worktreePath: plan.workspacePath, branch: plan.branchName, startPoint: snapshot.head });

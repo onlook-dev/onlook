@@ -27,7 +27,7 @@ test('the variables the harnesses and recording tooling set keep their names', (
   expect(new Set(variables).size).toBe(variables.length);
   expect(variables.every((name) => /^(STUDIO_[A-Z0-9_]+|AGENT_HEADLESS|AGENT_CDP_PORT)$/.test(name))).toBe(true);
   expect(Object.keys(SWITCH_NAMES)).toHaveLength(47);
-  expect(PROOF_SWITCHES).toHaveLength(10);
+  expect(PROOF_SWITCHES).toHaveLength(11);
 });
 
 test('a switch is read when it is asked for, not when the module loads', () => {

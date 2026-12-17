@@ -56,7 +56,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
   retryCreate: ['opens'], dismissCreate: ['opens'], setDraftCreating: ['opens'], beginDraftCreation: ['opens'], reserveProjectOpen: ['opens'],
   releaseProjectOpen: ['opens'], newDraft: ['opens'], takeDraftRequest: ['opens'], isAtProjectLimit: ['opens'], noteWorkspace: ['opens'],
   closed: ['closer'], close: ['closer'], requestClose: ['closer'], closeForWorkspace: ['closer'], closeActive: ['closer'], reopenClosed: ['closer'],
-  open: ['opener'], openFromActive: ['opener'], openBackground: ['opener'], goHome: ['opener'], revealWorkspace: ['opener'], restore: ['opener'], restoreSaved: ['opener'],
+  open: ['opener'], openFromActive: ['opener'], openBackground: ['opener'], goHome: ['opener'], revealWorkspace: ['opener'], revealLink: ['opener'], restore: ['opener'], restoreSaved: ['opener'],
   state: ['strip'], broadcastTabs: ['strip', 'broadcast'], noteWorking: ['strip'], noteStatus: ['strip'], noteContext: ['strip'], reorder: ['strip'],
   followSettingsRequest: ['settingsRequest', 'follow'],
   confirmClose: ['seams'], retire: ['seams'],
@@ -95,6 +95,7 @@ export function seatedTabs(seats: Record<string, unknown> = {}): any {
   };
   const seated = new Proxy({}, {
     get: (_target, name) => {
+      if (name === 'activeId') return pieces.book.selectedId;
       if (typeof name !== 'string' || name === 'then') return undefined;
       if (name === 'pieces') return pieces;
       if (name === 'visibleId') return machine.shown;
@@ -104,6 +105,7 @@ export function seatedTabs(seats: Record<string, unknown> = {}): any {
       return typeof value === 'function' && !Object.hasOwn(owner, key) ? value.bind(owner) : value;
     },
     set: (_target, name, value) => {
+      if (name === 'activeId') { pieces.book.select(value as string | undefined); return true; }
       if (name === 'visibleId') {
         seatShownTab(pieces.presentation, value as string | undefined);
         return true;

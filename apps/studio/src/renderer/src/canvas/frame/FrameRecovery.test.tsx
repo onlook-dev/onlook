@@ -7,7 +7,7 @@ import { registerChatSubmit, type ChatSubmitRequest } from '../../chat/submitReg
 import { useAgentStore } from '../../agent/store.js';
 import { useCanvasStore } from '../store.js';
 import { useServerStore } from '../../server/store.js';
-import { useExportPanel } from '../artifact/exportPanelState.js';
+import { useExportPanel } from '../sample/exportPanelState.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;

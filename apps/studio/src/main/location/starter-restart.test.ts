@@ -67,6 +67,15 @@ describe('restartStarterOnOpen', () => {
     expect(calls).toEqual(['start:4310']);
   });
 
+  it("says so when the person's Stop refused the start (ONL-3682)", async () => {
+    const worktree = makeWorktree('stopped');
+    createServerEntry(worktree, { folder: worktree, port: 4310, ownership: 'studio-started' });
+    const { deps } = makeDeps({ present: true });
+    deps.start = () => Promise.resolve('stopped');
+
+    expect(await restartStarterOnOpen(worktree, deps)).toBe('stopped');
+  });
+
   it('does nothing when the book holds no `studio-started` entry — a retired project\'s leftover file is never forked', async () => {
     const worktree = makeWorktree('no-entry');
     createServerEntry(worktree, { folder: worktree, port: 3000, ownership: 'agent-started' });

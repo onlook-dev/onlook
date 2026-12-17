@@ -299,7 +299,7 @@ export function expandsOnKey(
   return isBareCanvasEnter(event) && event.record !== null && !event.record.expanded;
 }
 
-/** Only a lone Frame or Artifact: a multiple selection names no one subject, so Enter does nothing. */
+/** Only a lone Frame or Sample: a multiple selection names no one subject, so Enter does nothing. */
 export function nodeChatTarget(state: {
   mode: 'design' | 'interact';
   tool: CanvasTool;
@@ -318,7 +318,7 @@ export function nodeChatTarget(state: {
   const id = state.selectedNodeIds[0];
   if (id === undefined) return null;
   const kind = state.nodeKind(id);
-  return kind === 'browser' || kind === 'artifact' ? id : null;
+  return kind === 'browser' || kind === 'sample' ? id : null;
 }
 
 export function opensNodeChatOnKey(event: CanvasEnterKey, target: string | null): target is string {

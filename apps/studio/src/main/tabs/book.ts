@@ -12,6 +12,8 @@ import { tabDecisions, type TabDecisions } from './decisions.js';
 import { windowRecordFor } from './persist.js';
 import { rekeyed } from './rekey.js';
 import type { Owned, Tab } from './tab.js';
+import type { SelectionOwner } from './activation.js';
+import type { PreviewRecord } from './preview-state.js';
 
 type Identity = Owned<'workspacePath' | 'status' | 'contextSource' | 'isWorking'>;
 
@@ -21,7 +23,7 @@ const own = (tab: Tab): Identity => tab as Identity;
 export class TabBook {
   private readonly tabs = new Map<string, Tab>();
   private order: string[] = [];
-  private activeId: string | undefined;
+  readonly previews = new Map<string, PreviewRecord>();
   private seq = 0;
 
   /** Read before anything this window does can reach the record (ONL-2208). */
@@ -30,7 +32,7 @@ export class TabBook {
   /** Cleared by `finishBoot`; until then nothing persists, because the home tab is all there is to persist. */
   private isBooting = true;
 
-  constructor(saved: WindowRecord | undefined) {
+  constructor(saved: WindowRecord | undefined, readonly activation: SelectionOwner) {
     this.saved = saved;
   }
 
@@ -60,11 +62,12 @@ export class TabBook {
   }
 
   get selectedId(): string | undefined {
-    return this.activeId;
+    const selection = this.activation.selection;
+    return selection?.kind === 'tab' ? selection.id : undefined;
   }
 
   select(id: string | undefined): void {
-    this.activeId = id;
+    this.activation.selectTab(id);
   }
 
   nextTabId(): string {
@@ -99,9 +102,10 @@ export class TabBook {
     const moved: Tab = { ...tab, id: to };
     this.tabs.delete(from);
     this.tabs.set(to, moved);
-    const keying = rekeyed({ order: this.order, activeId: this.activeId }, from, to);
+    const keying = rekeyed({ order: this.order, activeId: this.selectedId }, from, to);
     this.order = [...keying.order];
-    this.activeId = keying.activeId;
+    this.activation.rekeySelection(from, to);
+    for (const record of this.previews.values()) if (record.sourceId === from) record.sourceId = to;
     return moved;
   }
 
@@ -158,7 +162,7 @@ export class TabBook {
   }
 
   sourceForActive(): string | undefined {
-    return this.activeId === undefined ? undefined : this.createFromFor(this.activeId);
+    return this.selectedId === undefined ? undefined : this.createFromFor(this.selectedId);
   }
 
   createFromFor(tabId: string): string | undefined {
@@ -167,7 +171,7 @@ export class TabBook {
   }
 
   activeWorkspacePath(): string | undefined {
-    return this.activeId === undefined ? undefined : this.tabs.get(this.activeId)?.workspacePath;
+    return this.selectedId === undefined ? undefined : this.tabs.get(this.selectedId)?.workspacePath;
   }
 
   heldByAnotherTab(workspacePath: string, except: string): boolean {
@@ -215,17 +219,19 @@ export class TabBook {
   }
 
   activeContents(): WebContents | undefined {
-    return this.activeId === undefined ? undefined : this.contentsFor(this.activeId);
+    return this.selectedId === undefined ? undefined : this.contentsFor(this.selectedId);
   }
 
   /** One window today; the record is a list so detach-to-window needs no migration (ONL-2208). */
   persist(): void {
+    const selection = this.activation.selection;
+    const activeId = selection?.kind === 'preview' ? this.previews.get(selection.id)?.sourceId : this.selectedId;
     const record = windowRecordFor({
       isBooting: this.isBooting,
       isUsable: this.isUsable(),
       order: this.order,
       tabs: this.tabs,
-      ...(this.activeId === undefined ? {} : { activeId: this.activeId }),
+      ...(activeId === undefined ? {} : { activeId }),
       repoIdentityOf: (workspacePath) => knownProject(workspacePath)?.repoIdentity,
     });
     if (record === undefined) return;

@@ -51,7 +51,7 @@ function revealZoom(zoom: number, pane: { width: number; height: number }, width
 
 export function useCanvasCameraSync(options: {
   nodes: readonly CanvasFlowNode[];
-  flyTo: { id: string; seq: number; reveal?: boolean; panOnly?: true } | null;
+  flyTo: ReturnType<typeof useCanvasStore.getState>['flyTo'];
   cover: PanelCover;
   fitRequest: { seq: number; animate?: true } | null;
   viewportRequest: { camera: CanvasCamera; seq: number } | null;
@@ -110,17 +110,27 @@ export function useCanvasCameraSync(options: {
 
   useEffect(() => {
     const center = canvasFlyToCenter(flyTo, nodes);
-    if (!center) return;
-    personMovedCamera('pan');
+    const fromDesigns = flyTo?.source === 'designs';
+    if (!center) {
+      if (fromDesigns) useCanvasStore.getState().noteFlownTo();
+      return;
+    }
+    if (!fromDesigns) personMovedCamera('pan');
     if (flyTo?.panOnly === true) {
       const target = nodes.find((candidate) => candidate.id === flyTo.id);
       const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
-      if (!target || !pane) return;
+      if (!target || !pane) {
+        if (fromDesigns) useCanvasStore.getState().noteFlownTo();
+        return;
+      }
       const current = getViewport();
       const next = cameraRevealingNode(current, {
         ...target.position, width: target.width ?? 0, height: target.height ?? 0,
       }, pane, { start: coverStart, end: coverEnd });
-      if (next.x !== current.x || next.y !== current.y) void setViewport(next, { duration: 0 });
+      if (next.x !== current.x || next.y !== current.y) {
+        if (fromDesigns) personMovedCamera('pan');
+        void setViewport(next, { duration: 0 });
+      }
       useCanvasStore.getState().noteFlownTo();
       return;
     }

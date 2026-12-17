@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FRAME_ATTACH_PREFIX as ATTACH_PREFIX, FRAME_BIRTH_PREFIX as BIRTH_PREFIX, IPC_EMIT, localPort, urlOrigin, type CanvasDoc, type CanvasDocId, type CanvasNode, type CanvasOp, type CanvasOpAuthor, type FrameDestinationReadiness } from '@studio/events';
+import { FRAME_ATTACH_PREFIX as ATTACH_PREFIX, FRAME_BIRTH_PREFIX as BIRTH_PREFIX, IPC_EMIT, isSampleProtocol, isSampleUrl, localPort, urlOrigin, type CanvasDoc, type CanvasDocId, type CanvasNode, type CanvasOp, type CanvasOpAuthor, type FrameDestinationReadiness } from '@studio/events';
 import { portHeldByOtherProject, projectClaimsPage } from '../server/book.js';
 import { views, workspaceOf } from '../tabs/views.js';
 
@@ -57,7 +57,7 @@ export function createFrameBindings(now = Date.now, policy?: {
     issue(owner: Owner, docId: string, node: CanvasNode, url: string): string | undefined {
       try {
         const destination = new URL(url);
-        if (destination.protocol !== 'http:' && destination.protocol !== 'https:' && destination.protocol !== 'studio-artifact:') return undefined;
+        if (destination.protocol !== 'http:' && destination.protocol !== 'https:' && !isSampleProtocol(destination.protocol)) return undefined;
         url = destination.toString();
       } catch {
         return undefined;
@@ -191,7 +191,7 @@ export function createFrameBindings(now = Date.now, policy?: {
     },
     guest(owner: Owner, docId: string, node: CanvasNode, artifactUrl?: string): Guest | undefined {
       const binding = bound.get(keyFor(owner, docId, node.id));
-      if (!binding || binding.state !== 'ready' || binding.claim.owner !== owner || binding.guest.isDestroyed() || latest.get(keyFor(owner, docId, node.id)) !== binding.claim || binding.claim.identity !== frameBindingIdentity(node) || (node.kind === 'artifact' && binding.claim.url !== artifactUrl)) return undefined;
+      if (!binding || binding.state !== 'ready' || binding.claim.owner !== owner || binding.guest.isDestroyed() || latest.get(keyFor(owner, docId, node.id)) !== binding.claim || binding.claim.identity !== frameBindingIdentity(node) || (node.kind === 'sample' && binding.claim.url !== artifactUrl)) return undefined;
       return binding.guest;
     },
     destroyed(guest: Guest): void {
@@ -199,7 +199,7 @@ export function createFrameBindings(now = Date.now, policy?: {
       for (const [key, binding] of bound) if (binding.guest === guest) bound.delete(key);
     },
     navigated(guest: Guest, url: string): void {
-      const allowed = url.startsWith('http://') || url.startsWith('https://') || url.startsWith('studio-artifact://');
+      const allowed = url.startsWith('http://') || url.startsWith('https://') || isSampleUrl(url);
       for (const [key, binding] of bound) if (binding.guest === guest) {
         if (binding.state !== 'ready') {
           if (binding.state !== 'started' || binding.claim.url !== url || !allowed || !currentBinding(binding)) {

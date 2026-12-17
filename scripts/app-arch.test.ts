@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { machOArchs, packagedArchProblems } from './app-arch.js';
@@ -26,7 +26,7 @@ function windowsApp() {
   const root = mkdtempSync(join(tmpdir(), 'studio-win-arch-'));
   roots.push(root);
   const modules = 'resources/app.asar.unpacked/node_modules';
-  const files = ['Onlook.exe', `${modules}/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe`, `${modules}/node-pty/prebuilds/win32-x64/conpty.node`, `${modules}/node-pty/prebuilds/win32-x64/conpty_console_list.node`];
+  const files = ['Onlook.exe', `${modules}/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe`, `${modules}/node-pty/prebuilds/win32-x64/conpty.node`, `${modules}/node-pty/prebuilds/win32-x64/conpty_console_list.node`, `${modules}/node-pty/prebuilds/win32-x64/conpty/conpty.dll`, `${modules}/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe`];
   for (const file of files) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), pe('x64')); }
   return { root, modules, files };
 }
@@ -49,13 +49,29 @@ test('packaged validation rejects missing Claude and wrong-priority PTY modules'
   roots.push(root);
   const modules = 'Contents/Resources/app.asar.unpacked/node_modules';
   const files = ['Contents/MacOS/Onlook', `${modules}/@anthropic-ai/claude-agent-sdk-darwin-x64/claude`, `${modules}/node-pty/prebuilds/darwin-x64/pty.node`, `${modules}/node-pty/prebuilds/darwin-x64/spawn-helper`];
-  for (const file of files) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), macho('x64')); }
+  for (const file of files) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), macho('x64'), { mode: 0o755 }); }
   expect(packagedArchProblems(root, 'x64')).toEqual([]);
   rmSync(join(root, files[1]!));
   expect(packagedArchProblems(root, 'x64').join()).toContain('Claude is missing');
   mkdirSync(join(root, modules, 'node-pty/build/Release'), { recursive: true });
   writeFileSync(join(root, modules, 'node-pty/build/Release/pty.node'), macho('arm64'));
   expect(packagedArchProblems(root, 'x64').join()).toContain('terminal module is arm64');
+});
+
+test('packaged validation rejects a program Onlook starts that cannot be executed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'studio-arch-'));
+  roots.push(root);
+  const modules = 'Contents/Resources/app.asar.unpacked/node_modules';
+  const pty = `${modules}/node-pty/prebuilds/darwin-x64`;
+  const programs = ['Contents/MacOS/Onlook', `${modules}/@anthropic-ai/claude-agent-sdk-darwin-x64/claude`, `${pty}/spawn-helper`];
+  for (const file of [...programs, `${pty}/pty.node`]) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), macho('x64'), { mode: 0o755 }); }
+  chmodSync(join(root, `${pty}/pty.node`), 0o644);
+  expect(packagedArchProblems(root, 'x64')).toEqual([]);
+  for (const program of programs) {
+    chmodSync(join(root, program), 0o644);
+    expect(packagedArchProblems(root, 'x64')).toEqual([expect.stringContaining(`is not executable: ${join(root, program)}`)]);
+    chmodSync(join(root, program), 0o755);
+  }
 });
 
 test('Windows signing never silently falls back to unsigned', () => {
@@ -115,6 +131,14 @@ test('packaged Windows validation rejects wrong-priority build modules despite v
     const problems = packagedWindowsProblems(root, 'Onlook');
     for (const name of ['conpty.node', 'conpty_console_list.node']) expect(problems).toContain(`Not an x64 PE executable: ${join(build, name)}`);
   }
+});
+
+test('packaged Windows validation rejects a rebuilt terminal module without the conpty.dll it loads from beside it', () => {
+  const { root, modules } = windowsApp();
+  const release = join(root, modules, 'node-pty/build/Release');
+  mkdirSync(release, { recursive: true });
+  for (const name of ['conpty.node', 'conpty_console_list.node']) writeFileSync(join(release, name), pe('x64'));
+  expect(packagedWindowsProblems(root, 'Onlook')).toEqual([`Missing Windows executable: ${join(release, 'conpty/conpty.dll')}`, `Missing Windows executable: ${join(release, 'conpty/OpenConsole.exe')}`]);
 });
 
 test('packaged Windows validation rejects a foreign Claude platform package', () => {

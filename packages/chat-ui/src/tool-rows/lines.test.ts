@@ -28,6 +28,18 @@ const row = (c: ToolCallView) => {
 const unfilled = (text: string) => text.replace(/\{\w+\}/g, '');
 
 describe('a tool line says what happened, never which tool did it (ONL-2960)', () => {
+  it('only describes a single file as deleted when the delete completed', () => {
+    for (const name of ['mcp__studio__delete_project_file', 'Delete']) {
+      const input = { path: 'src/draft.css' };
+      expect(row(call(name, { input }))).toMatchObject({ line: 'deleteFile', target: 'draft.css', status: 'completed' });
+      expect(row(call(name, { input, displayStatus: 'in_progress' }))).toMatchObject({ line: 'deleteFile', status: 'running' });
+      expect(row(call(name, { input, displayStatus: 'awaiting_approval' }))).toBeUndefined();
+      for (const displayStatus of ['denied', 'failed', 'canceled'] as const) {
+        expect(row(call(name, { input, displayStatus }))).toMatchObject({ line: 'deleteFileIncomplete', target: 'draft.css' });
+      }
+    }
+  });
+
   it('never describes an unsuccessful batch deletion as completed', () => {
     const input = { paths: ['src/one.ts', 'src/two.ts'] };
     expect(row(studio('delete_project_file', input))?.line).toBe('deleteFiles');

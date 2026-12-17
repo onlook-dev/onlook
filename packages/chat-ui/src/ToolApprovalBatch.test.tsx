@@ -1,8 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ToolCallView } from '@studio/events';
-import { ApprovalRequest } from './ToolApproval.js';
+import { ApprovalRequest, subjectRowFor } from './ToolApproval.js';
 import type { ChatStrings } from './strings.js';
+import type { ToolLineStrings } from './tool-rows/lines.js';
+
+test('approval retains the original patch subject when chat activity uses a different file', () => {
+  const call: ToolCallView = {
+    toolCallId: 'patch', name: 'Write', kind: 'edit', title: 'Write', target: '/tmp/helper.py',
+    status: 'pending', displayStatus: 'awaiting_approval', startedAt: 0,
+    fileActivity: { name: 'Delete', target: 'src/old.ts' },
+  };
+  expect(subjectRowFor(call, { strings: {} as ToolLineStrings, nameOf: () => undefined }, {
+    write: { running: 'Writing', done: 'Wrote' },
+  } as ChatStrings['toolVerbs'])).toMatchObject({ verb: 'Writing', target: 'helper.py' });
+});
 
 describe('batch deletion consent', () => {
   test('shows every complete path and exactly one Approve and one Deny in the existing card', () => {

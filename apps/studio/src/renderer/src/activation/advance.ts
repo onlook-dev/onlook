@@ -33,6 +33,12 @@ export function screenForCreate(state: ProjectCreateState): Screen | null {
   return { kind: 'editor', creating: state };
 }
 
+/** The agent-apps step shows only with its flags on, so resuming there waits for them; otherwise the agents screen paints and reports itself first. */
+export async function onboardingScreen(progress: Partial<OnboardingProgress>, flagsReady: Promise<unknown>): Promise<Screen> {
+  if (progress.resumeAt === 'agent-apps') await flagsReady;
+  return { kind: 'onboarding', ...progress };
+}
+
 export function commitFirstScreen(current: Screen, next: Screen): Screen {
   if (current.kind === 'pending') return next;
   if (current.kind !== 'parked') return current;

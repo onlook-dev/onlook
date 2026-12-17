@@ -20,6 +20,11 @@ export function resolveCapabilities(module: object): StudioCapabilities {
 
 export function capabilities(): StudioCapabilities {
   const resolved = resolveCapabilities(provider);
-  // A proof run installs its own GitHub broker or report sink, so its switch stands in for the provider's.
-  return { ...resolved, github: resolved.github || proofSwitchOn('STUDIO_GITHUB_PROOF'), report: resolved.report || proofSwitchOn('STUDIO_REPORT_PROOF') };
+  // Each proof fixture provides only the capability its switch enables.
+  return {
+    ...resolved,
+    github: resolved.github || proofSwitchOn('STUDIO_GITHUB_PROOF'),
+    report: resolved.report || proofSwitchOn('STUDIO_REPORT_PROOF'),
+    updates: resolved.updates || proofSwitchOn('STUDIO_UPDATE_PROOF'),
+  };
 }

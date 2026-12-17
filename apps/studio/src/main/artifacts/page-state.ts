@@ -1,4 +1,4 @@
-import { artifactPageUrl, isArtifactId, type ArtifactPageState, type ArtifactPreviewRequest } from '@studio/events';
+import { samplePageUrl, isArtifactId, type ArtifactPageState, type ArtifactPreviewRequest } from '@studio/events';
 import type { ArtifactStore } from './adapter.js';
 import { artifactRendererAdmitted } from './preview-admission.js';
 
@@ -17,7 +17,7 @@ export function createArtifactPageStateHandler(deps: {
       if (read.manifest.updatedAt !== request.updatedAt) return {outcome: 'stale'};
       if (!read.manifest.pages.some((page) => page.path === request.pagePath) || await deps.store.readPage(request.artifactId, request.pagePath) === null) return {outcome: 'missing'};
       if (!wanted() || deps.revision(request.artifactId) !== revision) return {outcome: 'stale'};
-      return {outcome: 'ready', url: artifactPageUrl(request.artifactId, request.pagePath)};
+      return {outcome: 'ready', url: samplePageUrl(request.artifactId, request.pagePath)};
     } catch { return {outcome: 'unavailable'}; }
   };
 }

@@ -1,6 +1,6 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { extname, join, sep } from 'node:path';
-import { ARTIFACT_ASSETS_DIR, ARTIFACT_ID_SHAPE, ARTIFACT_SCHEME } from '@studio/events';
+import { ARTIFACT_ASSETS_DIR, ARTIFACT_ID_SHAPE, SAMPLE_SCHEMES, isSampleProtocol } from '@studio/events';
 import type { ArtifactStore } from './adapter.js';
 import { artifactDir, artifactFilePath } from './dir.js';
 
@@ -15,13 +15,14 @@ export const ARTIFACT_SCHEME_PRIVILEGES: Electron.Privileges = {
 };
 
 /** `'self'` resolves against the sandbox's opaque origin and matches nothing, so each grant names the scheme (ONL-2568). */
+const sampleSources = SAMPLE_SCHEMES.map((scheme) => `${scheme}:`).join(' ');
 export const ARTIFACT_CSP =
   "default-src 'none'; " +
-  `script-src 'unsafe-inline' ${ARTIFACT_SCHEME}:; ` +
-  `style-src 'unsafe-inline' ${ARTIFACT_SCHEME}:; ` +
-  `img-src ${ARTIFACT_SCHEME}: data:; ` +
-  `font-src ${ARTIFACT_SCHEME}:; ` +
-  `frame-src ${ARTIFACT_SCHEME}:; ` +
+  `script-src 'unsafe-inline' ${sampleSources}; ` +
+  `style-src 'unsafe-inline' ${sampleSources}; ` +
+  `img-src ${sampleSources} data:; ` +
+  `font-src ${sampleSources}; ` +
+  `frame-src ${sampleSources}; ` +
   "connect-src 'none'; " +
   "object-src 'none'; " +
   "form-action 'none'; " +
@@ -67,7 +68,7 @@ export function createArtifactRequestHandler(
     }
 
     const id = parsed.host;
-    if (!ARTIFACT_ID_SHAPE.test(id)) return refused();
+    if (!isSampleProtocol(parsed.protocol) || !ARTIFACT_ID_SHAPE.test(id)) return refused();
 
     let relative: string;
     try {
@@ -121,6 +122,6 @@ export function createArtifactRequestHandler(
 }
 
 /** Process-wide, and read only before `app.whenReady()`. */
-export function artifactSchemeRegistration(): Electron.CustomScheme {
-  return { scheme: ARTIFACT_SCHEME, privileges: ARTIFACT_SCHEME_PRIVILEGES };
+export function sampleSchemeRegistrations(): Electron.CustomScheme[] {
+  return SAMPLE_SCHEMES.map((scheme) => ({ scheme, privileges: ARTIFACT_SCHEME_PRIVILEGES }));
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { CANVAS_ARTIFACT_DEFAULT_BOX, DEFAULT_FRAME_SIZE, FRAME_QUOTE_MAX_LENGTH } from '@studio/events';
+import { CANVAS_SAMPLE_DEFAULT_BOX, DEFAULT_FRAME_SIZE, FRAME_QUOTE_MAX_LENGTH } from '@studio/events';
 import { FRAME_QUOTE_LINE, FRAME_QUOTE_MAX_LINES, FRAME_QUOTE_MAX_MEASURE, FRAME_QUOTE_ZOOM, frameQuoteLayout, nextQuoteLayer, quoteRuns, quoteTextShows, sameFrameQuotes } from './quoteRules.js';
 
 const DESKTOP = { width: 1512, height: 982 };
@@ -16,7 +16,7 @@ describe('the quote’s layout in a frame (ONL-2960)', () => {
   const TYPE_PX = 26;
   const linesFor = (chars: number, layout: { measure: number; zoom: number }): number => Math.ceil(chars / Math.floor(lineInType(layout) / (GLYPH_EM * TYPE_PX))) + 1;
 
-  for (const size of [CANVAS_ARTIFACT_DEFAULT_BOX, { width: 390, height: 844 }, DEFAULT_FRAME_SIZE, { width: 1512, height: 400 }, { width: 2400, height: 1400 }]) {
+  for (const size of [CANVAS_SAMPLE_DEFAULT_BOX, { width: 390, height: 844 }, DEFAULT_FRAME_SIZE, { width: 1512, height: 400 }, { width: 2400, height: 1400 }]) {
     it(`fits a full brief in ${String(size.width)} × ${String(size.height)} without cutting it off`, () => {
       const layout = frameQuoteLayout(size);
       expect(linesFor(FRAME_QUOTE_MAX_LENGTH, layout)).toBeLessThanOrEqual(layout.maxLines);
@@ -26,7 +26,7 @@ describe('the quote’s layout in a frame (ONL-2960)', () => {
   }
 
   it('breaks a full brief where it does on desktop, in an artifact and a phone frame alike', () => {
-    for (const size of [CANVAS_ARTIFACT_DEFAULT_BOX, { width: 390, height: 844 }, { width: 1512, height: 400 }]) {
+    for (const size of [CANVAS_SAMPLE_DEFAULT_BOX, { width: 390, height: 844 }, { width: 1512, height: 400 }]) {
       expect(lineInType(frameQuoteLayout(size))).toBeCloseTo(lineInType(frameQuoteLayout(DEFAULT_FRAME_SIZE)));
     }
   });
@@ -70,16 +70,16 @@ describe('when the quote’s text is drawn at all (ONL-2960)', () => {
 
   it('draws the text on a desktop frame and an artifact at a fitted canvas zoom', () => {
     expect(shows(DESKTOP, 0.5)).toBe(true);
-    expect(shows(CANVAS_ARTIFACT_DEFAULT_BOX, 1)).toBe(true);
+    expect(shows(CANVAS_SAMPLE_DEFAULT_BOX, 1)).toBe(true);
   });
 
   it('stops drawing the text once the object is zoomed far enough out', () => {
     expect(shows(DESKTOP, 0.05)).toBe(false);
-    expect(shows(CANVAS_ARTIFACT_DEFAULT_BOX, 0.2)).toBe(false);
+    expect(shows(CANVAS_SAMPLE_DEFAULT_BOX, 0.2)).toBe(false);
   });
 
   it('follows the size on screen: once the text is gone, every farther zoom keeps it gone', () => {
-    for (const size of [DESKTOP, CANVAS_ARTIFACT_DEFAULT_BOX, { width: 390, height: 844 }]) {
+    for (const size of [DESKTOP, CANVAS_SAMPLE_DEFAULT_BOX, { width: 390, height: 844 }]) {
       const lowest = lowestZoom(size);
       for (let zoom = lowest - 0.01; zoom > 0.01; zoom -= 0.05) expect(shows(size, zoom)).toBe(false);
       for (let zoom = lowest; zoom <= 4; zoom += 0.05) expect(shows(size, zoom)).toBe(true);
@@ -87,8 +87,8 @@ describe('when the quote’s text is drawn at all (ONL-2960)', () => {
   });
 
   it('loses the text of a smaller object at a nearer zoom than a bigger one', () => {
-    expect(lowestZoom(CANVAS_ARTIFACT_DEFAULT_BOX)).toBeGreaterThan(lowestZoom(DESKTOP));
-    expect(lowestZoom({ width: 390, height: 844 })).toBeGreaterThan(lowestZoom(CANVAS_ARTIFACT_DEFAULT_BOX));
+    expect(lowestZoom(CANVAS_SAMPLE_DEFAULT_BOX)).toBeGreaterThan(lowestZoom(DESKTOP));
+    expect(lowestZoom({ width: 390, height: 844 })).toBeGreaterThan(lowestZoom(CANVAS_SAMPLE_DEFAULT_BOX));
     expect(lowestZoom({ width: 3000, height: 2000 })).toBeCloseTo(lowestZoom(DESKTOP));
   });
 });

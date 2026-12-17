@@ -7,6 +7,7 @@ export const toolLineStrings = (): ToolLineStrings => ({
   fetch: { running: t('chat.tool.line.fetch.running'), done: t('chat.tool.line.fetch.done') },
   searchWeb: { running: t('chat.tool.line.searchWeb.running'), done: t('chat.tool.line.searchWeb.done') },
   deleteFile: { running: t('chat.tool.line.deleteFile.running'), done: t('chat.tool.line.deleteFile.done') },
+  deleteFileIncomplete: { running: t('chat.tool.line.deleteFileIncomplete.running'), done: t('chat.tool.line.deleteFileIncomplete.done') },
   deleteFiles: { running: t('chat.tool.line.deleteFiles.running'), done: t('chat.tool.line.deleteFiles.done') },
   deleteFilesIncomplete: { running: t('chat.tool.line.deleteFilesIncomplete.running'), done: t('chat.tool.line.deleteFilesIncomplete.done') },
   deleteFilesPartial: { running: t('chat.tool.line.deleteFilesPartial.running'), done: t('chat.tool.line.deleteFilesPartial.done') },

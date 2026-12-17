@@ -311,7 +311,7 @@ function useTypingKeyframes(length: number): void {
 }
 
 /** Reuses the Window tool's `ftp-*` motion: both are drawn to a size (ONL-2568). */
-export function ArtifactToolPreview() {
+export function SampleToolPreview() {
   return (
     <ToolPreview kind="artifact">
       <div {...ARTIFACT_ACCENT_ATTRS} style={{ position: 'absolute', inset: 0 }}>

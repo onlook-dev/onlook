@@ -8,14 +8,14 @@ function sketch(): CanvasNode {
   return {
     id: 'n',
     pageId: 'pg_main',
-    kind: 'artifact',
+    kind: 'sample',
     name: '',
     x: 0,
     y: 0,
     width: 480,
     height: 640,
     order: 0,
-    content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing' },
+    content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing' },
   };
 }
 
@@ -39,8 +39,8 @@ describe('what duplicating mints (ONL-2568)', () => {
 
     expect(minted?.op.type).toBe('duplicate');
     expect(minted?.id).not.toBe('n');
-    if (minted?.op.type !== 'duplicate' || minted.op.node.kind !== 'artifact') throw new Error('Expected an artifact duplicate');
-    expect(minted.op.node.content.artifactId).toBe('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa');
+    if (minted?.op.type !== 'duplicate' || minted.op.node.kind !== 'sample') throw new Error('Expected a Sample duplicate');
+    expect(minted.op.node.content.sampleId).toBe('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa');
   });
 
   it('still mints every other kind', () => {

@@ -16,12 +16,12 @@ import { t } from '@studio/i18n';
 import { designRowEmptyName, designRowGlyph, type DesignRowFacts } from './designRow.js';
 import { createDesignsProjectionSelector, type DesignListRow } from './designsProjection.js';
 import { canvasNodeLabeller } from '../nodeLabel.js';
-import { useArtifactListing } from '../canvas/artifact/listing.js';
+import { useArtifactListing } from '../canvas/sample/listing.js';
 import { dropMarkFor, orderForDrop } from './designOrder.js';
 import { DropLine } from '../reorder/DropLine.jsx';
 import { useRowDrag } from '../reorder/useRowDrag.js';
 import { RenameField } from './RenameField.jsx';
-import { renameArtifactTitle } from '../canvas/artifact/listing.js';
+import { renameArtifactTitle } from '../canvas/sample/listing.js';
 import { ChevronDownIcon } from '../icons/glyphs.js';
 import {
   DESIGN_LEADING_12,
@@ -220,7 +220,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
       width="100%"
       // The row reports the modifier, never the verb: shift gathers into the shared multi-selection (ONL-2043).
       onClick={(event) => {
-        selectFrame(id, event.shiftKey);
+        selectFrame(id, event.shiftKey, !isRenaming && facts.kind === 'browser' ? { reveal: true } : undefined);
       }}
       // The store refuses non-document ids, so no per-row guard is needed here.
       onDoubleClick={() => {
@@ -241,7 +241,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
       data-truncated={isTruncated ? 'true' : undefined}
       data-testid="sidebar-frame"
       /* The accent scope, on the row: every accented part of it reads the family from here. */
-      {...artifactAccentAttrs(facts.kind === 'artifact')}
+      {...artifactAccentAttrs(facts.kind === 'sample')}
       // Resting and hover ink live in styles.css; the accented pair is inline below, where it beats the hover rule.
       className="design-row"
       style={{
@@ -276,14 +276,14 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
       {isRenaming ? (
         <RenameField
           label={t('sidebar.frame.renameLabel')}
-          name={facts.kind === 'artifact' ? label : facts.name}
+          name={facts.kind === 'sample' ? label : facts.name}
           testId="sidebar-frame-rename"
           emptyName={designRowEmptyName(facts)}
           onCommit={(name) => {
             // An artifact's row renames the artifact, the one name it shows (ONL-2593).
-            if (facts.kind === 'artifact') {
+            if (facts.kind === 'sample') {
               endRename();
-              void renameArtifactTitle(facts.artifactId, name);
+              void renameArtifactTitle(facts.sampleId, name);
               return;
             }
             renameFrame(id, name);

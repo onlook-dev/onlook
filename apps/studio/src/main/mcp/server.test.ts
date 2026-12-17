@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { mcpClient } from '@studio/fixtures';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
+import { setupGuide } from './setup-guide.js';
 import { DEFAULT_MCP_PORT, MAX_REQUEST_BYTES, mcpPortFor, startMcpServer, type McpServerOptions, type RunningMcpServer } from './server.js';
 
 const running: RunningMcpServer[] = [];
@@ -226,5 +227,42 @@ describe('the connection file', () => {
     const { server } = await start(file);
     expect(server.token).not.toBe('short');
     expect(server.token).toHaveLength(32);
+  });
+});
+
+describe('the setup guide', () => {
+  async function withGuide(guide: McpServerOptions['guide']): Promise<{ server: RunningMcpServer; file: string }> {
+    const file = join(mkdtempSync(join(tmpdir(), 'mcp-server-')), 'mcp.json');
+    roots.push(join(file, '..'));
+    const server = await startMcpServer({ port: 0, connectionFile: file, build, guide });
+    if (server === undefined) throw new Error('the server did not listen');
+    running.push(server);
+    return { server, file };
+  }
+
+  it('is read without the token, names the real address and the connection file, and never carries the token', async () => {
+    let file = '';
+    const started = await withGuide((connection) => setupGuide({ url: connection.url, connectionFile: file }));
+    file = started.file;
+    const reply = await fetch(`http://127.0.0.1:${String(started.server.port)}/setup`);
+    const guide = await reply.text();
+    expect([reply.status, reply.headers.get('content-type')]).toEqual([200, 'text/markdown; charset=utf-8']);
+    expect(guide).toContain(`http://127.0.0.1:${String(started.server.port)}/mcp`);
+    expect(guide).toContain(file);
+    expect(guide).not.toContain(started.server.token);
+  });
+
+  it('is not served to a web page or under another host name, and is only read', async () => {
+    const { server } = await withGuide(() => 'guide');
+    const at = `http://127.0.0.1:${String(server.port)}/setup`;
+    expect((await fetch(at)).status).toBe(200);
+    expect((await fetch(at, { headers: { origin: 'https://example.com' } })).status).toBe(403);
+    expect((await fetch(at, { headers: { host: 'attacker.example' } })).status).toBe(404);
+    expect((await fetch(at, { method: 'POST' })).status).toBe(405);
+  });
+
+  it('is not served while the guide is off', async () => {
+    const { server } = await withGuide(() => undefined);
+    expect((await fetch(`http://127.0.0.1:${String(server.port)}/setup`)).status).toBe(404);
   });
 });

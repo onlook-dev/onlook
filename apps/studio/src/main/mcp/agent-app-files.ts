@@ -26,7 +26,7 @@ export function readJsonObject(path: string): JsonRead {
 }
 
 /** Writes through a link to the file it names, so a settings file kept in a dotfiles repository stays linked. */
-export function writeTarget(path: string): string {
+function writeTarget(path: string): string {
   return existsSync(path) ? realpathSync.native(path) : path;
 }
 

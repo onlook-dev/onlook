@@ -67,7 +67,7 @@ describe('foreign ownership on the server-book wire', () => {
     const entries = serverBookEntries(project);
     const record = (): boolean => {
       let listenerFolder: string | undefined;
-      expect(verifiesFor(identity, root, (folder) => { listenerFolder = folder; })).toBe('ours');
+      expect(verifiesFor(identity, root, foreign, (folder) => { listenerFolder = folder; })).toBe('ours');
       return recordPortMeasurement(foreign, entry.id, 3000, 'live', undefined, {
         verified: true, current: () => true, identity, listenerFolder: listenerFolder!,
       });
@@ -95,8 +95,8 @@ describe('foreign ownership on the server-book wire', () => {
     const unrelatedIdentity = { pid: 12346, cwd: foreign };
     let sharedFolder: string | undefined;
     let unrelatedFolder: string | undefined;
-    expect(verifiesFor(sharedIdentity, source, (folder) => { sharedFolder = folder; })).toBe('ours');
-    expect(verifiesFor(unrelatedIdentity, foreign, (folder) => { unrelatedFolder = folder; })).toBe('ours');
+    expect(verifiesFor(sharedIdentity, source, foreign, (folder) => { sharedFolder = folder; })).toBe('ours');
+    expect(verifiesFor(unrelatedIdentity, foreign, foreign, (folder) => { unrelatedFolder = folder; })).toBe('ours');
     const listenerRealpath = spyOn(fs.realpathSync, 'native');
     try {
       recordPortMeasurement(foreign, shared.id, 3000, 'live', undefined, { verified: true, current: () => true, identity: sharedIdentity, listenerFolder: sharedFolder! });

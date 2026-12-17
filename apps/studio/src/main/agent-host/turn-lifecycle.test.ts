@@ -39,7 +39,7 @@ describe('Claude turn lifecycle', () => {
         switch (event.type) {
           case 'begin':
             expect(lifecycle.turnOpen).toBe(true);
-            expect(lifecycle.interrupting).toBe(before.kind === 'interrupting');
+            expect(lifecycle.interrupting).toBe(before.kind === 'interrupting' && (before.turn === 'open' || event.handoff === 'handed-off'));
             expect(after).toMatchObject({ handoff: event.handoff });
             expect(lifecycle.localTurn).toBe(event.handoff === 'local');
             break;

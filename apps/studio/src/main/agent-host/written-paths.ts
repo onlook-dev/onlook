@@ -21,10 +21,15 @@ export function inWorktree(raw: unknown, worktree: string): string | null {
   return null;
 }
 
-export function writtenPath(name: string, input: unknown, worktree: string): string | null {
-  if (!WRITERS.has(name)) return null;
+export function writeTarget(name: string, input: unknown): string | undefined {
+  if (!WRITERS.has(name)) return undefined;
   const record = input as Record<string, unknown> | null;
-  return inWorktree(record?.[name === 'NotebookEdit' ? 'notebook_path' : 'file_path'], worktree);
+  const target = record?.[name === 'NotebookEdit' ? 'notebook_path' : 'file_path'];
+  return typeof target === 'string' && target.length > 0 ? target : undefined;
+}
+
+export function writtenPath(name: string, input: unknown, worktree: string): string | null {
+  return inWorktree(writeTarget(name, input), worktree);
 }
 
 // Codex fileChange reaches this seam under its presented Edit/Write/Delete name (ONL-2563).

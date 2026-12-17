@@ -18,7 +18,6 @@ import {
   type PermissionOption,
   type Question,
   type QuestionOption,
-  type RateLimitWindow,
   type SessionErrorCode,
   type ToolKind,
   type TurnTokens,
@@ -359,6 +358,7 @@ const CODE_BY_TERMINAL_REASON = {
   tool_deferred: null,
   background_requested: null,
   completed: null,
+  five_hour_line_reached: null,
 } satisfies Record<TerminalReason, SessionErrorCode | null>;
 
 /** The error subtypes carry no `result` string. */
@@ -398,6 +398,12 @@ type SdkMessage = Record<string, unknown>;
 
 function obj(v: unknown): Record<string, unknown> | undefined {
   return v && typeof v === 'object' ? (v as Record<string, unknown>) : undefined;
+}
+
+/** Claude Code's own mark on a call it canceled itself; sent, but absent from the SDK's types. */
+function callsCanceledByAgent(meta: unknown): ReadonlySet<string> {
+  const entries = Array.isArray(meta) ? meta.map(obj) : [];
+  return new Set(entries.flatMap((entry) => (entry?.non_execution_kind === 'cancelled' ? [String(entry.id)] : [])));
 }
 
 /** `SDKResultError` declares no `result`; its prose is in `errors` (ONL-2495). */
@@ -447,33 +453,6 @@ function forgetCredentialVerdict(log: EventLog): void {
   if (tally?.credential !== true) return;
   const { credential: _spent, ...kept } = tally;
   retryTally.set(log, kept);
-}
-
-/**
- * codex documents its `resetsAt` as epoch seconds and Claude leaves its unit unstated, so a
- * millisecond-scale value is normalised rather than pinned to a guess (ONL-2197).
- */
-function resetInstant(value: unknown): number | undefined {
-  const at = num(value);
-  if (at === undefined) return undefined;
-  return at >= 1e11 ? Math.floor(at / 1_000) : at;
-}
-
-/** Every figure optional: an absent count is absent, never zero (ONL-2197). */
-export function rateLimitWindow(info: Record<string, unknown>): RateLimitWindow | undefined {
-  const kind = str(info['rateLimitType']);
-  if (kind === undefined) return undefined;
-  const status = str(info['status']);
-  const usedPercent = num(info['utilization']);
-  const resetsAt = resetInstant(info['resetsAt']);
-  return {
-    kind,
-    ...(usedPercent === undefined ? {} : { usedPercent }),
-    ...(resetsAt === undefined ? {} : { resetsAt }),
-    ...(status === 'allowed' || status === 'allowed_warning' || status === 'rejected'
-      ? { status }
-      : {}),
-  };
 }
 
 /**
@@ -582,13 +561,8 @@ export function handleSdkMessage(
   opts: HandleOptions = {},
 ): void {
   switch (msg.type) {
-    // Account-scoped: it arrives between turns as well as inside one (ONL-2197).
-    case 'rate_limit_event': {
-      const window = rateLimitWindow(obj(msg.rate_limit_info) ?? {});
-      if (window !== undefined) log.push({ type: 'usage.limits', windows: [window], raw: msg });
+    case 'rate_limit_event':
       return;
-    }
-
     case 'system': {
       if (msg.subtype === 'init') {
         if (Array.isArray(msg.mcp_servers)) {
@@ -775,6 +749,7 @@ export function handleSdkMessage(
         0,
       );
       const fileMeta = totalImages === 1 ? imageFileMeta(msg.tool_use_result) : undefined;
+      const canceledCalls = callsCanceledByAgent(msg.tool_result_meta);
 
       for (const raw of content) {
         const block = obj(raw);
@@ -798,10 +773,11 @@ export function handleSdkMessage(
           }
         }
 
-        // Stop mid-command: the CLI answers the aborted tool with an error result
-        // before the sweep — the user stopped it, so it is not a failure (ONL-2231).
-        const status = isError ? (opts.interrupted === true ? 'canceled' : 'failed') : 'completed';
-        log.endTool(String(block.tool_use_id), status, {
+        const toolCallId = String(block.tool_use_id);
+        // A stopped or skipped call comes back as an error result, and neither is a failure (ONL-2231, ONL-3643).
+        const isCanceled = opts.interrupted === true || canceledCalls.has(toolCallId);
+        const status = isError ? (isCanceled ? 'canceled' : 'failed') : 'completed';
+        log.endTool(toolCallId, status, {
           result: text,
           isError,
           errorMessage: isError ? text.slice(0, 400) : undefined,

@@ -1,7 +1,12 @@
 import type { StudioEvent } from '@studio/events';
 import { imageIdsInEvents } from '../images/store.js';
+import { log } from '../log/index.js';
 import { defineDomain } from '../state/store.js';
+import { decodeChatEvent, encodeChatEvent, type StoredChatEvent } from './chat-attachment-storage.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { harnessKey, type SessionHarness } from './sessions.js';
+
+const logger = log('agent-host');
 
 export interface ArchivedChat {
   sessionId: string;
@@ -10,9 +15,8 @@ export interface ArchivedChat {
   events: StudioEvent[];
 }
 
-interface ChatHistoryState {
-  byWorkspace: Record<string, ArchivedChat[]>;
-}
+type StoredArchivedChat = Omit<ArchivedChat, 'events'> & { events: StoredChatEvent[] };
+interface ChatHistoryState { byWorkspace: Record<string, StoredArchivedChat[]> }
 
 /** Oldest first; the cap trims the front, so the chat a user just left is never the one dropped (ONL-2198). */
 export const MAX_ARCHIVED_CHATS = 20;
@@ -26,7 +30,7 @@ const domain = defineDomain<ChatHistoryState>({
   migrate: (data) => ({ byWorkspace: salvage(data) }),
 });
 
-function isEvent(value: unknown): value is StudioEvent {
+function isEvent(value: unknown): value is StoredChatEvent {
   if (typeof value !== 'object' || value === null) return false;
   const row = value as { seq?: unknown; type?: unknown };
   return typeof row.seq === 'number' && typeof row.type === 'string';
@@ -34,7 +38,7 @@ function isEvent(value: unknown): value is StudioEvent {
 
 function sanitise(value: unknown): ArchivedChat | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const chat = value as Partial<ArchivedChat>;
+  const chat = value as Partial<StoredArchivedChat>;
   if (typeof chat.sessionId !== 'string') return undefined;
   if (typeof chat.archivedAt !== 'string') return undefined;
   if (!Array.isArray(chat.events)) return undefined;
@@ -43,23 +47,28 @@ function sanitise(value: unknown): ArchivedChat | undefined {
   return {
     sessionId: chat.sessionId,
     archivedAt: chat.archivedAt,
-    events: chat.events,
+    events: chat.events.map(row => decodeChatEvent(row)).filter(row => !isQuotaEvent(row)),
   };
 }
 
-function salvage(data: unknown): Record<string, ArchivedChat[]> {
+function encodeChat(chat: StoredArchivedChat): StoredArchivedChat {
+  const events = chat.events.map(encodeChatEvent);
+  return events.every((event, index) => event === chat.events[index]) ? chat : { ...chat, events };
+}
+
+function salvage(data: unknown): Record<string, StoredArchivedChat[]> {
   const byWorkspace = workspaces(data as ChatHistoryState | null);
-  const kept: Record<string, ArchivedChat[]> = {};
+  const kept: Record<string, StoredArchivedChat[]> = {};
   for (const [key, chats] of Object.entries(byWorkspace)) {
     if (!Array.isArray(chats)) continue;
     const usable = chats.map(sanitise).filter((chat): chat is ArchivedChat => chat !== undefined);
-    if (usable.length > 0) kept[key] = usable.slice(-MAX_ARCHIVED_CHATS);
+    if (usable.length > 0) kept[key] = usable.slice(-MAX_ARCHIVED_CHATS).map(encodeChat);
   }
   return kept;
 }
 
 // A version-matched file can still be hollow; `data: null` is a real shape on disk, not corruption.
-function workspaces(state: ChatHistoryState | null): Record<string, ArchivedChat[]> {
+function workspaces(state: ChatHistoryState | null): Record<string, StoredArchivedChat[]> {
   const byWorkspace = state?.byWorkspace;
   return typeof byWorkspace === 'object' && byWorkspace !== null ? byWorkspace : {};
 }
@@ -76,7 +85,18 @@ function chatsAt(state: ChatHistoryState | null, key: string): ArchivedChat[] {
 }
 
 export function readArchivedChats(cwd: string, harness: SessionHarness): ArchivedChat[] {
-  return chatsAt(domain.read(), harnessKey(cwd, harness));
+  const key = harnessKey(cwd, harness);
+  const state = domain.read();
+  const byWorkspace = workspaces(state);
+  const stored = byWorkspace[key];
+  if (Array.isArray(stored)) {
+    const encoded = stored.map(chat => Array.isArray(chat?.events) && chat.events.every(isEvent) ? encodeChat(chat) : chat);
+    if (encoded.some((chat, index) => chat !== stored[index])) {
+      try { domain.write({ ...state, byWorkspace: { ...byWorkspace, [key]: encoded } }); }
+      catch (error) { logger.error('archived Sample attachment migration could not be saved', { error }); }
+    }
+  }
+  return chatsAt(state, key);
 }
 
 /** Undebounced: the archive has to be on disk before anything clears the conversation it holds (ONL-2198). */
@@ -89,15 +109,15 @@ export function archiveChat(
   const entry: ArchivedChat = {
     sessionId: chat.sessionId,
     archivedAt: new Date().toISOString(),
-    events: [...chat.events],
+    events: chat.events.filter((row) => !isQuotaEvent(row)),
   };
   domain.update((state) => {
     // Sanitised, never spread: an unguarded shape written back throws on every later read.
-    const byWorkspace: Record<string, ArchivedChat[]> = {};
+    const byWorkspace: Record<string, StoredArchivedChat[]> = {};
     for (const stored of Object.keys(workspaces(state))) {
-      byWorkspace[stored] = chatsAt(state, stored);
+      byWorkspace[stored] = chatsAt(state, stored).map(encodeChat);
     }
-    byWorkspace[key] = [...(byWorkspace[key] ?? []), entry].slice(-MAX_ARCHIVED_CHATS);
+    byWorkspace[key] = [...(byWorkspace[key] ?? []), encodeChat(entry)].slice(-MAX_ARCHIVED_CHATS);
     return { byWorkspace };
   });
 }

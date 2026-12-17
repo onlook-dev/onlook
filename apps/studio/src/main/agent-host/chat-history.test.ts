@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { StudioEvent } from '@studio/events';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
@@ -69,6 +69,36 @@ function row(seq: number, ids: readonly string[] = []): StudioEvent {
 function plant(data: unknown, version = 1): void {
   writeFileSync(join(stateRoot, 'chat-history.json'), `${JSON.stringify({ version, data })}\n`);
 }
+
+it('migrates a legacy archived chat’s Sample attachments once and keeps the restored events unchanged', () => {
+  const key = harnessKey(a, 'claude');
+  const path = join(stateRoot, 'chat-history.json');
+  const legacy = readFileSync(new URL('./fixtures/legacy-sample-archive.json', import.meta.url), 'utf8')
+    .replace('"PROJECT_KEY"', () => JSON.stringify(key));
+  writeFileSync(path, legacy);
+  const original = (JSON.parse(legacy) as { data: { byWorkspace: Record<string, ReturnType<typeof readArchivedChats>> } }).data.byWorkspace[key]!;
+  expect(readArchivedChats(a, 'claude')).toEqual(original);
+
+  const migrated = readFileSync(path, 'utf8');
+  const expectedAttachments = [
+    { kind: 'sample', sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Cart study', pagePath: 'pages/cart.html' },
+    { kind: 'frame', name: 'Cart frame' },
+  ];
+  expect(JSON.parse(migrated)).toMatchObject({ version: 1, data: { byWorkspace: { [key]: [{ events: [{ attachments: expectedAttachments }] }] } } });
+  expect(migrated).not.toContain('"artifactId"');
+  const inode = statSync(path).ino;
+  resetChatHistoryCache();
+  expect(readArchivedChats(a, 'claude')).toEqual(original);
+  expect(statSync(path).ino).toBe(inode);
+
+  archiveChat(a, 'claude', { sessionId: 'new-archive', events: original[0]!.events });
+  const stored = readFileSync(path, 'utf8');
+  expect(stored).not.toContain('"artifactId"');
+  expect(JSON.parse(stored)).toMatchObject({ data: { byWorkspace: { [key]: [
+    { events: [{ attachments: expectedAttachments }] },
+    { sessionId: 'new-archive', events: [{ attachments: expectedAttachments }] },
+  ] } } });
+});
 
 function quarantined(): string[] {
   return readdirSync(stateRoot).filter((name) => name.startsWith('chat-history.json.corrupt-'));
@@ -150,6 +180,24 @@ describe('the archive round-trip', () => {
     expect(readArchivedChats(a, 'claude').map((chat) => chat.sessionId)).toEqual(['claude-1']);
     expect(readArchivedChats(a, 'appserver').map((chat) => chat.sessionId)).toEqual(['codex-1']);
     expect(readArchivedChats(b, 'claude')).toEqual([]);
+  });
+
+  it('strips Codex quota both from legacy archives and on new archive writes', () => {
+    const base = { sessionId: 's1', ts: 2 };
+    const events: StudioEvent[] = [
+      row(1),
+      { ...base, type: 'usage.account', account: 'old-token', seq: 2, eventId: 'e2' },
+      { ...base, type: 'usage.limits', windows: [{ kind: 'primary', usedPercent: 96 }], availability: 'available', seq: 3, eventId: 'e3' },
+    ];
+    plant({ byWorkspace: { [harnessKey(a, 'appserver')]: [{ sessionId: 's1', events, archivedAt: 'x' }] } });
+    expect(readArchivedChats(a, 'appserver')[0]?.events).toEqual([row(1)]);
+
+    archiveChat(a, 'appserver', { sessionId: 's2', events });
+    const written = readFileSync(join(stateRoot, 'chat-history.json'), 'utf8');
+    expect(written).not.toContain('usage.account');
+    expect(written).not.toContain('usage.limits');
+    resetChatHistoryCache();
+    expect(readArchivedChats(a, 'appserver').map((chat) => chat.events)).toEqual([[row(1)], [row(1)]]);
   });
 });
 

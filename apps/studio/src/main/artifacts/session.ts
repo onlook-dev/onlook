@@ -1,16 +1,16 @@
 import { session } from 'electron';
-import { ARTIFACT_SCHEME, ARTIFACTS_PARTITION, isArtifactId } from '@studio/events';
+import { SAMPLE_SCHEMES, ARTIFACTS_PARTITION, isArtifactId, isSampleProtocol } from '@studio/events';
 import type { ArtifactStore } from './adapter.js';
 import { createArtifactRequestHandler } from './protocol.js';
 
 export function artifactRequestAllowed(details: { url: string; resourceType?: string; frame?: { url: string } | null }): boolean {
   try {
     const target = new URL(details.url);
-    if (target.protocol !== `${ARTIFACT_SCHEME}:` || !isArtifactId(target.host)) return false;
+    if (!isSampleProtocol(target.protocol) || !isArtifactId(target.host)) return false;
     if (details.resourceType === 'script' || details.resourceType === 'stylesheet') {
       if (details.frame === undefined || details.frame === null) return false;
       const document = new URL(details.frame.url);
-      return document.protocol === target.protocol && document.host === target.host;
+      return isSampleProtocol(document.protocol) && document.host === target.host;
     }
     return true;
   } catch {
@@ -31,7 +31,8 @@ export function installArtifactSessionPolicies(
   target: Electron.Session,
   store: Pick<ArtifactStore, 'readManifest'>,
 ): void {
-  target.protocol.handle(ARTIFACT_SCHEME, createArtifactRequestHandler(store));
+  const respond = createArtifactRequestHandler(store);
+  for (const scheme of SAMPLE_SCHEMES) target.protocol.handle(scheme, respond);
 
   // Decided in JS rather than by pattern: default-deny is every scheme but this one.
   target.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {

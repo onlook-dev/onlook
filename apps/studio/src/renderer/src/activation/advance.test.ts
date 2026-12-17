@@ -3,6 +3,7 @@ import type { ProjectCreateState, WorkspaceCreated } from '@studio/events';
 import {
   applyCreateScreen,
   commitFirstScreen,
+  onboardingScreen,
   screenForCreate,
   type Screen,
 } from './advance.js';
@@ -127,5 +128,22 @@ describe('a promoted spare adopts its cut, never the launch screen (ONL-2318)', 
     if (refused === null) throw new Error('a refusal always puts its tab somewhere');
 
     expect(commitFirstScreen(parked, refused)).toEqual(refused);
+  });
+});
+
+describe('onboardingScreen', () => {
+  const later = async <T,>(promise: Promise<T>): Promise<T | 'waiting'> => Promise.race([promise, new Promise<'waiting'>((resolve) => { setTimeout(() => resolve('waiting'), 0); })]);
+
+  it('resumed at the agent-apps step, waits for flags before naming the screen', async () => {
+    let flagsArrive!: () => void;
+    const flagsReady = new Promise<void>((resolve) => { flagsArrive = resolve; });
+    const screen = onboardingScreen({ resumeAt: 'agent-apps' }, flagsReady);
+    expect(await later(screen)).toBe('waiting');
+    flagsArrive();
+    expect(await screen).toEqual({ kind: 'onboarding', resumeAt: 'agent-apps' });
+  });
+
+  it('resumed anywhere else, does not wait for flags', async () => {
+    expect(await later(onboardingScreen({ resumeAt: 'agent' }, new Promise(() => {})))).toEqual({ kind: 'onboarding', resumeAt: 'agent' });
   });
 });

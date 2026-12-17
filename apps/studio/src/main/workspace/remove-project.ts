@@ -20,6 +20,7 @@ import {
 import type { TeardownResult } from './remove.js';
 import {
   byFounding,
+  isCopyWithoutHistory,
   listWorkspaces,
   projectsOfRepo,
   registeredProject,
@@ -28,6 +29,11 @@ import {
   type ProjectRecord,
 } from './store.js';
 import { type Capture, recordProjectRemoved, recordWorkspaceRemoved } from './telemetry.js';
+
+/** A copy of a folder with no repository asks as a copy Onlook made does: there is no branch, and no repository, of the person's to name. */
+function confirmOrigin(record: ProjectRecord): WorkspaceOrigin {
+  return workspaceHeldOrigin(record) ?? (isCopyWithoutHistory(record) ? 'blank' : 'imported');
+}
 
 export interface RemoveFlowDeps {
   confirm: (record: ProjectRecord, choice: RemoveConfirm) => Promise<boolean>;
@@ -243,7 +249,7 @@ export async function removeProjectByUser(
   try {
     const missing = !existsSync(record.workspacePath);
     const lastInGroup = projectsOfRepo(record.repoIdentity).length <= 1;
-    const choice = removeConfirmFor({ origin: workspaceHeldOrigin(record) ?? 'imported', missing, lastInGroup, inPlace: isInPlaceWorkspace(record) });
+    const choice = removeConfirmFor({ origin: confirmOrigin(record), missing, lastInGroup: lastInGroup && !isCopyWithoutHistory(record), inPlace: isInPlaceWorkspace(record) });
     if (!(await deps.confirm(record, choice))) return { ok: false, reason: 'cancelled' };
     if (!(await deps.closeTabs(record.workspacePath))) return { ok: false, reason: 'tab-held' };
 
@@ -298,7 +304,7 @@ export async function removeWorkspaceByUser(
     const deletable = records.filter((record) => !isInPlaceWorkspace(record) && existsSync(record.workspacePath)).length;
     const origins = records.map(workspaceOrigin);
     const choice = workspaceRemoveConfirmFor({
-      origins: records.map((record) => workspaceHeldOrigin(record) ?? 'imported'),
+      origins: records.map(confirmOrigin),
       present: deletable,
       count: records.length,
       inPlace,

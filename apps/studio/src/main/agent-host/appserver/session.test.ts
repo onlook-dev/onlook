@@ -22,44 +22,13 @@ import { QUESTION_TOOL } from '../reduce.js';
 import { TurnNotifications } from '../turn-notifications.js';
 import { AppServerSession, type AppServerSessionOptions, type SessionTransport } from './session.js';
 import { inertToolSinks } from './tools.js';
+import { ONLOOK_ENTRY_OFF } from './onlook-entry.js';
 import type { TransportHandlers } from './transport.js';
 import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../../project-setup/state.js';
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
 import { deleteProjectFiles } from '../delete-project-file.js';
-
-function interceptConnectorPolls() {
-  const scheduled: (() => void)[] = [];
-  const nativeTimeout = globalThis.setTimeout;
-  const schedule = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-    const timer = nativeTimeout(callback, delay, ...args);
-    if (delay === 5000) {
-      const unref = timer.unref.bind(timer);
-      let captured = false;
-      timer.unref = () => {
-        if (!captured) {
-          captured = true;
-          clearTimeout(timer);
-          scheduled.push(() => callback(...args));
-        }
-        return unref();
-      };
-    }
-    return timer;
-  }) as typeof setTimeout);
-  return {
-    async next(): Promise<() => void> {
-      for (let attempt = 0; attempt < 50 && scheduled.length === 0; attempt += 1) {
-        await new Promise<void>((resolve) => nativeTimeout(resolve, 0));
-      }
-      const poll = scheduled.shift();
-      if (poll === undefined) throw new Error('Connector inventory did not schedule its next poll');
-      return poll;
-    },
-    restore(): void { schedule.mockRestore(); },
-  };
-}
 
 const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 const savedFlags = process.env['STUDIO_FLAGS'];
@@ -164,6 +133,8 @@ const HANDSHAKE = (method: string): unknown => {
   switch (method) {
     case 'initialize':
       return {};
+    case 'account/read':
+      return { account: { type: 'chatgpt', email: 'first@example.test', planType: 'plus' }, requiresOpenaiAuth: true };
     case 'model/list':
       return { data: [] };
     case 'thread/start':
@@ -260,7 +231,6 @@ describe("where ChatGPT saves this chat (ONL-2903)", () => {
 describe('warm connector inventory', () => {
   it.each(['figma', 'mobbin'] as const)('sends current %s status on start and steer after external sign-in and an authentication failure', async (provider) => {
     const label = provider === 'figma' ? 'Figma' : 'Mobbin';
-    const polls = interceptConnectorPolls();
     let activeSession: AppServerSession | undefined;
     try {
       let connected = false;
@@ -272,7 +242,6 @@ describe('warm connector inventory', () => {
       });
       activeSession = session;
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'needs-sign-in');
-      const refresh = await polls.next();
       expect(inventoryReads).toBe(1);
       expect(session.prompt(`Use ${label} for the header`)).toBe(true);
       await until(() => startsSent(wire) === 1);
@@ -281,9 +250,8 @@ describe('warm connector inventory', () => {
       wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
 
       connected = true;
-      refresh();
+      session.refreshConnectors();
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
-      await polls.next();
       expect(inventoryReads).toBe(2);
       expect(session.prompt(`Try ${label} again`)).toBe(true);
       await until(() => wire.sent.some((item) => item.method === 'turn/steer'));
@@ -305,7 +273,6 @@ describe('warm connector inventory', () => {
       expect(startsSent(wire)).toBe(1);
       expect(wire.sent.some((entry) => entry.method === 'mcpServer/oauth/login' || entry.method === 'config/batchWrite')).toBe(false);
     } finally {
-      polls.restore();
       await activeSession?.close();
     }
   });
@@ -346,6 +313,57 @@ describe('warm connector inventory', () => {
     expect(wire.sent.some((item) => item.method === 'config/batchWrite' || item.method === 'mcpServer/oauth/login')).toBe(false);
     expect(wire.sent.filter((item) => item.method === 'thread/start')).toHaveLength(1);
   });
+  it('reads one server by name when its own thread reports its startup, and ignores other threads', async () => {
+    const cwd = mkdtempSync(join(scratch, 'startup-cwd-'));
+    let starting = true;
+    const wire = fakeWire((method, params) => {
+      if (method !== 'mcpServerStatus/list') return HANDSHAKE(method);
+      const named = (params as { serverName?: string }).serverName;
+      const design = { name: 'design', authStatus: 'oAuth', runtimeStatus: starting ? 'starting' : 'connected', httpOrigin: 'https://mcp.figma.com' };
+      return named === undefined ? { data: [design, { name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : { data: named === 'design' ? [design] : [] };
+    });
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'startup-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'starting');
+    starting = false;
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'another-thread', name: 'design', status: 'ready' } });
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'thread-1', name: 'design', status: 'ready' } });
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
+    const reads = wire.sent.filter((item) => item.method === 'mcpServerStatus/list').map((item) => item.params);
+    expect(reads).toEqual([{ threadId: 'thread-1', detail: 'toolsAndAuthOnly' }, { threadId: 'thread-1', detail: 'toolsAndAuthOnly', serverName: 'design' }]);
+    expect(foldSessionState(emitted).connectors?.servers.map((server) => [server.id, server.state])).toEqual([['design', 'connected'], ['search', 'connected']]);
+  });
+
+  it('reads the whole inventory once when the thread starts and again only when asked', async () => {
+    const cwd = mkdtempSync(join(scratch, 'asked-cwd-'));
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'asked-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    const fullReads = () => wire.sent.filter((item) => item.method === 'mcpServerStatus/list').length;
+    const settle = async (): Promise<void> => { for (let i = 0; i < 40; i += 1) await new Promise<void>((resolve) => setImmediate(resolve)); };
+    jest.useFakeTimers();
+    try {
+      session.open();
+      for (let i = 0; i < 20 && foldSessionState(emitted).connectors === undefined; i += 1) await settle();
+      expect(foldSessionState(emitted).connectors?.servers).toHaveLength(1);
+      jest.advanceTimersByTime(10 * 60_000);
+      await settle();
+      expect(fullReads()).toBe(1);
+      session.refreshConnectors();
+      await settle();
+      expect(fullReads()).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+    await session.close();
+    session.refreshConnectors();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(fullReads()).toBe(2);
+  });
+
   it('rejects repeated pagination cursors without publishing a partial inventory', async () => {
     const cwd = mkdtempSync(join(scratch, 'cursor-cwd-'));
     let reads = 0;
@@ -1043,8 +1061,10 @@ async function runningTurn(steerAnswer: (params: unknown) => unknown, connection
 }
 
 describe('the posture the codex thread opens with (ONL-2190)', () => {
-  it('security marks the Codex project untrusted before the server starts', async () => {
-    resetUserEnvForTests(async () => ({}));
+  it('security marks the Codex project untrusted and turns off Onlook’s own entry before the server starts', async () => {
+    const codexHome = mkdtempSync(join(scratch, 'codex-home-'));
+    writeFileSync(join(codexHome, 'config.toml'), '[mcp_servers.onlook]\nurl = "http://127.0.0.1:52000/mcp"\n');
+    resetUserEnvForTests(async () => ({ CODEX_HOME: codexHome }));
     cleanups.push(async () => resetUserEnvForTests());
     const wire = fakeWire(HANDSHAKE);
     const cwd = mkdtempSync(join(scratch, 'untrusted-project-'));
@@ -1061,6 +1081,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     session.open();
     await until(() => wire.sent.some((entry) => entry.method === 'thread/start'));
     expect(config?.[`projects.${JSON.stringify(cwd)}.trust_level`]).toBe('"untrusted"');
+    expect(config?.['mcp_servers.onlook']).toBe(ONLOOK_ENTRY_OFF);
   });
   it('gives captures Project ownership so cleanup finds them without a legacy thread id', async () => {
     const wire = fakeWire(HANDSHAKE);
@@ -1079,7 +1100,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     wire.frame({ method: 'account/updated', params: {} });
     expect(readCaptureFile(capturePath(captureRoot, 'thread-1')!).header).toBeUndefined();
   });
-  it('declares all artifact tools and the single-document schema on a fresh conversation', async () => {
+  it('declares all Sample tools and the single-document schema on a fresh conversation', async () => {
     const wire = fakeWire(HANDSHAKE);
     const session = new AppServerSession({
       cwd: mkdtempSync(join(scratch, 'fresh-artifact-tools-')),
@@ -1094,8 +1115,8 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     await until(() => wire.sent.some((request) => request.method === 'thread/start'));
     const params = wire.sent.find((request) => request.method === 'thread/start')?.params as {dynamicTools: {name: string; inputSchema: {properties: {pages?: {minItems: number; maxItems: number}}}}[]};
     const names = params.dynamicTools.map((tool) => tool.name);
-    for (const name of ['create_artifact', 'read_artifact', 'set_artifact', 'import_artifact', 'place_artifact', 'fork_artifact']) expect(names).toContain(name);
-    for (const name of ['create_artifact', 'set_artifact']) {
+    for (const name of ['create_sample', 'read_sample', 'set_sample', 'import_sample', 'place_sample', 'fork_sample']) expect(names).toContain(name);
+    for (const name of ['create_sample', 'set_sample']) {
       expect(params.dynamicTools.find((tool) => tool.name === name)?.inputSchema.properties.pages).toMatchObject({minItems: 1, maxItems: 1});
     }
   });
@@ -1107,6 +1128,21 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     expect(params?.approvalsReviewer).toBe('user');
     // `never` would make codex refuse every host tool with no request at all.
     expect(params?.approvalPolicy).toBe('on-request');
+  });
+
+  it('resumes a saved thread without returning its turns', async () => {
+    const cwd = mkdtempSync(join(scratch, 'resume-cwd-'));
+    rememberAppServerThread(cwd, 'saved-thread');
+    const wire = fakeWire((method) => {
+      if (method === 'thread/resume') return { thread: { id: 'saved-thread', turns: [] } };
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'resume-without-turns', { cwd });
+    await started.ready;
+    expect(wire.sent.filter((request) => request.method === 'thread/resume')).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ threadId: 'saved-thread', excludeTurns: true }) }),
+    ]);
+    expect(wire.sent.some((request) => request.method === 'thread/start')).toBe(false);
   });
 
   it('offers approve and deny only, with no always-allow to remember', async () => {
@@ -1946,6 +1982,45 @@ describe('the live-turn fact the codex session publishes (ONL-2294)', () => {
     expect(session.isTurnLive).toBe(false);
   });
 
+  it('keeps the main turn live when other threads complete first', async () => {
+    const { wire, session, emitted, states } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+
+    for (const threadId of ['worker-a', 'worker-b']) {
+      wire.frame({ method: 'turn/completed', params: { threadId, turn: { id: `turn-${threadId}`, status: 'completed' } } });
+      expect(session.isTurnLive).toBe(true);
+      expect(session.isStreaming).toBe(true);
+      expect(states.at(-1)?.isTurnLive).toBe(true);
+      expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+    }
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
+  });
+
+  it('interrupts the main turn even after another thread starts', async () => {
+    const { wire, session, emitted } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+    wire.frame({ method: 'turn/started', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a' } } });
+    expect(ofType(emitted, 'turn.started')).toHaveLength(1);
+
+    await session.interrupt();
+    expect(wire.sent.find((frame) => frame.method === 'turn/interrupt')?.params).toEqual({ threadId: 'thread-1', turnId: 'turn-1' });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a', status: 'interrupted' } } });
+    expect(session.isTurnLive).toBe(true);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'interrupted' } } });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-b', turn: { id: 'turn-worker-b', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
+  });
+
   it('rises on the accept, before codex has named the turn, and falls at turn/completed', async () => {
     const { wire, session, states } = await openedSession();
     expect(session.isTurnLive).toBe(false);
@@ -2658,6 +2733,144 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
 });
 
 describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
+  const identity = (email: string, chatgptAccountId: string) => ({
+    account: { type: 'chatgpt', email, planType: 'plus' },
+    requiresOpenaiAuth: true,
+    workspaceRouting: { chatgptAccountId, backendOrigin: 'https://chatgpt.com', accountRoutingOverride: 'NO_CONSTRAINT' },
+  });
+  const accountUpdated = { method: 'account/updated', params: { authMode: 'chatgpt', planType: 'plus' } };
+
+  it('strips legacy quota when resuming a Codex transcript and rewrites the stored prefix', () => {
+    const cwd = mkdtempSync(join(scratch, 'restore-quota-'));
+    rememberAppServerThread(cwd, 'thread-1');
+    const emitted: StudioEvent[] = [];
+    const saved = savedConversation(cwd);
+    const base = { sessionId: 'a-earlier', cwd, ts: 5 };
+    const session = new AppServerSession({
+      cwd, codexRoot, captureRoot: scratch, connect: fakeWire(HANDSHAKE).connect,
+      restoredEvents: [
+        ...saved,
+        { ...base, type: 'usage.limits', eventId: 'e5', seq: 5, windows: [{ kind: 'primary', usedPercent: 98 }], availability: 'available' },
+        { ...base, type: 'usage.account', eventId: 'e6', seq: 6, account: 'expired-token' },
+      ],
+      onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined,
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    expect(session.storedRows).toBe(0);
+    expect(emitted.slice(0, saved.length).map((event) => event.type)).toEqual(saved.map((event) => event.type));
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+  });
+
+  it('clears Codex quota on a same-plan account switch and keeps the replacement out of the transcript', async () => {
+    const next = deferred<unknown>();
+    const firstReplacement = deferred<unknown>();
+    const reread = deferred<unknown>();
+    let switched = false;
+    let replacementReads = 0;
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') return switched ? next.promise : identity('first@example.test', 'workspace-a');
+      if (method === 'account/rateLimits/read') {
+        if (switched) {
+          replacementReads += 1;
+          return replacementReads === 1 ? firstReplacement.promise : reread.promise;
+        }
+        return { accountId: 'workspace-a', rateLimits: { secondary: { usedPercent: 98, resetsAt: 1_900_000_000 } } };
+      }
+      return HANDSHAKE(method);
+    });
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    const first = ofType(emitted, 'usage.account').at(-1)?.account;
+    if (typeof first !== 'string') throw new Error('Expected an active quota owner');
+    expect(ofType(emitted, 'usage.limits').at(-1)?.account).toEqual(first);
+    const since = session.lastSeq;
+
+    switched = true;
+    wire.frame(accountUpdated);
+    expect(foldSessionState(emitted).limits).toEqual([]);
+    expect(session.eventsSince(since)).toEqual([expect.objectContaining({ type: 'usage.account', account: null })]);
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { secondary: { usedPercent: 99 } } } });
+    next.settle(identity('second@example.test', 'workspace-b'));
+    await until(() => replacementReads === 1);
+    firstReplacement.settle({ accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 20 } } });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { secondary: { usedPercent: 99 } } } });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 97 } } } });
+    await until(() => replacementReads === 2);
+    expect(foldSessionState(emitted).limits).toEqual([]);
+    reread.settle({ accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 24 } } });
+    await until(() => ofType(emitted, 'usage.limits').length === 2);
+
+    const replacement = ofType(emitted, 'usage.account').at(-1)?.account;
+    expect(replacement).toEqual(expect.any(String));
+    expect(replacement).not.toBe(first);
+    expect(JSON.stringify(session.eventsSince())).not.toMatch(/example\.test|workspace-[ab]/);
+    expect(session.events.filter((event) => event.type === 'usage.account' || event.type === 'usage.limits')).toEqual([]);
+    const limits = [{ kind: 'primary', usedPercent: 24 }];
+    expect(foldSessionState(emitted).limits).toEqual(limits);
+    expect(foldSessionState(session.eventsSince()).limits).toEqual(limits);
+    expect(ofType(session.eventsSince(), 'usage.limits')).toEqual([expect.objectContaining({ account: replacement, windows: limits })]);
+  });
+
+  it('ignores stale Codex identity and quota replies after a sign-out', async () => {
+    const staleIdentity = deferred<unknown>();
+    const staleQuota = deferred<unknown>();
+    let reads = 0;
+    let snapshots = 0;
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') {
+        reads += 1;
+        if (reads === 3) return staleIdentity.promise;
+        if (reads === 4) return { account: null, requiresOpenaiAuth: true };
+        return identity('first@example.test', 'workspace-a');
+      }
+      if (method === 'account/rateLimits/read') {
+        snapshots += 1;
+        if (snapshots === 2) return staleQuota.promise;
+        return { rateLimits: { primary: { usedPercent: 22 } } };
+      }
+      return HANDSHAKE(method);
+    });
+
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    wire.frame(accountUpdated);
+    await until(() => snapshots === 2);
+    wire.frame(accountUpdated);
+    await until(() => reads === 3);
+    wire.frame({ method: 'account/updated', params: { authMode: null, planType: null } });
+    await until(() => reads === 4);
+    staleIdentity.settle(identity('second@example.test', 'workspace-b'));
+    staleQuota.settle({ rateLimits: { primary: { usedPercent: 97 } } });
+    await Bun.sleep(0);
+
+    expect(snapshots).toBe(2);
+    expect(ofType(emitted, 'usage.limits')).toHaveLength(1);
+    expect(ofType(session.eventsSince(), 'usage.account').at(-1)?.account).toBeNull();
+    expect(foldSessionState(session.eventsSince()).limits).toEqual([]);
+  });
+
+  it('does not publish a snapshot belonging to a different ChatGPT workspace', async () => {
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') return identity('first@example.test', 'workspace-a');
+      if (method === 'account/rateLimits/read') return { accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 97 } } };
+      return HANDSHAKE(method);
+    });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 95 } } } });
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(ofType(session.eventsSince(), 'usage.account')).toEqual([]);
+  });
+
+  it('opens with an API key without asking for ChatGPT plan usage', async () => {
+    const { wire, session, emitted } = await openedSession((method) => method === 'account/read'
+      ? { account: { type: 'apiKey' }, requiresOpenaiAuth: true }
+      : HANDSHAKE(method));
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 95 } } } });
+    expect(wire.sent.some((request) => request.method === 'account/rateLimits/read')).toBe(false);
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(session.prompt('Continue with the key')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+  });
+
   it('keeps a newer sparse notification that arrives before the snapshot continuation', async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 86400;
     const wire = fakeWire((method) => {
@@ -2673,15 +2886,16 @@ describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
     });
     cleanups.push(() => session.close());
     session.open();
-    await until(() => wire.sent.some((request) => request.method === 'thread/start'));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
     expect(foldSessionState(emitted).limits).toEqual([{ kind: 'secondary', usedPercent: 100, windowDurationMins: 10080, resetsAt }]);
   });
 
-  it('reads the weekly limit before the first refused turn after opening', async () => {
+  it('uses the live weekly limit when a turn is refused', async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 86400;
     const { wire, emitted, session } = await openedSession((method) => method === 'account/rateLimits/read'
       ? { rateLimits: { secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt } } }
       : HANDSHAKE(method));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
     expect(wire.sent.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(1);
     expect(session.prompt('Try again')).toBe(true);
     await until(() => startsSent(wire) === 1);
@@ -2701,8 +2915,43 @@ describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
     await until(() => startsSent(wire) === 1);
   });
 
+  it.each([
+    ['account/read', 'close'],
+    ['account/rateLimits/read', 'exit'],
+  ] as const)('opens chat with %s pending and ignores its reply after %s', async (pending, end) => {
+    const delayed = deferred<unknown>();
+    const { wire, emitted, session } = await openedSession((method) => method === pending ? delayed.promise : HANDSHAKE(method));
+    await until(() => wire.sent.some((request) => request.method === pending));
+    expect(session.prompt('Chat does not wait for quota')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+
+    if (end === 'close') await session.close();
+    else wire.exit();
+    delayed.settle(pending === 'account/read' ? identity('first@example.test', 'workspace-a') : { rateLimits: { primary: { usedPercent: 97 } } });
+    await Bun.sleep(0);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(wire.sent.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(pending === 'account/read' ? 0 : 1);
+  });
+
+  it('revokes an active quota owner on exit and ignores subsequent account notifications', async () => {
+    const { wire, emitted, session } = await openedSession((method) => method === 'account/rateLimits/read'
+      ? { rateLimits: { primary: { usedPercent: 24 } } }
+      : HANDSHAKE(method));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    wire.exit();
+    wire.frame(accountUpdated);
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 97 } } } });
+
+    expect(wire.sent.filter((request) => request.method === 'account/read')).toHaveLength(1);
+    expect(ofType(session.eventsSince(), 'usage.account').at(-1)?.account).toBeNull();
+    expect(ofType(session.eventsSince(), 'usage.limits')).toEqual([]);
+  });
+
   it('survives the turn it was reported in, because it is account state and not turn state', async () => {
     const { wire, emitted, session } = await runningTurn(() => ({ turnId: 'turn-1' }));
+    await until(() => ofType(emitted, 'usage.account').length === 1);
 
     wire.frame({
       method: 'account/rateLimits/updated',

@@ -1,7 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
+import { foldSessionState, type RateLimitWindow, type StudioEvent } from '@studio/events';
 import {
+  UsageBody,
   UsageMeter,
   UsageTooltipBody,
   usageSeverity,
@@ -10,24 +13,21 @@ import {
 } from '@studio/chat-ui';
 
 import { Focused, isTargeted, type Category, type Gallery } from './Showroom.js';
+import { planLimits } from '../../chat/limitCopy.js';
 
-const LIMITS = [
-  { id: 'five-hour', label: '5-hour limit', resetLabel: 'Resets in 4 hr 20 min', percentLabel: '32%', percent: 32 },
-  { id: 'weekly', label: 'Weekly · all models', resetLabel: 'Resets in 20 hr 20 min', percentLabel: '30%', percent: 30 },
-  { id: 'weekly-opus', label: 'Weekly · Opus', resetLabel: 'Resets in 20 hr 20 min', percentLabel: '7%', percent: 7 },
-  { id: 'weekly-sonnet', label: 'Weekly · Sonnet', resetLabel: 'Resets in 20 hr 20 min', percentLabel: '18%', percent: 18 },
-] satisfies UsageLimit[];
+const LIMITS: UsageLimit[] = planLimits([
+  { kind: 'five_hour', usedPercent: 32, resetsAt: Date.parse('2030-01-02T12:00:00Z') / 1000 },
+  { kind: 'seven_day', usedPercent: 30, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
+  { kind: 'seven_day_opus', usedPercent: 7, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
+  { kind: 'seven_day_oauth_apps', usedPercent: 12, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
+]);
 
 const WINDOW_K = 200;
 
-/** Mirrors the catalog's `chat.usage.title.*` / `chat.usage.consequence.*` split. */
-const COPY: Record<string, { title: string; consequence?: string }> = {
-  calm: { title: 'Context window' },
-  warn: { title: 'Context filling up', consequence: 'Start a new chat for higher quality responses.' },
-  critical: {
-    title: 'Context almost full',
-    consequence: 'Start a new chat for higher quality responses.',
-  },
+const TITLES = {
+  calm: 'Context window',
+  warn: 'Context filling up',
+  critical: 'Context almost full',
 };
 
 function reading(percent: number): string {
@@ -35,15 +35,11 @@ function reading(percent: number): string {
 }
 
 function meter(percent: number, extra?: Partial<UsageMeterProps>): UsageMeterProps {
-  const copy = COPY[usageSeverity(percent)] ?? COPY.calm;
   return {
     percent,
     label: 'Context and plan usage',
-    tooltipTitle: copy?.title ?? 'Context window',
+    tooltipTitle: TITLES[usageSeverity(percent)],
     tooltipDetail: reading(percent),
-    ...(copy?.consequence ? { tooltipConsequence: copy.consequence } : {}),
-    contextTitle: 'Context window',
-    contextDetail: reading(percent),
     limitsTitle: 'Plan usage limits',
     limits: [],
     ...extra,
@@ -107,10 +103,8 @@ function TooltipStory({ percent }: { percent: number }): React.JSX.Element {
     <VStack gap={2} style={{ alignItems: 'flex-start' }}>
       <TooltipSkin>
         <UsageTooltipBody
-          percent={props.percent}
           title={props.tooltipTitle}
           detail={props.tooltipDetail}
-          {...(props.tooltipConsequence ? { consequence: props.tooltipConsequence } : {})}
         />
       </TooltipSkin>
       <Ground>
@@ -132,7 +126,7 @@ function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; per
     if (surface === 'hover') trigger?.dispatchEvent(new MouseEvent('mouseenter'));
   }, [id, surface]);
   return (
-    <div ref={root} style={{ width: 280, height: 480, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>
+    <div ref={root} style={{ width: 280, height: 400, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>
       <Focused {...(surface === 'focus' && isTargeted(id) ? { selector: '[data-testid="chat-usage-meter"]' } : {})}>
         <Ground>
           <UsageMeter {...meter(percent, { limits: LIMITS.slice(0, count) })} />
@@ -142,7 +136,81 @@ function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; per
   );
 }
 
+function ProviderComparison({ percent }: { percent: number }): React.JSX.Element {
+  const session = { usedPercent: percent - 7.4, resetsAt: Date.parse('2030-01-02T12:00:00Z') / 1000 };
+  const weekly = { usedPercent: percent - 10.6, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 };
+  const providers: { name: string; windows: RateLimitWindow[] }[] = [
+    { name: 'Claude', windows: [{ kind: 'five_hour', ...session }, { kind: 'seven_day', ...weekly }] },
+    { name: 'ChatGPT', windows: [{ kind: 'primary', windowDurationMins: 300, ...session }, { kind: 'secondary', windowDurationMins: 10080, ...weekly }] },
+  ];
+  const props = meter(percent);
+  return (
+    <HStack gap={6} vAlign="end">
+      {providers.map(({ name, windows }) => (
+        <VStack key={name} gap={2} style={{ alignItems: 'flex-start' }}>
+          <Text type="body" weight="medium">{name}</Text>
+          <div style={{ borderRadius: 'var(--radius-container)', background: 'var(--color-background-popover)' }}>
+            <UsageBody title={props.tooltipTitle} detail={props.tooltipDetail} limitsTitle={props.limitsTitle} limits={planLimits(windows)} />
+          </div>
+        </VStack>
+      ))}
+    </HStack>
+  );
+}
+
+function TransitionStory(): React.JSX.Element {
+  const [percent, setPercent] = useState(40);
+  const count = percent === 40 ? 0 : percent === 78 ? 1 : 4;
+  const limits = LIMITS.slice(0, count).map((limit) => {
+    const value = (limit.percent ?? 0) + (percent === 92 ? 40 : 0);
+    return { ...limit, percent: value, percentLabel: `${value}%` };
+  });
+  return (
+    <HStack gap={6} style={{ width: 560, height: 400, alignItems: 'flex-end', justifyContent: 'space-between', paddingBottom: 'var(--spacing-12)' }} onKeyDown={(event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      setPercent((current) => event.key === 'ArrowRight' ? (current === 40 ? 78 : 92) : (current === 92 ? 78 : 40));
+    }}>
+      <VStack gap={2} style={{ alignSelf: 'flex-start' }}>
+        {[40, 78, 92].map((value) => <Button key={value} label={`${value}%`} onClick={() => setPercent(value)} />)}
+      </VStack>
+      <Ground><UsageMeter {...meter(percent, { limits })} /></Ground>
+    </HStack>
+  );
+}
+
+const USAGE_ACCOUNT_EVENTS: StudioEvent[] = [
+  { type: 'usage.account', account: 'first', sessionId: 'sample', eventId: '1', seq: 1, ts: 1 },
+  { type: 'usage.limits', account: 'first', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 32 }], sessionId: 'sample', eventId: '2', seq: 2, ts: 2 },
+  { type: 'usage.account', account: 'second', sessionId: 'sample', eventId: '3', seq: 3, ts: 3 },
+  { type: 'usage.limits', account: 'first', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 64 }], sessionId: 'sample', eventId: '4', seq: 4, ts: 4 },
+  { type: 'usage.limits', account: 'second', availability: 'available', windows: [{ kind: 'seven_day', usedPercent: 7 }], sessionId: 'sample', eventId: '5', seq: 5, ts: 5 },
+];
+
+function AccountUsageStory(): React.JSX.Element {
+  const [step, setStep] = useState(0);
+  const state = foldSessionState(USAGE_ACCOUNT_EVENTS.slice(0, step === 0 ? 2 : step === 1 ? 4 : 5));
+  return (
+    <HStack gap={6} style={{ width: 560, height: 350, alignItems: 'flex-end', justifyContent: 'space-between' }} onKeyDown={(event) => {
+      if (event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      setStep((current) => Math.min(2, current + 1));
+    }}>
+      <Text style={{ alignSelf: 'flex-start' }}>{step === 0 ? 'First Claude account' : 'Second Claude account'}</Text>
+      <Ground><UsageMeter {...meter(40, { account: state.usageAccount ?? null, limits: planLimits(state.limits ?? []) })} /></Ground>
+    </HStack>
+  );
+}
+
 const CATEGORIES: Category[] = [
+  {
+    id: 'providers',
+    title: 'Claude and ChatGPT',
+    stories: [40, 78, 92].map((percent) => {
+      const id = `usage-provider-${usageSeverity(percent)}`;
+      return { id, title: `${percent}% context · Claude and ChatGPT`, wide: true, render: () => <ProviderComparison percent={percent} /> };
+    }),
+  },
   {
     id: 'ring',
     title: 'The ring, as context fills',
@@ -174,13 +242,13 @@ const CATEGORIES: Category[] = [
       {
         id: 'usage-tooltip-warn',
         title: 'Filling — 70% and up',
-        note: 'The consequence line appears: what the runtime is about to do to the conversation.',
+        note: 'The title names the context state while the reading stays in place.',
         render: () => <TooltipStory percent={78} />,
       },
       {
         id: 'usage-tooltip-critical',
         title: 'Almost full — 90% and up',
-        note: 'Red before the wall, not at it, and the line is now an instruction rather than a description.',
+        note: 'The context reading stays neutral, even near capacity.',
         render: () => <TooltipStory percent={95} />,
       },
     ],
@@ -189,11 +257,13 @@ const CATEGORIES: Category[] = [
     id: 'panel',
     title: 'The panel',
     stories: [
-      ...[40, 78, 92].flatMap((percent) => [1, 4].map((count) => {
+      { id: 'usage-transitions', title: 'Context transitions', note: 'Open the menu, then use the arrow keys to change context and plan limits.', render: () => <TransitionStory /> },
+      { id: 'usage-accounts', title: 'Plan usage when accounts change', note: 'Open the menu, then step forward to switch accounts and receive a new reading.', render: () => <AccountUsageStory /> },
+      ...[40, 78, 92].flatMap((percent) => [0, 1, 2, 4].map((count) => {
         const id = `usage-panel-${usageSeverity(percent)}-${count}`;
         return {
           id,
-          title: `${percent}% context · ${count === 1 ? 'one limit' : 'four limits'}`,
+          title: `${percent}% context · ${count === 0 ? 'context only' : count === 1 ? 'one limit' : count === 2 ? 'two limits' : 'four limits'}`,
           note: 'The open menu at the 280px minimum Project Chat width. Select this story to open it.',
           render: () => <PanelStory id={id} percent={percent} count={count} />,
         };
@@ -201,7 +271,7 @@ const CATEGORIES: Category[] = [
       {
         id: 'usage-panel-context-only',
         title: 'Context only',
-        note: 'What ships today. No backend reports a plan limit, so the section is absent — a lone heading over a gap reads as a panel that failed to load. Press the ring.',
+        note: 'When no plan limits are reported, the panel shows only context. Press the ring.',
         render: () => (
           <Ground>
             <UsageMeter {...meter(40)} />
@@ -211,7 +281,7 @@ const CATEGORIES: Category[] = [
       {
         id: 'usage-panel-with-limits',
         title: 'With plan limits',
-        note: 'The designed target. The rows are fixtures — the Agent SDK reports these windows on `SDKRateLimitEvent`, and nothing is wired to it yet.',
+        note: 'Claude plan windows use the same projection and rows as Project Chat. Press the ring.',
         render: () => (
           <Ground>
             <UsageMeter {...meter(40, { limits: LIMITS })} />
@@ -226,10 +296,12 @@ const CATEGORIES: Category[] = [
           <Ground>
             <UsageMeter
               {...meter(92, {
-                limits: LIMITS.map((l) => ({
-                  ...l,
-                  percent: Math.min(100, l.percent + 60),
-                  percentLabel: `${Math.min(100, l.percent + 60)}%`,
+                limits: LIMITS.map((limit) => ({
+                  ...limit,
+                  ...(limit.percent === undefined ? {} : {
+                    percent: Math.min(100, limit.percent + 60),
+                    percentLabel: `${Math.min(100, limit.percent + 60)}%`,
+                  }),
                 })),
               })}
             />

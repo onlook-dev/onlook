@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { IPC_EMIT, MAX_PROJECT_TABS } from '@studio/events';
 import { TabBook } from './book.js';
+import { testSelection } from './selection.test-support.js';
 import { ProjectOpens, type ProjectOpensPort } from './project-opens.js';
 import { planRestore } from './restore.js';
 import type { Tab } from './tab.js';
@@ -10,7 +11,7 @@ import type { TabViewPool } from './view-pool.js';
 function rig() {
   const log: string[] = [];
   const sent: [number, string][] = [];
-  const book = new TabBook(undefined);
+  const book = new TabBook(undefined, testSelection());
   book.finishBoot();
   Object.assign(book, { persist: () => { log.push('persist'); }, hasReachedProduct: () => true });
   const views = { noteActivity: (id: string) => { log.push(`activity:${id}`); } } as unknown as TabViewPool;

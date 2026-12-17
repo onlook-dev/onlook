@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { FrameToolbar } from './FrameToolbar.js';
 import { useCanvasStore } from '../store.js';
 import type { FrameNodeData } from '../model.js';
+import { seedFlags } from '../../flags/store.js';
 
 const URL = 'http://localhost:3000/';
 let root: Root | undefined;
@@ -26,11 +27,15 @@ afterEach(async () => {
   container?.remove();
   root = undefined;
   phases.length = 0;
+  seedFlags();
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount({ compact = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+async function mount({ data = DATA, compact = false, prefersFrameName = compact, below = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+  data?: FrameNodeData;
   compact?: boolean;
+  prefersFrameName?: boolean;
+  below?: boolean;
   hasControls?: boolean;
   needsRecovery?: boolean;
   onRefresh?: () => void;
@@ -42,10 +47,12 @@ async function mount({ compact = false, hasControls = true, needsRecovery = fals
     root!.render(
       <FrameToolbar
         frameId="frame-a"
-        data={DATA}
+        data={data}
         webviewRef={{ current: null }}
         isAddressOccluded={false}
         compact={compact}
+        prefersFrameName={prefersFrameName}
+        below={below}
         isAccented={false}
         hasControls={hasControls}
         needsRecovery={needsRecovery}
@@ -62,6 +69,71 @@ async function mount({ compact = false, hasControls = true, needsRecovery = fals
 }
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
+
+it('keeps Preview absent by default and shows it only when enabled', async () => {
+  seedFlags();
+  await mount();
+  expect(container!.querySelector('[data-testid="frame-preview"]')).toBeNull();
+  await act(async () => seedFlags({ 'preview-window': true }));
+  expect(container!.querySelector('[data-testid="frame-preview"]')).not.toBeNull();
+  await act(async () => seedFlags());
+  expect(container!.querySelector('[data-testid="frame-preview"]')).toBeNull();
+});
+
+it('lets the name wrap in a narrow Frame without changing its address field', async () => {
+  const pill = await mount({ compact: true, data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
+  const name = pill.querySelector('span[title="Pricing · Home"]');
+  expect(name?.textContent).toBe('Pricing · Home');
+  expect(name?.parentElement?.style.lineHeight).toBe('16px');
+  // Breaking anywhere split the name mid-word; `auto-phrase` is what keeps Japanese off a word's middle too (ONL-3650, ONL-3139).
+  expect((name as HTMLElement).style.overflowWrap).not.toBe('anywhere');
+  expect(name?.parentElement?.style.wordBreak).toBe('auto-phrase');
+  expect(name?.parentElement?.style.overflowWrap).toBe('normal');
+  await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(field()?.value).toBe(`${URL}pricing`);
+});
+
+it('shows the page on screen without losing the saved Frame name', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
+  expect(pill.textContent?.trim()).toBe('Pricing · Home');
+});
+
+it('spends the URL reserve on the name once a narrow Frame keeps its controls', async () => {
+  const pill = await mount({ prefersFrameName: true, data: { ...DATA, title: 'Welcome' } });
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
+  expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-1)');
+});
+
+it('holds the reserve open while the toolbar still shows the whole label', async () => {
+  const pill = await mount({ data: { ...DATA, title: 'Welcome' } });
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
+  expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-5)');
+});
+
+it.each(['compact', 'prefersFrameName', 'below'] as const)('prioritizes the saved home-page name with %s', async (placement) => {
+  const pill = await mount({ [placement]: true, data: { ...DATA, title: 'Welcome' } });
+  expect(pill.querySelector('span[title="Welcome · Home"]')?.textContent).toBe('Home');
+});
+
+it('shows the current address when the destination has no useful title', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing` } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000/pricing');
+});
+
+it('leaves the saved name in place before the configured page reports a title', async () => {
+  const pill = await mount({ data: { ...DATA, title: '' } });
+  expect(pill.textContent?.trim()).toBe('Home');
+});
+
+it('does not promote the previous page title while a new page loads', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Welcome', health: 'loading' } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000/pricing');
+});
+
+it('includes the hash route in the address fallback', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}#/pricing` } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000#/pricing');
+});
 
 it('keeps Reload reachable in a selected compact Frame that needs recovery (ONL-3415)', async () => {
   let reloads = 0;
@@ -103,6 +175,13 @@ async function openField() {
   expect(field() === null).toBe(false);
   expect(phases).toEqual([true]);
 }
+
+it('selects the current address when the field opens', async () => {
+  await openField();
+  const input = field()!;
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, URL.length]);
+});
 
 it('tells the node the address is open, and that it has closed again on Escape', async () => {
   await openField();

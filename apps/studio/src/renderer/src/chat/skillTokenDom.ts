@@ -15,7 +15,7 @@ export function findSkillToken(editable: HTMLElement, name: string): HTMLElement
   return editable.querySelector<HTMLElement>(`[${TOKEN_ATTR}][${VALUE_ATTR}="${CSS.escape(skillTokenValue(name))}"]`);
 }
 
-/** A serialized offset as a DOM point: a token counts its value and a `<br>` one newline, as the library's serializer does. */
+/** A token counts its value and a `<br>` one newline. Unwrap a token only when the offset cuts through its value. */
 function pointAt(editable: HTMLElement, target: number): { node: Node; offset: number } {
   let seen = 0;
   let found: { node: Node; offset: number } | undefined;
@@ -32,13 +32,20 @@ function pointAt(editable: HTMLElement, target: number): { node: Node; offset: n
         }
         seen += length;
       } else if (child instanceof HTMLElement) {
-        const atomic = child.hasAttribute(TOKEN_ATTR) ? (child.getAttribute(VALUE_ATTR) ?? '').length : child.tagName === 'BR' ? 1 : undefined;
+        const value = child.hasAttribute(TOKEN_ATTR) ? child.getAttribute(VALUE_ATTR) ?? '' : undefined;
+        const atomic = value?.length ?? (child.tagName === 'BR' ? 1 : undefined);
         if (atomic === undefined) {
           if (walk(child)) return true;
           continue;
         }
         if (target <= seen) {
           found = { node: parent, offset: index };
+          return true;
+        }
+        if (value !== undefined && target < seen + value.length) {
+          const text = editable.ownerDocument.createTextNode(value);
+          child.replaceWith(text);
+          found = { node: text, offset: target - seen };
           return true;
         }
         seen += atomic;
@@ -50,7 +57,7 @@ function pointAt(editable: HTMLElement, target: number): { node: Node; offset: n
   return found ?? { node: editable, offset: editable.childNodes.length };
 }
 
-/** Puts the caret across a serialized range so `insertToken` replaces exactly those characters. */
+/** Selects a serialized range so `insertToken` replaces exactly those characters, including inside a long paste. */
 export function selectSerialized(editable: HTMLElement, start: number, end: number): void {
   const selection = window.getSelection();
   if (!selection) return;

@@ -1,8 +1,8 @@
 import {
-  CANVAS_ARTIFACT_DEFAULT_BOX,
+  CANVAS_SAMPLE_DEFAULT_BOX,
   DEFAULT_FRAME_SIZE,
   displayUrl,
-  isArtifactNode,
+  isSampleNode,
   isBrowserNode,
   nextPosition,
   placeBeside,
@@ -26,9 +26,9 @@ import { composable, mintPageId, nextOrder, recomposed } from './compose.js';
 import { beginFrameDrawPatch, clearFrameDrawPatch, updateFrameDrawPatch } from './frameDraw.js';
 import { frameDrawBox, frameFlowNodes, newFrameUrl, type FrameDrawGesture } from './model.js';
 import type { CanvasState } from './store.js';
-import { forgetArtifact } from './artifact/artifactCache.js';
-import { deleteListedArtifact, useArtifactListing } from './artifact/listing.js';
-import { reportArtifactCreated, reportArtifactsPlaced, reportNodesCreated, reportSectionsCreated } from './telemetry.js';
+import { forgetArtifact } from './sample/artifactCache.js';
+import { deleteListedArtifact, useArtifactListing } from './sample/listing.js';
+import { reportSampleCreated, reportSamplesPlaced, reportNodesCreated, reportSectionsCreated } from './telemetry.js';
 import { dispatchCanvasOp, dispatchCanvasOps } from './wire.js';
 import { studio } from '../bridge.js';
 
@@ -38,7 +38,7 @@ export interface NodeFields {
   frameDraw: FrameDrawGesture | null;
   renamingFrameId: CanvasNodeId | null;
   /** The sketch a confirmation is standing over, named so the dialog can say what it destroys. */
-  artifactDeleteAsk: { nodeId: CanvasNodeId; title: string } | null;
+  sampleDeleteAsk: { nodeId: CanvasNodeId; title: string } | null;
 }
 
 export interface NodeActions {
@@ -54,16 +54,16 @@ export interface NodeActions {
     size?: { width: number; height: number },
     options?: { select?: boolean },
   ) => string;
-  /** Mints the artifact in the store first, so the node it places already has an id to resolve. */
-  addArtifact: (
+  /** Mints the Sample in the store first, so the node it places already has an id to resolve. */
+  addSample: (
     at?: { x: number; y: number },
     size?: { width: number; height: number },
   ) => Promise<string | undefined>;
-  /** Opens the confirmation that names the sketch; `deleteArtifact` is what the confirmation calls. */
-  askDeleteArtifact: (nodeId: CanvasNodeId) => void;
-  endDeleteArtifactAsk: () => void;
-  /** Destroys the artifact itself. The nodes showing it stay, and land in their missing state. */
-  deleteArtifact: (nodeId: CanvasNodeId) => Promise<void>;
+  /** Opens the confirmation that names the Sample; `deleteSample` is what the confirmation calls. */
+  askDeleteSample: (nodeId: CanvasNodeId) => void;
+  endDeleteSampleAsk: () => void;
+  /** Destroys the Sample itself. The nodes showing it stay, and land in their missing state. */
+  deleteSample: (nodeId: CanvasNodeId) => Promise<void>;
   /** `at` is exact, except dropped back on the source, where the anti-stack placement offsets it. */
   duplicateFrame: (id: string, at?: { x: number; y: number }) => string | undefined;
   duplicateSelectedFrame: () => string | undefined;
@@ -80,7 +80,7 @@ export interface NodeActions {
 }
 
 export function initialNodeFields(): NodeFields {
-  return { frameDraw: null, renamingFrameId: null, artifactDeleteAsk: null };
+  return { frameDraw: null, renamingFrameId: null, sampleDeleteAsk: null };
 }
 
 function mintDuplicate(
@@ -199,13 +199,13 @@ export const createNodeActions: StateCreator<CanvasState, [], [], NodeActions> =
       get().addSection(box ?? draw.anchor, box ?? undefined);
       return null;
     }
-    if (armed === 'artifact') {
+    if (armed === 'sample') {
       // Awaited by nobody: the store mints the id over IPC and the node lands on the echo.
-      void get().addArtifact(
+      void get().addSample(
         box === null ? { x: draw.anchor.x, y: draw.anchor.y } : { x: box.x, y: box.y },
         box === null ? undefined : { width: box.width, height: box.height },
       );
-      // The caller's answer is a `frame_created` method; an artifact reports its own two events (ONL-2568).
+      // The caller's answer is a `frame_created` method; a Sample reports its own two events (ONL-2568).
       return null;
     }
     const livePort =
@@ -225,13 +225,13 @@ export const createNodeActions: StateCreator<CanvasState, [], [], NodeActions> =
     set((state) => clearFrameDrawPatch(state) ?? state);
   },
 
-  addArtifact: async (at, size) => {
+  addSample: async (at, size) => {
     // The document is read before the await: a page switch mid-flight would otherwise land
     // the node on whichever page the user moved to.
     const before = get();
     const doc = before.doc;
     if (!doc) {
-      canvasLog.warn('addArtifact dropped: no document is open');
+      canvasLog.warn('addSample dropped: no document is open');
       return undefined;
     }
     const pageId = mintPageId(doc, before.currentPageId);
@@ -244,13 +244,13 @@ export const createNodeActions: StateCreator<CanvasState, [], [], NodeActions> =
       });
     if (made === undefined) return undefined;
     if ('code' in made) {
-      canvasLog.warn('addArtifact dropped: the store refused', { code: made.code });
+      canvasLog.warn('addSample dropped: the store refused', { code: made.code });
       return undefined;
     }
 
     const state = get();
     if (!state.doc) {
-      canvasLog.warn('addArtifact dropped: the document closed while the artifact was minted');
+      canvasLog.warn('addSample dropped: the document closed while the Sample was minted');
       return undefined;
     }
     const id = crypto.randomUUID();
@@ -261,51 +261,51 @@ export const createNodeActions: StateCreator<CanvasState, [], [], NodeActions> =
       node: {
         id,
         pageId,
-        kind: 'artifact',
+        kind: 'sample',
         // Blank, so the manifest's title is what the label shows until a user renames the node.
         name: '',
         x: position.x,
         y: position.y,
-        width: size?.width ?? CANVAS_ARTIFACT_DEFAULT_BOX.width,
-        height: size?.height ?? CANVAS_ARTIFACT_DEFAULT_BOX.height,
+        width: size?.width ?? CANVAS_SAMPLE_DEFAULT_BOX.width,
+        height: size?.height ?? CANVAS_SAMPLE_DEFAULT_BOX.height,
         order: nextOrder(state.doc),
-        content: { artifactId: made.artifact.id, title: made.artifact.title },
+        content: { sampleId: made.artifact.id, title: made.artifact.title },
       },
     });
     if (!accepted) {
-      canvasLog.warn('addArtifact dropped: the canvas refused the node');
+      canvasLog.warn('addSample dropped: the canvas refused the node');
       return undefined;
     }
     set((current) => recomposed(composable(current, { selectedNodeIds: [id] }), current.nodes));
-    reportArtifactCreated('click');
-    reportArtifactsPlaced('click', 1);
+    reportSampleCreated('click');
+    reportSamplesPlaced('click', 1);
     return id;
   },
 
-  askDeleteArtifact: (nodeId) => {
+  askDeleteSample: (nodeId) => {
     const nodes = get().doc?.nodes ?? {};
     const node = nodes[nodeId];
-    if (node === undefined || !isArtifactNode(node)) return;
+    if (node === undefined || !isSampleNode(node)) return;
     // The tag too, since the one thing this dialog must not be is ambiguous about which sketch it destroys.
     const artifactTitles = new Map((useArtifactListing.getState().records ?? []).map((artifact) => [artifact.id, artifact.title]));
     const labelOf = canvasNodeLabeller(Object.values(nodes).map(canvasNodeLabelFacts), t, artifactTitles);
-    set({ artifactDeleteAsk: { nodeId, title: labelOf(canvasNodeLabelFacts(node)) } });
+    set({ sampleDeleteAsk: { nodeId, title: labelOf(canvasNodeLabelFacts(node)) } });
   },
 
-  endDeleteArtifactAsk: () => {
-    set({ artifactDeleteAsk: null });
+  endDeleteSampleAsk: () => {
+    set({ sampleDeleteAsk: null });
   },
 
-  deleteArtifact: async (nodeId) => {
+  deleteSample: async (nodeId) => {
     const node = get().doc?.nodes[nodeId];
-    if (node === undefined || node.kind !== 'artifact') return;
-    const { artifactId } = node.content;
-    if (!(await deleteListedArtifact(artifactId))) {
-      canvasLog.warn('deleteArtifact refused');
+    if (node === undefined || node.kind !== 'sample') return;
+    const { sampleId } = node.content;
+    if (!(await deleteListedArtifact(sampleId))) {
+      canvasLog.warn('deleteSample refused');
       return;
     }
     // Every node pointing at it reads the absence rather than a cached hit (ONL-2568).
-    forgetArtifact(artifactId);
+    forgetArtifact(sampleId);
   },
 
   duplicateFrame: (id, at) => {

@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "data": {
+    "schemaVersion": 1,
+    "docId": "doc_legacy_sample",
+    "revision": 3,
+    "pages": {"pg_notes": {"id": "pg_notes", "name": "Studies", "order": 0}},
+    "nodes": {
+      "placement_copy": {
+        "kind": "artifact",
+        "id": "placement_copy",
+        "pageId": "pg_notes",
+        "name": "Artifact: alternate layout",
+        "x": 524,
+        "y": 0,
+        "width": 480,
+        "height": 640,
+        "order": 1,
+        "provenance": {"from": "placement_original", "at": "2026-12-15T10:01:00Z"},
+        "content": {
+          "artifactId": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+          "title": "Artifact: alternate layout",
+          "pagePath": "pages/alternate.html"
+        }
+      }
+    }
+  }
+}

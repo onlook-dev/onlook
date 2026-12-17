@@ -158,6 +158,7 @@ describe('every registered tool', () => {
       UNDO_CANVAS_TOOL_NAME,
       REDO_CANVAS_TOOL_NAME,
       DELETE_PAGE_TOOL_NAME,
+      'share_canvas_item',
     ]);
   });
 

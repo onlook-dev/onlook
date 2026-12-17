@@ -11,6 +11,7 @@ import {
   type CostSample,
 } from './reduce.js';
 import { t } from '@studio/i18n';
+import { ClaudePlanUsage } from './plan-usage.js';
 
 function makeLog(): { log: EventLog; emitted: StudioEvent[] } {
   const emitted: StudioEvent[] = [];
@@ -420,6 +421,29 @@ describe('turn end', () => {
     const failedEnd = failed.emitted.find((e) => e.type === 'tool.end');
     if (failedEnd?.type !== 'tool.end') throw new Error('shape');
     expect(failedEnd.status).toBe('failed');
+  });
+
+  it('ends a call Claude Code skipped as canceled, and a call that ran and failed as failed (ONL-3643)', () => {
+    const { log, emitted } = makeLog();
+    const skippedText = '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]';
+    for (const id of ['toolu_skipped', 'toolu_failed']) {
+      log.ensureToolStart(id, 'Bash', { command: 'cat notes.txt' }, 'in_progress', { source: 'assistant' });
+    }
+    handleSdkMessage(log, {
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_skipped', is_error: true, content: skippedText }] },
+      tool_result_meta: [{ id: 'toolu_skipped', non_execution_kind: 'cancelled' }],
+    });
+    handleSdkMessage(log, {
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_failed', is_error: true, content: `Exit code 1\n${skippedText}` }] },
+      tool_result_meta: [{ id: 'toolu_failed', permission_decision: { decision: 'accept', source: 'config' } }],
+    });
+
+    expect(emitted.flatMap((event) => (event.type === 'tool.end' ? [[event.toolCallId, event.status]] : []))).toEqual([
+      ['toolu_skipped', 'canceled'],
+      ['toolu_failed', 'failed'],
+    ]);
   });
 
   it("reads the SDK's own abort reasons as an interrupt, with or without the host's flag (ONL-2180)", () => {
@@ -874,7 +898,7 @@ describe('image capture at tool results (ONL-1881)', () => {
 });
 
 describe('the rate limit the reducer used to drop (ONL-2197)', () => {
-  it('maps a rate_limit_event onto a typed window and counts as no drift', () => {
+  it('leaves rate_limit_event publication to the session owner and counts as no drift', () => {
     const { log, emitted } = makeLog();
     handleSdkMessage(log, {
       type: 'rate_limit_event',
@@ -886,38 +910,8 @@ describe('the rate limit the reducer used to drop (ONL-2197)', () => {
       },
     });
 
-    expect(types(emitted)).toEqual(['usage.limits']);
-    const [event] = emitted;
-    if (event?.type !== 'usage.limits') throw new Error('shape');
-    expect(event.windows).toEqual([
-      { kind: 'seven_day_opus', usedPercent: 82, resetsAt: 1_790_000_000, status: 'allowed_warning' },
-    ]);
+    expect(emitted).toEqual([]);
     expect(log.unmappedTypes.size).toBe(0);
-  });
-
-  it('leaves an unreported utilization absent, never zero', () => {
-    const { log, emitted } = makeLog();
-    handleSdkMessage(log, {
-      type: 'rate_limit_event',
-      rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' },
-    });
-
-    const [event] = emitted;
-    if (event?.type !== 'usage.limits') throw new Error('shape');
-    expect(event.windows[0]).toEqual({ kind: 'five_hour', status: 'allowed' });
-    expect(event.windows[0]).not.toHaveProperty('usedPercent');
-  });
-
-  it('normalises a millisecond-scale reset, because only codex documents its unit', () => {
-    const { log, emitted } = makeLog();
-    handleSdkMessage(log, {
-      type: 'rate_limit_event',
-      rate_limit_info: { status: 'rejected', rateLimitType: 'overage', resetsAt: 1_790_000_000_000 },
-    });
-
-    const [event] = emitted;
-    if (event?.type !== 'usage.limits') throw new Error('shape');
-    expect(event.windows[0]?.resetsAt).toBe(1_790_000_000);
   });
 
   it('a blocking_limit ending is rate_limited, and still does not touch the connection', () => {
@@ -1006,14 +1000,17 @@ describe('the Claude token narrowing (ONL-2197)', () => {
 });
 
 describe('a failed turn reports the reason the SDK declared (ONL-2463)', () => {
-  it('folds a Claude rate-limit event into the ended turn’s local-clock snapshot', () => {
+  it('folds a Claude rate-limit event into the ended turn’s local-clock snapshot', async () => {
     const { log, emitted } = makeLog();
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
-    handleSdkMessage(log, { type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', status: 'rejected', resetsAt, utilization: 100 } });
+    const usage = new ClaudePlanUsage({ accountInfo: async () => ({ email: 'reduce@example.test' }) }, (update) => log.push({ type: 'usage.limits', ...update }), (account) => log.push({ type: 'usage.account', account }), { persist: false });
+    await usage.verifyAccount();
+    usage.acceptEvent({ rateLimitType: 'five_hour', status: 'rejected', resetsAt, utilization: 100 });
     handleSdkMessage(log, { type: 'result', subtype: 'success', is_error: true, terminal_reason: 'blocking_limit' });
     const state = foldSessionState(emitted);
     const row = state.items.find((item) => item.kind === 'error');
     expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'session', resetsAt });
+    expect(state.limits?.[0]?.status).toBe('rejected');
     expect(state.limits?.[0]?.usedPercent).toBe(100);
   });
   it('billing failures carry their own code and cannot retry (ONL-2454)', () => {

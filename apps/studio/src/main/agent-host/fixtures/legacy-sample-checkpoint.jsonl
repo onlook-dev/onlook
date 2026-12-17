@@ -1,0 +1,1 @@
+{"version":1,"cwd":"PROJECT_PATH","journalId":"f46c77ea-3dee-4ce4-bc9e-eb95c8953f19","harness":"claude","start":1,"events":[{"type":"message.user","sessionId":"session-legacy","eventId":"follow-up","seq":2,"ts":1765450810000,"turnId":"turn-2","text":"Try the alternate.","attachments":[{"kind":"artifact","artifactId":"bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb","title":"Alternate"}]}]}

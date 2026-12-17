@@ -9,6 +9,7 @@ import { TabCloser } from './closer.js';
 import { TabOpener } from './opener.js';
 import { TabNavigation } from './navigation.js';
 import { TabPresence } from './presence.js';
+import { PreviewViews } from './preview.js';
 import { TabPresentation } from './presentation.js';
 import { ProjectOpens } from './project-opens.js';
 import { send } from './send.js';
@@ -51,13 +52,26 @@ export interface TabSeams {
 export function composeTabs(seams: TabSeams): TabPieces {
   const navigation = new TabNavigation();
   const tabsChanged = (): void => {
+    pieces.activation.reconcilePreviews();
     navigation.tabShown(pieces.book.selectedId, pieces.book.tabIds);
     pieces.views.presentRecovery();
     pieces.strip.broadcast();
   };
-  const activate = (id: string, method: TabSelectMethod, tookSpare?: boolean): void => pieces.activation.activate(id, method, tookSpare);
+  const activate = (id: string, method: TabSelectMethod, tookSpare?: boolean): void => {
+    pieces.activation.activate(id, method, tookSpare);
+  };
 
-  const book = new TabBook(seams.saved);
+  const activation = new TabActivation({
+    get book() { return pieces.book; },
+    get window() { return pieces.window; },
+    get views() { return pieces.views; },
+    get presentation() { return pieces.presentation; },
+    get presence() { return pieces.presence; },
+    createPreview: (id, name, url, worktreePath) => new PreviewViews(id, name, url, worktreePath, pieces.window, () => pieces.activation.closePreview(id)),
+    followSettingsRequest: (leavingId) => pieces.settingsRequest.follow(leavingId),
+    tabsChanged,
+  });
+  const book = new TabBook(seams.saved, activation);
   const window = seams.window({
     // ⌘-tab away and the keyup never arrives, so the legends would stay up forever.
     focusTold: (isFocused) => {
@@ -70,12 +84,18 @@ export function composeTabs(seams: TabSeams): TabPieces {
     laidOut: (body) => {
       pieces.views.resize(body);
       pieces.presentation.viewsResized();
+      for (const record of book.previews.values()) record.surface.layout();
     },
     flushDrafts: () => flushComposerDrafts(),
     closed: () => {
+      pieces.activation.disposePreviews();
       pieces.presentation.clearPresentDeadline();
       // A closed window has no screen to uncover onto, and `uncover` would reach a destroyed view.
       pieces.presentation.dropCover();
+    },
+    raisePreview: () => {
+      const selected = activation.selection;
+      if (selected?.kind === 'preview') book.previews.get(selected.id)?.surface.show();
     },
   });
   const views = new TabViewPool(book, window, {
@@ -91,10 +111,6 @@ export function composeTabs(seams: TabSeams): TabPieces {
   });
   const presentation = new TabPresentation(book, window, views, tabsChanged);
   const presence = new TabPresence(book, window, () => serverHost()?.refreshVisibility());
-  const activation = new TabActivation(book, window, views, presentation, presence, {
-    followSettingsRequest: (leavingId) => pieces.settingsRequest.follow(leavingId),
-    tabsChanged,
-  });
   const opens = new ProjectOpens(book, views, {
     open: (createFrom, method, request) => pieces.opener.open(createFrom, method, request),
     activate,

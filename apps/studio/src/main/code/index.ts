@@ -10,6 +10,7 @@ import {
   type CodeIdentifyRequest,
   type CodeIdentifyResult,
   type CodeComponentMapResult,
+  type CodeMapRequest,
   type CodeMapResult,
   type CodeWriteResult,
 } from '@studio/events';
@@ -31,6 +32,10 @@ function identify(req: CodeIdentifyRequest): Promise<CodeIdentifyResult> {
     { frameId: req.frameId, webContentsId: frameMirror().peek(req.docId, req.frameId)?.webContentsId },
     req,
   );
+}
+
+export function mapElementSource(worktree: string, request: CodeMapRequest): Promise<CodeMapResult> {
+  return mapSelection({ worktree, identify, fetchText: fetchTextFromFrame, ownsPage: (url) => projectOwnsPage(worktree, url), search: (query) => searchCode(worktree, { query }) }, request);
 }
 
 const unaddressable = { ok: false, decline: 'unaddressable' } as const;
@@ -60,16 +65,7 @@ export function registerCodeHandlers(): void {
   );
   handle(
     IPC_INVOKE.codeMap,
-    (project, req): Promise<CodeMapResult> => mapSelection(
-      {
-        worktree: project.root,
-        identify,
-        fetchText: fetchTextFromFrame,
-        ownsPage: (url) => projectOwnsPage(project.root, url),
-        search: (query) => searchCode(project.root, { query }),
-      },
-      req,
-    ),
+    (project, req): Promise<CodeMapResult> => mapElementSource(project.root, req),
     () => unaddressable,
   );
 }

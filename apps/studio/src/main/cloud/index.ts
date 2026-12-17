@@ -10,10 +10,12 @@ import { resolvePicture } from '../identity/picture.js';
 import { createOnlookClient as createLocalOnlookClient } from './local-client.js';
 import { profileFor, type KeptPicture } from './profile.js';
 import { requireStudioTabSender } from '../tabs/sender.js';
-import type { CloudIdentity, OnlookClient, SessionChange } from './client.js';
+import type { AgentRelayDevice, AgentRelayExecutor, CloudIdentity, OnlookClient, SessionChange } from './client.js';
 import { log } from '../log/index.js';
 import { createAccountActions } from './account-actions.js';
+import { agentAccess } from './agent-access.js';
 import { createSessionEpoch } from './session-epoch.js';
+import { holdRelay } from './relay-holder.js';
 import { noteOnlookSession } from './access.js';
 import { capabilities } from './capabilities.js';
 import { cloudBuildForProof } from '../diagnostics/gate.js';
@@ -24,6 +26,8 @@ import { createLaunchSessionCheck } from './launch-session.js';
 import { trackLaunchActivity } from './launch-activity.js';
 import { launchSessionProofProvider } from './launch-session-proof.js';
 import { createSessionLifecycle } from './session-lifecycle.js';
+import { setCanvasSharing } from './share.js';
+import { shareFixture } from './share-proof.js';
 
 let proof: ReturnType<typeof launchSessionProofProvider>;
 let proofRead = false;
@@ -40,6 +44,7 @@ function providerIdentity(): CloudIdentity {
   return proofProvider()?.identity ?? cloudIdentity;
 }
 let client: OnlookClient = createLocalOnlookClient();
+let fixtureShare: OnlookClient['shareCanvasItem'];
 const sessionListeners = new Set<() => void>();
 
 export function onAccountSessionChanged(listener: () => void): () => void {
@@ -51,9 +56,28 @@ export function githubBackend(): OnlookClient['github'] {
   return flagOn('github-import') ? client.github : undefined;
 }
 
+const relayHolder = holdRelay({
+  link: (link) => log('cloud').info('agent relay link', { link }),
+  failed: (step, error) => log('cloud').warn('agent relay not attached', { step, error: error instanceof Error ? error.message : 'unknown' }),
+});
+
+export function offerAgentRelay(executor: AgentRelayExecutor, device: AgentRelayDevice): void {
+  relayHolder.offer(executor, device);
+}
+
+export function agentRelay(): OnlookClient['agentRelay'] {
+  return flagOn('cloud-mcp') ? client.agentRelay : undefined;
+}
+
 export function reportSubmission(): OnlookClient['submitReport'] {
   return client.submitReport?.bind(client);
 }
+
+setCanvasSharing(() => {
+  const share = fixtureShare ?? client.shareCanvasItem;
+  if (!share || accountState?.shareEnabled !== true || providerState().session !== 'signed-in') return undefined;
+  return { epoch: accountState.sessionEpoch ?? -1, share: share.bind(client) };
+});
 let initialized = false;
 let picture: KeptPicture | null = null;
 let unsubscribeTokens: (() => void) | undefined;
@@ -119,11 +143,12 @@ function accountSnapshot(): OnlookState {
   const epoch = sessionEpoch(state.session, identity);
   const providerChanged = state !== previousProviderState;
   const teamsEnabled = flagOn('teams') && capabilities().teams;
+  const shareEnabled = state.session === 'signed-in' && identity !== null && (fixtureShare !== undefined || typeof client.shareCanvasItem === 'function');
   const step = providerIdentity().signInStep();
   const sessionEnded = session.ended();
-  if (accountState === undefined || providerChanged || epoch !== accountState.sessionEpoch || teamsEnabled !== accountState.teamsEnabled || step !== accountState.signInStep || sessionEnded !== accountState.sessionEnded) {
+  if (accountState === undefined || providerChanged || epoch !== accountState.sessionEpoch || teamsEnabled !== accountState.teamsEnabled || shareEnabled !== (accountState.shareEnabled === true) || step !== accountState.signInStep || sessionEnded !== accountState.sessionEnded) {
     const previous = accountState;
-    accountState = { ...state, revision: (previous?.revision ?? -1) + 1, sessionEpoch: epoch, teamsEnabled, signInStep: step, sessionEnded };
+    accountState = { ...state, revision: (previous?.revision ?? -1) + 1, sessionEpoch: epoch, teamsEnabled, ...(shareEnabled ? { shareEnabled } : {}), signInStep: step, sessionEnded };
     previousProviderState = state;
     if (previous?.sessionEpoch !== epoch) {
       for (const listener of sessionListeners) listener();
@@ -131,6 +156,10 @@ function accountSnapshot(): OnlookState {
     if (previous !== undefined && !providerChanged) broadcastToRenderers(IPC_EMIT.onlookState, accountState);
   }
   return accountState;
+}
+
+export function refreshTeamsAvailability(): void {
+  accountSnapshot();
 }
 
 function signInMethod(method: unknown): OnlookSignInMethod | undefined {
@@ -240,6 +269,25 @@ async function ensureAccountConfigured(): Promise<boolean> {
 }
 
 export function registerOnlookHandlers(): void {
+  const access = agentAccess({
+    relay: agentRelay,
+    isSignedIn: () => accountSnapshot().session === 'signed-in',
+    revoked: (kind, outcome) => capture('outside_agent_access_revoked', { client_kind: kind, outcome }),
+  });
+  handle(IPC_INVOKE.agentAccessList, async (event) => {
+    requireStudioTabSender(event, everyRenderer());
+    return access.list().catch((error: unknown) => {
+      log('cloud').warn('agent access list failed', { code: error instanceof Error ? error.name : 'unknown' });
+      throw error;
+    });
+  });
+  handle(IPC_INVOKE.agentAccessRevoke, async (event, clientId: unknown) => {
+    requireStudioTabSender(event, everyRenderer());
+    return access.revoke(clientId).catch((error: unknown) => {
+      log('cloud').warn('agent access revoke failed', { code: error instanceof Error ? error.name : 'unknown' });
+      throw error;
+    });
+  });
   handle(IPC_INVOKE.onlookTeamCommand, async (event, command: unknown) => {
     requireStudioTabSender(event, everyRenderer());
     if (!isTeamCommand(command)) return { ok: false, error: 'invalid-request' };
@@ -306,6 +354,8 @@ async function initializeCloud(): Promise<void> {
     };
     installed = createClient(options);
     client = installed;
+    fixtureShare = shareFixture();
+    relayHolder.serve(client.agentRelay);
     // Set once a client exists: earlier, a throw from the line above latches a failed install for the launch; later, a retry would leak this client's listeners (ONL-2950).
     initialized = true;
     // The provider's own state carries no revision or session epoch; the snapshot adds both (ONL-2780).
@@ -393,6 +443,8 @@ function discardInstall(started: readonly (() => void)[], installed: OnlookClien
   initialized = false;
   if (installed === undefined) return;
   client = createLocalOnlookClient();
+  fixtureShare = undefined;
+  relayHolder.serve(client.agentRelay);
   session.signOut();
   // Asked before the publish below, which can throw through a provider half-loaded, and which would then leave this client open (ONL-2950).
   void closeRetired(installed);

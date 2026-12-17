@@ -4,7 +4,7 @@ import {
   createFramePlacement,
   portFollowOps,
   resolveCreateFrameOps,
-  resolveCreateArtifactOps,
+  resolveCreateSampleOps,
   resolveCreatePageOps,
   resolveCreateTextOps,
   resolveDeletePageOps,
@@ -56,12 +56,12 @@ const ops = (resolved: CanvasOp[] | { reason: string }): CanvasOp[] => {
   return resolved;
 };
 
-it('places artifacts at remembered dimensions before finding a landing beside another node', () => {
+it('places Samples at remembered dimensions before finding a landing beside another node', () => {
   const doc = docOf([frame('anchor', CHECKOUT, 0, 0)]);
-  const request = { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Study', pagePath: 'pages/index.html', beside: 'anchor', side: 'left' as const };
-  const remembered = ops(resolveCreateArtifactOps(doc, { ...request, dimensions: { width: 900, height: 500 } }));
+  const request = { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Study', pagePath: 'pages/index.html', beside: 'anchor', side: 'left' as const };
+  const remembered = ops(resolveCreateSampleOps(doc, { ...request, dimensions: { width: 900, height: 500 } }));
   expect(remembered[0]).toMatchObject({ type: 'create', node: { x: -900 - PLACEMENT_GAP, width: 900, height: 500, pageId: CHECKOUT } });
-  expect(ops(resolveCreateArtifactOps(doc, request))[0]).toMatchObject({ node: { width: 480, height: 640 } });
+  expect(ops(resolveCreateSampleOps(doc, request))[0]).toMatchObject({ node: { width: 480, height: 640 } });
 });
 
 const refusal = (resolved: CanvasOp[] | { reason: string }): string => {

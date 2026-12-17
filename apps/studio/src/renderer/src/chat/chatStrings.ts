@@ -73,6 +73,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
       stepsFailed: t('chat.tool.row.stepsFailed'),
       stepsRunningFailed: t('chat.tool.row.stepsRunningFailed'),
       commandsVerb: { running: t('chat.tool.row.commandsRan.running'), done: t('chat.tool.row.commandsRan.done') },
+      commandsFailed: t('chat.tool.row.commandsRan.failed'),
       overflow: t('chat.tool.row.overflow'),
       lineCount: t('chat.tool.row.lineCount'),
     },

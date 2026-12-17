@@ -11,6 +11,7 @@ const STRINGS: ToolRowsStrings = {
   stepsFailed: 'Ran {count} steps, {failed} failed',
   stepsRunningFailed: 'Running {count} steps, {failed} failed',
   commandsVerb: { running: 'Running {target}', done: 'Ran {target}' },
+  commandsFailed: 'Ran {count} commands, {failed} failed',
   overflow: '+{count} more',
   lineCount: '{count} lines',
 };

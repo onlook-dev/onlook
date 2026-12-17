@@ -95,50 +95,50 @@ const arrived = (value: unknown): CanvasOp => value as CanvasOp;
 const homeUrlOf = (doc: CanvasDoc | null | undefined, id: string): string | undefined =>
   (doc?.nodes[id] as BrowserNode | undefined)?.content.homeUrl;
 
-describe('the artifact kind (ONL-2568)', () => {
-  const artifact = {
+describe('the sample kind (ONL-2568)', () => {
+  const sample = {
     id: 'ar_1',
     pageId: FIXTURE_PAGE,
-    kind: 'artifact' as const,
+    kind: 'sample' as const,
     name: '',
     x: 10,
     y: 20,
     width: 480,
     height: 640,
     order: 9,
-    content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing idea' },
+    content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing idea' },
   };
 
-  it('accepts a node carrying a minted artifact id, and the document round-trips it', () => {
+  it('accepts a node carrying a minted sample id, and the document round-trips it', () => {
     const doc = fixtureDoc();
-    const { doc: next } = accept(applyOp(doc, { type: 'create', node: artifact }, context));
+    const { doc: next } = accept(applyOp(doc, { type: 'create', node: sample }, context));
 
-    expect(next.nodes['ar_1']).toEqual(artifact);
+    expect(next.nodes['ar_1']).toEqual(sample);
     // Never bytes and never a path: the store is the only thing that resolves the id.
     expect(JSON.stringify(next.nodes['ar_1'])).not.toContain('/');
   });
 
-  it('refuses a node whose artifact id is not one Studio minted', () => {
-    for (const artifactId of ['', '../escape', '/etc/passwd', 'AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA', 'nope']) {
+  it('refuses a node whose sample id is not one Studio minted', () => {
+    for (const sampleId of ['', '../escape', '/etc/passwd', 'AAAAAAAA-1111-4111-8111-AAAAAAAAAAAA', 'nope']) {
       const reason = expectRejection(
         fixtureDoc(),
-        arrived({ type: 'create', node: { ...artifact, content: { artifactId, title: 'x' } } }),
+        arrived({ type: 'create', node: { ...sample, content: { sampleId, title: 'x' } } }),
       );
-      expect(reason).toContain('artifact');
+      expect(reason).toContain('sample');
     }
   });
 
   it('refuses a kind this build does not recognise, naming it', () => {
     const reason = expectRejection(
       fixtureDoc(),
-      arrived({ type: 'create', node: { ...artifact, kind: 'hologram' } }),
+      arrived({ type: 'create', node: { ...sample, kind: 'hologram' } }),
     );
     expect(reason).toContain('unknown node kind');
     expect(reason).toContain('hologram');
   });
 
-  it('resizes and moves an artifact the way the kind intends, and renames it', () => {
-    const made = accept(applyOp(fixtureDoc(), { type: 'create', node: artifact }, context)).doc;
+  it('resizes, moves, and renames a Sample', () => {
+    const made = accept(applyOp(fixtureDoc(), { type: 'create', node: sample }, context)).doc;
 
     const resized = accept(
       applyOp(made, { type: 'resize', id: 'ar_1', x: 10, y: 20, width: 300, height: 400 }, context),
@@ -150,7 +150,7 @@ describe('the artifact kind (ONL-2568)', () => {
   });
 
   it('refuses the setters that belong to another kind', () => {
-    const made = accept(applyOp(fixtureDoc(), { type: 'create', node: artifact }, context)).doc;
+    const made = accept(applyOp(fixtureDoc(), { type: 'create', node: sample }, context)).doc;
 
     expect(expectRejection(made, { type: 'set-home-url', id: 'ar_1', homeUrl: 'http://x' })).toBeTruthy();
     expect(
@@ -160,13 +160,13 @@ describe('the artifact kind (ONL-2568)', () => {
   });
 
   it('removes and undoes, so a placement rides the canvas undo like any other node', () => {
-    const made = accept(applyOp(fixtureDoc(), { type: 'create', node: artifact }, context)).doc;
+    const made = accept(applyOp(fixtureDoc(), { type: 'create', node: sample }, context)).doc;
     const removal = accept(applyOp(made, { type: 'remove', id: 'ar_1' }, context));
     expect(removal.doc.nodes['ar_1']).toBeUndefined();
 
     const inverse = invertOp(removal.entry);
     const restored = accept(applyOp(removal.doc, inverse, context)).doc;
-    expect(restored.nodes['ar_1']).toEqual(artifact);
+    expect(restored.nodes['ar_1']).toEqual(sample);
   });
 });
 

@@ -18,6 +18,23 @@ interface Signature {
   SignerCertificate: { Subject: string };
 }
 
+function signatureProblem(stdout: string, updateFile: string, publisherNames: string[]): string | null {
+  const signature = JSON.parse(stdout.trim()) as Signature;
+  if (signature.Status !== 0) return 'The Windows update signature is not valid.';
+  if (typeof signature.Path === 'string' && win32.normalize(signature.Path) !== win32.normalize(updateFile)) {
+    throw new Error('The Windows update signature refers to a different file.');
+  }
+  const subject = parseDn(signature.SignerCertificate.Subject);
+  for (const name of publisherNames) {
+    const distinguishedName = parseDn(name);
+    const matches = distinguishedName.size
+      ? [...distinguishedName].every(([key, value]) => subject.get(key) === value)
+      : subject.get('CN') === name;
+    if (matches) return null;
+  }
+  return 'The Windows update publisher does not match.';
+}
+
 export function createWindowsSignatureVerifier(
   run: RunPowerShell = promisify(execFile),
   windowsRelease: () => string = release,
@@ -41,21 +58,13 @@ export function createWindowsSignatureVerifier(
         "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 }; Get-AuthenticodeSignature -LiteralPath $env:ONLOOK_UPDATE_FILE | ConvertTo-Json -Compress",
         20_000,
       );
-      if (stderr) throw new Error('Cannot read the Windows update signature.');
-      const signature = JSON.parse(stdout.trim()) as Signature;
-      if (signature.Status !== 0) return 'The Windows update signature is not valid.';
-      if (typeof signature.Path === 'string' && win32.normalize(signature.Path) !== win32.normalize(updateFile)) {
-        throw new Error('The Windows update signature refers to a different file.');
+      try {
+        const problem = signatureProblem(stdout, updateFile, publisherNames);
+        if (!stderr || problem === null) return problem;
+      } catch (error) {
+        if (!stderr) throw error;
       }
-      const subject = parseDn(signature.SignerCertificate.Subject);
-      for (const name of publisherNames) {
-        const distinguishedName = parseDn(name);
-        const matches = distinguishedName.size
-          ? [...distinguishedName].every(([key, value]) => subject.get(key) === value)
-          : subject.get('CN') === name;
-        if (matches) return null;
-      }
-      return 'The Windows update publisher does not match.';
+      throw new Error('Cannot read the Windows update signature.');
     } catch (error) {
       const version = windowsRelease();
       if (version.startsWith('6.') && !version.startsWith('6.3')) return null;

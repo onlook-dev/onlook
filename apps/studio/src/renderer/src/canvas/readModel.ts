@@ -23,14 +23,14 @@ import {
 import { FRAME_LOAD_SEED, frameHealthOf, frameLoadFailureOf, type FrameLoad } from './frame/frameLoad.js';
 import { renderedCanvasText } from './text/placement.js';
 import {
-  ARTIFACT_NODE_TYPE,
+  SAMPLE_NODE_TYPE,
   SECTION_NODE_TYPE,
   FRAME_NODE_TYPE,
   framePointedUrl,
   IMAGE_NODE_TYPE,
   TEXT_NODE_TYPE,
-  type ArtifactFlowNode,
-  type ArtifactNodeData,
+  type SampleFlowNode,
+  type SampleNodeData,
   type CanvasFlowNode,
   type FrameNode,
   type FrameNodeData,
@@ -305,9 +305,9 @@ function isImageDataUnchanged(a: ImageNodeData, b: ImageNodeData): boolean {
   );
 }
 
-function isArtifactDataUnchanged(a: ArtifactNodeData, b: ArtifactNodeData): boolean {
+function isSampleDataUnchanged(a: SampleNodeData, b: SampleNodeData): boolean {
   return (
-    a.artifactId === b.artifactId &&
+    a.sampleId === b.sampleId &&
     a.pagePath === b.pagePath &&
     a.title === b.title &&
     a.name === b.name &&
@@ -330,8 +330,8 @@ function isUnchanged(candidate: CanvasFlowNode, previous: CanvasFlowNode): boole
   if (candidate.type === IMAGE_NODE_TYPE && previous.type === IMAGE_NODE_TYPE) {
     return isImageDataUnchanged(candidate.data, previous.data);
   }
-  if (candidate.type === ARTIFACT_NODE_TYPE && previous.type === ARTIFACT_NODE_TYPE) {
-    return isArtifactDataUnchanged(candidate.data, previous.data);
+  if (candidate.type === SAMPLE_NODE_TYPE && previous.type === SAMPLE_NODE_TYPE) {
+    return isSampleDataUnchanged(candidate.data, previous.data);
   }
   return false;
 }
@@ -421,19 +421,19 @@ export function composeCanvasNodes(
               },
             } satisfies ImageFlowNode);
 
-          case 'artifact': {
+          case 'sample': {
             const quote = input.frameQuotes.byFrame[node.id];
             return keepIdentity({
               ...box,
-              type: ARTIFACT_NODE_TYPE,
+              type: SAMPLE_NODE_TYPE,
               data: {
-                artifactId: node.content.artifactId,
+                sampleId: node.content.sampleId,
                 ...(node.content.pagePath === undefined ? {} : { pagePath: node.content.pagePath }),
                 title: node.content.title,
                 name: node.name,
                 ...(quote === undefined ? {} : { quote, quoteTurnRunning: input.frameQuotes.turnRunning }),
               },
-            } satisfies ArtifactFlowNode);
+            } satisfies SampleFlowNode);
           }
 
           case 'browser': {

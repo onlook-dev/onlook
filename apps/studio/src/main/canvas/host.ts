@@ -72,13 +72,13 @@ import { frameBindings } from '../frames/bindings.js';
 export const logger = log('canvas');
 
 export interface CanvasHostDeps {
-  /** Checks every artifact a batch places still resolves, keeping its id: nothing here mints a copy. */
+  /** Checks every Sample a batch places still resolves, keeping its id: nothing here mints a copy. */
   preparePlacements?: (ops: readonly CanvasOp[], author: CanvasOpAuthor) => Promise<{ ok: true; ops: CanvasOp[] } | { ok: false; reason: string }>;
   onPlacementsCommitted?: (ops: readonly CanvasOp[], author: CanvasOpAuthor, worktreePath: string) => void;
   store: CanvasDocumentStore;
   emitUpdate(update: CanvasUpdate): void;
   onDocumentApplied?(before: CanvasDoc, after: CanvasDoc, op: CanvasOp, author: CanvasOpAuthor): void;
-  saveArtifactDimensions?(artifactId: string, dimensions: { width: number; height: number }, options?: { onlyIfUnset?: boolean }): void;
+  saveSampleDimensions?(sampleId: string, dimensions: { width: number; height: number }, options?: { onlyIfUnset?: boolean }): void;
   emitRejection(rejection: CanvasRejection): void;
   /** Never a capture: the counter and the cooldown are the service's (ONL-2471). */
   markDirty(docId: CanvasDocId): void;
@@ -202,7 +202,7 @@ export interface CanvasHost {
   observe(worktreePath: string, listener: (snapshot: CanvasPagedSnapshot) => void): () => void;
   /** Refuses a page the document does not hold and a divider; neither is a place a reader can rest (ONL-2488). */
   setCurrentPage(docId: CanvasDocId, pageId: CanvasPageId): Promise<void>;
-  artifactChanged(artifactId: string): void;
+  sampleChanged(sampleId: string): void;
   /** No flush: a persist landing after the wipe resurrects a deleted file. */
   discard(): void;
   /** Both stacks: an undo moves its entry onto the redo stack, and a redo puts the node back on the canvas (ONL-2486). */
@@ -297,7 +297,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
     if (result.entry.op.type === 'resize' || (result.entry.op.type === 'create' && via === undefined)) {
       const nodeId = result.entry.op.type === 'resize' ? result.entry.op.id : result.entry.op.node.id;
       const resized = result.doc.nodes[nodeId];
-      if (resized?.kind === 'artifact') deps.saveArtifactDimensions?.(resized.content.artifactId, { width: resized.width, height: resized.height }, { onlyIfUnset: result.entry.op.type === 'create' });
+      if (resized?.kind === 'sample') deps.saveSampleDimensions?.(resized.content.sampleId, { width: resized.width, height: resized.height }, { onlyIfUnset: result.entry.op.type === 'create' });
     }
     slot.doc = result.doc;
     notify(key);
@@ -699,9 +699,9 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
       });
     },
 
-    artifactChanged: (artifactId) => {
+    sampleChanged: (sampleId) => {
       for (const { doc } of documents.values()) {
-        if (Object.values(doc.nodes).some((node) => node.kind === 'artifact' && node.content.artifactId === artifactId)) {
+        if (Object.values(doc.nodes).some((node) => node.kind === 'sample' && node.content.sampleId === sampleId)) {
           deps.markDirty(doc.docId);
         }
       }
@@ -742,14 +742,14 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
 }
 
 export const host = createCanvasHost({
-  saveArtifactDimensions: (id, dimensions, options) => {
+  saveSampleDimensions: (id, dimensions, options) => {
     const result = artifactStore().saveDimensions(id, dimensions, options);
-    if ('code' in result) logger.warn('artifact dimensions could not be saved', { code: result.code });
+    if ('code' in result) logger.warn('sample dimensions could not be saved', { code: result.code });
   },
   preparePlacements: (ops, author) => prepareArtifactPlacements(artifactStore(), ops, { reuseDimensions: author === 'user' }),
   // Sidebar placements report from the renderer; a duplicate or paste is counted here, once it committed.
   onPlacementsCommitted: (ops, author, worktreePath) => {
-    const count = ops.filter((op) => op.type === 'duplicate' && op.node.kind === 'artifact').length;
+    const count = ops.filter((op) => op.type === 'duplicate' && op.node.kind === 'sample').length;
     if (count === 0) return;
     const method = author === 'agent' ? 'agent' as const : 'paste' as const;
     const workspaceProperties = resolveWorkspaceTelemetryProperties(worktreePath);

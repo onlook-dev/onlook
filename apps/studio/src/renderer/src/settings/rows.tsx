@@ -150,6 +150,10 @@ const ROW_CONTROL = { flex: '0 0 auto' } as const;
 
 export interface SettingsSectionProps {
   label: string;
+  /** Beside the label, such as a tag. */
+  labelNote?: ReactNode;
+  /** At the label line's far end, such as a link. */
+  labelEnd?: ReactNode;
   description?: string;
   testId?: string;
   /** Rows. Pass several as an array, not a fragment: a fragment is one child and gets one divider. */
@@ -161,14 +165,25 @@ function dividerKey(row: ReactNode, position: number): string {
   return `divider-${isValidElement(row) && row.key !== null ? row.key : position}`;
 }
 
-export function SettingsSection({ label, description, testId, children }: SettingsSectionProps): React.JSX.Element {
+export function SettingsSection({ label, labelNote, labelEnd, description, testId, children }: SettingsSectionProps): React.JSX.Element {
   const rows = Children.toArray(children);
+  const title = (
+    <Text type="body" size="lg" color="secondary">
+      {label}
+    </Text>
+  );
   return (
     <VStack gap={2} data-testid={testId}>
       <VStack gap={0.5}>
-        <Text type="body" size="lg" color="secondary">
-          {label}
-        </Text>
+        {labelNote === undefined && labelEnd === undefined ? title : (
+          <HStack gap={2} vAlign="center" justify="between">
+            <HStack gap={2} vAlign="center">
+              {title}
+              {labelNote}
+            </HStack>
+            {labelEnd}
+          </HStack>
+        )}
         {description !== undefined && <Text type="supporting">{description}</Text>}
       </VStack>
       <Card padding={0}>
@@ -424,33 +439,3 @@ const READINESS_SEAT = {
   width: 'var(--studio-settings-readiness-width)',
   textAlign: 'right',
 } as const;
-
-interface AgentAppSettingsRow {
-  id: string;
-  name: string;
-  status: string;
-  action?: { label: string; onPress: () => void; isBusy: boolean };
-}
-
-export interface AgentAppsRowsProps {
-  rows: readonly AgentAppSettingsRow[];
-  connectLabel: string;
-  connectButton: string;
-  onConnect: () => void;
-}
-
-/** Agent apps Onlook is set up in, each with its one fix or Remove, then the way to connect another. */
-export function agentAppsRows({ rows, connectLabel, connectButton, onConnect }: AgentAppsRowsProps): ReactNode[] {
-  return [
-    ...rows.map((row) => (
-      <SettingsRow
-        key={row.id}
-        label={row.name}
-        description={row.status}
-        testId={`settings-agent-app-${row.id}`}
-        control={row.action === undefined ? null : <Button label={row.action.label} variant="secondary" size="sm" isLoading={row.action.isBusy} onClick={row.action.onPress} />}
-      />
-    )),
-    <SettingsRow key="connect" label={connectLabel} testId="settings-agent-app-connect" control={<Button label={connectButton} variant="secondary" size="sm" onClick={onConnect} />} />,
-  ];
-}

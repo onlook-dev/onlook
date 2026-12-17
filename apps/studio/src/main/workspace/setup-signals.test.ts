@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import type { CanvasNode, PreviewClaim } from '@studio/events';
+import type { CanvasNode, PreviewClaim, ProjectSetupResult } from '@studio/events';
 import { createCancelToken } from './cancel.js';
 import { EventLog } from '../agent-host/event-log.js';
 import { handleSdkMessage } from '../agent-host/reduce.js';
@@ -14,6 +14,7 @@ import {
   noteSetupStreaming,
   noteSetupTabClosed,
   noteSetupTurnStopped,
+  observeSetupCommand,
   resetSetupSignals,
   type FirstFrameAnswer,
   type FirstFramePlacer,
@@ -24,6 +25,9 @@ const B = '/ws/b';
 const GRACE_MS = 10;
 const NOT_PLACED: FirstFrameAnswer = { kind: 'not-placed', reason: 'nothing to place in this test' };
 const place = async (): Promise<FirstFrameAnswer> => NOT_PLACED;
+const setupFailure = {
+  ok: false, reason: 'Install failed.', snapshot: { saved: null, verified: null, failure: null, state: 'failed' },
+} satisfies ProjectSetupResult;
 
 const pastGrace = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, GRACE_MS * 4));
 
@@ -42,6 +46,64 @@ async function settled<T>(promise: Promise<T>): Promise<{ done: true; value: T }
 }
 
 describe('awaitStartOutcome', () => {
+  it('keeps a failed setup command while a question is open and prefers a later server report', async () => {
+    const outcome = awaitStartOutcome(A, createCancelToken(), place);
+    await observeSetupCommand(A, async () => setupFailure);
+    noteSetupParked(A, 1);
+    endTurn();
+    expect(await settled(outcome)).toEqual({ done: false });
+    noteSetupParked(A, -1);
+    await noteSetupReport(A, { kind: 'port', port: 5173 });
+    expect(await outcome).toEqual({ kind: 'reported', preview: { kind: 'port', port: 5173 }, frame: NOT_PLACED });
+  });
+
+  it('keeps the setup failure when the turn ends without a report', async () => {
+    const outcome = awaitStartOutcome(A, createCancelToken(), place);
+    await observeSetupCommand(A, async () => setupFailure);
+    endTurn();
+    expect(await outcome).toEqual({ kind: 'setup-failed', result: setupFailure });
+  });
+
+  it('keeps an explicit turn error ahead of earlier setup failures', async () => {
+    const outcome = awaitStartOutcome(A, createCancelToken(), place);
+    await observeSetupCommand(A, async () => setupFailure);
+    endTurn('failed', A, true);
+    expect(await outcome).toEqual({ kind: 'turn-failed' });
+  });
+
+  it('does not let a canceled setup command attribute its result to a new start', async () => {
+    const token = createCancelToken();
+    const first = awaitStartOutcome(A, token, place);
+    const result = Promise.withResolvers<ProjectSetupResult>();
+    const command = observeSetupCommand(A, () => result.promise);
+    token.cancel();
+    const retry = awaitStartOutcome(A, createCancelToken(), place);
+    result.resolve(setupFailure);
+    await command;
+    endTurn();
+    expect(await first).toEqual({ kind: 'canceled' });
+    expect(await retry).toEqual({ kind: 'turn-ended' });
+  });
+
+  it('aborts frame placement when the start is canceled', async () => {
+    const token = createCancelToken();
+    const answer = Promise.withResolvers<FirstFrameAnswer>();
+    let placementSignal: AbortSignal | undefined;
+    const outcome = awaitStartOutcome(A, token, (_port, signal) => {
+      placementSignal = signal;
+      return answer.promise;
+    });
+    const reporting = noteSetupReport(A, { kind: 'port', port: 5173 });
+    token.cancel();
+    expect(await outcome).toEqual({ kind: 'canceled' });
+    expect(placementSignal?.aborted).toBe(true);
+    const retry = awaitStartOutcome(A, createCancelToken(), place);
+    answer.resolve(NOT_PLACED);
+    await reporting;
+    endTurn();
+    expect(await retry).toEqual({ kind: 'turn-ended' });
+  });
+
   it('answers the first report with its port, and only for the reported worktree', async () => {
     const a = awaitStartOutcome(A, createCancelToken(), place);
     const b = awaitStartOutcome(B, createCancelToken(), place);
@@ -322,7 +384,7 @@ describe('a report answers with the first frame the setup placed (ONL-2424)', ()
     let calls = 0;
     const start = awaitStartOutcome(A, createCancelToken(), async (claim, signal) => {
       expect(claim).toBe(preview);
-      expect(signal).toBe(controller.signal);
+      expect(signal?.aborted).toBe(false);
       calls += 1;
       return { kind: 'placed', node };
     });
@@ -343,6 +405,25 @@ describe('a report answers with the first frame the setup placed (ONL-2424)', ()
     const answer = await noteSetupReport(A, { kind: 'port', port: 3000 });
     expect(answer.kind).toBe('not-placed');
     expect(await settled(start)).toEqual({ done: true, value: { kind: 'reported', preview: { kind: 'port', port: 3000 }, frame: answer } });
+  });
+
+  it('discards a named preview placement when its report is canceled mid-flight', async () => {
+    const preview: PreviewClaim = { kind: 'manual', port: 5173, url: 'https://web.localhost/' };
+    const controller = new AbortController();
+    const placement = Promise.withResolvers<FirstFrameAnswer>();
+    let placementSignal: AbortSignal | undefined;
+    const outcome = awaitStartOutcome(A, createCancelToken(), (claim, signal) => {
+      expect(claim).toBe(preview);
+      placementSignal = signal;
+      return placement.promise;
+    });
+    const reporting = noteSetupReport(A, preview, controller.signal);
+    controller.abort();
+    expect(placementSignal?.aborted).toBe(true);
+    placement.resolve({ kind: 'placed', node });
+    const frame = await reporting;
+    expect(frame.kind).toBe('not-placed');
+    expect(await outcome).toEqual({ kind: 'reported', preview, frame });
   });
 
   it('a canceled setup answers no-setup at once and places nothing', async () => {

@@ -168,14 +168,18 @@ async function proposeName(
   return undefined;
 }
 
-export async function fabricateFromPlan(plan: ReadyWorkspacePlan): Promise<WorkspaceCreateResult> {
+export async function fabricateFromPlan(plan: ReadyWorkspacePlan, signal?: AbortSignal): Promise<WorkspaceCreateResult> {
   if (plan.origin === 'blank' && plan.history === 'none') return fabricateBlankSibling(plan);
   if (plan.origin !== 'copied') return createWorkspaceFromPlan(plan);
-  const inited = await initCopiedSource(plan);
+  const inited = await initCopiedSource(plan, signal);
   if (!inited.ok) {
     // A claim that lost to a bucket already there owns nothing and removes nothing (ONL-2177).
     if (inited.claimed) await rollbackCopied(plan);
     return { ok: false, reason: 'create-failed', detail: inited.detail, copyFailure: inited.copyFailure };
+  }
+  if (signal?.aborted) {
+    await rollbackCopied(plan);
+    return { ok: false, reason: 'create-failed', detail: '' };
   }
   const created = await createWorkspaceFromPlan(plan);
   if (!created.ok) await rollbackCopied(plan);

@@ -28,13 +28,18 @@ export const OFFERED_CANVAS_TOOLS = [
   'redo_canvas',
 ] as const satisfies readonly OutsideAgentTool[];
 
-const ONLOOK_TOOLS = ['get_onlook_guide', 'open_folder', 'list_projects', 'open_project', 'create_project', 'list_tabs', 'close_tabs', 'list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file', 'delete_project_file', 'resize_frame', 'emote'] as const satisfies readonly OutsideAgentTool[];
+const ONLOOK_TOOLS = ['get_onlook_guide', 'open_folder', 'list_projects', 'open_project', 'create_project', 'rename_project', 'list_tabs', 'close_tabs', 'list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file', 'delete_project_file', 'resize_frame', 'emote'] as const satisfies readonly OutsideAgentTool[];
 
 const CURSOR_TOOLS = ['point_at', 'park_cursor', 'show_frame', 'get_view'] as const satisfies readonly OutsideAgentTool[];
 
-export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number] | (typeof CURSOR_TOOLS)[number];
+/** Offered only to an agent on this Mac, never through the relay or the hosted catalog. */
+const LOCAL_RUN_TOOLS = ['get_project_setup', 'save_project_setup', 'run_project_setup', 'server_running'] as const satisfies readonly OutsideAgentTool[];
 
-const OFFERED = new Set<string>([...OFFERED_CANVAS_TOOLS, ...ONLOOK_TOOLS, ...CURSOR_TOOLS]);
+export type LocalRunToolName = (typeof LOCAL_RUN_TOOLS)[number];
+
+export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number] | (typeof CURSOR_TOOLS)[number] | LocalRunToolName;
+
+const OFFERED = new Set<string>([...OFFERED_CANVAS_TOOLS, ...ONLOOK_TOOLS, ...CURSOR_TOOLS, ...LOCAL_RUN_TOOLS]);
 
 export function isOfferedTool(name: string): name is OfferedToolName {
   return OFFERED.has(name);
@@ -55,6 +60,10 @@ const OVERRIDES: Partial<Record<OfferedToolName, ToolAnnotations>> = {
   undo_canvas: { destructiveHint: true },
   redo_canvas: { destructiveHint: true },
   capture_frame: { readOnlyHint: true },
+  get_project_setup: { readOnlyHint: true, destructiveHint: false },
+  save_project_setup: { readOnlyHint: false, destructiveHint: true },
+  run_project_setup: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  server_running: { readOnlyHint: true, destructiveHint: false },
 };
 
 export function outsideAnnotations(name: OfferedToolName, own: ToolAnnotations | undefined): ToolAnnotations {

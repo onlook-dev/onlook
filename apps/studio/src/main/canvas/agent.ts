@@ -15,8 +15,6 @@ import {
   type CanvasOp,
   type CanvasPageId,
   type CanvasTextSize,
-  type EvaluateResult,
-  type FrameCaptureResult,
   type FrameConsoleLine,
   type FrameHealth,
   type ImageRejectReason,
@@ -32,7 +30,9 @@ import {
 import { registerImage, settlePending } from '../images/store.js';
 import { projectOwnsPage, serverBookEntries } from '../server/book.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
+import type { OutsideAgentMade } from '../telemetry/events.js';
 import type { RevealFacts } from './capture-view.js';
+import { frameRefusal, type FrameCapture, type FrameEvaluation, type FrameRefusal } from './frame-failure.js';
 import { captureOffPageFrame } from './off-page.js';
 import { withOffPageCapture } from './off-page-capture.js';
 import { captureFrame, clipFrame, evaluateInFrame, readFrame, type OffPage } from './gate.js';
@@ -46,8 +46,8 @@ import {
   moveFramePlacement,
   moveFramesPlacements,
   resolveCreateFrameOps,
-  resolveCreateArtifactOps,
-  type CreateArtifactNodeRequest,
+  resolveCreateSampleOps,
+  type CreateSampleNodeRequest,
   resolveCreateImageOps,
   resolveCreatePageOps,
   resolveCreateTextOps,
@@ -128,6 +128,7 @@ async function applyAgentFrameOp(
 export async function applyAgentCreateFrame(
   worktreePath: string,
   request: CreateFrameRequest,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFrameOutcome> {
   const landed = await withLandingPage(worktreePath, request);
   const result = await applyAgentFrameOp(
@@ -137,16 +138,16 @@ export async function applyAgentCreateFrame(
   );
   if (result.ok && request.kind === 'section') {
     const workspaceProperties = resolveWorkspaceTelemetryProperties(worktreePath);
-    capture('section_created', { ...workspaceProperties, method: 'agent', count: 1 });
+    capture('section_created', { ...workspaceProperties, method: 'agent', count: 1, ...made });
   }
   return result;
 }
 
-export async function applyAgentCreateArtifact(worktreePath: string, request: CreateArtifactNodeRequest): Promise<AgentFrameOutcome> {
+export async function applyAgentCreateSample(worktreePath: string, request: CreateSampleNodeRequest): Promise<AgentFrameOutcome> {
   const landed = await withLandingPage(worktreePath, request);
   const result = await applyAgentFrameOp(worktreePath, async (doc) => {
-    const manifest = await artifactStore().readManifest(request.artifactId);
-    return resolveCreateArtifactOps(doc, { ...landed, dimensions: manifest?.dimensions });
+    const manifest = await artifactStore().readManifest(request.sampleId);
+    return resolveCreateSampleOps(doc, { ...landed, dimensions: manifest?.dimensions });
   });
   if (result.ok) {
     const workspaceProperties = resolveWorkspaceTelemetryProperties(worktreePath);
@@ -167,17 +168,18 @@ export function applyAgentMoveFrame(
 }
 
 /** One event per kind, stamped `agent` whichever tool wrote it (ONL-2486). */
-function reportAgentCreated(worktreePath: string, nodes: readonly CanvasNode[]): void {
+function reportAgentCreated(worktreePath: string, nodes: readonly CanvasNode[], made: OutsideAgentMade): void {
   const held = resolveWorkspaceTelemetryProperties(worktreePath) ?? {};
   const labels = nodes.filter((node) => node.kind === 'text').length;
   const pictures = nodes.filter((node) => node.kind === 'image').length;
-  if (labels > 0) capture('text_node_created', { ...held, method: 'agent', count: labels });
-  if (pictures > 0) capture('image_node_created', { ...held, method: 'agent', count: pictures });
+  if (labels > 0) capture('text_node_created', { ...held, method: 'agent', count: labels, ...made });
+  if (pictures > 0) capture('image_node_created', { ...held, method: 'agent', count: pictures, ...made });
 }
 
 export async function applyAgentCreateText(
   worktreePath: string,
   request: CreateTextRequest,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFrameOutcome> {
   const landed = await withLandingPage(worktreePath, request);
   const written = await applyAgentFrameOp(
@@ -185,7 +187,7 @@ export async function applyAgentCreateText(
     (doc) => resolveCreateTextOps(doc, landed),
     (doc, node) => createFramePlacement(doc, node, landed, undefined),
   );
-  if (written.ok) reportAgentCreated(worktreePath, [written.node]);
+  if (written.ok) reportAgentCreated(worktreePath, [written.node], made);
   return written;
 }
 
@@ -253,6 +255,7 @@ export async function applyAgentCreateImage(
   worktreePath: string,
   request: CreateImageFromPathRequest,
   ingest: AgentImageIngest = AGENT_IMAGE_INGEST,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFrameOutcome> {
   const path = isAbsolute(request.path) ? request.path : resolvePath(worktreePath, request.path);
   let bytes: Uint8Array;
@@ -290,7 +293,7 @@ export async function applyAgentCreateImage(
   // The hold hands over to the document; a refused write keeps it until the session releases (ONL-2486).
   if (created.ok) {
     ingest.settle(worktreePath, [registered.image.id]);
-    reportAgentCreated(worktreePath, [created.node]);
+    reportAgentCreated(worktreePath, [created.node], made);
   }
   return created;
 }
@@ -362,13 +365,14 @@ export function applyAgentMoveFrames(
 export async function applyAgentDuplicateFrames(
   worktreePath: string,
   request: DuplicateFramesRequest,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFramesOutcome> {
   const copied = await applyAgentFrameGroup(
     worktreePath,
     (doc) => resolveDuplicateFramesOps(doc, request),
     (doc, nodes) => duplicateFramesPlacements(doc, nodes, request, undefined),
   );
-  if (copied.ok) reportAgentCreated(worktreePath, copied.nodes);
+  if (copied.ok) reportAgentCreated(worktreePath, copied.nodes, made);
   return copied;
 }
 
@@ -540,8 +544,8 @@ export interface AgentFrameReading {
   pageName: string;
   /** Browser nodes only, as are every live fact below it. */
   homeUrl?: string;
-  artifactId?: string;
-  artifactPagePath?: string;
+  sampleId?: string;
+  samplePagePath?: string;
   /** Text nodes. */
   text?: string;
   size?: CanvasTextSize;
@@ -639,8 +643,8 @@ export async function listAgentFrames(
       pageId: page.id,
       pageName: page.name,
       ...(node.kind === 'browser' ? { homeUrl: node.content.homeUrl } : {}),
-      ...(node.kind === 'artifact' ? { artifactId: node.content.artifactId,
-        ...(node.content.pagePath === undefined ? {} : { artifactPagePath: node.content.pagePath }) } : {}),
+      ...(node.kind === 'sample' ? { sampleId: node.content.sampleId,
+        ...(node.content.pagePath === undefined ? {} : { samplePagePath: node.content.pagePath }) } : {}),
       ...(node.kind === 'text' ? { text: node.content.text, size: node.content.size } : {}),
       ...(node.kind === 'image' && node.content.alt !== undefined ? { alt: node.content.alt } : {}),
       x: node.x,
@@ -684,23 +688,30 @@ function offPageOf(
   return page === undefined ? undefined : { name: page.name };
 }
 
+const PROJECT_CLOSED = frameRefusal('project_not_open', "this session's project is no longer open");
+
+/** An id the canvas has no Frame for has no live page either, so the page lookup cannot tell the two apart. */
+function namingFrame<R extends { ok: true } | FrameRefusal>(node: CanvasNode | undefined, result: R): R {
+  return result.ok || node?.kind === 'browser' || node?.kind === 'sample' ? result : { ...result, failure: 'not_found' };
+}
+
 export async function evaluateInAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
   script: string,
-): Promise<EvaluateResult> {
+): Promise<FrameEvaluation> {
   const { doc, currentPageId } = await host.paged(worktreePath);
-  if (!doc) return { ok: false, reason: "this session's project is no longer open" };
+  if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
-  return evaluateInFrame({
+  return namingFrame(node, await evaluateInFrame({
     mirror: frameMirror(),
     docId: doc.docId,
     frameId,
     script,
-    ...(node?.kind === 'artifact' ? { artifactId: node.content.artifactId } : {}),
+    ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
-  });
+  }));
 }
 
 /** `signal` is the agent turn's: a cancelled turn cancels the fresh capture it started (ONL-3400). */
@@ -715,7 +726,7 @@ export async function captureAgentFrame(
   frameId: CanvasNodeId,
   revealed?: RevealFacts,
   options?: AgentCaptureOptions,
-): Promise<FrameCaptureResult> {
+): Promise<FrameCapture> {
   return measureFrameCapture((facts) => captureAgentFrameResult(worktreePath, frameId, facts, options), revealed);
 }
 
@@ -724,7 +735,7 @@ async function captureAgentFrameResult(
   frameId: CanvasNodeId,
   revealed: RevealFacts,
   options?: AgentCaptureOptions,
-): Promise<FrameCaptureResult> {
+): Promise<FrameCapture> {
   const { doc, currentPageId } = await host.paged(worktreePath);
   const offPage = doc === null ? undefined : offPageOf(doc, currentPageId, frameId);
   if (doc && offPage && options?.mode !== 'live-only' && options?.setupScript === undefined) {
@@ -733,27 +744,27 @@ async function captureAgentFrameResult(
       signal => captureOffPageFrame(doc.nodes[frameId]!, worktreePath, signal),
       options?.signal);
   }
-  const result: FrameCaptureResult = doc
+  const result: FrameCapture = doc
     ? await captureFrame({
         mirror: frameMirror(),
         docId: doc.docId,
         frameId,
-        ...(doc.nodes[frameId]?.kind === 'artifact' ? { artifactId: doc.nodes[frameId].content.artifactId } : {}),
+        ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
         revealed,
         ...(options?.setupScript === undefined ? {} : { setupScript: options.setupScript }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
       })
-    : { ok: false as const, reason: "this session's project is no longer open" };
+    : PROJECT_CLOSED;
   const notDrawing = result.ok ? undefined : notDrawingFactIn(result.reason);
   const node = doc?.nodes[frameId];
   if (!result.ok && notDrawing !== undefined && doc && node) {
-    if (options?.mode === 'live-only' || options?.setupScript !== undefined) return { ok: false, reason: liveOnlyNotDrawingReason(result.reason) };
+    if (options?.mode === 'live-only' || options?.setupScript !== undefined) return frameRefusal(result.failure, liveOnlyNotDrawingReason(result.reason));
     const fresh = await withOffPageCapture({ doc, currentPageId }, frameId,
       listener => host.observe(worktreePath, listener),
       signal => captureOffPageFrame(node, worktreePath, signal),
       options?.signal);
-    if (!fresh.ok) return { ok: false, reason: freshAlsoFailedReason(result.reason, fresh.reason) };
+    if (!fresh.ok) return frameRefusal(fresh.failure, freshAlsoFailedReason(result.reason, fresh.reason));
     delete revealed.stalledStep;
     return { ...fresh, freshBecause: notDrawing };
   }
@@ -763,7 +774,8 @@ async function captureAgentFrameResult(
   }
   if (result.ok && offPage === undefined) frameQuoteSource?.looked(worktreePath, frameId);
   const shown = offPage === undefined ? frameShownOver(worktreePath, frameId) : undefined;
-  return shown === undefined ? result : { ...result, shown };
+  const named = namingFrame(node, result);
+  return shown === undefined ? named : { ...named, shown };
 }
 
 const frameRefs = new FrameRefBook();
@@ -774,19 +786,19 @@ export async function readAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
   scope: FrameReadScope,
-): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+): Promise<{ ok: true; text: string } | FrameRefusal> {
   const { doc, currentPageId } = await host.paged(worktreePath);
-  if (!doc) return { ok: false, reason: "this session's project is no longer open" };
+  if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
   const result = await readFrame({
     mirror: frameMirror(),
     docId: doc.docId,
     frameId,
-    ...(node?.kind === 'artifact' ? { artifactId: node.content.artifactId } : {}),
+    ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
   });
-  if (!result.ok) return result;
+  if (!result.ok) return namingFrame(node, result);
   frameRefs.remember(refKey(doc.docId, frameId), result.read);
   return { ok: true, text: frameReadText(frameId, result.read, scope) };
 }
@@ -814,7 +826,7 @@ export async function clipAgentFramePictures(
         docId: doc.docId,
         frameId,
         targets: targets.map((target) => clipTargetOf(doc.docId, frameId, target)),
-        ...(doc.nodes[frameId]?.kind === 'artifact' ? { artifactId: doc.nodes[frameId].content.artifactId } : {}),
+        ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
       })
     : { ok: false as const, reason: "this session's project is no longer open", retried: false };

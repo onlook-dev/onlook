@@ -132,6 +132,8 @@ export interface ServerHostDeps {
   workspaceTelemetryPropertiesFor?: (worktreePath: string) => WorkspaceTelemetryProperties | undefined;
 }
 
+export type StarterStart = 'started' | 'stopped';
+
 export interface ServerHost {
   refreshVisibility(): void;
   refreshPreview(worktreePath: string): void;
@@ -148,8 +150,8 @@ export interface ServerHost {
     signal?: AbortSignal,
   ): Promise<void>;
   press(intent: RunIntent, worktree?: string): void;
-  /** Spawns Studio's starter and reports its port, with the book reading `starterSpawning` until the report lands. */
-  startStarter(worktreePath: string, port?: number): Promise<void>;
+  /** Spawns Studio's starter and reports its port, with the book reading `starterSpawning` until the report lands. Spawns nothing while the person's Stop holds. */
+  startStarter(worktreePath: string, port?: number): Promise<StarterStart>;
   /** Not a chain step: a chained awaiter holds every later report behind the bound. */
   awaitRunning(worktreePath: string, port: number, boundMs: number): Promise<AwaitRunningOutcome>;
   /** `open` is the view registry's set, never this host's registered set (ONL-2226). */
@@ -350,7 +352,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     if (!answered) return { measured: 'dead', verified: false, current };
     const identity = await identify(port, { workspacePath: worktreePath }).catch((): undefined => undefined);
     let listenerFolder: string | undefined;
-    const ownership = verifiesFor(identity, folder, (canonical) => { listenerFolder = canonical; });
+    const ownership = verifiesFor(identity, folder, worktreePath, (canonical) => { listenerFolder = canonical; });
     if (ownership !== 'foreign') return {
       measured: 'live', verified: ownership === 'ours', current,
       ...(identity === undefined ? {} : { identity }),
@@ -392,7 +394,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       },
       identify,
       adjudicate: (identity: ListenerIdentity | undefined) => {
-        const answer = verifiesFor(identity, entry.folder, (canonical) => { lastListenerFolder = canonical; });
+        const answer = verifiesFor(identity, entry.folder, worktreePath, (canonical) => { lastListenerFolder = canonical; });
         lastAnswer = answer;
         lastIdentity = identity;
         if (answer === 'ours' && isStarterEntry(entry.folder)) {
@@ -528,15 +530,22 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     });
   }
 
-  async function startStarter(worktreePath: string, port?: number): Promise<void> {
+  async function startStarter(worktreePath: string, port?: number): Promise<StarterStart> {
     const starter = deps.starter;
-    if (starter === undefined) return;
+    if (starter === undefined) return 'started';
+    const stoppedAt = (at: number | undefined): boolean => at === undefined ? serverWasStopped(worktreePath) : serverWasStopped(worktreePath, [{ folder: worktreePath, port: at }]);
+    if (stoppedAt(port ?? studioStarterEntry(worktreePath)?.ports.at(-1)?.port)) return 'stopped';
     const key = normalizePath(worktreePath);
     starterSpawns.set(key, (starterSpawns.get(key) ?? 0) + 1);
     broadcastFor(worktreePath);
     try {
       const spawned = await starter.spawn(worktreePath, port);
+      if (stoppedAt(spawned)) {
+        await starter.stop(worktreePath);
+        return 'stopped';
+      }
       await report(worktreePath, worktreePath, spawned, resolveWorkspaceTelemetryProperties(worktreePath));
+      return 'started';
     } finally {
       const left = (starterSpawns.get(key) ?? 1) - 1;
       if (left > 0) starterSpawns.set(key, left);
@@ -655,18 +664,22 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       const worktree = askingWorktree ?? activeWorktree;
       if (worktree === undefined) return;
       const requested = intent.entryIds ?? (intent.entryId === undefined ? undefined : [intent.entryId]);
-      const selectedEntries = serverBookEntries(worktree).filter((entry) => requested === undefined || requested.includes(entry.id));
+      const entries = serverBookEntries(worktree);
+      const selectedEntries = entries.filter((entry) => requested === undefined || requested.includes(entry.id));
       const runtimePorts = new Set(selectedEntries.flatMap((entry) => entry.ports.filter((port) => deps.setup?.ownsPort(worktree, port.port)).map((port) => port.port)));
       const setup = deps.setup;
       const saved = setup?.read(worktree).saved;
+      const selectedFolders = requested === undefined ? undefined : selectedEntries.map((entry) => canonicalPath(entry.folder));
       const selectedPorts = selectedEntries.flatMap((entry) => entry.ports.map((port) => port.port));
       if (intent.press === 'stop') {
-        noteServerStop(worktree, requested === undefined ? undefined : selectedEntries.map((entry) => entry.folder), selectedPorts);
+        noteServerStop(worktree, selectedFolders, selectedPorts);
       } else {
-        noteServerStart(worktree, requested === undefined ? undefined : selectedEntries.map((entry) => entry.folder), selectedPorts);
+        const coversProject = selectedFolders !== undefined && selectedEntries.length > 0 &&
+          selectedEntries.length === entries.length &&
+          (saved?.definition.servers.every((server) => selectedFolders.includes(canonicalPath(`${worktree}/${server.cwd}`))) ?? true);
+        noteServerStart(worktree, selectedFolders, selectedPorts, coversProject);
       }
       if (setup !== undefined && saved) {
-        const selectedFolders = requested === undefined ? undefined : selectedEntries.map((entry) => canonicalPath(entry.folder));
         const serverIds = selectedFolders === undefined ? undefined : intent.press === 'stop'
           ? setup.serverIdsForPorts(worktree, [...runtimePorts])
           : saved.definition.servers.filter((server) => selectedFolders.includes(canonicalPath(`${worktree}/${server.cwd}`))).map((server) => server.id);
@@ -678,15 +691,16 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         if (intent.press === 'start') return;
       }
       if (intent.press === 'start') {
+        const entry = studioStarterEntry(worktree);
         if (
           starter !== undefined &&
           starter.portFor(worktree) === undefined &&
           isBlankProject(worktree) &&
-          studioStarterEntry(worktree) !== undefined &&
+          entry !== undefined &&
           starter.isPresent(worktree)
         ) {
           // Off the chain: the adapter's ready wait would hold every report behind it.
-          void startStarter(worktree).catch((err: unknown) => {
+          void startStarter(worktree, entry.ports.at(-1)?.port).catch((err: unknown) => {
             logger.error('starter re-spawn failed', { error: err });
           });
           return;
@@ -710,7 +724,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
           if (runtimePorts.has(port.port)) continue;
           void (async () => {
             const identity = await identify(port.port, { workspacePath: worktree });
-            if (identity === undefined || verifiesFor(identity, entry.folder) !== 'ours' || identity.pid <= 1 || (wslProject(worktree) === undefined && identity.pid === process.pid)) return;
+            if (identity === undefined || verifiesFor(identity, entry.folder, worktree) !== 'ours' || identity.pid <= 1 || (wslProject(worktree) === undefined && identity.pid === process.pid)) return;
             const send = (signal: NodeJS.Signals): void | Promise<void> => wslProject(worktree) === undefined ? signalProcess(identity.pid, signal) : signalWslListener(worktree, identity.pid, signal, identity.creationTime, identity.cwd);
             try { await send('SIGTERM'); } catch { return; }
             const escalationKey = `${worktree}\0${identity.pid}`;
@@ -718,7 +732,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
             try {
               await delay(2000);
               const still = await identify(port.port, { workspacePath: worktree });
-              if (still?.pid === identity.pid && verifiesFor(still, entry.folder) === 'ours' && (wslProject(worktree) === undefined || identity.creationTime === still.creationTime)) {
+              if (still?.pid === identity.pid && verifiesFor(still, entry.folder, worktree) === 'ours' && (wslProject(worktree) === undefined || identity.creationTime === still.creationTime)) {
                 try { await send('SIGKILL'); } catch { return; }
               }
             } finally { awaitingEscalation.delete(escalationKey); }
@@ -871,7 +885,7 @@ export function createServerIntentHandler(deps: {
 }
 
 /** Registered before the agent host: a report seam captured as `undefined` drops the run's first report. */
-export function registerServerBook(options: { starter?: StarterControl } = {}): ServerHost {
+export function registerServerBook(options: { starter?: StarterControl; recoveryChanged?: (worktreePath: string) => void } = {}): ServerHost {
   host = createServerHost({
     selectedProject: () => {
       const contents = activeContents();
@@ -887,8 +901,11 @@ export function registerServerBook(options: { starter?: StarterControl } = {}): 
       resolvePreview: (cwd, port, folder) => projectSetupService().resolvePreview(cwd, port, folder),
       refreshPreviews: (cwd) => projectSetupService().refreshPreviews(cwd),
     },
-    emit: (worktreePath, state) => views.routeTo(worktreePath, IPC_EMIT.serverState, state),
     frameAddresses: canvasFrameAddresses,
+    emit: (worktreePath, state) => {
+      views.routeTo(worktreePath, IPC_EMIT.serverState, state);
+      options.recoveryChanged?.(worktreePath);
+    },
     ...(options.starter === undefined ? {} : { starter: options.starter }),
     createPortFollow: (worktreePath, folder) => createServerPortFollow(applyCanvasOps, worktreePath, (port) => projectSetupService().resolvePreview(worktreePath, port, folder)),
     authorPortMove: createReverifyMoveAuthor(applyCanvasOps),

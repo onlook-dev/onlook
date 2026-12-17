@@ -1,9 +1,10 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
+import { createServer } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'bun:test';
-import { forkWslStarter } from './wsl.js';
-import type { ChildOptions, startChild } from '../env/child.js';
+import { forkWslStarter, occupiedWslStarterPorts } from './wsl.js';
+import { runChildOutput, type ChildOptions, type startChild } from '../env/child.js';
 
 describe('a starter and its watcher inside WSL', () => {
   it('runs the module with Linux node and transfers heartbeats over stdin instead of Electron IPC', () => {
@@ -33,4 +34,22 @@ describe('a starter and its watcher inside WSL', () => {
     child.emit('exit', 1);
     expect(exits).toEqual([1]);
   });
+});
+
+it('the WSL port check reports a refused bind in the runtime it launches', async () => {
+  const server = createServer();
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  server.unref();
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('expected a TCP address');
+    const controller = new AbortController();
+    const occupied = await occupiedWslStarterPorts(process.cwd(), address.port, controller.signal, (bin, args, options) => {
+      expect(options.signal).toBe(controller.signal);
+      return runChildOutput(bin, args, { ...options, env: { ...process.env } });
+    });
+    expect(occupied.has(address.port)).toBe(true);
+  } finally {
+    server.close();
+  }
 });

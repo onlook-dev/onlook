@@ -42,14 +42,14 @@ const SHEET_CSS = `
 .chat-question-card [data-testid="question-option"] { cursor: pointer; }
 .chat-question-card [data-testid="question-option"] > [data-align] { align-items: baseline; gap: 10px; padding: 0; min-height: 0; }
 .chat-question-card [data-testid="question-option"] > [data-align] > span:first-child { margin-top: -18px; height: 18px; display: flex; align-items: center; align-self: baseline; font-size: 13px; transform: translateY(calc(9px - 0.5cap)); }
-.chat-question-card [data-testid="question-option"] label { font-size: 13px; line-height: 18px; display: block; overflow: hidden; white-space: nowrap; text-overflow: clip; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); }
-.chat-question-card [data-testid="question-option"] span[id] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 16px; padding-top: 2px; color: var(--color-text-secondary); text-wrap: pretty; }
+.chat-question-card [data-testid="question-option"] label,
+.chat-question-card li[data-testid="question-option"] > button > span:first-child { display: block; font-size: 13px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
+.chat-question-card [data-testid="question-option"] span[id],
+.chat-question-card li[data-testid="question-option"] > button > span:nth-child(2) { display: block; font-size: 12px; line-height: 16px; padding-top: 2px; color: var(--color-text-secondary); white-space: normal; overflow-wrap: anywhere; text-wrap: pretty; }
 .chat-question-card [role="radiogroup"] { gap: 2px; }
 .chat-question-card li[data-testid="question-option"] { align-items: baseline; gap: 10px; min-height: 0; }
 .chat-question-card li[data-testid="question-option"] > span:first-child { margin-top: -18px; height: 18px; display: flex; align-items: center; align-self: baseline; font-size: 13px; transform: translateY(calc(9px - 0.5cap)); }
 .chat-question-card li[data-testid="question-option"] > button { padding: 0; min-width: 0; flex: 1; text-align: start; }
-.chat-question-card li[data-testid="question-option"] > button > span:first-child { display: block; font-size: 13px; line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: clip; mask-image: linear-gradient(to right, black calc(100% - 28px), transparent); }
-.chat-question-card li[data-testid="question-option"] > button > span:nth-child(2) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; text-overflow: clip; font-size: 12px; line-height: 16px; padding-top: 2px; color: var(--color-text-secondary); text-wrap: pretty; }
 .chat-question-card [data-sheet-note] [data-pressable-container] { background: transparent; border-color: transparent; box-shadow: none; padding-inline: 0; }
 .chat-question-card [data-sheet-note] input { font-size: 13px; line-height: 18px; }
 .chat-question-card [data-sheet-note] input::placeholder { color: var(--color-text-disabled); opacity: 1; }

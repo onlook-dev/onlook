@@ -63,4 +63,11 @@ describe('tab targets', () => {
     expect(tabTarget([], undefined, { kind: 'cycle' })).toBeUndefined();
     expect(tabTarget([tabs[1]!], 'a', { kind: 'cycle' })).toBe('a');
   });
+
+  it('includes attached previews after their source without changing project purposes', () => {
+    const previews = [{ id: 'preview', name: 'Home', sourceId: 'a' }];
+    expect(tabTarget(tabs, 'a', { kind: 'cycle' }, previews)).toBe('preview');
+    expect(tabTarget(tabs, 'preview', { kind: 'cycle' }, previews)).toBe('b');
+    expect(tabTarget(tabs, 'a', { kind: 'jump', number: 2 }, previews)).toBe('preview');
+  });
 });

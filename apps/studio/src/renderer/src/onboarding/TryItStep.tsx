@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { t } from '@studio/i18n';
-import { agentAppName } from '../agent/AgentAppsDialogHost.js';
+import { agentAppName } from '../agent/agentAppRows.js';
 import { useAgentAppsStore } from '../agent/agentApps.js';
 import { OnboardingAccount } from './OnboardingParts.js';
 import { OnboardingShell } from './OnboardingShell.js';

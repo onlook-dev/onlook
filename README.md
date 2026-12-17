@@ -45,7 +45,7 @@ open-source alternative to Figma, V0, Replit Agent, Base 44, Webflow, etc.
 - 🤖 **Bring your own agent.** We don't ship our own model. Connect the Claude Code or ChatGPT/Codex account you already have, and that agent does the work inside your project. Plug in more tools through MCP connectors to bring all of the context you need to your creative workflow. Work on multiple design tasks at once across repos and pages.
 - 📁 **Works on your real repo.** Onlook opens any Git repository on your machine and runs your own dev server, so what you design is your actual product, not a mockup that someone has to rebuild later.
 - 🖥️ **A desktop app, local-first.** Onlook runs on your computer. Your code stays on your computer, and the source build needs no Onlook account, cloud keys, or `.env` file.
-- 📤 **Share what you make.** Export artifacts as self-contained HTML, PNG, JPEG, or PDF to hand off, review, or post.
+- 📤 **Share what you make.** Export Samples as self-contained HTML, PNG, JPEG, or PDF to hand off, review, or post.
 - 🧡 **Open source.** Apache 2.0. Read it, fork it, and customize it yourself (we'd love to hear how you customize it!)
 
 ## What you can do with Onlook
@@ -84,7 +84,7 @@ open-source alternative to Figma, V0, Replit Agent, Base 44, Webflow, etc.
 3. **See it live on a canvas.** Your running app appears in frames on an open canvas, so you can look at pages, sizes, and ideas side by side.
 4. **Design with your agent.** Describe what you want in chat. Onlook hands the request to the Claude Code or ChatGPT/Codex account you connected, and that agent edits the real files in your repo.
 5. **Watch it update.** Changes show up on the canvas as your dev server reloads, and Git keeps track of everything that changed.
-6. **Share the result.** Export artifacts as self-contained HTML, PNG, JPEG, or PDF.
+6. **Share the result.** Export Samples as self-contained HTML, PNG, JPEG, or PDF.
 
 Because Onlook runs your project with its own tooling, it works with all web frameworks or languages your dev server already supports.
 
@@ -96,8 +96,8 @@ Because Onlook runs your project with its own tooling, it works with all web fra
 4. Click to select individual frames for context in follow-up prompts, or double-click on a specific element to use the inline chat and guide the AI to edit that specific element.
 5. Prompt more ideas on one or multiple designs until you're ready to share your work with a colleague.
 6. Select the frame you'd like to share, and ask the agent to convert it into an Artifact for exporting.
-7. Export the artifact as HTML/CSS or as a PNG using the export button in the upper right corner of the frame. 
-8. Paste the exported artifact in Slack, email, or any messaging tool. 
+7. Export the Sample as HTML or PNG using the export button in the upper right corner of the frame.
+8. Send the exported Sample in Slack, email, or another messaging tool.
 
 
 ## Our Tech Stack
