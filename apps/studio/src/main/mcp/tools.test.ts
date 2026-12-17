@@ -6,8 +6,10 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { resolveWorkspaceTelemetryProperties, setCrashContextRecorder } from '../telemetry/index.js';
+import { renameProjectByUser } from '../workspace/rename.js';
 import { blankWithoutHistory, claimBlankBucket } from '../workspace/blank.js';
-import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
+import { knownProject, rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
 import { macFor, type ClientKind, type Via } from './clients.js';
 import { guideText, primerFor } from './primer.js';
 import { NOT_IN_PLACE } from './run-tools.js';
@@ -79,6 +81,12 @@ describe('the tools an outside agent lists', () => {
     const resize = (await listed('claude-code', 'local')).find((tool) => tool.name === 'resize_frame');
     expect(resize?.description).toContain('move_frame');
     expect(Object.keys(resize?.inputSchema.properties ?? {}).sort()).toEqual(['frame_id', 'height', 'project', 'width']);
+  });
+
+  it('offers rename_project, taking a Project and its new name (ONL-3529)', async () => {
+    const rename = (await listed('claude-code', 'local')).find((tool) => tool.name === 'rename_project');
+    expect(rename?.annotations?.destructiveHint).toBe(false);
+    expect(Object.keys(rename?.inputSchema.properties ?? {}).sort()).toEqual(['name', 'project']);
   });
 
   it('offers delete_project_file, marked destructive (ONL-3463)', async () => {
@@ -253,6 +261,60 @@ describe("a person's checkout and Onlook's Projects of it", () => {
     expect(await call('claude-code', 'local', 'read_project_file', { project: copy, path: '.git' })).toMatchObject({ isError: true, text: expect.stringContaining('git repository') });
     expect(await call('claude-code', 'local', 'write_project_file', { project: copy, path: '.git', content: 'gitdir: /planted' })).toMatchObject({ isError: true });
     expect(readFileSync(join(copy, '.git'), 'utf8')).toBe('gitdir: /repo/.git/worktrees/site-a1');
+  });
+});
+
+describe('rename_project (ONL-3529)', () => {
+  afterAll(() => {
+    restoreWorkspaceRoot();
+    cleanupTempFixtures();
+  });
+
+  function seed(name: string): string {
+    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: `mcp-rename-${name}` });
+    resetWorkspaceCache();
+    const worktree = makeDirWithFiles({ name: `mcp-rename-project-${name}` });
+    rememberProject({
+      workspacePath: worktree,
+      workspaceName: 'teal-skylark',
+      branchName: 'fixture/teal-skylark',
+      baseBranch: 'main',
+      sourceRepoName: 'app',
+      sourcePath: '/somewhere/app',
+      sourceRepoRoot: '/somewhere/app',
+      repoIdentity: `fixture/mcp-rename-${name}`,
+      copiedEnvFiles: [],
+    });
+    return worktree;
+  }
+
+  function renamedEvents(run: () => Promise<unknown> | unknown): Promise<unknown[]> {
+    const captured: { event: string; properties: unknown }[] = [];
+    setCrashContextRecorder((event, properties) => captured.push({ event, properties }));
+    return Promise.resolve()
+      .then(run)
+      .finally(() => setCrashContextRecorder(undefined))
+      .then(() => captured.filter((entry) => entry.event === 'project_renamed').map((entry) => entry.properties));
+  }
+
+  it("renames as the person does, and reports the rename as the agent app's", async () => {
+    const worktree = seed('agent');
+    const events = await renamedEvents(async () => {
+      expect(await call('codex', 'local', 'rename_project', { project: worktree, name: 'Pricing Page' })).toMatchObject({ isError: false });
+      expect(await call('codex', 'local', 'rename_project', { project: join(worktree, 'gone'), name: 'Elsewhere' })).toMatchObject({ isError: true, text: expect.stringContaining("doesn't exist") });
+    });
+
+    expect(knownProject(worktree)).toMatchObject({ displayName: 'Pricing Page', displayNameSource: 'user', branchName: 'fixture/teal-skylark' });
+    expect(events).toStrictEqual([{ ...resolveWorkspaceTelemetryProperties(worktree), by: 'outside-agent', client_kind: 'codex', via: 'local' }]);
+  });
+
+  it("reports the person's own rename with no agent app on it", async () => {
+    const worktree = seed('person');
+    const events = await renamedEvents(() => {
+      expect(renameProjectByUser(worktree, 'Pricing Page')).toBe(true);
+      expect(renameProjectByUser(join(worktree, 'no-record'), 'Elsewhere')).toBe(false);
+    });
+    expect(events).toStrictEqual([{ ...resolveWorkspaceTelemetryProperties(worktree), by: 'user' }]);
   });
 });
 
