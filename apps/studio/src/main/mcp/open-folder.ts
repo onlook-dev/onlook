@@ -19,7 +19,7 @@ export interface OpenFolderPorts {
   /** Null once the Project's tab is in front; otherwise the sentence saying why it is not. */
   reveal(cwd: string): string | null;
   hidePanels(cwd: string): Promise<boolean>;
-  servePlainFolder(cwd: string): Promise<Served | undefined>;
+  servePlainFolder(cwd: string): Promise<Served | 'stopped' | undefined>;
   servesPlainFolder(cwd: string): boolean;
   isStarterServed(cwd: string): boolean;
   /** The other Projects of the same repository, for an agent on this Mac. */

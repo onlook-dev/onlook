@@ -255,6 +255,7 @@ export interface AgentAppPromptRowProps {
 
 /** The air every row keeps under its tile (72 − 40, 64 − 32, halved), so the box closes under the well on the rows' rhythm. */
 const WELL_FOOT = 16;
+const PROMPT_LINES = 9;
 
 /**
  * The copy glyph's ink starts 1.3px inside its box while the label's last letter ends almost on its own: measured, the ink sat 1.25px right of centre.
@@ -306,7 +307,7 @@ export function AgentAppPromptRow({ name, line, glyph, prompt, isOpen, isCopied,
           <Text
             data-testid="agent-app-diy-prompt"
             color="secondary"
-            style={{ display: 'block', padding: '12px 14px', borderRadius: size.wellRadius, background: 'color-mix(in srgb, var(--color-text-primary) 6%, transparent)', fontFamily: 'var(--font-family-code)', fontSize: 13, lineHeight: 1.6, overflowWrap: 'anywhere', userSelect: 'text' }}
+            style={{ display: 'block', padding: '12px 14px', borderRadius: size.wellRadius, background: 'color-mix(in srgb, var(--color-text-primary) 6%, transparent)', fontFamily: 'var(--font-family-code)', fontSize: 13, lineHeight: 1.6, maxHeight: `calc(${String(PROMPT_LINES)} * 1lh)`, overflowY: 'auto', overscrollBehavior: 'contain', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', userSelect: 'text' }}
           >
             {prompt}
           </Text>

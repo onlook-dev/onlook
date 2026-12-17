@@ -34,7 +34,7 @@ describe('an artifact owns one HTML document and companion assets', () => {
   it('restores bytes and resets the index cache when the index write fails', async () => {
     const store = createArtifactStore({ mintId: () => ID });
     await store.create({ title: 'Keep', html: '<h1>Original</h1>' });
-    const indexPath = join(root, 'artifacts-index.json');
+    const indexPath = join(root, 'samples-index.json');
     renameSync(indexPath, `${indexPath}.saved`);
     mkdirSync(indexPath);
     expect(await store.writeFiles(ID, idea())).toMatchObject({ code: 'unavailable' });
@@ -47,7 +47,7 @@ describe('an artifact owns one HTML document and companion assets', () => {
   it('recovers a replacement interrupted between directory moves', async () => {
     const store = createArtifactStore({ mintId: () => ID });
     await store.create({ title: 'Keep', html: '<h1>Original</h1>' });
-    const directory = join(root, 'artifacts', ID);
+    const directory = join(root, 'samples', ID);
     renameSync(directory, `${directory}.previous`);
     resetArtifactIndexCache();
     expect(await store.readPage(ID, 'pages/index.html')).toBe('<h1>Original</h1>');
@@ -94,9 +94,9 @@ describe('an artifact owns one HTML document and companion assets', () => {
   it('refuses a linked dependency instead of disclosing bytes outside the artifact', async () => {
     const store = createArtifactStore({ mintId: () => ID });
     await store.create({ title: 'Keep', html: '<h1>Original</h1>' });
-    mkdirSync(join(root, 'artifacts', ID, 'assets'));
+    mkdirSync(join(root, 'samples', ID, 'assets'));
     writeFileSync(join(root, 'secret.png'), 'secret');
-    symlinkSync(join(root, 'secret.png'), join(root, 'artifacts', ID, 'assets', 'secret.png'));
+    symlinkSync(join(root, 'secret.png'), join(root, 'samples', ID, 'assets', 'secret.png'));
     expect(await store.readFiles(ID)).toMatchObject({ code: 'invalidFiles' });
   });
 });

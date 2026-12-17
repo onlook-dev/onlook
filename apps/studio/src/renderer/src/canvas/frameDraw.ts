@@ -22,7 +22,7 @@ export interface FrameDrawPatch {
 export type FrameDrawPoint = FrameDrawGesture['anchor'];
 
 /** The tools drawn to a size; the text tool is click-to-place and the image tool arms nothing. */
-const DRAWN_TOOLS: readonly CanvasTool[] = ['frame', 'artifact', 'section'];
+const DRAWN_TOOLS: readonly CanvasTool[] = ['frame', 'sample', 'section'];
 
 export const isDrawnTool = (tool: CanvasTool): boolean => DRAWN_TOOLS.includes(tool);
 

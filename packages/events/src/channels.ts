@@ -204,6 +204,8 @@ export const CHANNELS = {
     artifactTextSave: { name: 'artifact:text-save', from: TAB, scope: 'project', request: one<import('./artifacts.js').ArtifactTextSaveRequest>(), response: of<import('./artifacts.js').ArtifactTextSaveResult>(), tab: 'artifactTextSave' },
     artifactExport: { name: 'artifact:export', from: TAB, scope: 'project', request: one<import('./artifacts.js').ArtifactExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'artifactExport' },
     canvasExportImage: { name: 'canvas:export-image', from: TAB, scope: 'project', request: one<import('./artifacts.js').CanvasImageExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'canvasExportImage' },
+    canvasShare: { name: 'canvas:share', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<boolean>(), tab: 'canvasShare' },
+    canvasCapturePage: { name: 'canvas:capture-page', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<import('./canvas.js').CapturedFramePage | null>(), tab: 'canvasCapturePage' },
     canvasFrameAttach: { name: 'canvas:frame-attach', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<{ url: string } | null>(), tab: 'canvasFrameAttach' },
     canvasFrameReady: { name: 'canvas:frame-ready', from: TAB, scope: 'project', request: one<{ nodeId: string; webContentsId: number }>(), response: of<FrameDestinationReadiness>(), tab: 'canvasFrameReady' },
     /** Resolves on acceptance; effects arrive as events. Answers a view with no Project too: `session.start` is how a view enters one. */

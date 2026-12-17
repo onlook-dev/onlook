@@ -7,7 +7,7 @@ beforeEach(resetFlagsForTesting);
 afterEach(resetFlagsForTesting);
 
 function fixture(timeoutMs?: number) {
-  let cached: FlagAnswers = { 'outside-agent-setup': false };
+  let cached: FlagAnswers = { 'cloud-mcp': false };
   let now = 0;
   const requests: { signal: AbortSignal; finish(value: FlagAnswers | undefined): void; fail(error: Error): void }[] = [];
   const provider = {
@@ -28,16 +28,16 @@ function fixture(timeoutMs?: number) {
 test('enables a cached-off flag live and initializes its surface once', async () => {
   const { requests, broadcasts, refresh, nextWindow } = fixture();
   let setups = 0;
-  whenFlagOn('outside-agent-setup', () => { setups++; });
+  whenFlagOn('cloud-mcp', () => { setups++; });
   const read = refresh.request();
-  requests[0]!.finish({ 'outside-agent-setup': true });
+  requests[0]!.finish({ 'cloud-mcp': true });
   await read;
-  expect(flagOn('outside-agent-setup')).toBe(true);
+  expect(flagOn('cloud-mcp')).toBe(true);
   expect(setups).toBe(1);
-  expect(broadcasts).toEqual([expect.objectContaining({ outsideAgentSetup: true })]);
+  expect(broadcasts).toEqual([expect.objectContaining({ cloudMcp: true })]);
   nextWindow();
   const repeated = refresh.request();
-  requests[1]!.finish({ 'outside-agent-setup': true });
+  requests[1]!.finish({ 'cloud-mcp': true });
   await repeated;
   expect(setups).toBe(1);
   expect(broadcasts).toHaveLength(1);
@@ -46,23 +46,23 @@ test('enables a cached-off flag live and initializes its surface once', async ()
 test('defers a flag disable until the next launch', async () => {
   const { provider, requests, broadcasts, refresh, nextWindow } = fixture();
   const enable = refresh.request();
-  requests[0]!.finish({ 'outside-agent-setup': true });
+  requests[0]!.finish({ 'cloud-mcp': true });
   await enable;
   nextWindow();
   const disable = refresh.request();
-  requests[1]!.finish({ 'outside-agent-setup': false });
+  requests[1]!.finish({ 'cloud-mcp': false });
   await disable;
-  expect(flagOn('outside-agent-setup')).toBe(true);
+  expect(flagOn('cloud-mcp')).toBe(true);
   expect(broadcasts).toHaveLength(1);
   resetFlagsForTesting();
   primeFlags(provider.flag);
-  expect(flagOn('outside-agent-setup')).toBe(false);
+  expect(flagOn('cloud-mcp')).toBe(false);
 });
 
 test('keeps the last good flags on rejection and no answer and can recover', async () => {
   const { requests, broadcasts, refresh, nextWindow } = fixture();
   const enable = refresh.request();
-  requests[0]!.finish({ 'outside-agent-setup': true });
+  requests[0]!.finish({ 'cloud-mcp': true });
   await enable;
   nextWindow();
   const failed = refresh.request();
@@ -72,20 +72,20 @@ test('keeps the last good flags on rejection and no answer and can recover', asy
   const missing = refresh.request();
   requests[2]!.finish(undefined);
   await missing;
-  expect(flagOn('outside-agent-setup')).toBe(true);
+  expect(flagOn('cloud-mcp')).toBe(true);
   expect(flagOn('preview-window')).toBe(false);
   expect(broadcasts).toHaveLength(1);
   nextWindow();
   const recovered = refresh.request();
   requests[3]!.finish({ 'preview-window': true });
   await recovered;
-  expect(flagOn('outside-agent-setup')).toBe(true);
+  expect(flagOn('cloud-mcp')).toBe(true);
   expect(flagOn('preview-window')).toBe(true);
   expect(broadcasts).toHaveLength(2);
 });
 
 test('preserves launch pinning and first sign-in for a provider without refresh', () => {
-  let cached: FlagAnswers = { 'outside-agent-setup': false };
+  let cached: FlagAnswers = { connectors: false };
   let accountRead: (() => void) | undefined;
   const provider = {
     flag: (key: keyof FlagAnswers) => cached[key],
@@ -94,9 +94,9 @@ test('preserves launch pinning and first sign-in for a provider without refresh'
   primeFlags(provider.flag);
   followFirstSignedInRead(provider, () => {});
   expect(createFlagRefresh(provider, () => {})).toBeUndefined();
-  cached = { 'outside-agent-setup': true, 'cloud-mcp': true };
+  cached = { connectors: true, 'cloud-mcp': true };
   accountRead?.();
-  expect(flagOn('outside-agent-setup')).toBe(false);
+  expect(flagOn('connectors')).toBe(false);
   expect(flagOn('cloud-mcp')).toBe(true);
 });
 
@@ -111,17 +111,17 @@ test('coalesces focus bursts and rejects results after account change and shutdo
   expect(requests).toHaveLength(1);
   nextWindow();
   const currentAccount = refresh.request();
-  requests[0]!.finish({ 'outside-agent-setup': true });
+  requests[0]!.finish({ 'cloud-mcp': true });
   await oldAccount;
-  expect(flagOn('outside-agent-setup')).toBe(false);
+  expect(flagOn('cloud-mcp')).toBe(false);
   refresh.stop();
   expect(requests[1]!.signal.aborted).toBe(true);
-  requests[1]!.finish({ 'outside-agent-setup': true });
+  requests[1]!.finish({ 'cloud-mcp': true });
   await currentAccount;
   nextWindow();
   await refresh.request();
   expect(requests).toHaveLength(2);
-  expect(flagOn('outside-agent-setup')).toBe(false);
+  expect(flagOn('cloud-mcp')).toBe(false);
 });
 
 test('releases a timed-out read and ignores its late answer', async () => {
@@ -131,24 +131,24 @@ test('releases a timed-out read and ignores its late answer', async () => {
   expect(requests[0]!.signal.aborted).toBe(true);
   nextWindow();
   const current = refresh.request();
-  requests[0]!.finish({ 'outside-agent-setup': true });
+  requests[0]!.finish({ 'cloud-mcp': true });
   await slow;
-  expect(flagOn('outside-agent-setup')).toBe(false);
-  requests[1]!.finish({ 'outside-agent-setup': true });
+  expect(flagOn('cloud-mcp')).toBe(false);
+  requests[1]!.finish({ 'cloud-mcp': true });
   await current;
-  expect(flagOn('outside-agent-setup')).toBe(true);
+  expect(flagOn('cloud-mcp')).toBe(true);
 });
 
 test('keeps a flag off after its live setup fails, even on another enable', async () => {
   const { requests, refresh, nextWindow } = fixture();
-  whenFlagOn('outside-agent-setup', () => { throw new Error('setup failed'); });
+  whenFlagOn('cloud-mcp', () => { throw new Error('setup failed'); });
   const first = refresh.request();
-  requests[0]!.finish({ 'outside-agent-setup': true });
+  requests[0]!.finish({ 'cloud-mcp': true });
   await first;
-  expect(flagOn('outside-agent-setup')).toBe(false);
+  expect(flagOn('cloud-mcp')).toBe(false);
   nextWindow();
   const repeat = refresh.request();
-  requests[1]!.finish({ 'outside-agent-setup': true });
+  requests[1]!.finish({ 'cloud-mcp': true });
   await repeat;
-  expect(flagOn('outside-agent-setup')).toBe(false);
+  expect(flagOn('cloud-mcp')).toBe(false);
 });

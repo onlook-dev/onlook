@@ -1,11 +1,11 @@
 import { expect, it } from 'bun:test';
-import type { ArtifactNode } from '@studio/events';
+import type { SampleNode } from '@studio/events';
 import { artifactPageUrl } from '@studio/events';
 import { artifactPointScript, createArtifactPickHandler } from './pick.js';
 
 const artifactId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const pagePath = 'pages/index.html';
-const node: ArtifactNode & {artifactUpdatedAt: string} = { kind: 'artifact', id: 'node', artifactUpdatedAt: 'one', pageId: 'page', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: { artifactId, title: 'Idea', pagePath } };
+const node: SampleNode & {artifactUpdatedAt: string} = { kind: 'sample', id: 'node', artifactUpdatedAt: 'one', pageId: 'page', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: { sampleId: artifactId, title: 'Idea', pagePath } };
 const picked = { tag: 'h1', domPath: 'html:nth-of-type(1)>body:nth-of-type(1)>h1:nth-of-type(1)', classes: [], textContent: 'Hello', rect: { x: 10, y: 20, width: 90, height: 30 } };
 function fixture() {
   const frame = {} as Electron.WebFrameMain;

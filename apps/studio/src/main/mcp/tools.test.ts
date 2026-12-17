@@ -6,13 +6,16 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { resolveWorkspaceTelemetryProperties, setCrashContextRecorder } from '../telemetry/index.js';
+import { renameProjectByUser } from '../workspace/rename.js';
 import { blankWithoutHistory, claimBlankBucket } from '../workspace/blank.js';
-import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
+import { knownProject, rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
 import { macFor, type ClientKind, type Via } from './clients.js';
 import { guideText, primerFor } from './primer.js';
 import { NOT_IN_PLACE } from './run-tools.js';
 import { setupGuide } from './setup-guide.js';
-import { callEnd, registerTools, tabLimitText } from './tools.js';
+import { noteServerStart, noteServerStop } from '../server/user-stop.js';
+import { blankProjectDeps, callEnd, frameHintFacts, registerTools, tabLimitText } from './tools.js';
 
 type Listed = { name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean } };
 
@@ -78,6 +81,12 @@ describe('the tools an outside agent lists', () => {
     const resize = (await listed('claude-code', 'local')).find((tool) => tool.name === 'resize_frame');
     expect(resize?.description).toContain('move_frame');
     expect(Object.keys(resize?.inputSchema.properties ?? {}).sort()).toEqual(['frame_id', 'height', 'project', 'width']);
+  });
+
+  it('offers rename_project, taking a Project and its new name (ONL-3529)', async () => {
+    const rename = (await listed('claude-code', 'local')).find((tool) => tool.name === 'rename_project');
+    expect(rename?.annotations?.destructiveHint).toBe(false);
+    expect(Object.keys(rename?.inputSchema.properties ?? {}).sort()).toEqual(['name', 'project']);
   });
 
   it('offers delete_project_file, marked destructive (ONL-3463)', async () => {
@@ -255,6 +264,60 @@ describe("a person's checkout and Onlook's Projects of it", () => {
   });
 });
 
+describe('rename_project (ONL-3529)', () => {
+  afterAll(() => {
+    restoreWorkspaceRoot();
+    cleanupTempFixtures();
+  });
+
+  function seed(name: string): string {
+    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: `mcp-rename-${name}` });
+    resetWorkspaceCache();
+    const worktree = makeDirWithFiles({ name: `mcp-rename-project-${name}` });
+    rememberProject({
+      workspacePath: worktree,
+      workspaceName: 'teal-skylark',
+      branchName: 'fixture/teal-skylark',
+      baseBranch: 'main',
+      sourceRepoName: 'app',
+      sourcePath: '/somewhere/app',
+      sourceRepoRoot: '/somewhere/app',
+      repoIdentity: `fixture/mcp-rename-${name}`,
+      copiedEnvFiles: [],
+    });
+    return worktree;
+  }
+
+  function renamedEvents(run: () => Promise<unknown> | unknown): Promise<unknown[]> {
+    const captured: { event: string; properties: unknown }[] = [];
+    setCrashContextRecorder((event, properties) => captured.push({ event, properties }));
+    return Promise.resolve()
+      .then(run)
+      .finally(() => setCrashContextRecorder(undefined))
+      .then(() => captured.filter((entry) => entry.event === 'project_renamed').map((entry) => entry.properties));
+  }
+
+  it("renames as the person does, and reports the rename as the agent app's", async () => {
+    const worktree = seed('agent');
+    const events = await renamedEvents(async () => {
+      expect(await call('codex', 'local', 'rename_project', { project: worktree, name: 'Pricing Page' })).toMatchObject({ isError: false });
+      expect(await call('codex', 'local', 'rename_project', { project: join(worktree, 'gone'), name: 'Elsewhere' })).toMatchObject({ isError: true, text: expect.stringContaining("doesn't exist") });
+    });
+
+    expect(knownProject(worktree)).toMatchObject({ displayName: 'Pricing Page', displayNameSource: 'user', branchName: 'fixture/teal-skylark' });
+    expect(events).toStrictEqual([{ ...resolveWorkspaceTelemetryProperties(worktree), by: 'outside-agent', client_kind: 'codex', via: 'local' }]);
+  });
+
+  it("reports the person's own rename with no agent app on it", async () => {
+    const worktree = seed('person');
+    const events = await renamedEvents(() => {
+      expect(renameProjectByUser(worktree, 'Pricing Page')).toBe(true);
+      expect(renameProjectByUser(join(worktree, 'no-record'), 'Elsewhere')).toBe(false);
+    });
+    expect(events).toStrictEqual([{ ...resolveWorkspaceTelemetryProperties(worktree), by: 'user' }]);
+  });
+});
+
 describe('what a call counts as (ONL-3689)', () => {
   it('a reply at the tab limit is no error to the agent, and still counts as tab_limit', () => {
     expect(callEnd({ errorReason: 'tab_limit' })).toEqual({ outcome: 'error', error_reason: 'tab_limit' });
@@ -275,4 +338,25 @@ describe('the words at the tab limit (ONL-3689)', () => {
   it('says nothing is still opening when every tab is listed', () => {
     expect(tabLimitText([0, 1, 2, 3, 4, 5, 6, 7, 8].map(tab))).not.toContain('still opening');
   });
+});
+
+it('counts a blank Project Onlook serves as starter-served for the Frame hint, and a copy of a repository as not (ONL-3535)', () => {
+  const blank = unservedBlankProject();
+  expect(frameHintFacts(blank, true)).toMatchObject({ runTools: true, starterServed: true });
+  const copy = join(workspaceRoot(), 'github.com-a-hint', 'hint-a1');
+  mkdirSync(copy, { recursive: true });
+  rememberProject({ workspacePath: copy, workspaceName: 'hint-a1', branchName: 'onlook/hint', baseBranch: 'main', sourceRepoName: 'hint', sourcePath: copy, sourceRepoRoot: copy, repoIdentity: 'github.com/a/hint', copiedEnvFiles: [], origin: 'imported' });
+  expect(frameHintFacts(copy, false)).toMatchObject({ runTools: false, starterServed: false });
+  restoreWorkspaceRoot();
+});
+
+it("reads the person's Stop for open_project's reply (ONL-3682)", () => {
+  const project = '/projects/stopped-by-person';
+  expect(blankProjectDeps.stopped(project)).toBe(false);
+  noteServerStop(project);
+  try {
+    expect(blankProjectDeps.stopped(project)).toBe(true);
+  } finally {
+    noteServerStart(project);
+  }
 });

@@ -2,13 +2,13 @@ import { expect, it } from 'bun:test';
 import type { CanvasNode, CanvasSnapshot } from '@studio/events';
 import { createImageTargetResolver } from './image-target.js';
 
-function bench(artifact = false) {
+function bench(sample = false) {
   const sender = { id: 7 } as Electron.WebContents;
   const session = {} as Electron.Session;
   const id = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
-  let url = artifact ? `studio-artifact://${id}/pages/index.html` : 'https://example.test/';
+  let url = sample ? `studio-sample://${id}/pages/index.html` : 'https://example.test/';
   let node: CanvasNode | undefined = { id: 'frame', pageId: 'pg', name: 'Design', kind: 'browser', x: 0, y: 0, width: 800, height: 600, order: 0, content: { homeUrl: url } };
-  if (artifact) node = { ...node, kind: 'artifact', content: { artifactId: id, title: 'Artifact title' } };
+  if (sample) node = { ...node, kind: 'sample', content: { sampleId: id, title: 'Sample title' } };
   let revision = 1;
   let guestId: number | undefined = 10;
   let cwd: string | undefined = '/project';
@@ -16,7 +16,7 @@ function bench(artifact = false) {
   let destroyed = false;
   let reads = 0;
   let duringRead: (() => void) | undefined;
-  let duringArtifact: (() => void) | undefined;
+  let duringSample: (() => void) | undefined;
   let navigate = (): void => {};
   let disposed = false;
   const guest = { id: 10, isDestroyed: () => destroyed, getType: () => 'webview' as const, hostWebContents: sender, session, getURL: () => url };
@@ -27,19 +27,19 @@ function bench(artifact = false) {
     snapshot: async (): Promise<CanvasSnapshot> => { reads += 1; duringRead?.(); return { doc: { schemaVersion: 1, docId: 'doc', revision: 1, pages: {}, nodes: node ? { frame: node } : {} } }; },
     boundGuest: () => guestId === undefined ? undefined : guestId === 10 ? guest : replacement,
     session: () => session,
-    artifact: async () => { duringArtifact?.(); return { title: 'Artifact title', revision, pagePath: 'pages/index.html' }; },
+    sample: async () => { duringSample?.(); return { title: 'Sample title', revision, pagePath: 'pages/index.html' }; },
     revision: () => revision,
     navigation: (_id, changed) => { navigate = changed; return () => { disposed = true; }; },
     capture: async () => new Uint8Array([1]),
   });
-  return { resolver, sender, guest, reads: () => reads, disposed: () => disposed, reload: () => navigate(), changed: () => { revision += 1; }, navigate: () => { url += '/next'; }, remove: () => { node = undefined; }, resize: () => { node = { ...node!, width: 900 }; }, remirror: () => { guestId = 11; }, unmirror: () => { guestId = undefined; }, leave: () => { cwd = '/other'; }, destroy: () => { destroyed = true; }, revoke: () => { admitted = false; }, duringRead: (action: () => void) => { duringRead = action; }, duringArtifact: (action: () => void) => { duringArtifact = action; } };
+  return { resolver, sender, guest, reads: () => reads, disposed: () => disposed, reload: () => navigate(), changed: () => { revision += 1; }, navigate: () => { url += '/next'; }, remove: () => { node = undefined; }, resize: () => { node = { ...node!, width: 900 }; }, remirror: () => { guestId = 11; }, unmirror: () => { guestId = undefined; }, leave: () => { cwd = '/other'; }, destroy: () => { destroyed = true; }, revoke: () => { admitted = false; }, duringRead: (action: () => void) => { duringRead = action; }, duringSample: (action: () => void) => { duringSample = action; } };
 }
 
-it('resolves the sender-owned live browser and Artifact with their authoritative names', async () => {
-  for (const artifact of [false, true]) {
-    const test = bench(artifact);
+it('resolves the sender-owned live browser and Sample with their authoritative names', async () => {
+  for (const sample of [false, true]) {
+    const test = bench(sample);
     const target = await test.resolver({ sender: test.sender }, 'frame');
-    expect(target?.title).toBe(artifact ? 'Artifact title' : 'Design');
+    expect(target?.title).toBe(sample ? 'Sample title' : 'Design');
     expect(await target?.current()).toBe(true);
     target?.dispose?.();
     expect(test.disposed()).toBe(true);
@@ -87,11 +87,11 @@ it('does not read a canvas for an unadmitted sender or resolve a missing binding
   expect(await missing.resolver({ sender: missing.sender }, 'frame')).toBeUndefined();
 });
 
-it('checks the final canvas after awaited Artifact page validation', async () => {
+it('checks the final canvas after awaited Sample page validation', async () => {
   for (const change of ['remove', 'resize', 'navigate', 'changed'] as const) {
     const test = bench(true);
     const target = await test.resolver({ sender: test.sender }, 'frame');
-    test.duringArtifact(test[change]);
+    test.duringSample(test[change]);
     expect(await target?.current(), change).toBe(false);
     target?.dispose?.();
   }

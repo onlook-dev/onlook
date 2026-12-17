@@ -5,11 +5,15 @@ import { readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { EventImageRoots } from '../images/event-roots.js';
+import { log } from '../log/index.js';
 import { canWriteStateFile, eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
 import type { SessionHarness } from './backend.js';
 import { isStoredHarness, STORED_HARNESSES } from './harness.js';
 import { hasAgentAnswer, transcriptKey, type ProjectTranscripts } from './transcript-protocol.js';
 import { appendJournal, compactCompletedBlocks, completedPrefix, readJournal, type JournalTransaction } from './transcript-journal.js';
+import { decodeChatEvent, encodeChatEvent, type StoredChatEvent } from './chat-attachment-storage.js';
+
+const logger = log('transcripts');
 
 /** Unchanged on purpose: the journal rides beside the checkpoint so a build without it still reads the chat (ONL-3441). */
 const TRANSCRIPT_FILE_VERSION = 1;
@@ -36,16 +40,16 @@ export function transcriptFilePath(root: string, cwd: string): string {
   return join(root, 'transcripts', `${hash}.json`);
 }
 
-function eventsFrom(value: unknown): StudioEvent[] {
+function eventsFrom(value: unknown, onLegacy?: () => void): StudioEvent[] {
   if (!Array.isArray(value)) throw new Error('invalid transcript events');
   if (!value.every((event: unknown) => typeof event === 'object' && event !== null &&
     typeof (event as StudioEvent).seq === 'number' && typeof (event as StudioEvent).type === 'string')) {
     throw new Error('invalid transcript event');
   }
-  return value as StudioEvent[];
+  return (value as StoredChatEvent[]).map(event => decodeChatEvent(event, onLegacy));
 }
 
-function projectFrom(value: unknown): ProjectTranscripts {
+function projectFrom(value: unknown, onLegacy?: () => void): ProjectTranscripts {
   if (typeof value !== 'object' || value === null) throw new Error('invalid transcript Project');
   const data = value as Partial<ProjectTranscripts>;
   if (typeof data.cwd !== 'string' || typeof data.byHarness !== 'object' || data.byHarness === null) {
@@ -54,9 +58,18 @@ function projectFrom(value: unknown): ProjectTranscripts {
   const byHarness: ProjectTranscripts['byHarness'] = {};
   for (const harness of STORED_HARNESSES) {
     const rows = data.byHarness[harness];
-    if (rows !== undefined) byHarness[harness] = eventsFrom(rows);
+    if (rows !== undefined) byHarness[harness] = eventsFrom(rows, onLegacy);
   }
   return { cwd: data.cwd, byHarness, ...(typeof data.journalId === 'string' ? { journalId: data.journalId } : {}) };
+}
+
+function writeProjectCheckpoint(path: string, project: ProjectTranscripts): boolean {
+  const byHarness: Partial<Record<SessionHarness, StoredChatEvent[]>> = {};
+  for (const harness of STORED_HARNESSES) {
+    const events = project.byHarness[harness];
+    if (events !== undefined) byHarness[harness] = events.map(encodeChatEvent);
+  }
+  return writeStateFile(path, TRANSCRIPT_FILE_VERSION, { ...project, byHarness });
 }
 
 export function canForgetProjectTranscripts(root: string, cwd: string): boolean {
@@ -85,7 +98,7 @@ function recoverProjectFile(path: string): ReturnType<typeof readStateFile> {
 }
 
 function eventContent(event: StudioEvent): string {
-  return JSON.stringify(Object.entries(event).filter(([key]) => key !== 'seq').sort(([left], [right]) => left.localeCompare(right)));
+  return JSON.stringify(Object.entries(encodeChatEvent(event)).filter(([key]) => key !== 'seq').sort(([left], [right]) => left.localeCompare(right)));
 }
 
 function eventKeys(events: StudioEvent[]): string[] {
@@ -182,12 +195,14 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     const file = recoverProjectFile(path);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
-    const stored = (): ProjectTranscripts => file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data);
+    let legacyAttachments = false;
+    const onLegacy = (): void => { legacyAttachments = true; };
+    const stored = (): ProjectTranscripts => file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data, onLegacy);
     let project = stored();
     if (project.cwd !== cwd) throw new Error('transcript ownership mismatch');
     let length = 0;
     try {
-      length = readJournal(`${path}l`, project);
+      length = readJournal(`${path}l`, project, onLegacy);
     } catch (error) {
       // Unreadable content only: a newer journal and an I/O failure both stay the caller's problem.
       if (!(error instanceof SyntaxError) && !(error instanceof Error && CORRUPT_JOURNAL.has(error.message))) throw error;
@@ -203,6 +218,10 @@ export class TranscriptStorage {
       this.replaceRoots(cwd, harness, project.byHarness[harness] ?? []);
     }
     this.projects.set(cwd, project);
+    if (legacyAttachments) {
+      try { this.checkpointProject(cwd, project, new Set()); }
+      catch (error) { logger.error('Sample attachment migration could not be saved', { error }); }
+    }
     return project;
   }
 
@@ -287,7 +306,7 @@ export class TranscriptStorage {
         }
         if (isDeepStrictEqual(stored, project)) continue;
         const checkpoint = { ...project, journalId: randomUUID() };
-        if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, checkpoint)) { complete = false; continue; }
+        if (!writeProjectCheckpoint(path, checkpoint)) { complete = false; continue; }
         this.projects.set(cwd, checkpoint);
         for (const harness of STORED_HARNESSES) {
           const length = checkpoint.byHarness[harness]?.length ?? 0;
@@ -528,7 +547,7 @@ export class TranscriptStorage {
     const file = readStateFile(path, TRANSCRIPT_FILE_VERSION);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
     if (file.kind === 'missing') {
-      if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, journalId: project.journalId, byHarness: {} })) throw new Error('newer transcript Project is read-only');
+      if (!writeProjectCheckpoint(path, { cwd, journalId: project.journalId, byHarness: {} })) throw new Error('newer transcript Project is read-only');
       return;
     }
     const checkpoint = projectFrom(file.data);
@@ -619,7 +638,7 @@ export class TranscriptStorage {
     }
     const path = transcriptFilePath(this.root, cwd);
     const checkpoint: ProjectTranscripts = { cwd, byHarness, journalId: randomUUID() };
-    if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, checkpoint)) throw new Error('newer transcript Project is read-only');
+    if (!writeProjectCheckpoint(path, checkpoint)) throw new Error('newer transcript Project is read-only');
     // Read back before the journal goes: it is the only other copy of what the checkpoint now owns.
     const verified = readStateFile(path, TRANSCRIPT_FILE_VERSION);
     const stored = verified.kind === 'data' ? projectFrom(verified.data) : undefined;

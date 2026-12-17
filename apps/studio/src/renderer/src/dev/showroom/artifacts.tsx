@@ -3,22 +3,22 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { HStack } from '@astryxdesign/core/Layout';
 import { SubmittedAttachments } from '@studio/chat-ui';
 import type { ArtifactSummary } from '@studio/events';
-import { ArtifactNodeSurface } from '../../canvas/artifact/ArtifactNode.js';
-import { ArtifactTextEditorSurface, ArtifactTextRefusal } from '../../canvas/artifact/ArtifactTextEditor.js';
+import { SampleNodeSurface as ArtifactNodeSurface } from '../../canvas/sample/SampleNode.js';
+import { SampleTextEditorSurface as ArtifactTextEditorSurface, SampleTextRefusal as ArtifactTextRefusal } from '../../canvas/sample/SampleTextEditor.js';
 import type { ArtifactTextTarget } from '@studio/events';
-import { DeleteArtifactDialog } from '../../canvas/artifact/DeleteArtifactDialog.js';
-import { ArtifactList } from '../../canvas/artifact/ArtifactList.js';
-import { ArtifactPageViewer } from '../../canvas/artifact/ArtifactPageViewer.js';
-import { ArtifactSidebar } from '../../canvas/artifact/ArtifactSidebar.js';
-import { ExportPanelSurface } from '../../canvas/artifact/ExportPanel.js';
-import { IMAGE_FORMATS } from '../../canvas/artifact/exportPanelState.js';
-import { useArtifactListing } from '../../canvas/artifact/listing.js';
+import { DeleteSampleDialog as DeleteArtifactDialog } from '../../canvas/sample/DeleteSampleDialog.js';
+import { SampleList as ArtifactList } from '../../canvas/sample/SampleList.js';
+import { SamplePageViewer as ArtifactPageViewer } from '../../canvas/sample/SamplePageViewer.js';
+import { SampleSidebar as ArtifactSidebar } from '../../canvas/sample/SampleSidebar.js';
+import { ExportPanelSurface } from '../../canvas/sample/ExportPanel.js';
+import { IMAGE_FORMATS } from '../../canvas/sample/exportPanelState.js';
+import { useArtifactListing } from '../../canvas/sample/listing.js';
 import { ProjectsSidebar } from '../../projects/ProjectsSidebar.js';
 import { ProjectsView } from '../../projects/ProjectsView.js';
 import { ArtifactsPage } from '../../projects/ArtifactsPage.js';
 import { CanvasToolbar } from '../../canvas/CanvasToolbar.js';
 import { Canvas } from '../../canvas/Canvas.js';
-import { ARTIFACT_NODE_TYPE } from '../../canvas/model.js';
+import { SAMPLE_NODE_TYPE } from '../../canvas/model.js';
 import { useCanvasStore } from '../../canvas/store.js';
 import { canvasNodeLabeller, type CanvasNodeLabelFacts } from '../../nodeLabel.js';
 import { FrameChips } from '../../chat/FrameChips.js';
@@ -29,8 +29,8 @@ import { Focused, noop, type Gallery } from './Showroom.js';
 import { studio } from '../../bridge.js';
 
 const FACTS = [
-  { kind: 'artifact', name: '', title: 'Pricing', artifactId: '12340000-1111-4111-8111-000000000001' },
-  { kind: 'artifact', name: '', title: 'Pricing', artifactId: '12340001-1111-4111-8111-000000000002' },
+  { kind: 'sample', name: '', title: 'Pricing', sampleId: '12340000-1111-4111-8111-000000000001' },
+  { kind: 'sample', name: '', title: 'Pricing', sampleId: '12340001-1111-4111-8111-000000000002' },
 ] as const satisfies readonly CanvasNodeLabelFacts[];
 const label = canvasNodeLabeller(FACTS, t);
 
@@ -48,13 +48,13 @@ function TextEditState({ state }: { state: 'default' | 'hover' | 'focus' | 'savi
   </Focused>;
 }
 
-const LIBRARY_RECORDS = FACTS.map((facts) => ({ id: facts.artifactId, title: facts.title, pagePath: 'pages/index.html', pages: [{ path: 'pages/index.html', name: 'Home' }], updatedAt: '2026-10-09T00:00:00Z', readOnly: false }));
+const LIBRARY_RECORDS = FACTS.map((facts) => ({ id: facts.sampleId, title: facts.title, pagePath: 'pages/index.html', pages: [{ path: 'pages/index.html', name: 'Home' }], updatedAt: '2026-10-09T00:00:00Z', readOnly: false }));
 const SHIMMER_ARTIFACT = { ...LIBRARY_RECORDS[0]!, title: 'Rail + toolbar — organize / tools' };
 function LiveViewer(): React.JSX.Element {
   const [artifact, setArtifact] = useState<ArtifactSummary | null>(null);
   useEffect(() => {
     let active = true;
-    void studio().artifactCreate({title: 'Live artifact'}).then((created) => { if (active && 'ok' in created) setArtifact(created.artifact); });
+    void studio().artifactCreate({title: 'Live Sample'}).then((created) => { if (active && 'ok' in created) setArtifact(created.artifact); });
     return () => { active = false; };
   }, []);
   return artifact ? <ArtifactPageViewer artifact={artifact} pagePath={artifact.pagePath} onNavigate={noop} onClose={noop} /> : <div />;
@@ -162,11 +162,11 @@ function ShimmerTitleState(): React.JSX.Element {
 
 function Chips({ focus = false, hover = false, restored = false, unique = false }: { focus?: boolean; hover?: boolean; restored?: boolean; unique?: boolean }): React.JSX.Element {
   const facts = unique ? FACTS.slice(0, 1) : FACTS;
-  const restoredLabels = restoredArtifactLabels(facts.map((artifact) => ({ kind: 'artifact', artifactId: artifact.artifactId, title: artifact.title })), [], new Map());
+  const restoredLabels = restoredArtifactLabels(facts.map((artifact) => ({ kind: 'artifact', artifactId: artifact.sampleId, title: artifact.title })), [], new Map());
   return (
     <Focused selector={focus || hover ? 'button' : undefined} hover={hover}>
       <HStack gap={2}>
-        <FrameChips objects={facts.map((artifact, index) => ({ id: `artifact-${String(index)}`, kind: 'artifact', name: '', label: restored ? restoredLabels.get(artifact.artifactId) ?? artifact.title : label(artifact) }))} onRemove={noop} />
+        <FrameChips objects={facts.map((artifact, index) => ({ id: `artifact-${String(index)}`, kind: 'sample', name: '', label: restored ? restoredLabels.get(artifact.sampleId) ?? artifact.title : label(artifact) }))} onRemove={noop} />
       </HStack>
     </Focused>
   );
@@ -176,7 +176,7 @@ function Toolbar({ focus = false, hover = false, selected = false }: { focus?: b
   return (
     <Focused selector={focus || hover ? '[data-preview="artifact"] button' : undefined} hover={hover}>
       <div style={{ width: 620, height: 340, position: 'relative', display: 'flex', alignItems: 'end', justifyContent: 'center' }}>
-        <CanvasToolbar tool={selected ? 'artifact' : 'select'} onToolChange={noop} onPlaceImage={noop} onRunToggle={noop} hasFrames={false} />
+        <CanvasToolbar tool={selected ? 'sample' : 'select'} onToolChange={noop} onPlaceImage={noop} onRunToggle={noop} hasFrames={false} />
       </div>
     </Focused>
   );
@@ -194,13 +194,13 @@ function Designs({ menu = false }: { menu?: boolean }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const nodes = FACTS.map((facts, index) => ({
-      id: `artifact-${String(index)}`, pageId: 'main', kind: 'artifact' as const, name: '',
+      id: `artifact-${String(index)}`, pageId: 'main', kind: 'sample' as const, name: '',
       x: 0, y: 0, width: 320, height: 200, order: index,
-      content: { artifactId: facts.artifactId, title: facts.title },
+      content: { sampleId: facts.sampleId, title: facts.title },
     }));
     useCanvasStore.setState({
       doc: { schemaVersion: 1, docId: 'showroom-artifacts', revision: 1, pages: { main: { id: 'main', name: 'Designs', order: 0 } }, nodes: Object.fromEntries(nodes.map((node) => [node.id, node])) },
-      nodes: nodes.map((node, index) => ({ id: node.id, type: ARTIFACT_NODE_TYPE, position: { x: 0, y: 0 }, width: 320, height: 200, selected: index === 0, data: { artifactId: node.content.artifactId, title: 'Pricing', name: '' } })),
+      nodes: nodes.map((node, index) => ({ id: node.id, type: SAMPLE_NODE_TYPE, position: { x: 0, y: 0 }, width: 320, height: 200, selected: index === 0, data: { sampleId: node.content.sampleId, title: 'Pricing', name: '' } })),
       currentPageId: 'main', selectedNodeIds: ['artifact-0'],
     });
     const timer = window.setTimeout(() => {
@@ -221,16 +221,16 @@ function ResolvedCanvas({ neighbor = false, selected = 'artifact', hovered = fal
       if (!active || !('ok' in created)) return;
       const artifact = created.artifact;
       const node = {
-        id: 'showroom-artifact', pageId: 'main', kind: 'artifact' as const, name: '',
+        id: 'showroom-artifact', pageId: 'main', kind: 'sample' as const, name: '',
         x: neighbor ? 30 : 80, y: 60, width: neighbor ? 280 : 400, height: neighbor ? 200 : 250, order: 0,
-        content: { artifactId: artifact.id, title: artifact.title },
+        content: { sampleId: artifact.id, title: artifact.title },
       };
       const url = 'http://127.0.0.1:1/index.html';
       const browser = { id: 'showroom-browser', pageId: 'main', kind: 'browser' as const, name: 'Project browser', x: 350, y: 60, width: 280, height: 200, order: 1, content: { homeUrl: url } };
       useCanvasStore.setState({
         doc: { schemaVersion: 1, docId: 'showroom-artifacts', revision: 1, pages: { main: { id: 'main', name: 'Designs', order: 0 } }, nodes: { [node.id]: node, ...(neighbor ? { [browser.id]: browser } : {}) } },
         nodes: [
-          { id: node.id, type: ARTIFACT_NODE_TYPE, position: { x: node.x, y: node.y }, width: node.width, height: node.height, selected: selected === 'artifact', data: { artifactId: artifact.id, title: artifact.title, name: '' } },
+          { id: node.id, type: SAMPLE_NODE_TYPE, position: { x: node.x, y: node.y }, width: node.width, height: node.height, selected: selected === 'artifact', data: { sampleId: artifact.id, title: artifact.title, name: '' } },
           ...(neighbor ? [{ id: browser.id, type: 'frame' as const, position: { x: browser.x, y: browser.y }, width: browser.width, height: browser.height, selected: selected === 'browser', data: { homeUrl: url, currentUrl: url, name: browser.name, title: '', health: 'unreachable' as const, canGoBack: false, canGoForward: false } }] : []),
         ],
         currentPageId: 'main', selectedNodeIds: selected === 'none' ? [] : [selected === 'artifact' ? node.id : browser.id], hoveredNodeId: hovered ? node.id : null,
@@ -326,8 +326,8 @@ export const ARTIFACTS_GALLERY: Gallery = {
         { id: 'unique-hover', title: 'Title pointer hover', render: () => <Focused selector={'[data-testid="artifact-title-button"]'} hover><LibraryState records={[LIBRARY_RECORDS[0]!]} /></Focused> },
         { id: 'retry-focus', title: 'Preview retry keyboard focus', render: () => <Focused selector={'.artifact-preview-retry button'}><LibraryState records={[LIBRARY_RECORDS[0]!]} /></Focused> },
         { id: 'retry-hover', title: 'Preview retry pointer hover', render: () => <Focused selector={'.artifact-preview-retry button'} hover><LibraryState records={[LIBRARY_RECORDS[0]!]} /></Focused> },
-        { id: 'submitted-unique', title: 'Submitted title without identity tag', render: () => <div style={{ width: 640 }}><SubmittedAttachments attachments={[{ kind: 'artifact', artifactId: FACTS[0].artifactId, title: FACTS[0].title }]} imageLabel={t('chat.image.label')} imageAlt={t('chat.image.alt')} imageUnavailable={t('chat.image.unavailable')} /></div> },
-        { id: 'submitted', title: 'Persistent same-title artifact references', render: () => <div style={{ width: 640 }}><SubmittedAttachments attachments={FACTS.map((facts) => ({ kind: 'artifact', artifactId: facts.artifactId, title: facts.title, pagePath: 'pages/index.html' }))} imageLabel={t('chat.image.label')} imageAlt={t('chat.image.alt')} imageUnavailable={t('chat.image.unavailable')} /></div> },
+        { id: 'submitted-unique', title: 'Submitted title without identity tag', render: () => <div style={{ width: 640 }}><SubmittedAttachments attachments={[{ kind: 'artifact', artifactId: FACTS[0].sampleId, title: FACTS[0].title }]} imageLabel={t('chat.image.label')} imageAlt={t('chat.image.alt')} imageUnavailable={t('chat.image.unavailable')} /></div> },
+        { id: 'submitted', title: 'Persistent same-title artifact references', render: () => <div style={{ width: 640 }}><SubmittedAttachments attachments={FACTS.map((facts) => ({ kind: 'artifact', artifactId: facts.sampleId, title: facts.title, pagePath: 'pages/index.html' }))} imageLabel={t('chat.image.label')} imageAlt={t('chat.image.alt')} imageUnavailable={t('chat.image.unavailable')} /></div> },
       ],
     },
     {

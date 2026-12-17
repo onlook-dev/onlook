@@ -462,7 +462,7 @@ describe('Enter on a lone Frame or Artifact', () => {
     isRepeat: false,
     isActionTarget: false,
   };
-  const kinds: Record<string, string> = { f: 'browser', art: 'artifact', txt: 'text', img: 'image' };
+  const kinds: Record<string, string> = { f: 'browser', art: 'sample', txt: 'text', img: 'image' };
   const CANVAS = {
     mode: 'design' as const,
     tool: 'select' as const,

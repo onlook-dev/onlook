@@ -1,13 +1,5 @@
 apps/studio/src/renderer/src/ParkedScreen.tsx | Rail | Todo | (BuildHIR::lowerExpression) Expected Identifier, got ConditionalExpression key in ObjectExpression | 1
 apps/studio/src/renderer/src/agent-setup/SetupDialogHost.tsx | SetupDialogHost | Refs | Cannot access refs during render | 1
-apps/studio/src/renderer/src/canvas/artifact/ArtifactExportMenu.tsx | useArtifactExport | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
-apps/studio/src/renderer/src/canvas/artifact/ArtifactList.tsx | ArtifactCard | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
-apps/studio/src/renderer/src/canvas/artifact/ArtifactLivePage.tsx | ArtifactLivePage | Todo | Support value blocks (conditional, logical, optional chaining, etc) within a try/catch statement | 1
-apps/studio/src/renderer/src/canvas/artifact/ArtifactTextEditor.tsx | ArtifactTextEditor | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
-apps/studio/src/renderer/src/canvas/artifact/ArtifactTitle.tsx | ArtifactTitle | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
-apps/studio/src/renderer/src/canvas/artifact/ExportPanel.tsx | ExportPanel | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
-apps/studio/src/renderer/src/canvas/artifact/MarqueeText.tsx | MarqueeText | Immutability | Cannot access variable before it is declared | 1
-apps/studio/src/renderer/src/canvas/artifact/useArtifactTextEditing.ts | useArtifactTextEditing | Refs | Cannot access refs during render | 3
 apps/studio/src/renderer/src/canvas/frame/BreathingGround.tsx | BreathingGround | Todo | (BuildHIR::lowerExpression) Expected Identifier, got TSAsExpression key in ObjectExpression | 2
 apps/studio/src/renderer/src/canvas/frame/FrameNode.tsx | FrameNode | Refs | Cannot access refs during render | 1
 apps/studio/src/renderer/src/canvas/frame/FrameRecovery.tsx | useRecoveryAsk | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
@@ -16,6 +8,14 @@ apps/studio/src/renderer/src/canvas/frame/useFramePicker.ts | useFramePicker | R
 apps/studio/src/renderer/src/canvas/frame/useFrameScroll.ts | useFrameScroll | Todo | (BuildHIR::lowerExpression) Support UpdateExpression where argument is a global | 1
 apps/studio/src/renderer/src/canvas/frame/useFrameWebview.ts | useFrameWebview | Todo | (BuildHIR::lowerExpression) Handle UpdateExpression to variables captured within lambdas. | 1
 apps/studio/src/renderer/src/canvas/gestureWindowSeats.ts | useWindowEventSeat | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/canvas/sample/ExportPanel.tsx | ExportPanel | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/canvas/sample/MarqueeText.tsx | MarqueeText | Immutability | Cannot access variable before it is declared | 1
+apps/studio/src/renderer/src/canvas/sample/SampleExportMenu.tsx | useSampleExport | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/canvas/sample/SampleList.tsx | SampleCard | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
+apps/studio/src/renderer/src/canvas/sample/SampleLivePage.tsx | SampleLivePage | Todo | Support value blocks (conditional, logical, optional chaining, etc) within a try/catch statement | 1
+apps/studio/src/renderer/src/canvas/sample/SampleTextEditor.tsx | SampleTextEditor | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/canvas/sample/SampleTitle.tsx | SampleTitle | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
+apps/studio/src/renderer/src/canvas/sample/useArtifactTextEditing.ts | useArtifactTextEditing | Refs | Cannot access refs during render | 3
 apps/studio/src/renderer/src/canvas/text/TextNode.tsx | useTextEditing | Immutability | This value cannot be modified | 1
 apps/studio/src/renderer/src/canvas/toolPreview/ToolPreviewPopover.tsx | ToolPreviewPopover | Immutability | Cannot access variable before it is declared | 1
 apps/studio/src/renderer/src/chat/ChatRegion.tsx | ChatRegion | Suppression | React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled | 2

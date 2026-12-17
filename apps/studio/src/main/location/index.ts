@@ -15,6 +15,7 @@ import { noteTabWorkspace } from '../tabs/signals.js';
 import { noteProjectOpen } from '../workspace/setup-signals.js';
 import { knownProject, projectShownInPlace, registeredProject } from '../workspace/store.js';
 import { restartStarterOnOpen } from './starter-restart.js';
+import { serverWasStopped } from '../server/user-stop.js';
 import { restartProjectOnOpen, type SetupReopenDeps } from './setup-reopen.js';
 import { projectSetupService } from '../project-setup/service.js';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
@@ -37,14 +38,12 @@ export const setupReopenDeps: SetupReopenDeps = {
   isInPlace: projectShownInPlace,
   isStarterProject: (cwd) => isStarterServedProject(cwd) && studioStarterEntry(cwd) !== undefined,
   setup: projectSetupService,
-  restartStarter: async (cwd) => {
-    await restartStarterOnOpen(cwd, {
+  stopped: serverWasStopped,
+  restartStarter: (cwd) =>
+    restartStarterOnOpen(cwd, {
       starter: starterHost(),
-      start: async (worktree, port) => {
-        await serverHost()?.startStarter(worktree, port);
-      },
-    });
-  },
+      start: (worktree, port) => serverHost()?.startStarter(worktree, port) ?? Promise.resolve('started'),
+    }),
 };
 
 function restartProjectQuietly(workspacePath: string): void {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { ProjectSetupSnapshot } from '@studio/events';
 import type { WebContents } from 'electron';
 import { finalTabClose } from '../agent-host/final-tab-close.js';
-import { restartProjectOnOpen } from '../location/setup-reopen.js';
+import { restartProjectOnOpen, type ReopenOutcome } from '../location/setup-reopen.js';
 import { applyLocationTransition } from '../location/transition.js';
 import { ClosedTabs } from './reopen.js';
 import { hasOpenProjectView, registerView, unregisterView, workspaceOf } from './views.js';
@@ -64,7 +64,7 @@ describe('actual Tab close during a pending location reopen', () => {
         saved: saved ? { revision: 'saved', definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 3000 }] } } : null,
         verified: null, state: 'idle', failure: null,
       };
-      let reopened = Promise.resolve<'starter' | 'saved' | 'unknown'>('unknown');
+      let reopened = Promise.resolve<ReopenOutcome>('unknown');
       const transition = applyLocationTransition({ kind: 'project', repoIdentity: 'fixture', workspacePath: cwd }, {
         setLocation: () => undefined,
         stopStarterExcept: () => undefined,
@@ -81,6 +81,7 @@ describe('actual Tab close during a pending location reopen', () => {
             isStarterProject: () => true,
             setup: () => ({ read: () => snapshot, run: async () => { calls.push('saved-start'); return { ok: true, snapshot }; } }),
             restartStarter: async () => { calls.push('starter-spawn'); },
+            stopped: () => false,
           });
         },
       });
@@ -128,7 +129,7 @@ describe('actual Tab close during a pending location reopen', () => {
     const canvas = new Promise<void>((resolve) => { resumeCanvas = resolve; });
     const calls: string[] = [];
     const snapshot: ProjectSetupSnapshot = { saved: { revision: 'saved', definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 3000 }] } }, verified: null, state: 'idle', failure: null };
-    let reopened = Promise.resolve<'starter' | 'saved' | 'unknown'>('unknown');
+    let reopened = Promise.resolve<ReopenOutcome>('unknown');
     const transition = applyLocationTransition({ kind: 'project', repoIdentity: 'fixture', workspacePath: cwd }, {
       setLocation: () => undefined,
       stopStarterExcept: () => undefined,
@@ -145,6 +146,7 @@ describe('actual Tab close during a pending location reopen', () => {
           isStarterProject: () => false,
           setup: () => ({ read: () => snapshot, run: async () => { calls.push('saved-start'); return { ok: true, snapshot }; } }),
           restartStarter: async () => { calls.push('starter-spawn'); },
+          stopped: () => false,
         });
       },
     });

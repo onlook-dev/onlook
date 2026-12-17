@@ -57,16 +57,16 @@ it('does not let an agent read-modify-write overwrite a competing inline edit', 
 describe('artifact tools receive explicit session-scoped ids, never global browse', () => {
   it('uses the numbered naming convention for index imports and keeps descriptive imports intact', async () => {
     const { store, report, deps } = access([], randomUUID);
-    await store.create({ title: 'Artifact 1', html: '<h1>Existing</h1>' });
+    await store.create({ title: 'Sample 1', html: '<h1>Existing</h1>' });
     deps.import = async () => ({ ok: true, input: { title: 'index', html: '<h1>Imported</h1>' } });
-    expect(await report('import', { path: 'index.html' })).toMatchObject({ ok: true, value: { title: 'Artifact 2' } });
+    expect(await report('import', { path: 'index.html' })).toMatchObject({ ok: true, value: { title: 'Sample 2' } });
     deps.import = async () => ({ ok: true, input: { title: 'Pricing', html: '<h1>Pricing</h1>' } });
     expect(await report('import', { path: 'pricing.html' })).toMatchObject({ ok: true, value: { title: 'Pricing' } });
   });
 
   it('numbers omitted create titles without overriding an explicit name', async () => {
     const { report } = access([], randomUUID);
-    expect(await report('create', { html: '<h1>Sketch</h1>' })).toMatchObject({ ok: true, value: { title: 'Artifact 1' } });
+    expect(await report('create', { html: '<h1>Sketch</h1>' })).toMatchObject({ ok: true, value: { title: 'Sample 1' } });
     expect(await report('create', { title: 'index', html: '<h1>Explicit</h1>' })).toMatchObject({ ok: true, value: { title: 'index' } });
   });
 
@@ -82,7 +82,7 @@ describe('artifact tools receive explicit session-scoped ids, never global brows
       store.create({ html: '<h1>Canvas sketch</h1>' }),
     ]);
     expect(results.every((result) => !('code' in result) && (!('ok' in result) || result.ok))).toBe(true);
-    expect((await store.list()).map((artifact) => artifact.title).sort()).toEqual(['Artifact 1', 'Artifact 2', 'Artifact 3', 'Artifact 4']);
+    expect((await store.list()).map((artifact) => artifact.title).sort()).toEqual(['Sample 1', 'Sample 2', 'Sample 3', 'Sample 4']);
   });
   it('forks only an admitted source, preserves bytes and grants the independent result only to its creating session', async () => {
     const store = createArtifactStore();
@@ -188,9 +188,9 @@ describe('artifact tools receive explicit session-scoped ids, never global brows
       { path: 'pages/index.html', oldText: '<p>Keep this</p>', newText: '' },
     ] })).toMatchObject({ ok: true, value: { artifactId: ID, updated: true } });
     expect(await store.readPage(ID, 'pages/index.html')).toBe(html.replace('First', 'Third 🎨').replace('<p>Keep this</p>', ''));
-    expect(readFileSync(join(root, 'artifacts', ID, 'pages/styles/hero.css'), 'utf8')).toBe('\ufeffh1 { color: blue; }\n');
-    expect(readFileSync(join(root, 'artifacts', ID, 'pages/footer.css'), 'utf8')).toBe('footer { padding: 24px; }');
-    expect(readFileSync(join(root, 'artifacts', ID, 'assets/photo.png'))).toEqual(Buffer.from([0, 255, 128, 1]));
+    expect(readFileSync(join(root, 'samples', ID, 'pages/styles/hero.css'), 'utf8')).toBe('\ufeffh1 { color: blue; }\n');
+    expect(readFileSync(join(root, 'samples', ID, 'pages/footer.css'), 'utf8')).toBe('footer { padding: 24px; }');
+    expect(readFileSync(join(root, 'samples', ID, 'assets/photo.png'))).toEqual(Buffer.from([0, 255, 128, 1]));
     expect((await store.readManifest(ID))?.updatedAt).not.toBe(before?.updatedAt);
     expect(events).toEqual(['changed']);
   });
@@ -230,8 +230,8 @@ describe('artifact tools receive explicit session-scoped ids, never global brows
       report('set', { artifactId: ID, edits: [{ path: 'pages/hero.css', oldText: 'red', newText: 'blue' }] }),
       otherSession('set', { artifactId: ID, edits: [{ path: 'pages/footer.css', oldText: '24px', newText: '32px' }] }),
     ])).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })]);
-    expect(readFileSync(join(root, 'artifacts', ID, 'pages/hero.css'), 'utf8')).toBe('h1 { color: blue; }');
-    expect(readFileSync(join(root, 'artifacts', ID, 'pages/footer.css'), 'utf8')).toBe('footer { padding: 32px; }');
+    expect(readFileSync(join(root, 'samples', ID, 'pages/hero.css'), 'utf8')).toBe('h1 { color: blue; }');
+    expect(readFileSync(join(root, 'samples', ID, 'pages/footer.css'), 'utf8')).toBe('footer { padding: 32px; }');
     expect(events).toEqual(['changed', 'changed']);
   });
 
@@ -259,7 +259,7 @@ describe('artifact tools receive explicit session-scoped ids, never global brows
     const answers = await Promise.all(replacementFirst ? [replace(), edit()] : [edit(), replace()]);
     expect(answers.every((answer) => answer.ok)).toBe(true);
     expect(await store.readPage(ID, 'pages/index.html')).toBe('<h1>Second</h1>');
-    expect(readFileSync(join(root, 'artifacts', ID, 'pages/hero.css'), 'utf8')).toBe('h1 { color: blue; }');
+    expect(readFileSync(join(root, 'samples', ID, 'pages/hero.css'), 'utf8')).toBe('h1 { color: blue; }');
   });
 
   it('runs the next queued artifact edit after a refusal', async () => {
@@ -285,12 +285,12 @@ describe('artifact tools receive explicit session-scoped ids, never global brows
     await store.create({ html: '<h1>Kept</h1>' });
     const edits = [{ path: 'pages/index.html', oldText: 'Kept', newText: 'Changed' }];
     expect(await report('set', { artifactId: ID, edits })).toMatchObject({ ok: false });
-    const manifestPath = join(root, 'artifacts', ID, 'manifest.json');
+    const manifestPath = join(root, 'samples', ID, 'manifest.json');
     writeFileSync(manifestPath, JSON.stringify({ ...JSON.parse(readFileSync(manifestPath, 'utf8')), schemaVersion: 999 }));
     resetArtifactIndexCache();
     expect(await store.read(ID)).toMatchObject({ outcome: 'resolved', readOnly: true });
     expect(await createArtifactAccess({ ...deps, givenIds: async () => [ID] })('set', { artifactId: ID, edits })).toEqual({ ok: false, reason: ARTIFACT_REFUSALS.newerBuild });
-    expect(readFileSync(join(root, 'artifacts', ID, 'pages/index.html'), 'utf8')).toBe('<h1>Kept</h1>');
+    expect(readFileSync(join(root, 'samples', ID, 'pages/index.html'), 'utf8')).toBe('<h1>Kept</h1>');
     expect(events).toEqual([]);
   });
 
@@ -304,7 +304,7 @@ describe('artifact tools receive explicit session-scoped ids, never global brows
     expect(await store.read(ID)).toMatchObject({ outcome: 'resolved', readOnly: false, manifest: { pages: [{ path: page }] } });
     expect(await report('set', { artifactId: ID, html: '<h1>Second</h1>' })).toMatchObject({ ok: true });
     expect(await store.readPage(ID, page)).toBe('<h1>Second</h1>');
-    expect(readFileSync(join(root, 'artifacts', ID, 'assets', 'photo.png'), 'utf8')).toBe('image fixture');
+    expect(readFileSync(join(root, 'samples', ID, 'assets', 'photo.png'), 'utf8')).toBe('image fixture');
   });
 
   it('refuses set on a read-only artifact without writing anything', async () => {
@@ -313,14 +313,14 @@ describe('artifact tools receive explicit session-scoped ids, never global brows
       { path: 'pages/index.html', bytes: Buffer.from('<h1>Kept</h1>') },
       { path: 'assets/photo.png', bytes: Buffer.from('image fixture') },
     ] } });
-    const manifestPath = join(root, 'artifacts', ID, 'manifest.json');
+    const manifestPath = join(root, 'samples', ID, 'manifest.json');
     writeFileSync(manifestPath, JSON.stringify({ ...JSON.parse(readFileSync(manifestPath, 'utf8')), pages: [{ path: 'pages/other.html', name: 'Other' }] }));
     resetArtifactIndexCache();
     expect(await store.read(ID)).toMatchObject({ outcome: 'resolved', readOnly: true, blockedDocuments: 1 });
     const before = readFileSync(manifestPath, 'utf8');
     expect(await report('set', { artifactId: ID, html: '<h1>Replaced</h1>' })).toEqual({ ok: false, reason: ARTIFACT_REFUSALS.multipleDocuments });
-    expect(readFileSync(join(root, 'artifacts', ID, 'pages', 'index.html'), 'utf8')).toBe('<h1>Kept</h1>');
-    expect(readFileSync(join(root, 'artifacts', ID, 'assets', 'photo.png'), 'utf8')).toBe('image fixture');
+    expect(readFileSync(join(root, 'samples', ID, 'pages', 'index.html'), 'utf8')).toBe('<h1>Kept</h1>');
+    expect(readFileSync(join(root, 'samples', ID, 'assets', 'photo.png'), 'utf8')).toBe('image fixture');
     expect(readFileSync(manifestPath, 'utf8')).toBe(before);
   });
 

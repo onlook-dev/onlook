@@ -17,7 +17,7 @@ function observation(turnId: string): Observation {
   return { turnId, state: { phase: 'idle' } };
 }
 
-function parseChanges(cwd: string, output: string): ToolFileChange[] {
+export function parseChanges(cwd: string, output: string): ToolFileChange[] {
   const fields = output.split('\0');
   const changes = new Map<string, ToolFileChange>();
   for (let index = 0; index < fields.length; index += 1) {

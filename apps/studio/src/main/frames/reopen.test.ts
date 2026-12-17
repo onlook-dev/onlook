@@ -118,7 +118,7 @@ it('refuses a reopened project’s saved port before its own reverification when
       admitted: (event) => event.sender === owner && workspace(event.sender.id) !== undefined,
       workspace,
       snapshot: (cwd) => canvas.snapshotFor(cwd),
-      artifactUrl: async () => undefined,
+      sampleUrl: async () => undefined,
       browserUrl: (sender, docId, node) => bindings.browserUrl(sender, docId, node),
       issue: (sender, docId, node, url) => bindings.issue(sender, docId, node, url),
     });
@@ -221,7 +221,7 @@ for (const lifecycle of [
       admitted,
       workspace,
       snapshot: (cwd) => canvas.snapshotFor(cwd),
-      artifactUrl: async () => undefined,
+      sampleUrl: async () => undefined,
       browserUrl: (sender, docId, node) => bindings.browserUrl(sender, docId, node),
       issue: (sender, docId, node, url) => {
         issued.push({ ownerId: sender.id, docId, nodeId: node.id, url });

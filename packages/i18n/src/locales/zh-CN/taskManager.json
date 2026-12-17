@@ -29,5 +29,5 @@
   "taskManager.part.other": "其他",
   "taskManager.process.pid": "PID {pid}",
   "taskManager.measuring": "正在测量…",
-  "taskManager.frame.artifact": "工件"
+  "taskManager.frame.artifact": "样稿"
 }

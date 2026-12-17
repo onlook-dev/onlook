@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { agentNameOfSession, appOf, appOfSession, telemetrySessionId, kindOf, kindOfSession, sessionIdFor, sessionPolicy, shownInSession, telemetryKind, type ClientKind } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, guideReaderOf, telemetrySessionId, kindOf, kindOfSession, sessionIdFor, sessionPolicy, shownInSession, telemetryKind, type ClientKind } from './clients.js';
 
 it('names the kind of client from the name it introduced itself with, and any other as other', () => {
   expect(kindOf('claude-code')).toBe('claude-code');
@@ -46,6 +46,13 @@ it('names the apps whose MCP client names are known among those reported as othe
   expect(appOf('opencode')).toBe('opencode');
   expect(appOf('hermes-agent')).toBe('hermes-agent');
   expect(appOf('joycode')).toBe('joycode');
+  expect(appOf('Roo Code')).toBe('roo-code');
+  expect(appOf('kilo')).toBe('kilo-code');
+  expect(appOf('continue-client')).toBe('continue');
+  expect(appOf('Cline')).toBe('cline');
+  expect(appOf('@cline/core')).toBe('cline');
+  expect(appOf('gemini-cli-mcp-client')).toBe('gemini-cli');
+  expect(kindOf('gemini-cli-mcp-client')).toBe('other');
   expect(appOf('opencode for Acme rebrand')).toBeUndefined();
   expect(appOf('my-agent')).toBeUndefined();
   expect(appOf('claude-code')).toBeUndefined();
@@ -65,6 +72,7 @@ it('a session keeps the app it connected as, and every other reader of its id re
   const policy = sessionPolicy(() => Promise.resolve('now'));
   const id = await policy.sessionIdFor({ name: 'opencode' }, { reinitializes: true });
   expect(appOfSession(id)).toBe('opencode');
+  expect(appOfSession(await policy.sessionIdFor({ name: 'gemini-cli-mcp-client' }, { reinitializes: false }))).toBe('gemini-cli');
   expect([kindOfSession(id), agentNameOfSession(id), shownInSession(id)]).toEqual(['other', 'other', 'now']);
   expect(appOfSession(await policy.sessionIdFor({ name: 'Acme rebrand review' }, { reinitializes: false }))).toBeUndefined();
   expect(appOfSession('other.other.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBeUndefined();
@@ -110,4 +118,12 @@ describe('which sessions can go stale (ONL-3481)', () => {
     expect(await policy('before').isCurrentSession(before)).toBe(true);
     expect(await policy('after').isCurrentSession(before)).toBe(false);
   });
+});
+
+it('names what read the setup guide from its User-Agent, and anything unrecognised as other', () => {
+  expect(guideReaderOf('Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.26100.4202')).toBe('powershell');
+  expect(guideReaderOf('python-requests/2.32.3')).toBe('python');
+  expect(guideReaderOf('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0 Safari/537.36')).toBe('browser');
+  expect(guideReaderOf('Acme rebrand review/1.0')).toBe('other');
+  expect(guideReaderOf(undefined)).toBe('none');
 });

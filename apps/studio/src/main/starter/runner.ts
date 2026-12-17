@@ -3,7 +3,7 @@ import { basename, join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { StarterFailure } from './failure.js';
 import { holdPort, isPortFree, pickStarterPort, releasePorts } from './port.js';
-import { READY_LINE_PATTERN, STARTER_SERVER_FILE } from './scaffold.js';
+import { READY_LINE_PATTERN, STARTER_RELOADED_LINE, STARTER_SERVER_FILE } from './scaffold.js';
 import { log } from '../log/index.js';
 import { terminateWindowsTree } from '../env/windows.js';
 import { repeatWork, workActivity, type WorkActivity } from '../background-work/activity.js';
@@ -65,6 +65,7 @@ export interface StarterRunnerDeps {
 
 export interface StarterRunner {
   onExit(listener: (cwd: string, port: number) => void): () => void;
+  onReload(listener: (cwd: string, port: number) => void): () => void;
   spawn(worktree: string, preferred?: number): Promise<number>;
   stop(worktree: string): Promise<void>;
   portFor(worktree: string): number | undefined;
@@ -95,6 +96,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   const entries = new Map<string, Entry>();
   const starting = new Map<string, { controller: AbortController; result: Promise<number> }>();
   const exitListeners = new Set<(cwd: string, port: number) => void>();
+  const reloadListeners = new Set<(cwd: string, port: number) => void>();
   let disposed = false;
 
   const keyFor = canonicalPath;
@@ -212,6 +214,20 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
       stderr = tail(stderr + chunk, 20);
     });
 
+    let unfinishedLine = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      const lines = (unfinishedLine + chunk).split('\n');
+      const rest = lines.pop() ?? '';
+      unfinishedLine = rest.length > STARTER_RELOADED_LINE.length ? `${rest.slice(0, STARTER_RELOADED_LINE.length)}\u0000` : rest;
+      for (const line of lines) {
+        if (line.trimEnd() !== STARTER_RELOADED_LINE || entries.get(key)?.child !== child) continue;
+        for (const listener of reloadListeners) {
+          try { listener(key, entry.port); } catch { logger.warn('starter reload listener failed'); }
+        }
+      }
+    });
+
     const ready = new Promise<number>((resolveReady, reject) => {
       const timer = setTimeout(() => {
         fail(new StarterFailure('starter_never_ready', `starter gave no ready line within ${timing.readyMs}ms`));
@@ -260,6 +276,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
 
   return {
     onExit(listener) { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
+    onReload(listener) { reloadListeners.add(listener); return () => { reloadListeners.delete(listener); }; },
     spawn(worktree, preferred) {
       const key = keyFor(worktree);
       const pending = starting.get(key);
@@ -303,6 +320,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
 
     dispose() {
       exitListeners.clear();
+      reloadListeners.clear();
       disposed = true;
       for (const { controller } of starting.values()) controller.abort();
       starting.clear();

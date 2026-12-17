@@ -63,7 +63,7 @@ export function assemblePrompt(input: PromptAssemblyInput): AssembledPrompt | nu
   const images = [...input.images];
   const evidence = selectionEvidence(input.elementSelections);
   const objects = promptSelectedObjects(input.frames);
-  const artifacts = [...new Map([...(input.artifacts ?? []), ...objects.flatMap((object) => object.kind === 'artifact' && object.artifactId !== undefined ? [{ kind: 'artifact' as const, artifactId: object.artifactId, title: object.name, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) }] : [])].map((artifact) => [`${artifact.artifactId}:${artifact.pagePath ?? ''}`, artifact])).values()];
+  const artifacts = [...new Map([...(input.artifacts ?? []), ...objects.flatMap((object) => object.kind === 'sample' && object.sampleId !== undefined ? [{ kind: 'artifact' as const, artifactId: object.sampleId, title: object.name, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) }] : [])].map((artifact) => [`${artifact.artifactId}:${artifact.pagePath ?? ''}`, artifact])).values()];
   const skills = [...(input.skills ?? [])];
   if (!text && images.length === 0 && skills.length === 0 && evidence.length === 0 && artifacts.length === 0) return null;
   const context = [selectionFrameIdentity(input.elementSelections, input.frames.frameName, objects), input.context?.trim() ?? '']
@@ -71,7 +71,7 @@ export function assemblePrompt(input: PromptAssemblyInput): AssembledPrompt | nu
     .join('\n\n');
   // Display data only; main never forwards frame attachments to the SDK. A picture is not one: its reference carries bytes (ONL-2486).
   const frameRefs: FrameAttachment[] = objects.flatMap((object) =>
-    object.kind === 'image' || object.kind === 'artifact'
+    object.kind === 'image' || object.kind === 'sample'
       ? []
       : [{ kind: 'frame', name: object.label, ...(object.kind === 'text' ? { object: 'text' } : {}) }],
   );

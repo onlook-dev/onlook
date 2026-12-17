@@ -48,7 +48,7 @@ function canvasCensusOf(
     const kind = kindOf(node);
     if (kind === 'text') labels.add(id);
     else if (kind === 'image') image_node_count += 1;
-    else if (kind === 'artifact') artifact_node_count += 1;
+    else if (kind === 'artifact' || kind === 'sample') artifact_node_count += 1;
   }
 
   const pageIds = new Set(Object.keys(pages));

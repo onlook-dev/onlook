@@ -3,7 +3,7 @@ import { sectionDesignInsets, sectionTitleLift } from './sectionTitle.js';
 
 const section = { id: 'section', type: 'section', position: { x: 0, y: 0 }, width: 900, height: 800 };
 const frame = { id: 'frame', type: 'frame', position: { x: 24, y: 48 }, width: 390, height: 720 };
-const artifact = { ...frame, id: 'artifact', type: 'artifact', position: { x: 440, y: 16 } };
+const artifact = { ...frame, id: 'artifact', type: 'sample', position: { x: 440, y: 16 } };
 
 test('clears even a two-line Frame bar as the gap shrinks on screen', () => {
   const insets = sectionDesignInsets([section, frame], section.id, null);

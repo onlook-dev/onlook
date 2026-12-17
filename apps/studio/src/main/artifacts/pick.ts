@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { artifactPageUrl, parseElementEvidence, type ArtifactPickRequest, type ArtifactPickResult, type CanvasNode } from '@studio/events';
+import { samplePageUrl, parseElementEvidence, type ArtifactPickRequest, type ArtifactPickResult, type CanvasNode } from '@studio/events';
 import { artifactRendererAdmitted } from './preview-admission.js';
 import { artifactRenderQueue } from './render-queue.js';
 
@@ -41,11 +41,11 @@ export function createArtifactPickHandler(deps: {
     const admitted = () => artifactRendererAdmitted(event, deps.renderers());
     if (!admitted() || typeof request !== 'object' || request === null || typeof request.nodeId !== 'string' || request.nodeId.length > 128 || typeof request.updatedAt !== 'string' || request.updatedAt.length > 100 || !Number.isSafeInteger(request.guestId) || request.guestId < 1 || !request.point || ![request.point.x, request.point.y].every((value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 32768)) return { outcome: 'unavailable' };
     const node = await deps.node(event.sender.id, request.nodeId);
-    if (!node || node.kind !== 'artifact' || typeof node.content.pagePath !== 'string' || request.updatedAt !== node.artifactUpdatedAt) return { outcome: 'unavailable' };
-    const url = new URL(artifactPageUrl(node.content.artifactId, node.content.pagePath)).href;
+    if (!node || node.kind !== 'sample' || typeof node.content.pagePath !== 'string' || request.updatedAt !== node.artifactUpdatedAt) return { outcome: 'unavailable' };
+    const url = new URL(samplePageUrl(node.content.sampleId, node.content.pagePath)).href;
     const guest = deps.guest(request.guestId);
-    const revision = deps.revision(node.content.artifactId);
-    const wanted = () => admitted() && deps.revision(node.content.artifactId) === revision && guest !== undefined && !guest.isDestroyed() && guest.getType() === 'webview' && guest.hostWebContents === event.sender && guest.session === deps.session() && guest.getURL() === url;
+    const revision = deps.revision(node.content.sampleId);
+    const wanted = () => admitted() && deps.revision(node.content.sampleId) === revision && guest !== undefined && !guest.isDestroyed() && guest.getType() === 'webview' && guest.hostWebContents === event.sender && guest.session === deps.session() && guest.getURL() === url;
     if (!wanted() || !guest) return { outcome: 'unavailable' };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -55,7 +55,7 @@ export function createArtifactPickHandler(deps: {
       ]));
       if (!wanted()) return { outcome: 'unavailable' };
       const still = await deps.node(event.sender.id, request.nodeId);
-      if (!wanted() || !still || still.kind !== 'artifact' || still.artifactUpdatedAt !== node.artifactUpdatedAt || still.content.artifactId !== node.content.artifactId || still.content.pagePath !== node.content.pagePath) return { outcome: 'unavailable' };
+      if (!wanted() || !still || still.kind !== 'sample' || still.artifactUpdatedAt !== node.artifactUpdatedAt || still.content.sampleId !== node.content.sampleId || still.content.pagePath !== node.content.pagePath) return { outcome: 'unavailable' };
       if (raw === null) return { outcome: 'none' };
       if (typeof raw !== 'object' || !raw || typeof raw.domPath !== 'string' || raw.domPath.length > 2048 || typeof raw.tag !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(raw.tag) || typeof raw.rect !== 'object' || !raw.rect) return { outcome: 'unavailable' };
       const { x, y, width, height } = raw.rect;

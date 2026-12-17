@@ -3,9 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { AgentAppResult, AgentAppRow, AgentAppsSnapshot, OnlookState, SettingsState } from '@studio/events';
 import { deferred, installBridge } from '../testing/bridge.js';
 import { resetSettingsPrimeForTests, useSettingsStore } from '../settings/store.js';
-import { mountHook } from '../testing/mountHook.js';
-import { seedFlags } from '../flags/store.js';
-import { agentAppView, hasAgentApp, shownAgentApps, loadLocalSignIns, removeLocalSignIn, useAgentSetupOn, signOutAgent, connectAgentApp, connectedAgentApps, noteAccountGrants, noteCopied, noteSignInEnded, signInAgentApp, refreshAgentApps, refreshOnReturn, removeAgentApp, setUpAgentApps, showsAskYourAgent, subscribeToAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
+import { agentAppView, hasAgentApp, shownAgentApps, loadLocalSignIns, removeLocalSignIn, signOutAgent, connectAgentApp, connectedAgentApps, noteAccountGrants, noteCopied, noteSignInEnded, signInAgentApp, refreshAgentApps, refreshOnReturn, removeAgentApp, setUpAgentApps, showsAskYourAgent, subscribeToAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
 import { hideAgentAccess, loadAgentAccess, useAgentAccessStore, watchAgentAccess } from './agentAccess.js';
 
 const QUIET: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> = { busy: [], failures: {}, signIns: {}, reached: [], arrived: [] };
@@ -113,7 +111,7 @@ test('an app set up but not signed in is not connected', () => {
   const rows = [row({ entry: 'current' })];
   expect(connectedAgentApps({ isCloudOn: true, rows, signIns: {}, connectedHere: ['claude-code'] })).toEqual([]);
   expect(connectedAgentApps({ isCloudOn: true, rows, signIns: { 'claude-code': 'signed-out' }, connectedHere: [] })).toEqual([]);
-  expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, rows, signIns: { 'claude-code': 'signed-out' }, connectedHere: [], arrived: [], hasAnyCalled: false })).toBe(false);
+  expect(showsAskYourAgent({ isCloudOn: true, hasSubscription: false, rows, signIns: { 'claude-code': 'signed-out' }, connectedHere: [], arrived: [], hasAnyCalled: false })).toBe(false);
 });
 
 describe('Antigravity, which Onlook no longer sets up', () => {
@@ -144,21 +142,20 @@ describe('Antigravity, which Onlook no longer sets up', () => {
 describe('"Ask your agent" in place of the first project', () => {
   const none = { rows: [row()], signIns: SIGNED_IN, connectedHere: [], arrived: [], hasAnyCalled: false };
   test('shows with an agent app set up and signed in, and no subscription', () => {
-    expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, ...none, rows: [row({ entry: 'current' })] })).toBe(true);
-    expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: true, ...none, rows: [row({ entry: 'current' })] })).toBe(false);
-    expect(showsAskYourAgent({ isCloudOn: true, isOn: false, hasSubscription: false, ...none, rows: [row({ entry: 'current' })] })).toBe(false);
+    expect(showsAskYourAgent({ isCloudOn: true, hasSubscription: false, ...none, rows: [row({ entry: 'current' })] })).toBe(true);
+    expect(showsAskYourAgent({ isCloudOn: true, hasSubscription: true, ...none, rows: [row({ entry: 'current' })] })).toBe(false);
   });
 
   test('an agent Onlook set nothing up for counts once it has called', () => {
-    expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, ...none })).toBe(false);
-    expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, ...none, hasAnyCalled: true })).toBe(true);
+    expect(showsAskYourAgent({ isCloudOn: true, hasSubscription: false, ...none })).toBe(false);
+    expect(showsAskYourAgent({ isCloudOn: true, hasSubscription: false, ...none, hasAnyCalled: true })).toBe(true);
   });
 });
 
 test('an app set up but not installed unlocks neither Continue nor "Ask your agent"', () => {
   const later = [row({ id: 'claude-desktop', entry: 'current', isInstalled: false })];
   expect(connectedAgentApps({ isCloudOn: true, rows: later, signIns: SIGNED_IN, connectedHere: ['claude-desktop'] })).toEqual([]);
-  expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, rows: later, signIns: SIGNED_IN, connectedHere: ['claude-desktop'], arrived: [], hasAnyCalled: false })).toBe(false);
+  expect(showsAskYourAgent({ isCloudOn: true, hasSubscription: false, rows: later, signIns: SIGNED_IN, connectedHere: ['claude-desktop'], arrived: [], hasAnyCalled: false })).toBe(false);
 });
 
 describe('the rows the dialog shows', () => {
@@ -443,7 +440,7 @@ describe('Claude chat signed in through the account', () => {
     const left = { rows: [chat({ entry: 'current' })], signIns: { 'claude-desktop': 'signed-in' as const }, claudeChatGrant: 'granted' as const, connectedHere: [], arrived: [], hasAnyCalled: false };
     expect(setUpAgentApps({ ...left, isCloudOn: false })).toEqual([]);
     expect(hasAgentApp({ ...left, isCloudOn: false })).toBe(false);
-    expect(showsAskYourAgent({ ...left, isOn: true, hasSubscription: false, isCloudOn: false })).toBe(false);
+    expect(showsAskYourAgent({ ...left, hasSubscription: false, isCloudOn: false })).toBe(false);
     expect(hasAgentApp({ ...left, isCloudOn: true })).toBe(true);
   });
 
@@ -724,18 +721,6 @@ describe('signing an agent out of the account', () => {
     expect(await signOut).toBe(true);
     expect(calls).toEqual(['connect', 'revoke codex-elsewhere']);
     expect(useAgentAppsStore.getState().signingOut).toEqual([]);
-  });
-});
-
-describe('when agent app setup shows', () => {
-  test('with the setup flag alone, hosted MCP on or off', async () => {
-    for (const [flags, expected] of [[{ outsideAgentSetup: true }, true], [{ outsideAgentSetup: true, cloudMcp: true }, true], [{ cloudMcp: true }, false]] as const) {
-      seedFlags(flags);
-      const hook = await mountHook(() => useAgentSetupOn(), undefined);
-      expect(hook.current).toBe(expected);
-      await hook.unmount();
-    }
-    seedFlags();
   });
 });
 

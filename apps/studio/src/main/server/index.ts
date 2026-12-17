@@ -128,6 +128,8 @@ export interface ServerHostDeps {
   workspaceTelemetryPropertiesFor?: (worktreePath: string) => WorkspaceTelemetryProperties | undefined;
 }
 
+export type StarterStart = 'started' | 'stopped';
+
 export interface ServerHost {
   refreshVisibility(): void;
   openProject(worktreePath: string): Promise<void>;
@@ -143,8 +145,8 @@ export interface ServerHost {
     signal?: AbortSignal,
   ): Promise<void>;
   press(intent: RunIntent, worktree?: string): void;
-  /** Spawns Studio's starter and reports its port, with the book reading `starterSpawning` until the report lands. */
-  startStarter(worktreePath: string, port?: number): Promise<void>;
+  /** Spawns Studio's starter and reports its port, with the book reading `starterSpawning` until the report lands. Spawns nothing while the person's Stop holds. */
+  startStarter(worktreePath: string, port?: number): Promise<StarterStart>;
   /** Not a chain step: a chained awaiter holds every later report behind the bound. */
   awaitRunning(worktreePath: string, port: number, boundMs: number): Promise<AwaitRunningOutcome>;
   /** `open` is the view registry's set, never this host's registered set (ONL-2226). */
@@ -504,15 +506,22 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     });
   }
 
-  async function startStarter(worktreePath: string, port?: number): Promise<void> {
+  async function startStarter(worktreePath: string, port?: number): Promise<StarterStart> {
     const starter = deps.starter;
-    if (starter === undefined) return;
+    if (starter === undefined) return 'started';
+    const stoppedAt = (at: number | undefined): boolean => at === undefined ? serverWasStopped(worktreePath) : serverWasStopped(worktreePath, [{ folder: worktreePath, port: at }]);
+    if (stoppedAt(port ?? studioStarterEntry(worktreePath)?.ports.at(-1)?.port)) return 'stopped';
     const key = normalizePath(worktreePath);
     starterSpawns.set(key, (starterSpawns.get(key) ?? 0) + 1);
     broadcastFor(worktreePath);
     try {
       const spawned = await starter.spawn(worktreePath, port);
+      if (stoppedAt(spawned)) {
+        await starter.stop(worktreePath);
+        return 'stopped';
+      }
       await report(worktreePath, worktreePath, spawned, resolveWorkspaceTelemetryProperties(worktreePath));
+      return 'started';
     } finally {
       const left = (starterSpawns.get(key) ?? 1) - 1;
       if (left > 0) starterSpawns.set(key, left);

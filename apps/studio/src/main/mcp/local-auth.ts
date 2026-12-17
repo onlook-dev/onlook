@@ -7,7 +7,7 @@ import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { t, type StringKey } from '@studio/i18n';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
-import { ownListener, type Listener } from './listener.js';
+import { isListener, ownListener, type Listener, type NoListener } from './listener.js';
 
 const logger = log('mcp');
 
@@ -125,12 +125,12 @@ export interface LocalAuth {
 
 export interface LocalAuthOptions {
   store: string;
-  ask: (request: { label: string; isSelfNamed: boolean; process: string }, signal: AbortSignal) => Promise<boolean>;
+  ask: (request: { label: string; isSelfNamed: boolean; process: string; isWsl: boolean }, signal: AbortSignal) => Promise<boolean>;
   now?: () => number;
   /** Calls the app's callback; `address` is the socket the app was found listening on. */
   callback?: (url: string, address?: string) => Promise<number>;
-  /** This user's process listening on a loopback port, or undefined. */
-  findListener?: (port: number) => Promise<Listener | undefined>;
+  /** This user's process listening on a loopback port, or why none was found. */
+  findListener?: (port: number, options?: { withWsl: boolean }) => Promise<Listener | NoListener>;
   /** Reads a client's metadata document from its https address; undefined when it can't be read. */
   fetchMetadata?: (url: string) => Promise<unknown>;
   callbackTimeoutMs?: number;
@@ -412,10 +412,10 @@ const keyOf = (clientId: string): string => appOfClient(clientId) ?? clientId;
 
 const portOf = (redirectUri: string): number => Number(new URL(redirectUri).port);
 
-/** The process waiting for the answer looks like the app the request names; a name an app gave itself never does. */
+/** The process waiting for the answer looks like the app the request names; a name an app gave itself, or a Linux program in WSL, never does. */
 function isItself(request: Pick<AuthorizeRequest, 'label' | 'isSelfNamed'>, listener: Listener): boolean {
   const known = KNOWN_PROCESSES[request.label];
-  return !request.isSelfNamed && known !== undefined && known.includes(listener.name.toLowerCase());
+  return !request.isSelfNamed && !listener.isWsl && known !== undefined && known.includes(listener.name.toLowerCase());
 }
 
 type Answered = { kind: 'connected' } | { kind: 'ended' } | { kind: 'denied'; location: string };
@@ -577,7 +577,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
       dialog.controller.abort();
     }, decideTimeoutMs);
     return options
-      .ask({ label: request.label, isSelfNamed: request.isSelfNamed || !isItself(request, listener), process: listener.name }, dialog.controller.signal)
+      .ask({ label: request.label, isSelfNamed: request.isSelfNamed || !isItself(request, listener), process: listener.name, isWsl: listener.isWsl }, dialog.controller.signal)
       .catch(() => false)
       .then((approved) => {
         clearTimeout(timer);
@@ -666,7 +666,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
   /** The code goes to the app's own socket, never into a response: whoever asked for the sign-in can't collect it. */
   const deliverTo = async (request: AuthorizeRequest, listener: Listener): Promise<boolean> => {
     const current = await findListener(portOf(request.redirectUri));
-    if (current === undefined || current.pid !== listener.pid) return false;
+    if (!isListener(current) || current.pid !== listener.pid || current.isWsl !== listener.isWsl || current.distro !== listener.distro || current.name !== listener.name || current.executable !== listener.executable) return false;
     return deliver(approve(request), current.address);
   };
 
@@ -676,8 +676,8 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
     if (!parsed.ok) {
       logger.warn('mcp sign-in refused', { reason: parsed.reason });
       if (parsed.errorAt !== undefined && parsed.errorTo !== undefined) {
-        const listener = await findListener(portOf(parsed.errorTo.redirectUri));
-        if (listener !== undefined && isItself({ label: parsed.errorTo.label, isSelfNamed: false }, listener)) {
+        const listener = await findListener(portOf(parsed.errorTo.redirectUri), { withWsl: false });
+        if (isListener(listener) && isItself({ label: parsed.errorTo.label, isSelfNamed: false }, listener)) {
           res.writeHead(302, { location: parsed.errorAt, 'cache-control': 'no-store' }).end();
           return;
         }
@@ -703,8 +703,8 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
     };
     if (!isConnecting(request.clientId) && refuseCheaply()) return;
     const listener = await findListener(portOf(request.redirectUri));
-    if (listener === undefined) {
-      logger.warn('mcp sign-in refused', { reason: 'listener' });
+    if (!isListener(listener)) {
+      logger.warn('mcp sign-in refused', { reason: 'listener', listener: listener.refused });
       return page(res, 403, 'refused', '');
     }
     if (isItself(request, listener) && takeConnect(request.clientId)) {

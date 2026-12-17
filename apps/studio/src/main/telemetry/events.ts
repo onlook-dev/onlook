@@ -121,7 +121,9 @@ export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
 export type { OutsideAgentClientKind } from '@studio/events';
 
-export type OutsideAgentClientApp = 'vscode' | 'zed' | 'opencode' | 'hermes-agent' | 'joycode';
+export type OutsideAgentClientApp = 'vscode' | 'zed' | 'opencode' | 'hermes-agent' | 'joycode' | 'roo-code' | 'kilo-code' | 'continue' | 'cline' | 'gemini-cli';
+
+export type OutsideAgentGuideReader = 'claude-code' | 'claude' | 'codex' | 'opencode' | 'gemini' | 'powershell' | 'curl' | 'wget' | 'python' | 'node' | 'bun' | 'go' | 'browser' | 'other' | 'none';
 
 export type OutsideAgentTool =
   | 'get_onlook_guide'
@@ -129,6 +131,7 @@ export type OutsideAgentTool =
   | 'list_projects'
   | 'open_project'
   | 'create_project'
+  | 'rename_project'
   | 'list_tabs'
   | 'close_tabs'
   | 'list_project_files'
@@ -217,6 +220,9 @@ export type OutsideAgentErrorReason =
   | 'threw';
 
 export type OutsideAgentCallEnd = { outcome: 'ok'; error_reason?: never } | { outcome: 'error'; error_reason: OutsideAgentErrorReason };
+
+/** On a canvas object an agent app made through Onlook's MCP; absent when a person or the Onlook Agent made it (ONL-3612). */
+export type OutsideAgentMade = Pick<TelemetryEventMap['frame_created'], 'client_kind' | 'client_app' | 'via'>;
 
 export interface WorkspaceTelemetryProperties {
   project_id: string;
@@ -654,7 +660,10 @@ export interface TelemetryEventMap {
   /** The name does not ship (ONL-2181). */
   project_renamed: {
     project_id: string;
-    by: 'agent' | 'user';
+    by: 'agent' | 'user' | 'outside-agent';
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** Covers unarchiving too: `archived` is the state the card moved to. */
@@ -703,7 +712,10 @@ export interface TelemetryEventMap {
   frame_created: {
     project_id?: string;
     method: FrameCreateMethod;
-    source: FrameSource;
+    source: FrameSource | 'outside_agent';
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   first_run_shown: Forwarded<'first_run_shown'>;
@@ -754,6 +766,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: 'tool' | 'paste' | 'duplicate' | 'agent';
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
   canvas_menu_used: Forwarded<'canvas_menu_used'>;
 
@@ -762,6 +777,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: CanvasTextCreateMethod;
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** The artifact exists, by whichever path made it; never its title, which is text the user authored (ONL-2568). */
@@ -813,6 +831,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: CanvasImageCreateMethod;
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** `reason` is the classifier's id or the gesture's own, never a sentence and never a filename (ONL-2486). */
@@ -1224,6 +1245,11 @@ export interface TelemetryEventMap {
     mcp_session_id?: string;
   };
 
+  /** The setup guide served from this computer, once per kind of reader each launch: an agent that read it could reach Onlook's server. */
+  outside_agent_setup_guide_read: {
+    reader: OutsideAgentGuideReader;
+  };
+
   /** An app signing in to the local MCP server without its token; `connect` is a sign-in Onlook's Connect answered itself. */
   outside_agent_local_sign_in: {
     client_kind: OutsideAgentClientKind;
@@ -1238,9 +1264,31 @@ export interface TelemetryEventMap {
     duration_ms: number;
     /** Local calls only: a hosted agent sends no connection to join. */
     mcp_session_id?: string;
+    /** Local calls only: a hash of the session and the request's JSON-RPC id, so a request counted twice shows as one id. */
+    call_id?: string;
     /** `cloud`: relayed from Onlook's hosted MCP server (ONL-2765). */
     via: 'cloud' | 'local';
   } & OutsideAgentCallEnd;
+
+  /** One local agent session's calls on one Project, from its first call naming the Project until it ended. */
+  outside_agent_visit_ended: {
+    client_kind: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via: 'local';
+    mcp_session_id?: string;
+    project_id: string;
+    duration_ms: number;
+    tool_calls: number;
+    canvas_edits: number;
+    onlook_file_edits: number;
+    /** Absent when Onlook could not see the Project's files: no git repository of its own, no commit, a snapshot that failed, or a visit ended by quit. */
+    files_changed?: number;
+    lines_added?: number;
+    lines_removed?: number;
+    /** Absent when no canvas edit was made and the files were not seen. */
+    had_visible_edit?: boolean;
+    ended_by: 'idle' | 'session_end' | 'quit';
+  };
 
   /** The person cut an agent app off from their Onlook account in Settings; `error` left it signed in (ONL-3564). */
   outside_agent_access_revoked: {
@@ -1356,6 +1404,9 @@ export interface TelemetryEventMap {
   page_created: {
     project_id?: string;
     method: CanvasPageCreateMethod;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** Of the page arrived at, zero included; the `_held_` pair is read before its nodes mount, so each counts what is already held rather than what painted. `ms_since_open` is what the within-a-minute signal reads (ONL-2488, ONL-2791). */

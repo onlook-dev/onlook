@@ -11,7 +11,7 @@ export type CanvasNodeLabelFacts =
   | { kind: 'text'; name: string; text: string }
   | { kind: 'image'; name: string }
   | { kind: 'section'; name: string }
-  | { kind: 'artifact'; name: string; title: string; artifactId: string };
+  | { kind: 'sample'; name: string; title: string; sampleId: string };
 
 export type CanvasNodeLabel =
   | { source: 'given' | 'text' | 'artifact-title'; value: string }
@@ -27,7 +27,7 @@ function firstWrittenLine(text: string): string | undefined {
 
 export function canvasNodeLabel(facts: CanvasNodeLabelFacts): CanvasNodeLabel {
   // An artifact has one name, its own title; a node's alias never shows beside it (ONL-2593).
-  if (facts.kind === 'artifact' && facts.title.trim() !== '') return {source: 'artifact-title', value: facts.title};
+  if (facts.kind === 'sample' && facts.title.trim() !== '') return {source: 'artifact-title', value: facts.title};
   if (facts.name.trim() !== '') return { source: 'given', value: facts.name };
   switch (facts.kind) {
     case 'section':
@@ -40,7 +40,7 @@ export function canvasNodeLabel(facts: CanvasNodeLabelFacts): CanvasNodeLabel {
     }
     case 'image':
       return { source: 'pasted-image', key: 'canvas.image.pastedName' };
-    case 'artifact':
+    case 'sample':
       // The manifest's title, carried on the node as a display copy (ONL-2568).
       return facts.title.trim() === ''
         ? { source: 'untitled', key: 'canvas.artifact.untitled' }
@@ -67,13 +67,13 @@ export function canvasNodeLabeller(
   translate: Translate,
   artifactTitles?: ReadonlyMap<string, string>,
 ): (facts: CanvasNodeLabelFacts) => string {
-  const current = (facts: CanvasNodeLabelFacts): CanvasNodeLabelFacts => facts.kind === 'artifact' && artifactTitles?.has(facts.artifactId) ? {...facts, title: artifactTitles.get(facts.artifactId)!} : facts;
+  const current = (facts: CanvasNodeLabelFacts): CanvasNodeLabelFacts => facts.kind === 'sample' && artifactTitles?.has(facts.sampleId) ? {...facts, title: artifactTitles.get(facts.sampleId)!} : facts;
   const holders = new Map<string, Set<string>>();
   for (const facts of among) {
-    if (facts.kind !== 'artifact') continue;
+    if (facts.kind !== 'sample') continue;
     const text = canvasNodeLabelText(current(facts), translate);
     const ids = holders.get(text) ?? new Set<string>();
-    ids.add(facts.artifactId);
+    ids.add(facts.sampleId);
     holders.set(text, ids);
   }
   // Two nodes of one artifact are one sketch, so a set of one identity wears no tag.
@@ -84,8 +84,8 @@ export function canvasNodeLabeller(
   }
   return (facts) => {
     const text = canvasNodeLabelText(current(facts), translate);
-    if (facts.kind !== 'artifact') return text;
-    const tag = tagged.get(text)?.get(facts.artifactId);
+    if (facts.kind !== 'sample') return text;
+    const tag = tagged.get(text)?.get(facts.sampleId);
     if (tag === undefined) return text;
     return translate('canvas.artifact.sharedTitle', { label: text, tag });
   };

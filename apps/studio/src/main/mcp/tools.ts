@@ -40,16 +40,20 @@ import { log } from '../log/index.js';
 import { setupState } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost, studioStarterEntry } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
+import { serverBookEntries } from '../server/book.js';
 import { reportRunningServer } from '../server/report-running.js';
+import { serverWasStopped } from '../server/user-stop.js';
 import { withPageFiles } from '../starter/adapter.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { starterHost } from '../starter/index.js';
 import { tabHost } from '../tabs/host.js';
-import type { OutsideAgentCallEnd, OutsideAgentErrorReason } from '../telemetry/events.js';
+import type { OutsideAgentCallEnd, OutsideAgentClientApp, OutsideAgentErrorReason, OutsideAgentMade } from '../telemetry/events.js';
+import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js';
+import { renameProjectByUser } from '../workspace/rename.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
-import { blankProjects, refusal, text, type Answer, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
+import { blankProjects, refusal, text, type Answer, type BlankProjectDeps, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
 import { checkFolder } from './folder.js';
@@ -57,10 +61,11 @@ import { hidePanelsIn, openProject } from './open-project.js';
 import { nestedRepository, ownProjectHolding, type NestedRepository } from './nested.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
 import { openFolder, openFolderAnswer } from './open-folder.js';
+import { renameProject } from './rename-project.js';
 import { guideText, reachFor } from './primer.js';
 import type { Front } from './first-connection.js';
 import { readOnboardingState } from '../onboarding/state.js';
-import { macFor, type ClientKind, type Via } from './clients.js';
+import { macFor, telemetryKind, type ClientKind, type Via } from './clients.js';
 import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type LocalRunToolName, type OfferedToolName, type ToolAnnotations } from './offered.js';
@@ -73,9 +78,12 @@ import {
   RUN_IN_PLACE,
   RUN_SETUP_OUTSIDE_TAIL,
   SAVE_SETUP_OUTSIDE_TAIL,
+  withUntrackedServerHint,
+  type FrameHintFacts,
 } from './run-tools.js';
 import { elsewhere, filesLine, placeOf, NO_BRANCH } from './where.js';
 import { readPersonView, screenNow, tabPlaceOf, tabWakeOf } from './view.js';
+import { visitCall } from './visit-telemetry.js';
 
 const logger = log('mcp');
 
@@ -93,11 +101,14 @@ interface Definition {
 }
 
 export interface ToolHooks {
-  called: (tool: OfferedToolName, ended: OutsideAgentCallEnd, durationMs: number) => void;
+  called: (tool: OfferedToolName, ended: OutsideAgentCallEnd, durationMs: number, requestId?: string | number) => void;
   /** Who is calling, for the band. */
   agent: OutsideAgentName | null;
   /** The calling session's cursor. */
   seat: string;
+  app?: OutsideAgentClientApp;
+  /** Rides on what this session's canvas tools create. */
+  by: OutsideAgentMade;
   /** Who first connected in this session, once: its first reply opens with the first-connection paragraph. */
   firstReply?: () => string | undefined;
 }
@@ -214,7 +225,7 @@ function forOutsideAgent<T extends FrameReading>(frames: T[]): T[] {
 
 const refused = (what: string) => () => Promise.resolve({ ok: false as const, reason: `${what} is not offered to outside agents.` });
 
-function sinksFor(cwd: string, made: (nodeId: string) => void, failed: (failure: FrameFailure) => void): StudioToolSinks {
+function sinksFor(cwd: string, made: (nodeId: string) => void, failed: (failure: FrameFailure) => void, by: OutsideAgentMade): StudioToolSinks {
   const repoIdentity = knownProject(cwd)?.repoIdentity ?? '';
   const framesNow = async (): Promise<FrameReading[]> => forOutsideAgent(await listAgentFrames(cwd, repoIdentity));
   return {
@@ -230,23 +241,33 @@ function sinksFor(cwd: string, made: (nodeId: string) => void, failed: (failure:
     onClipNextTaskPictures: (_frameId, targets) => Promise.resolve(targets.map(() => ({ ok: false as const, reason: 'project-closed' as const }))),
     onListFrames: async (request) => forOutsideAgent(await listAgentFrames(cwd, repoIdentity, request)),
     onListPages: () => listAgentPages(cwd),
-    onCreatePage: (request) => applyAgentCreatePage(cwd, request),
+    onCreatePage: async (request) => {
+      const outcome = await applyAgentCreatePage(cwd, request);
+      if (outcome.ok) capture('page_created', { ...resolveWorkspaceTelemetryProperties(cwd), method: 'agent', ...by });
+      return outcome;
+    },
     onRenamePage: (request) => applyAgentRenamePage(cwd, request),
     onReorderPage: (request) => applyAgentReorderPage(cwd, request),
     onDeletePage: (request) => applyAgentDeletePage(cwd, request),
     onMoveNodesToPage: (request) => applyAgentMoveNodesToPage(cwd, request, repoIdentity),
-    onCreateFrame: ({ words: _words, quote: _quote, ...request }) => applyAgentCreateFrame(cwd, request).then(madeOne(made)),
+    onCreateFrame: async ({ words: _words, quote: _quote, ...request }) => {
+      const outcome = await applyAgentCreateFrame(cwd, request, by);
+      if (!outcome.ok) return outcome;
+      if (request.kind !== 'section') capture('frame_created', { ...resolveWorkspaceTelemetryProperties(cwd), method: 'click', source: 'outside_agent', ...by });
+      made(outcome.node.id);
+      return outcome;
+    },
     onClearFrameQuote: noCanvas,
     onMoveFrame: ({ quote: _quote, ...request }) => applyAgentMoveFrame(cwd, request),
     onMoveFrames: (request) => applyAgentMoveFrames(cwd, request),
     onDuplicateFrames: ({ words: _words, ...request }) =>
-      applyAgentDuplicateFrames(cwd, request).then((outcome) => {
+      applyAgentDuplicateFrames(cwd, request, by).then((outcome) => {
         if (outcome.ok && outcome.nodes[0] !== undefined) made(outcome.nodes[0].id);
         return outcome;
       }),
     onRenameFrame: (request) => applyAgentRenameFrame(cwd, request),
     onReorderFrame: (request) => applyAgentReorderFrame(cwd, request),
-    onCreateText: (request) => applyAgentCreateText(cwd, request).then(madeOne(made)),
+    onCreateText: (request) => applyAgentCreateText(cwd, request, by).then(madeOne(made)),
     onSetText: (request) => applyAgentSetText(cwd, request),
     onCreateImage: (request) => {
       const inside = imageInsideProject(cwd, request.path);
@@ -256,7 +277,7 @@ function sinksFor(cwd: string, made: (nodeId: string) => void, failed: (failure:
           reason: `Onlook puts a picture on the canvas only from a file inside this Project (${cwd}). Copy the image into the Project's folder first, then pass that path.`,
         });
       }
-      return applyAgentCreateImage(cwd, { ...request, path: inside }).then(madeOne(made));
+      return applyAgentCreateImage(cwd, { ...request, path: inside }, undefined, by).then(madeOne(made));
     },
     onRemoveFrame: async (request) => {
       const outcome = await applyAgentRemoveFrame(cwd, request);
@@ -287,9 +308,9 @@ function noting<T extends { ok: true } | FrameRefusal>(failed: (failure: FrameFa
   };
 }
 
-function canvasToolsFor(cwd: string, made: (nodeId: string) => void = () => undefined, failed: (failure: FrameFailure) => void = () => undefined): Definition[] {
+function canvasToolsFor(cwd: string, by: OutsideAgentMade = {}, made: (nodeId: string) => void = () => undefined, failed: (failure: FrameFailure) => void = () => undefined): Definition[] {
   const offered = new Set<string>(OFFERED_CANVAS_TOOLS);
-  return (studioToolDefinitions(sinksFor(cwd, made, failed), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
+  return (studioToolDefinitions(sinksFor(cwd, made, failed, by), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
 }
 
 const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_projects gives it (a path inside it also works).");
@@ -307,15 +328,36 @@ export function callEnd(answer: Pick<AnyResult, 'errorReason'>): OutsideAgentCal
   return answer.errorReason === undefined ? { outcome: 'ok' } : { outcome: 'error', error_reason: answer.errorReason };
 }
 
+/** A tool with no input schema is handed only the SDK's extra, in place of its arguments. */
+function requestIdOf(extra: unknown): string | number | undefined {
+  const id = (extra as { requestId?: unknown } | undefined)?.requestId;
+  return typeof id === 'string' || typeof id === 'number' ? id : undefined;
+}
+
+type Visited = (tool: OfferedToolName, ok: boolean) => void;
+
+/** Telemetry never fails an agent's call. */
+function visitOf(hooks: ToolHooks, project: () => string | undefined): Visited | undefined {
+  try {
+    const cwd = project();
+    return cwd === undefined ? undefined : visitCall(hooks.seat, cwd, hooks.by);
+  } catch (error) {
+    logger.warn('mcp visit not started', { error: error instanceof Error ? error.message : 'unknown' });
+    return undefined;
+  }
+}
+
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): WireHandler {
   return async (args, extra) => {
     let end: OutsideAgentCallEnd = { outcome: 'error', error_reason: 'threw' };
     const startedAt = performance.now();
     let ended: (() => void) | undefined;
+    let visited: Visited | undefined;
+    const asked = args['project'] ?? args['folder'];
     try {
-      const asked = args['project'] ?? args['folder'];
       const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
       ended = noteAgentCall(hooks.seat, named);
+      visited = visitOf(hooks, () => named);
       const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
       const answer = await handler(args, extra);
       await fronted();
@@ -325,14 +367,17 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Wir
       return first === undefined ? result : { ...result, content: [{ type: 'text', text: first }, ...result.content] };
     } finally {
       ended?.();
+      visited ??= name === 'open_folder' && end.outcome === 'ok' ? visitOf(hooks, () => (typeof asked === 'string' ? resolveProject(asked) : undefined)) : undefined;
+      visited?.(name, end.outcome === 'ok');
       logger.info('mcp tool called', { tool: name, ...end });
-      hooks.called(name, end, Math.round(performance.now() - startedAt));
+      hooks.called(name, end, Math.round(performance.now() - startedAt), requestIdOf(extra ?? args));
     }
   };
 }
 
 /** `calledAs` is the tool the agent called, which picks the gesture; it differs from `name` when one outside tool runs another canvas tool. */
-async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null, seat: string, calledAs: string = name): Promise<AnyResult> {
+async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, hooks: ToolHooks, calledAs: string = name): Promise<AnyResult> {
+  const { agent, seat } = hooks;
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
   if (cwd === undefined) return noProject(project);
@@ -343,7 +388,7 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
   touchObject(seat, cwd, agent, named);
   let made: string | undefined;
   let errorReason: OutsideAgentErrorReason = 'canvas_refused';
-  const tool = canvasToolsFor(cwd, (nodeId) => {
+  const tool = canvasToolsFor(cwd, hooks.by, (nodeId) => {
     made = nodeId;
     touchObject(seat, cwd, agent, nodeId);
   }, (failure) => {
@@ -355,7 +400,13 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
   return isError === true ? { content: shown, isError, errorReason } : { content: shown };
 }
 
-function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: OutsideAgentName | null, seat: string): void {
+export function frameHintFacts(project: unknown, runTools: boolean): FrameHintFacts {
+  const cwd = typeof project === 'string' ? resolveProject(project) : undefined;
+  if (cwd === undefined) return { runTools, starterServed: false, tracked: new Set() };
+  return { runTools, starterServed: isStarterServedProject(cwd), tracked: new Set(serverBookEntries(cwd).flatMap((entry) => entry.ports.map(({ port }) => port))) };
+}
+
+function registerCanvasTools(server: McpServer, hooks: ToolHooks, runTools: boolean): void {
   for (const shape of canvasToolsFor('/')) {
     if (!isOfferedTool(shape.name)) continue;
     const name = shape.name;
@@ -366,7 +417,10 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: Outside
         inputSchema: { project: PROJECT_ARG, ...shape.inputSchema },
         annotations: outsideAnnotations(name, shape.annotations),
       },
-      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra, agent, seat)) as never,
+      counted(name, hooks, async (args, extra) => {
+        const result = await runCanvasTool(name, args, extra, hooks);
+        return withUntrackedServerHint(name, result, args['url'], frameHintFacts(args['project'], runTools));
+      }) as never,
     );
   }
 
@@ -385,19 +439,20 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: Outside
     counted('resize_frame', hooks, (args, extra) => {
       const { project, frame_id, width, height } = args as { project: string; frame_id: string; width?: number; height?: number };
       if (width === undefined && height === undefined) return Promise.resolve(refusal('Give a width, a height or both.', 'invalid_input'));
-      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent, seat, 'resize_frame');
+      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, hooks, 'resize_frame');
     }) as never,
   );
 }
 
-const blank = blankProjects({
+export const blankProjectDeps: BlankProjectDeps = {
   project: (cwd) => {
     const record = knownProject(cwd);
     return record === undefined ? undefined : { repoIdentity: record.repoIdentity, name: workspaceDisplayName(record) };
   },
   starter: starterHost,
-  startServer: (cwd, port) => serverHost()?.startStarter(cwd, port) ?? Promise.resolve(),
+  startServer: (cwd, port) => serverHost()?.startStarter(cwd, port) ?? Promise.resolve('started' as const),
   previousPort: (cwd) => studioStarterEntry(cwd)?.ports.at(-1)?.port,
+  stopped: (cwd) => serverWasStopped(cwd),
   whyNoFileTools,
   frames: (cwd, repoIdentity) => listAgentFrames(cwd, repoIdentity, { drainConsole: false }),
   addFrame: async (cwd, frame) => {
@@ -414,7 +469,9 @@ const blank = blankProjects({
   reachFor,
   servesPlainFolder,
   hidePanels,
-});
+};
+
+const blank = blankProjects(blankProjectDeps);
 
 const isOpen = (path: string): boolean => openTabFor(path) !== undefined;
 
@@ -568,6 +625,23 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
         onOpen: (cwd) => blank.onOpen(cwd),
         filesLine: (cwd) => filesLine(cwd, via, isOpen, kind),
       }, { hidePanels: args['hide_panels'] === true });
+    }) as never,
+  );
+
+  server.registerTool(
+    'rename_project',
+    {
+      description:
+        "Rename a Project, as the person can from its tab or the Projects screen. The new name shows on its tab and in Onlook's Projects list. Its folder and git branch keep their names, and its tab need not be open.",
+      inputSchema: { project: PROJECT_ARG, name: z.string().min(1).max(60).describe("The Project's new name.") },
+      annotations: outsideAnnotations('rename_project', { title: 'Rename a Project', idempotentHint: true }),
+    },
+    counted('rename_project', hooks, (args) => {
+      return Promise.resolve(renameProject(args['project'] as string, args['name'] as string, {
+        resolveProject,
+        whyNoProject,
+        rename: (cwd, name) => renameProjectByUser(cwd, name, hooks.by),
+      }));
     }) as never,
   );
 
@@ -874,11 +948,12 @@ export function frontNow(): Front {
 }
 
 /** `seat` names this agent session's cursor; each session has its own. The hosted catalog is read through a call that passes no `via`, so only an explicit `local` gets the run tools. */
-export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via): void {
-  const hooks: ToolHooks = { ...given, agent, seat };
+export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat' | 'by'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via): void {
+  const by: OutsideAgentMade = { client_kind: telemetryKind(kind), ...(given.app === undefined ? {} : { client_app: given.app }), via };
+  const hooks: ToolHooks = { ...given, agent, seat, by };
   registerOnlookTools(server, kind, via, hooks);
   registerFileTools(server, kind, via, hooks);
-  registerCanvasTools(server, hooks, agent, seat);
+  registerCanvasTools(server, hooks, offersRunTools(kind, via));
   if (offersRunTools(kind, via)) registerRunTools(server, hooks, seat);
   registerEmoteTool(server, agent, hooks);
   registerCursorTools(server, agent, seat, {

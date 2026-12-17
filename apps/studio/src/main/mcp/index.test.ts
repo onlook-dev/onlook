@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from 'bun:test';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,11 +12,16 @@ import type { McpConnectionFile } from './server.js';
 
 mock.module('./bridge-source.js', () => ({ bridgeSource: undefined }));
 const sent: { event: string; properties: Record<string, unknown> }[] = [];
-mock.module('../telemetry/index.js', () => ({ ...telemetry, capture: (event: string, properties: Record<string, unknown>) => { sent.push({ event, properties }); } }));
+let isSending = true;
+mock.module('../telemetry/index.js', () => ({ ...telemetry, capture: (event: string, properties: Record<string, unknown>) => {
+  if (!isSending) return false;
+  sent.push({ event, properties });
+  return true;
+} }));
 const sentAs = (event: string): Record<string, unknown>[] => sent.filter((item) => item.event === event).map((item) => item.properties);
 
 const root = mkdtempSync(join(tmpdir(), 'mcp-index-'));
-const given = { STUDIO_STATE_ROOT: root, STUDIO_MCP_PORT: '0', STUDIO_FLAGS: 'local-mcp-server,outside-agent-setup,-cloud-mcp' };
+const given = { STUDIO_STATE_ROOT: root, STUDIO_MCP_PORT: '0', STUDIO_FLAGS: 'local-mcp-server,-cloud-mcp' };
 const entering = Object.keys(given).map((key) => [key, process.env[key]] as const);
 
 afterAll(() => {
@@ -84,6 +89,30 @@ test('a connection says which known app it was and how it was let in, and a name
   expect(JSON.stringify([sent, peekLinesForTesting()])).not.toContain('Acme');
 });
 
+test('a read of the setup guide says what read it, once per kind of reader, and never what it sent', async () => {
+  recordLinesForTesting();
+  const guide = `${new URL(connection.url).origin}/setup`;
+  const read = (userAgent: string, init: RequestInit = {}): Promise<number> => fetch(guide, { ...init, headers: { 'user-agent': userAgent, ...init.headers } }).then((reply) => reply.status);
+  expect(await read('curl/8.7.1')).toBe(200);
+  expect(await read('curl/8.7.1')).toBe(200);
+  expect(await read('Claude-User (claude-code/2.1.347; +https://support.anthropic.com/)')).toBe(200);
+  expect(await read('Go-http-client/1.1', { method: 'HEAD' })).toBe(200);
+  expect(await read('node', { headers: { origin: 'https://example.com' } })).toBe(403);
+  expect(await read('Acme rebrand review/1.0')).toBe(200);
+  expect(sentAs('outside_agent_setup_guide_read')).toEqual([{ reader: 'curl' }, { reader: 'claude-code' }, { reader: 'other' }]);
+  expect(JSON.stringify(peekLinesForTesting())).not.toContain('Acme');
+});
+
+test('a guide read while telemetry is off is sent the next time that reader reads it with telemetry on', async () => {
+  const guide = `${new URL(connection.url).origin}/setup`;
+  isSending = false;
+  expect((await fetch(guide, { headers: { 'user-agent': 'python-requests/2.32.3' } })).status).toBe(200);
+  isSending = true;
+  expect(sentAs('outside_agent_setup_guide_read')).toEqual([]);
+  expect((await fetch(guide, { headers: { 'user-agent': 'python-requests/2.32.3' } })).status).toBe(200);
+  expect(sentAs('outside_agent_setup_guide_read')).toEqual([{ reader: 'python' }]);
+});
+
 test('the log keeps a release or prerelease version, and no other text an agent gives as one', async () => {
   recordLinesForTesting();
   for (const version of ['2.1.347', '0.172.0-alpha.1', '1.0.0-acme-rebrand', 'Acme rebrand']) await initialize('codex-mcp-client', {}, version);
@@ -102,8 +131,34 @@ test("a call carries its session's app and id and how long it took, so it joins 
   const [connected] = sentAs('outside_agent_connected');
   const [called] = sentAs('outside_agent_tool_called');
   expect(connected?.['mcp_session_id']).toMatch(/^[0-9a-f-]{36}$/);
-  expect(called).toEqual({ client_kind: 'other', client_app: 'opencode', tool: 'list_projects', outcome: 'ok', via: 'local', duration_ms: expect.any(Number), mcp_session_id: connected?.['mcp_session_id'] });
+  expect(called).toEqual({ client_kind: 'other', client_app: 'opencode', tool: 'list_projects', outcome: 'ok', via: 'local', duration_ms: expect.any(Number), mcp_session_id: connected?.['mcp_session_id'], call_id: expect.stringMatching(/^[0-9a-f]{16}$/) });
   expect(Number.isInteger(called?.['duration_ms'])).toBe(true);
+});
+
+test('a call is known by its request, so one request counted twice would show as one id, and the id an app chose cannot be read back from what is sent (ONL-3612)', async () => {
+  const sessionId = await initialize('opencode');
+  const callWith = async (id: string | number, name: string, args: Record<string, unknown>): Promise<void> => {
+    const reply = await fetch(connection.tokenUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18' },
+      body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    expect(reply.status).toBe(200);
+    await reply.text();
+  };
+  for (const id of ['acme-rebrand', 7, '7', 'acme-rebrand']) await callWith(id, 'list_projects', {});
+  await callWith('acme-folder', 'open_folder', { folder: '/srv/elsewhere' });
+
+  const calls = sentAs('outside_agent_tool_called');
+  const ids = calls.map((called) => called['call_id']);
+  expect(calls.map((called) => called['tool'])).toEqual(['list_projects', 'list_projects', 'list_projects', 'list_projects', 'open_folder']);
+  expect(ids.every((id) => typeof id === 'string' && /^[0-9a-f]{16}$/.test(id))).toBe(true);
+  expect(new Set([...ids.slice(0, 3), ids[4]]).size).toBe(4);
+  expect(ids[3]).toBe(ids[0]);
+  const session = String(calls[0]?.['mcp_session_id']);
+  const unkeyed = [createHash('sha256'), createHmac('sha256', '')].map((hash) => hash.update(`${session}\0string:acme-rebrand`).digest('hex').slice(0, 16));
+  expect(unkeyed).not.toContain(ids[0]);
+  expect(JSON.stringify(sent)).not.toContain('acme');
 });
 
 test('a refused call says why in the event, and nothing the agent sent goes with it (ONL-3612)', async () => {

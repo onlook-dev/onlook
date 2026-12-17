@@ -640,13 +640,16 @@ export function setProjectArchived(workspacePath: string, archived: boolean): vo
 }
 
 // Presentation only: `workspaceName` keeps the folder, briefing and telemetry jobs, and no git is written.
-export function renameProject(workspacePath: string, name: string, source: DisplayNameSource): void {
+/** False when no record took the name: a blank name, or no record under this path's key. */
+export function renameProject(workspacePath: string, name: string, source: DisplayNameSource): boolean {
   const trimmed = name.trim();
-  if (trimmed === '') return;
+  if (trimmed === '') return false;
   const key = normalizePath(workspacePath);
+  let renamed = false;
   domain.update((state) => {
     const existing = state.workspaces[key];
     if (!existing) return state;
+    renamed = true;
     return {
       ...state,
       workspaces: {
@@ -655,6 +658,7 @@ export function renameProject(workspacePath: string, name: string, source: Displ
       },
     };
   });
+  return renamed;
 }
 
 // The record follows git; nothing here touches git (ONL-2181).

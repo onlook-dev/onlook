@@ -15,10 +15,12 @@ const named = (tool: string): string => `mcp__${STUDIO_MCP_SERVER}__${tool}`;
 
 export const DELETE_PROJECT_FILE_TOOL_NAME = 'delete_project_file';
 export const DELETE_PROJECT_FILE_TOOL = named(DELETE_PROJECT_FILE_TOOL_NAME);
+export const SHARE_CANVAS_ITEM_TOOL_NAME = 'share_canvas_item';
+export const SHARE_CANVAS_ITEM_TOOL = named(SHARE_CANVAS_ITEM_TOOL_NAME);
 
 export const ARTIFACT_TOOL_NAMES = {
-  create: 'create_artifact', read: 'read_artifact', set: 'set_artifact',
-  import: 'import_artifact', place: 'place_artifact', fork: 'fork_artifact',
+  create: 'create_sample', read: 'read_sample', set: 'set_sample',
+  import: 'import_sample', place: 'place_sample', fork: 'fork_sample',
 } as const;
 
 /** Defined in `@studio/events`: the chat's row classifier reads it by name (ONL-2181). */
@@ -124,6 +126,7 @@ export const STUDIO_TOOLS = {
   [REDO_CANVAS_TOOL_NAME]: { approval: 'card', turnKind: 'canvas_edit', codexRow: true },
   // The card names the page and what it holds at the moment the work would be destroyed (ONL-2488).
   [DELETE_PAGE_TOOL_NAME]: { approval: 'card', turnKind: 'canvas_edit', codexRow: false },
+  [SHARE_CANVAS_ITEM_TOOL_NAME]: { approval: 'card', turnKind: 'other', codexRow: true },
 } as const satisfies Record<string, StudioToolFacts>;
 
 export type StudioToolName = keyof typeof STUDIO_TOOLS;

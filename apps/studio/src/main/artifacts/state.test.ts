@@ -8,6 +8,7 @@ const originalRoot = process.env['STUDIO_STATE_ROOT'];
 const made: string[] = [];
 const id = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 const path = (): string => join(process.env['STUDIO_STATE_ROOT']!, 'artifacts-index.json');
+const samplePath = (): string => join(process.env['STUDIO_STATE_ROOT']!, 'samples-index.json');
 
 beforeEach(() => {
   const root = mkdtempSync(join(tmpdir(), 'studio-artifact-state-'));
@@ -42,7 +43,7 @@ describe('artifact index persistence', () => {
   it('migrates a legacy index without losing sibling fields and refreshes the read cache after writes', () => {
     writeFileSync(path(), JSON.stringify({ artifacts: {}, collections: { pinned: [id] } }));
     expect(readArtifactIndex()).toMatchObject({ collections: { pinned: [id] } });
-    expect(JSON.parse(readFileSync(path(), 'utf8')).version).toBe(1);
+    expect(JSON.parse(readFileSync(samplePath(), 'utf8'))).toEqual({ version: 1, data: { samples: {}, collections: { pinned: [id] } } });
     updateArtifactIndex((index) => ({ ...index, collections: { pinned: [] } }));
     expect(readArtifactIndex()).toMatchObject({ collections: { pinned: [] } });
   });

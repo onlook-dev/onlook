@@ -530,19 +530,19 @@ const deps = (guest: FakeGuest | undefined, webContentsId?: number) => ({
 
 const addressable = (guest: FakeGuest | undefined) => deps(guest, 7);
 
-describe('artifact canvas guests', () => {
-  it('evaluates and captures only the artifact the canvas object owns', async () => {
+describe('Sample canvas guests', () => {
+  it('evaluates and captures only the Sample the canvas object owns', async () => {
     const guest = fakeGuest({ session: session.fromPartition(ARTIFACTS_PARTITION), url: 'studio-artifact://artifact-a/pages/index.html' });
-    const own = { ...addressable(guest), artifactId: 'artifact-a' };
+    const own = { ...addressable(guest), sampleId: 'artifact-a' };
     expect((await evaluateInGuest(own, '1')).ok).toBe(true);
     expect((await captureGuest(own)).ok).toBe(true);
-    for (const artifactId of [undefined, 'artifact-b']) {
-      const wrong = { ...addressable(guest), ...(artifactId === undefined ? {} : { artifactId }) };
+    for (const sampleId of [undefined, 'artifact-b']) {
+      const wrong = { ...addressable(guest), ...(sampleId === undefined ? {} : { sampleId }) };
       expect((await evaluateInGuest(wrong, '1')).ok).toBe(false);
       expect((await captureGuest(wrong)).ok).toBe(false);
     }
   });
-  it('rejects artifact identities on frames, other sessions, and other URL authorities', async () => {
+  it('rejects Sample identities on frames, other sessions, and other URL authorities', async () => {
     for (const options of [
       { url: 'studio-artifact://artifact-a/pages/index.html' },
       { session: session.fromPartition(ARTIFACTS_PARTITION), url: 'http://localhost:3000/' },
@@ -550,7 +550,7 @@ describe('artifact canvas guests', () => {
       { session: session.fromPartition(ARTIFACTS_PARTITION), url: 'studio-artifact://user@artifact-a/pages/index.html' },
     ]) {
       const guest = fakeGuest(options);
-      const asked = { ...addressable(guest), artifactId: 'artifact-a' };
+      const asked = { ...addressable(guest), sampleId: 'artifact-a' };
       expect((await evaluateInGuest(asked, '1')).ok).toBe(false);
       expect((await captureGuest(asked)).ok).toBe(false);
       expect(guest.attachCount).toBe(0);

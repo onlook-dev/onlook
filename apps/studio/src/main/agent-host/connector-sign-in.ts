@@ -112,6 +112,7 @@ export class ConnectorSignIn {
   private inventory: ConnectorInventory = { servers: [] };
   private closed = false;
   private fingerprint?: string;
+  private settled: (server: AgentConnector) => void = () => {};
 
   private readonly adapter: ConnectorSignInAdapter;
   private readonly publish: (inventory: ConnectorInventory) => void;
@@ -127,6 +128,10 @@ export class ConnectorSignIn {
     this.activity = activity;
     this.externalTimeoutMs = externalTimeoutMs;
     this.failureHoldMs = failureHoldMs;
+  }
+
+  whenSettled(listener: (server: AgentConnector) => void): void {
+    this.settled = listener;
   }
 
   update(inventory: ConnectorInventory): void {
@@ -235,6 +240,7 @@ export class ConnectorSignIn {
           ? { kind: 'succeeded', outcome: 'connected' }
           : { kind: 'failed', outcome: 'failed', failure: 'server' });
         this.emit();
+        this.settled(server);
         return;
       }
       const prepared = attempt.server ? { name: attempt.server.id, connected: false } : await this.adapter.prepare(attempt.featured!, signal);
@@ -250,6 +256,7 @@ export class ConnectorSignIn {
       const connected: AgentConnector = { ...attempt.server, id: prepared.name, name: attempt.server?.name ?? prepared.name, ...(attempt.featured ? { featured: attempt.featured } : {}), state: 'connected' };
       this.inventory = { servers: [...this.inventory.servers.filter((server) => server.id !== prepared.name), connected] };
       this.emit();
+      this.settled(connected);
     } catch (error) {
       if (!signal.aborted) this.fail(key, attempt, error instanceof ConnectorFailure ? error.category : 'unknown');
     }

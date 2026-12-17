@@ -32,8 +32,8 @@ import { SETUP_STEP_GLYPHS } from './setupStepGlyphs.js';
 import { publishSetupTurn, useImportSetupProgress, useSetupCanvas } from '../create/setupProgress.js';
 import { useSetupFailure } from '../canvas/useSetupFailureCard.js';
 import { createChatCanvasSelector } from './artifactFrames.js';
-import { ArtifactChipPreview } from '../canvas/artifact/ArtifactChipPreview.js';
-import { useArtifactListing } from '../canvas/artifact/listing.js';
+import { SampleChipPreview } from '../canvas/sample/SampleChipPreview.js';
+import { useArtifactListing } from '../canvas/sample/listing.js';
 import { AttachmentChips } from './AttachmentChips.js';
 import { ElementChips } from './ElementChips.js';
 import { FrameChips } from './FrameChips.js';
@@ -122,19 +122,19 @@ const DEV_CWD = import.meta.env.DEV
   ? (import.meta.env.VITE_STUDIO_TARGET_DIR as string | undefined)
   : undefined;
 
-function artifactRefsOf(objects: readonly { artifactId?: string; name: string; pagePath?: string }[]): ArtifactAttachment[] {
-  return objects.flatMap((object) => object.artifactId === undefined
+function artifactRefsOf(objects: readonly { sampleId?: string; name: string; pagePath?: string }[]): ArtifactAttachment[] {
+  return objects.flatMap((object) => object.sampleId === undefined
     ? []
-    : [{ kind: 'artifact' as const, artifactId: object.artifactId, title: object.name, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) }]);
+    : [{ kind: 'artifact' as const, artifactId: object.sampleId, title: object.name, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) }]);
 }
 
 const RESEND_STOP_BOUND_MS = 10_000;
 
 function wrapInArtifactPreview(attachment: Pick<ArtifactAttachment, 'artifactId' | 'pagePath' | 'title'>, pill: ReactNode): ReactNode {
   return (
-    <ArtifactChipPreview artifactId={attachment.artifactId} {...(attachment.pagePath === undefined ? {} : { pagePath: attachment.pagePath })} title={attachment.title}>
+    <SampleChipPreview sampleId={attachment.artifactId} {...(attachment.pagePath === undefined ? {} : { pagePath: attachment.pagePath })} title={attachment.title}>
       {pill}
-    </ArtifactChipPreview>
+    </SampleChipPreview>
   );
 }
 
@@ -228,12 +228,12 @@ export function ChatRegion(): React.JSX.Element {
   const frameSelections = useMemo(() => {
     // Every node, not the selected ones: a chip must carry the tag whether or not its twin is attached.
     const selected = chatCanvas.selected;
-    const current = new Set(selected.flatMap((object) => object.artifactId === undefined ? [] : [artifactChipId({ artifactId: object.artifactId, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) })]));
+    const current = new Set(selected.flatMap((object) => object.sampleId === undefined ? [] : [artifactChipId({ artifactId: object.sampleId, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) })]));
     const restoredLabels = restoredArtifactLabels(recall.artifacts, chatCanvas.artifacts, artifactTitles);
     return [...selected, ...recall.artifacts.flatMap((artifact) => {
       if (current.has(artifactChipId(artifact))) return [];
       const title = artifactTitles.get(artifact.artifactId) ?? artifact.title;
-      return [{id: artifactChipId(artifact), kind: 'artifact' as const, name: title, label: restoredLabels.get(artifact.artifactId) ?? title, artifactId: artifact.artifactId, ...(artifact.pagePath === undefined ? {} : {pagePath: artifact.pagePath})}];
+      return [{id: artifactChipId(artifact), kind: 'sample' as const, name: title, label: restoredLabels.get(artifact.artifactId) ?? title, sampleId: artifact.artifactId, ...(artifact.pagePath === undefined ? {} : {pagePath: artifact.pagePath})}];
     })];
   }, [chatCanvas, recall.artifacts, artifactTitles]);
   const manualPayload = useLatestRef({
@@ -309,9 +309,9 @@ export function ChatRegion(): React.JSX.Element {
     (artifactId: string, pagePath: string | undefined): boolean => {
       const canvas = useCanvasStore.getState();
       const node = Object.values(canvas.doc?.nodes ?? {}).find((candidate) =>
-        candidate.kind === 'artifact' &&
+        candidate.kind === 'sample' &&
         candidate.pageId === canvas.currentPageId &&
-        candidate.content.artifactId === artifactId &&
+        candidate.content.sampleId === artifactId &&
         (pagePath === undefined || candidate.content.pagePath === undefined || candidate.content.pagePath === pagePath));
       if (node !== undefined && flyToFrame(node.id)) return true;
       showToast({ body: t('chat.artifactLink.gone'), type: 'info' });
@@ -1071,8 +1071,8 @@ export function ChatRegion(): React.JSX.Element {
   const composerAttachments: PromptAttachment[] = [
     ...attachments.refs(),
     ...elementSelections.map((selection) => selection.evidence),
-    ...frameSelections.flatMap((object): PromptAttachment[] => object.kind === 'artifact' && object.artifactId
-      ? [{ kind: 'artifact', artifactId: object.artifactId, title: object.name, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) }]
+    ...frameSelections.flatMap((object): PromptAttachment[] => object.kind === 'sample' && object.sampleId
+      ? [{ kind: 'artifact', artifactId: object.sampleId, title: object.name, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) }]
       : object.kind === 'image' ? [] : [{ kind: 'frame', name: object.label, ...(object.kind === 'text' ? { object: 'text' as const } : {}) }]),
   ];
   function takeRecalledPrompt(prompt: RetryPrompt, isDraft: boolean): RecalledPayload {
@@ -1282,7 +1282,7 @@ export function ChatRegion(): React.JSX.Element {
           onRecallAction: recallAction,
           onComposerChange: (value) => model.edit(value, { recall, attachments, skill: skillComposer }),
           // No frame term: this gates empty-text send, and a frame is near-always selected (ONL-2045).
-          hasComposerPayload: attachments.state.drafts.length > 0 || skillComposer.selected !== undefined || elementSelections.length > 0 || frameSelections.some((object) => object.kind === 'artifact'),
+          hasComposerPayload: attachments.state.drafts.length > 0 || skillComposer.selected !== undefined || elementSelections.length > 0 || frameSelections.some((object) => object.kind === 'sample'),
           onComposerFiles: (files) => recall.payload.acceptFiles(files, 'paste'),
           skill: skillComposer,
           composerLayer: skillComposer.layer,

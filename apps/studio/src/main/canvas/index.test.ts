@@ -36,7 +36,7 @@ import {
 } from '../telemetry/index.js';
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import type { CanvasDocLoad, CanvasDocumentStore } from './adapter.js';
-import { createReverifyMoveAuthor, resolveCreateArtifactOps } from './authors.js';
+import { createReverifyMoveAuthor, resolveCreateSampleOps } from './authors.js';
 import { createOffPageCaptures, withOffPageCapture } from './off-page-capture.js';
 import * as offPageCapture from './off-page.js';
 import * as captureGate from './gate.js';
@@ -116,7 +116,7 @@ function useOwnWorkspaceRoot(name: string): string {
   return root;
 }
 
-function makeHost(deps: Pick<CanvasHostDeps, 'preparePlacements' | 'onPlacementsCommitted' | 'onDocumentApplied' | 'saveArtifactDimensions'> = {}): {
+function makeHost(deps: Pick<CanvasHostDeps, 'preparePlacements' | 'onPlacementsCommitted' | 'onDocumentApplied' | 'saveSampleDimensions'> = {}): {
   host: ReturnType<typeof createCanvasHost>;
   updates: CanvasUpdate[];
   rejections: CanvasRejection[];
@@ -254,26 +254,26 @@ it('bounds both undo and redo without leaving a partial oldest batch', async () 
   await host.close(worktree);
 });
 
-it('remembers only committed artifact resizes, including undo and redo, not moves or rejected batches', async () => {
+it('remembers only committed Sample resizes, including undo and redo, not moves or rejected batches', async () => {
   const root = useOwnWorkspaceRoot('artifact-dimensions');
   const worktree = join(root, 'worktree');
   const saved: unknown[] = [];
-  const { host } = makeHost({ saveArtifactDimensions: (id, dimensions) => saved.push({ id, ...dimensions }) });
+  const { host } = makeHost({ saveSampleDimensions: (id, dimensions) => saved.push({ id, ...dimensions }) });
   await host.open(worktree);
   const id = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
   await host.apply('user', (doc) => [{ type: 'create', node: {
-    id: 'artifact', pageId: firstCanvasPageId(doc.docId), kind: 'artifact', name: '',
-    x: 0, y: 0, width: 480, height: 640, order: 0, content: { artifactId: id, title: 'Study' },
+    id: 'sample', pageId: firstCanvasPageId(doc.docId), kind: 'sample', name: '',
+    x: 0, y: 0, width: 480, height: 640, order: 0, content: { sampleId: id, title: 'Study' },
   } }], worktree);
   expect(saved).toEqual([{ id, width: 480, height: 640 }]);
   saved.length = 0;
-  const resize = { type: 'resize' as const, id: 'artifact', x: 0, y: 0, width: 960, height: 540 };
+  const resize = { type: 'resize' as const, id: 'sample', x: 0, y: 0, width: 960, height: 540 };
   expect(await host.apply('user', () => [resize, { ...resize, id: 'missing' }], worktree)).toMatchObject({ ok: false });
   expect(saved).toEqual([]);
   expect(await host.apply('user', () => [resize], worktree)).toMatchObject({ ok: true });
   expect(await host.undoFor(worktree)).toMatchObject({ ok: true, applied: true });
   expect(await host.redoFor(worktree)).toMatchObject({ ok: true, applied: true });
-  await host.apply('agent', () => [{ type: 'move', id: 'artifact', x: 100, y: 100 }], worktree);
+  await host.apply('agent', () => [{ type: 'move', id: 'sample', x: 100, y: 100 }], worktree);
   expect(saved).toEqual([{ id, width: 960, height: 540 }, { id, width: 480, height: 640 }, { id, width: 960, height: 540 }]);
   await host.close(worktree);
 });
@@ -288,14 +288,14 @@ it('keeps the last resized size through remove undo and resolves queued agent ge
   const made = await store.create({ title: 'Study', html: '<h1>Study</h1>' });
   if ('code' in made) throw new Error(made.reason);
   const { host } = makeHost({
-    saveArtifactDimensions: (id, dimensions, options) => { store.saveDimensions(id, dimensions, options); },
+    saveSampleDimensions: (id, dimensions, options) => { store.saveDimensions(id, dimensions, options); },
     preparePlacements: (ops, author) => prepareArtifactPlacements(store, ops, { reuseDimensions: author === 'user' }),
   });
   try {
     await host.open(worktree);
     await host.apply('user', (doc) => ['first', 'second'].map((id) => ({ type: 'create', node: {
-      id, pageId: firstCanvasPageId(doc.docId), kind: 'artifact', name: '', x: 0, y: 0, width: 480, height: 640, order: 0,
-      content: { artifactId: made.id, title: made.title, pagePath: made.pagePath },
+      id, pageId: firstCanvasPageId(doc.docId), kind: 'sample', name: '', x: 0, y: 0, width: 480, height: 640, order: 0,
+      content: { sampleId: made.id, title: made.title, pagePath: made.pagePath },
     } })), worktree);
     await host.apply('user', () => [{ type: 'resize', id: 'second', x: 1000, y: 0, width: 960, height: 540 }], worktree);
     await host.apply('user', () => [{ type: 'remove', id: 'first' }], worktree);
@@ -309,7 +309,7 @@ it('keeps the last resized size through remove undo and resolves queued agent ge
     }, worktree);
     const placing = host.apply('agent', async (doc) => {
       const manifest = await store.readManifest(made.id);
-      return resolveCreateArtifactOps(doc, { artifactId: made.id, title: made.title, pagePath: made.pagePath, beside: 'first', side: 'left', dimensions: manifest?.dimensions });
+      return resolveCreateSampleOps(doc, { sampleId: made.id, title: made.title, pagePath: made.pagePath, beside: 'first', side: 'left', dimensions: manifest?.dimensions });
     }, worktree);
     release();
     expect(await resizing).toMatchObject({ ok: true });
@@ -318,7 +318,7 @@ it('keeps the last resized size through remove undo and resolves queued agent ge
     expect(await store.readManifest(made.id)).toMatchObject({ dimensions: { width: 900, height: 500 } });
     const otherProject = join(root, 'another');
     await host.open(otherProject);
-    expect(await host.apply('agent', async (doc) => resolveCreateArtifactOps(doc, { artifactId: made.id, title: made.title, pagePath: made.pagePath, dimensions: (await store.readManifest(made.id))?.dimensions }), otherProject)).toMatchObject({ ok: true, entries: [{ op: { node: { width: 900, height: 500 } } }] });
+    expect(await host.apply('agent', async (doc) => resolveCreateSampleOps(doc, { sampleId: made.id, title: made.title, pagePath: made.pagePath, dimensions: (await store.readManifest(made.id))?.dimensions }), otherProject)).toMatchObject({ ok: true, entries: [{ op: { node: { width: 900, height: 500 } } }] });
   } finally {
     await host.flushAll();
     if (previousRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
@@ -344,28 +344,28 @@ it('opens a future document without changing its registry association or any sav
   expect(readCanvasLog(canvasLogPath(docId))).toEqual([]);
 });
 
-it('dirties only open projects that place the changed Artifact, including shared placements', async () => {
+it('dirties only open projects that place the changed Sample, including shared placements', async () => {
   const root = useOwnWorkspaceRoot('artifact-thumbnails');
   const test = makeHost();
-  const artifactId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+  const sampleId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
   const paths = ['first', 'second', 'unrelated'].map((name) => join(root, name));
   for (const path of paths) {
     await test.host.open(path);
     if (path === paths[2]) continue;
     await test.host.apply('user', (doc) => [{ type: 'create', node: {
-      id: 'artifact', pageId: firstCanvasPageId(doc.docId), kind: 'artifact', name: 'Card',
-      x: 0, y: 0, width: 1000, height: 625, order: 0, content: { artifactId, title: 'Card' },
+      id: 'sample', pageId: firstCanvasPageId(doc.docId), kind: 'sample', name: 'Card',
+      x: 0, y: 0, width: 1000, height: 625, order: 0, content: { sampleId, title: 'Card' },
     } }], path);
   }
   test.marked.length = 0;
-  test.host.artifactChanged(artifactId);
+  test.host.sampleChanged(sampleId);
   expect(test.marked.sort()).toEqual(paths.slice(0, 2).map(canvasDocIdFor).sort());
   test.marked.length = 0;
-  test.host.artifactChanged('not-placed');
+  test.host.sampleChanged('not-placed');
   expect(test.marked).toHaveLength(0);
   await test.host.close(paths[0]!);
   test.marked.length = 0;
-  test.host.artifactChanged(artifactId);
+  test.host.sampleChanged(sampleId);
   expect(test.marked).toEqual([canvasDocIdFor(paths[1]!)]);
 });
 
@@ -3186,7 +3186,7 @@ describe('what an open reports about the canvas it found (ONL-2486)', () => {
     });
   });
 
-  it('counts an artifact node, so the count is not green only because it is always zero', () => {
+  it('counts Sample placements under the existing analytics field', () => {
     const root = useOwnWorkspaceRoot('census-artifacts');
     const worktree = join(root, 'repo', 'w');
     const docId = canvasDocIdFor(worktree);
@@ -3194,14 +3194,14 @@ describe('what an open reports about the canvas it found (ONL-2486)', () => {
     doc.nodes['ar_1'] = {
       id: 'ar_1',
       pageId: firstCanvasPageId(docId),
-      kind: 'artifact',
+      kind: 'sample',
       name: '',
       x: 0,
       y: 0,
       width: 480,
       height: 640,
       order: 9,
-      content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing idea' },
+      content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing idea' },
     };
     mkdirSync(dirname(canvasDocPath(docId)), { recursive: true });
     writeFileSync(canvasDocPath(docId), JSON.stringify(doc));
