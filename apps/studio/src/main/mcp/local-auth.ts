@@ -4,10 +4,11 @@ import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
 import { request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
-import { t, type StringKey } from '@studio/i18n';
+import { htmlLang, t, type StringKey } from '@studio/i18n';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
 import { isListener, ownListener, type Listener, type NoListener } from './listener.js';
+import { signInPageHtml } from './sign-in-page.js';
 
 const logger = log('mcp');
 
@@ -314,8 +315,6 @@ function json(res: ServerResponse, status: number, body: unknown, headers: Recor
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }).end(JSON.stringify(body));
 }
 
-const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
 
 type PageKind = 'waiting' | 'connected' | 'ended' | 'refused' | 'busy' | 'asking' | 'failed';
 
@@ -348,12 +347,9 @@ const PAGE: Record<PageKind, { title: StringKey; text: StringKey }> = {
 };
 
 function page(res: ServerResponse, status: number, kind: PageKind, app: string, next?: string): void {
-  const title = escapeHtml(t(PAGE[kind].title, { app }));
-  const text = escapeHtml(t(PAGE[kind].text, { app }));
-  const refresh = next === undefined ? '' : `<meta http-equiv="refresh" content="1;url=${escapeHtml(next)}">`;
   res
     .writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" })
-    .end(`<!doctype html><html><head><meta charset="utf-8">${refresh}<title>${title}</title></head><body style="font:15px -apple-system,system-ui,sans-serif;margin:56px;color:#222"><h1 style="font-size:19px;font-weight:600">${title}</h1><p>${text}</p></body></html>`);
+    .end(signInPageHtml({ lang: htmlLang(), title: t(PAGE[kind].title, { app }), text: t(PAGE[kind].text, { app }), ...(next === undefined ? {} : { refreshTo: next }) }));
 }
 
 function emptyStore(): Stored {
