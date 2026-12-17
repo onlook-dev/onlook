@@ -72,7 +72,7 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
 let asking: Promise<unknown> = Promise.resolve();
 
 /** One dialog at a time, in front of everything: the person is in their agent app, waiting on this answer. */
-function askToConnect(request: { label: string; isSelfNamed: boolean; process: string }, signal: AbortSignal): Promise<boolean> {
+function askToConnect(request: { label: string; isSelfNamed: boolean; process: string; isWsl: boolean }, signal: AbortSignal): Promise<boolean> {
   const turn = asking.then(async () => {
     if (signal.aborted) return false;
     app.focus({ steal: true });
@@ -82,7 +82,7 @@ function askToConnect(request: { label: string; isSelfNamed: boolean; process: s
     const options: Electron.MessageBoxOptions = {
       type: 'question',
       title: t('app.name'),
-      message: t(request.isSelfNamed ? 'onboarding.agentApps.approve.messageSelfNamed' : 'onboarding.agentApps.approve.message', { app: request.label, process: request.process }),
+      message: t(request.isWsl ? 'onboarding.agentApps.approve.messageWsl' : request.isSelfNamed ? 'onboarding.agentApps.approve.messageSelfNamed' : 'onboarding.agentApps.approve.message', { app: request.label, process: request.process }),
       detail: t('onboarding.agentApps.approve.detail'),
       buttons: [t('onboarding.agentApps.approve.approve'), t('onboarding.agentApps.approve.deny')],
       defaultId: 0,

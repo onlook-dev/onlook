@@ -23,6 +23,7 @@ import { agentAppRow, checkAgentApp, connectAgentApp, noteClaudeConnectorHeard, 
 import { provideOnlookAddresses } from './own-addresses.js';
 import { appOfClient, CLAUDE_CODE_CLIENT, CODEX_CLIENT, type LocalAuth } from './local-auth.js';
 import { SETUP_CLIENT_APP, type ClientKind } from './clients.js';
+import { currentWindowsAppInstalls, type WindowsAppInstalls } from './windows-app-installs.js';
 import type { AgentRelay } from '../cloud/client.js';
 
 const logger = log('mcp');
@@ -481,14 +482,39 @@ export function answerPrinted(id: AgentAppId, server: Pick<LocalServer, 'url'> &
   };
 }
 
+export interface HostReads {
+  userEnv: () => Promise<Env>;
+  withCurrentPath: (env: Env) => Promise<Env>;
+  installs: () => Promise<WindowsAppInstalls | undefined>;
+}
+
+const HOST_READS: HostReads = { userEnv, withCurrentPath: (env) => withCurrentWindowsPath(env), installs: currentWindowsAppInstalls };
+
+/** On Windows the Path and the installed apps are read from the registry side by side, so a stalled reg.exe costs one wait; a scratch home reads no installs. */
+export async function hostEnvironment(platform: NodeJS.Platform, isScratch: boolean, reads: HostReads = HOST_READS): Promise<{ env: Env; installs: WindowsAppInstalls | undefined }> {
+  if (!isWindows(platform)) return { env: await reads.userEnv(), installs: undefined };
+  const [env, installs] = await Promise.all([reads.userEnv().then(reads.withCurrentPath), isScratch ? Promise.resolve(undefined) : reads.installs()]);
+  return { env, installs: installs ?? undefined };
+}
+
+/** PATH first, then where the vendor's own installer puts the CLI, then the copy inside the Codex Store app. */
+export function findAgentCli(bin: 'claude' | 'codex' | 'agy', env: Env, places: AgentAppPlaces, folders: readonly string[], installs: WindowsAppInstalls | undefined, platform: NodeJS.Platform = hostPlatform()): string | undefined {
+  return pathExecutable(bin, env, platform) ?? installedOffPath(bin, places, folders, platform) ?? (bin === 'codex' ? installs?.codex : undefined);
+}
+
+/** Windows apps are known from the registry; elsewhere an app bundle in an Applications folder. */
+export function hasAgentApp(bundle: 'Antigravity.app', folders: readonly string[], installs: WindowsAppInstalls | undefined): boolean {
+  return installs === undefined ? folders.some((folder) => existsSync(join(folder, bundle))) : installs.antigravity !== undefined;
+}
+
 async function agentAppHost(): Promise<AgentAppHost> {
-  const env = isWindows() ? await withCurrentWindowsPath(await userEnv()) : await userEnv();
+  const isScratch = scratchHome() !== undefined;
+  const { env, installs } = await hostEnvironment(hostPlatform(), isScratch);
   const places = placesFor(env);
   const folders = appFolders(places.home);
-  const isScratch = scratchHome() !== undefined;
   const find = (bin: 'claude' | 'codex' | 'agy'): string | undefined => {
     if (bin === 'claude' && isScratch) return scratchClaude();
-    return pathExecutable(bin, env) ?? installedOffPath(bin, places, folders);
+    return findAgentCli(bin, env, places, folders, installs);
   };
   const run = (bin: 'claude' | 'codex', args: readonly string[]): Promise<{ code: number; out: string }> => {
     const path = find(bin);
@@ -507,7 +533,7 @@ async function agentAppHost(): Promise<AgentAppHost> {
     signIns: localSignInsOf(localServer?.auth),
     hasTerminal: (id) => terminalSignIns(process.platform, devSwitches.noPty === '1').includes(id),
     find,
-    hasApp: (bundle) => folders.some((folder) => existsSync(join(folder, bundle))),
+    hasApp: (bundle) => hasAgentApp(bundle, folders, installs),
     shownCommand: (bin, args) => {
       const path = find(bin);
       return [path === undefined || pathExecutable(bin, env) === path ? bin : path, ...(cliArgs(bin, args, isScratch) ?? args)];

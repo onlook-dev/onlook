@@ -1,49 +1,26 @@
-import { execFile } from 'node:child_process';
-import { dirname } from 'node:path';
 import type { Env } from './shell-env.js';
-import { systemExecutable } from './platform.js';
+import { isUtf8Output, keptReading, registryEntries, runRegistryQueries } from './windows-registry.js';
 
 const MACHINE_KEY = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';
 const USER_KEY = 'HKCU\\Environment';
-const UTF8_PAGE = '65001';
-const READ_TIMEOUT_MS = 2_000;
-const READING_KEPT_MS = 5_000;
 
 export interface RegistryPath {
   machine?: string;
   user?: string;
 }
 
-/** reg.exe writes in the console's code page, so it runs under UTF-8; the bare `chcp` after the switch prints the page that took, which `parseRegistryPath` checks. */
 export function readRegistryPathOutput(): Promise<string | undefined> {
-  const chcp = systemExecutable('chcp.com');
-  const reg = systemExecutable('reg.exe');
-  const command = `"${chcp}" ${UTF8_PAGE}>nul & "${chcp}" & "${reg}" query "${MACHINE_KEY}" /v Path & "${reg}" query "${USER_KEY}" /v Path`;
-  const cmd = systemExecutable('cmd.exe');
-  return new Promise((resolve) => {
-    execFile(cmd, ['/d', '/s', '/c', `"${command}"`], {
-      cwd: dirname(cmd),
-      encoding: 'utf8',
-      timeout: READ_TIMEOUT_MS,
-      windowsHide: true,
-      windowsVerbatimArguments: true,
-    }, (_error, stdout) => resolve(stdout === '' ? undefined : stdout));
-  });
+  return runRegistryQueries([`"${MACHINE_KEY}" /v Path`, `"${USER_KEY}" /v Path`]);
 }
 
-/** Undefined unless the console was on UTF-8 before reg.exe wrote: in any other page a non-ASCII folder name comes back as `?` or a replacement character. */
+/** Undefined unless reg.exe wrote in UTF-8 (`isUtf8Output`). */
 export function parseRegistryPath(output: string): RegistryPath | undefined {
-  const lines = output.split(/\r?\n/);
-  const firstKey = lines.findIndex((line) => /^HKEY_/i.test(line));
-  const before = firstKey === -1 ? lines : lines.slice(0, firstKey);
-  if (!before.some((line) => new RegExp(`\\b${UTF8_PAGE}\\b`).test(line))) return undefined;
+  if (!isUtf8Output(output)) return undefined;
   const found: RegistryPath = {};
-  let place: keyof RegistryPath | undefined;
-  for (const line of lines) {
-    if (/^HKEY_LOCAL_MACHINE\\/i.test(line)) place = 'machine';
-    else if (/^HKEY_CURRENT_USER\\/i.test(line)) place = 'user';
-    const value = /^\s+Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/i.exec(line)?.[1];
-    if (place !== undefined && value !== undefined && !value.includes('\uFFFD')) found[place] = value;
+  for (const { key, name, value } of registryEntries(output).values) {
+    if (name.toUpperCase() !== 'PATH') continue;
+    if (/^HKEY_LOCAL_MACHINE\\/i.test(key)) found.machine = value;
+    else if (/^HKEY_CURRENT_USER\\/i.test(key)) found.user = value;
   }
   return found;
 }
@@ -73,18 +50,9 @@ export function withRegistryPath(env: Env, registry: RegistryPath): Env {
   return added.length === 0 ? env : { ...env, [key]: [...launch, ...added].join(';') };
 }
 
-/** One reading answers every request for a few seconds, so requests made together share one reg.exe run and a stalled one holds up only that window. */
 export function registryPathReader(options: { read?: () => Promise<string | undefined>; now?: () => number; keptMs?: number } = {}) {
   const read = options.read ?? readRegistryPathOutput;
-  const now = options.now ?? Date.now;
-  const keptMs = options.keptMs ?? READING_KEPT_MS;
-  let last: { at: number; reading: Promise<RegistryPath | undefined> } | undefined;
-  return (): Promise<RegistryPath | undefined> => {
-    if (last === undefined || now() - last.at >= keptMs) {
-      last = { at: now(), reading: read().then((output) => (output === undefined ? undefined : parseRegistryPath(output)), () => undefined) };
-    }
-    return last.reading;
-  };
+  return keptReading(() => read().then((output) => (output === undefined ? undefined : parseRegistryPath(output))), options);
 }
 
 const currentRegistryPath = registryPathReader();
