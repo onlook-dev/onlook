@@ -423,6 +423,29 @@ describe('turn end', () => {
     expect(failedEnd.status).toBe('failed');
   });
 
+  it('ends a call Claude Code skipped as canceled, and a call that ran and failed as failed (ONL-3643)', () => {
+    const { log, emitted } = makeLog();
+    const skippedText = '[Tool call skipped: the turn paused before this call ran. Nothing refused it and it had no effects; re-run it if still needed.]';
+    for (const id of ['toolu_skipped', 'toolu_failed']) {
+      log.ensureToolStart(id, 'Bash', { command: 'cat notes.txt' }, 'in_progress', { source: 'assistant' });
+    }
+    handleSdkMessage(log, {
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_skipped', is_error: true, content: skippedText }] },
+      tool_result_meta: [{ id: 'toolu_skipped', non_execution_kind: 'cancelled' }],
+    });
+    handleSdkMessage(log, {
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_failed', is_error: true, content: `Exit code 1\n${skippedText}` }] },
+      tool_result_meta: [{ id: 'toolu_failed', permission_decision: { decision: 'accept', source: 'config' } }],
+    });
+
+    expect(emitted.flatMap((event) => (event.type === 'tool.end' ? [[event.toolCallId, event.status]] : []))).toEqual([
+      ['toolu_skipped', 'canceled'],
+      ['toolu_failed', 'failed'],
+    ]);
+  });
+
   it("reads the SDK's own abort reasons as an interrupt, with or without the host's flag (ONL-2180)", () => {
     for (const terminalReason of ['aborted_streaming', 'aborted_tools']) {
       const { log, emitted } = makeLog();
