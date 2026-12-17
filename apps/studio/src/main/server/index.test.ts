@@ -1087,6 +1087,71 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     host.dispose();
   });
 
+  it('starts no starter for a Project the person stopped, until they press Start (ONL-3682)', async () => {
+    const world = makeWorld('starter-stopped');
+    const machine: Machine = {
+      listeners: new Map([[4310, { pid: 90, cwd: world.worktree }]]),
+    };
+    const running = new Map([[world.worktree, 4310]]);
+    const starter = makeStarter(machine, running);
+    const { host, emitted } = makeHost(world, machine, { starter });
+
+    await host.openProject(world.worktree);
+    await host.report(world.worktree, world.worktree, 4310);
+    await waitFor(() => lastEntry(emitted)?.status === 'running', 'the starter to verify');
+    host.press({ press: 'stop' }, world.worktree);
+    await waitFor(() => running.size === 0, 'the Stop to end the starter');
+    const spawns = (): string[] => starter.calls.filter((call) => call.startsWith('spawn'));
+
+    expect(await host.startStarter(world.worktree, 4310)).toBe('stopped');
+    expect(spawns()).toEqual([]);
+
+    host.press({ press: 'start' }, world.worktree);
+    expect(await host.startStarter(world.worktree, 4310)).toBe('started');
+    expect(spawns().length).toBeGreaterThan(0);
+    host.dispose();
+  });
+
+  it("starts the starter when the person stopped only another of the Project's servers (ONL-3682)", async () => {
+    const world = makeWorld('starter-other-stopped');
+    const machine: Machine = { listeners: new Map() };
+    const starter = makeStarter(machine, new Map());
+    createServerEntry(world.worktree, { folder: world.worktree, port: 4330, ownership: 'studio-started' });
+    const { host } = makeHost(world, machine, { starter });
+    await host.openProject(world.worktree);
+    noteServerStop(world.worktree, [join(world.worktree, 'api')], [49_001]);
+    try {
+      expect(await host.startStarter(world.worktree)).toBe('started');
+    } finally {
+      noteServerStart(world.worktree);
+      host.dispose();
+    }
+  });
+
+  it('ends a starter the person stopped while it was spawning (ONL-3682)', async () => {
+    const world = makeWorld('starter-race');
+    const machine: Machine = { listeners: new Map() };
+    const running = new Map<string, number>();
+    const starter = makeStarter(machine, running);
+    let spawning: () => void = () => undefined;
+    const spawned = new Promise<void>((resolve) => { spawning = resolve; });
+    const spawn = starter.spawn;
+    starter.spawn = async (worktree, preferred) => { await spawned; return spawn(worktree, preferred); };
+    const { host } = makeHost(world, machine, { starter });
+    await host.openProject(world.worktree);
+    try {
+      const started = host.startStarter(world.worktree, 4320);
+      host.press({ press: 'stop' }, world.worktree);
+      spawning();
+      expect(await started).toBe('stopped');
+      expect(running.size).toBe(0);
+      expect(serverBookEntries(world.worktree)).toEqual([]);
+    } finally {
+      noteServerStart(world.worktree);
+      host.dispose();
+    }
+  });
+
   it('reopening the open worktree re-broadcasts the book with the `studio-started` entry — never silent', async () => {
     const world = makeWorld('starter-reopen');
     const machine: Machine = {

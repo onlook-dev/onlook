@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
 import type { OutsideAgentErrorReason } from '../telemetry/events.js';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
+import type { StarterStart } from '../server/index.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import { macFor, type ClientKind, type Via } from './clients.js';
 import type { SetupState } from '../onboarding/reached.js';
@@ -45,8 +47,9 @@ export type Opened = { ok: true; opened: boolean } | ({ ok: false } & WhyNot);
 export interface BlankProjectDeps {
   project(cwd: string): { repoIdentity: string; name: string } | undefined;
   starter(): { portFor(cwd: string): number | undefined } | undefined;
-  startServer(cwd: string, port: number | undefined): Promise<void>;
+  startServer(cwd: string, port: number | undefined): Promise<StarterStart>;
   previousPort(cwd: string): number | undefined;
+  stopped(cwd: string): boolean;
   whyNoFileTools(cwd: string, via: Via): FileToolsRefusal | undefined;
   frames(cwd: string, repoIdentity: string): Promise<BlankFrame[]>;
   addFrame(cwd: string, frame: { url: string; name: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
@@ -131,7 +134,8 @@ export function blankProjects(deps: BlankProjectDeps) {
     if (starter === undefined || record === undefined || !deps.servedAsPlainPage(cwd)) return { text: '' };
     let port = starter.portFor(cwd);
     if (port === undefined) {
-      await deps.startServer(cwd, deps.previousPort(cwd)).catch(() => undefined);
+      const started = await deps.startServer(cwd, deps.previousPort(cwd)).catch((): undefined => undefined);
+      if (started === 'stopped') return { text: SERVER_STOPPED };
       port = starter.portFor(cwd);
       if (port === undefined) return { text: 'Onlook could not start its server for this folder.' };
     }
@@ -143,10 +147,13 @@ export function blankProjects(deps: BlankProjectDeps) {
     return { text: `Onlook serves this folder at ${url} and put Frame ${made.id} on the canvas to show it, reloading on every save in the folder.`, frameId: made.id };
   }
 
-  async function servePlain(cwd: string): Promise<Served | undefined> {
+  async function servePlain(cwd: string): Promise<Served | 'stopped' | undefined> {
     const starter = deps.starter();
     if (starter === undefined || !deps.servesPlainFolder(cwd)) return undefined;
-    if (starter.portFor(cwd) === undefined) await deps.startServer(cwd, deps.previousPort(cwd)).catch(() => undefined);
+    if (starter.portFor(cwd) === undefined) {
+      const started = await deps.startServer(cwd, deps.previousPort(cwd)).catch((): undefined => undefined);
+      if (started === 'stopped') return 'stopped';
+    }
     const port = starter.portFor(cwd);
     if (port === undefined) return undefined;
     sitesNotServedYet.delete(canonicalPath(cwd));
@@ -202,10 +209,11 @@ export function blankProjects(deps: BlankProjectDeps) {
           return serving ?? '';
         });
       }
+      if (deps.stopped(cwd)) return Promise.resolve(SERVER_STOPPED);
       return withoutFrame(cwd, record.repoIdentity);
     },
 
-    servePlainFolder(cwd: string): Promise<Served | undefined> {
+    servePlainFolder(cwd: string): Promise<Served | 'stopped' | undefined> {
       if (deps.servesPlainFolder(cwd)) sitesNotServedYet.add(canonicalPath(cwd));
       return inTurn(cwd, () => servePlain(cwd));
     },

@@ -12,7 +12,8 @@ import { macFor, type ClientKind, type Via } from './clients.js';
 import { guideText, primerFor } from './primer.js';
 import { NOT_IN_PLACE } from './run-tools.js';
 import { setupGuide } from './setup-guide.js';
-import { callEnd, registerTools, tabLimitText } from './tools.js';
+import { noteServerStart, noteServerStop } from '../server/user-stop.js';
+import { blankProjectDeps, callEnd, registerTools, tabLimitText } from './tools.js';
 
 type Listed = { name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean } };
 
@@ -275,4 +276,15 @@ describe('the words at the tab limit (ONL-3689)', () => {
   it('says nothing is still opening when every tab is listed', () => {
     expect(tabLimitText([0, 1, 2, 3, 4, 5, 6, 7, 8].map(tab))).not.toContain('still opening');
   });
+});
+
+it("reads the person's Stop for open_project's reply (ONL-3682)", () => {
+  const project = '/projects/stopped-by-person';
+  expect(blankProjectDeps.stopped(project)).toBe(false);
+  noteServerStop(project);
+  try {
+    expect(blankProjectDeps.stopped(project)).toBe(true);
+  } finally {
+    noteServerStart(project);
+  }
 });

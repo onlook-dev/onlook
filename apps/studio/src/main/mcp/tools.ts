@@ -41,6 +41,7 @@ import { setupState } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost, studioStarterEntry } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
 import { reportRunningServer } from '../server/report-running.js';
+import { serverWasStopped } from '../server/user-stop.js';
 import { withPageFiles } from '../starter/adapter.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { starterHost } from '../starter/index.js';
@@ -50,7 +51,7 @@ import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index
 import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
-import { blankProjects, refusal, text, type Answer, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
+import { blankProjects, refusal, text, type Answer, type BlankProjectDeps, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
 import { checkFolder } from './folder.js';
@@ -429,14 +430,15 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
   );
 }
 
-const blank = blankProjects({
+export const blankProjectDeps: BlankProjectDeps = {
   project: (cwd) => {
     const record = knownProject(cwd);
     return record === undefined ? undefined : { repoIdentity: record.repoIdentity, name: workspaceDisplayName(record) };
   },
   starter: starterHost,
-  startServer: (cwd, port) => serverHost()?.startStarter(cwd, port) ?? Promise.resolve(),
+  startServer: (cwd, port) => serverHost()?.startStarter(cwd, port) ?? Promise.resolve('started' as const),
   previousPort: (cwd) => studioStarterEntry(cwd)?.ports.at(-1)?.port,
+  stopped: (cwd) => serverWasStopped(cwd),
   whyNoFileTools,
   frames: (cwd, repoIdentity) => listAgentFrames(cwd, repoIdentity, { drainConsole: false }),
   addFrame: async (cwd, frame) => {
@@ -453,7 +455,9 @@ const blank = blankProjects({
   reachFor,
   servesPlainFolder,
   hidePanels,
-});
+};
+
+const blank = blankProjects(blankProjectDeps);
 
 const isOpen = (path: string): boolean => openTabFor(path) !== undefined;
 
