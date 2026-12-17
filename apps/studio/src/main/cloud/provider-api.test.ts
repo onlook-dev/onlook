@@ -46,6 +46,9 @@ describe('provider API', () => {
       'AgentRelayExecutor',
       'AgentRelayLink',
       'AuthSignInErrorCode',
+      'CanvasShareSession',
+      'CanvasShareSource',
+      'CanvasShareTarget',
       'CloudIdentity',
       'FlagAnswers',
       'GithubBackend',
@@ -64,6 +67,13 @@ describe('provider API', () => {
       'ProviderCapabilities',
       'RefreshFlags',
       'ReportFiled',
+      'ShareCanvasItem',
+      'ShareCapture',
+      'ShareCommand',
+      'ShareFinding',
+      'ShareIssue',
+      'ShareLink',
+      'ShareSnapshot',
       'StudioIdentity',
       'TeamCommand',
       'TeamError',
@@ -71,7 +81,7 @@ describe('provider API', () => {
     ]);
     // The source reading above and the module itself agree, so no export form slips past the pattern.
     expect(Object.keys(api).sort()).toEqual(names.values);
-    expect(api.PROVIDER_API_VERSION).toBe(1);
+    expect(api.PROVIDER_API_VERSION).toBe(2);
   });
 
   // A provider bundles every file this module reaches, as its own copy. A new import that widens the set fails here first.

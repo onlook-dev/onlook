@@ -388,7 +388,7 @@ export function Root(): React.JSX.Element {
     <WindowFrame>
       <WindowBarPhaseContext value={screen.kind === 'pending' || screen.kind === 'parked' ? 'thawing' : 'live'}>
       {AccessBoundary !== null && screen.kind !== 'parked'
-        ? <ScreenLoadingBoundary hasProjectScaffold={BIRTH_PURPOSE === 'parked'}><AccessBoundary requiresSession={BIRTH_REQUIRES_SESSION}>{content}</AccessBoundary></ScreenLoadingBoundary>
+        ? <ScreenLoadingBoundary hasProjectScaffold={BIRTH_PURPOSE === 'parked'}><AccessBoundary requiresSession={BIRTH_REQUIRES_SESSION} editor={screen.kind === 'editor'}>{content}</AccessBoundary></ScreenLoadingBoundary>
         : content}
       </WindowBarPhaseContext>
     </WindowFrame>

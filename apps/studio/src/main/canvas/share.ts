@@ -1,5 +1,7 @@
 import type { CanvasSnapshot } from '@studio/events';
 import type { OnlookClient } from '../cloud/client.js';
+import type { CanvasNode } from '@studio/events';
+import type { CanvasShareSource } from '../cloud/share-contract.js';
 
 type Share = NonNullable<OnlookClient['shareCanvasItem']>;
 type Availability = { epoch: number; share: Share };
@@ -9,6 +11,7 @@ export type PreparedShare = (() => Promise<boolean>) & { title?: string };
 export function createCanvasShare(deps: {
   available(): Availability | undefined;
   snapshot(project: string): Promise<CanvasSnapshot>;
+  source(project: string, docId: string, node: CanvasNode, signal: AbortSignal): CanvasShareSource | undefined;
 }) {
   return async (project: string, nodeId: unknown, signal: AbortSignal, ownsProject: () => boolean): Promise<PreparedShare | undefined> => {
     const offered = deps.available();
@@ -34,8 +37,12 @@ export function createCanvasShare(deps: {
         const availability = current();
         if (!availability || latest?.docId !== doc.docId || item?.kind !== node.kind || JSON.stringify(item.content) !== expected) return false;
         phase = 'invoking';
-        await availability.share({ kind, docId: doc.docId, nodeId }, signal);
-        return current() !== undefined;
+        const source = deps.source(project, doc.docId, item, signal);
+        if (!source) return false;
+        const session = await availability.share({ kind, projectId: doc.docId, docId: doc.docId, nodeId }, signal, source);
+        if (!current()) return false;
+        if (session.snapshot().phase === 'not-shared') await session.command('share');
+        return current() !== undefined && session.snapshot().phase === 'shared';
       } catch {
         return false;
       } finally {

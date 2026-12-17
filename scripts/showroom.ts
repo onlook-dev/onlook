@@ -25,6 +25,7 @@ export const INSTRUMENTS: Readonly<Record<string, Instrument>> = {
   connectors: { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'connector inventory, design tools notice and permission rows' },
   notifications: { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'notification sound picker and chat bell states' },
   artifacts: { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'artifact read states, shared-prefix chips and confirmation (`artifacts:chips`)' },
+  'canvas-share': { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'Share & export link states' },
   projects: { env: 'STUDIO_PROJECTS', value: 'scenario', what: 'the projects-view showroom (`projects:recovery`, `projects:collapsed`, `projects:pending`, `projects:empty`, `projects:imported`, `projects:menu`, `projects:refused`, `projects:refused-copy`, `projects:start-fresh`)' },
   discover: { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'the Projects discover card at rest, hovered, focused, hidden, and above a long workspace list' },
   git: { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'the git-status pill and card, with every No Access line open (`git:card`, `git:no-access`)' },
