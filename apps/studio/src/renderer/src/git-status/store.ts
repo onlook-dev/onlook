@@ -23,7 +23,7 @@ import { type GitPillState, type GitPillStateId } from '@studio/git-ui/state';
 import type { GitDropdownOption } from '@studio/git-ui';
 import { studio } from '../bridge.js';
 import { classifyPrFailure, prFailureFor, prFailureMark, retiresPrFailure, type PrFailureMark } from './failure.js';
-import { publishingContext, publishingRefusal, type PublishingRefusal } from './publishing.js';
+import { publishingContext, publishingRefusal, readPublishingResult, type PublishingRefusal } from './publishing.js';
 
 export type GitPillAction = GitPillStateId | GitDropdownOption;
 
@@ -113,6 +113,11 @@ let defaultsGeneration = 0;
 const prFailures = new WeakMap<WorkingEntry, GitPrFailure>();
 const failureMarks = new Map<string, PrFailureMark>();
 const prTools = new WeakMap<WorkingEntry, Map<string, string>>();
+type AgentPublishingAttempt = { sessionId: string; toolCallId: string; action: 'create-pr' | 'push' | 'download-changes'; startedAt: number } & (
+  | { phase: 'pending' | 'retired' }
+  | { phase: 'answered'; result: GithubProjectResult | undefined }
+);
+const agentPublishing = new WeakMap<WorkingEntry, AgentPublishingAttempt>();
 const reconcilingPrs = new Map<string, { entry: WorkingEntry; timer: ReturnType<typeof setTimeout> }>();
 const queuedPrs = new Map<string, { entry: WorkingEntry; text: string }>();
 const prPrompts = new WeakMap<WorkingEntry, string>();
@@ -208,7 +213,7 @@ function settles(row: GitSnapshotRow, entry: { clickedAt: number } | undefined):
   return entry !== undefined && row.trigger === 'turn-end' && Date.parse(row.measuredAt) > entry.clickedAt;
 }
 
-function settleNative(worktreePath: string, entry: NativeWorkingEntry, row: GitSnapshotRow, result: GithubProjectResult): void {
+function settlePublishing(worktreePath: string, entry: WorkingEntry, row: GitSnapshotRow, result: GithubProjectResult): void {
   const toState = row.invalidated ? entry.fromState : derivePillState(row, useGitStatusStore.getState().defaults).id;
   let outcome: GitPillOutcome;
   switch (result.code) {
@@ -287,19 +292,23 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
         if (rows === state.rows && working === state.working && refusal === undefined) return state;
         return { rows, working, ...(refusal === undefined ? {} : { publishingRefusals: { ...state.publishingRefusals, [worktreePath]: refusal } }) };
       });
-      if (finished && native.phase === 'answered') settleNative(worktreePath, native, row, native.result);
+      if (finished && native.phase === 'answered') settlePublishing(worktreePath, native, row, native.result);
       if (worktreePath === openWorktree) emitShownIfChanged();
       return;
     }
+    const previous = get().rows[worktreePath];
     const refusal = get().publishingRefusals[worktreePath];
+    if ((refusal !== undefined || (native !== undefined && agentPublishing.has(native))) && previous !== undefined && isNewer(previous, row)) return;
     if (refusal !== undefined && refusal.context !== publishingContext(row)) {
       set((state) => ({ publishingRefusals: without(state.publishingRefusals, worktreePath) }));
     }
     if (row.invalidated) {
       // A press the agent already accepted keeps running, so its tracking outlives the facts it was pressed against: dropping it would let the pill offer the same press again (ONL-3371).
       const entry = get().working[worktreePath] ?? reconcilingPrs.get(worktreePath)?.entry;
+      const attempt = entry === undefined ? undefined : agentPublishing.get(entry);
+      if (entry !== undefined && attempt !== undefined) agentPublishing.set(entry, { ...attempt, phase: 'retired' });
       // The turn that carried the press still ends it, whatever became of the facts, or nothing ever would.
-      const ended = entry !== undefined && settles(row, entry);
+      const ended = settles(row, attempt === undefined ? entry : { clickedAt: attempt.startedAt });
       const waiting = get().held[worktreePath];
       const ranOut = waiting !== undefined && settles(row, { clickedAt: waiting.heldAt });
       if (ended) finishReconciliation(worktreePath, false);
@@ -317,13 +326,17 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
     }
     const { working, held, defaults } = get();
     const entry = working[worktreePath] ?? reconcilingPrs.get(worktreePath)?.entry;
-    const finished = settles(row, entry) || (entry !== undefined && reconcilingPrs.has(worktreePath) && Date.parse(row.measuredAt) > entry.clickedAt);
-    const awaitingFacts = finished && entry?.action === 'create-pr' && (row.stale || row.measurement.partial) && prFailures.get(entry) === undefined;
+    const attempt = entry === undefined ? undefined : agentPublishing.get(entry);
+    const finished = attempt !== undefined ? settles(row, { clickedAt: attempt.startedAt })
+      : settles(row, entry) || (entry !== undefined && reconcilingPrs.has(worktreePath) && Date.parse(row.measuredAt) > entry.clickedAt);
+    const awaitingFacts = finished && attempt === undefined && entry?.action === 'create-pr' && (row.stale || row.measurement.partial) && prFailures.get(entry) === undefined;
     if (awaitingFacts && !reconcilingPrs.has(worktreePath)) {
       reconcilingPrs.set(worktreePath, { entry, timer: setTimeout(() => finishReconciliation(worktreePath, true), RECONCILE_MS) });
     } else if (finished && !awaitingFacts) finishReconciliation(worktreePath, false);
     const settled = finished && !awaitingFacts;
-    const failed = settled && entry?.action === 'create-pr' && !row.measurement.pr;
+    const result = settled && attempt?.phase === 'answered' ? attempt.result : undefined;
+    const publishingError = result === undefined || attempt === undefined ? undefined : publishingRefusal(result, row, attempt.action);
+    const failed = settled && attempt === undefined && entry?.action === 'create-pr' && !row.measurement.pr;
     const failure = failed ? prFailureFor(row, prFailures.get(entry)) : undefined;
     const waiting = held[worktreePath];
     // The turn the press waited on has ended, so the pen has had its say about it either way.
@@ -336,10 +349,12 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
       working: finished ? without(state.working, worktreePath) : state.working,
       held: ranOut ? without(state.held, worktreePath) : state.held,
       failures: failure !== undefined ? { ...state.failures, [worktreePath]: failure } : retired ? without(state.failures, worktreePath) : state.failures,
+      ...(publishingError === undefined ? {} : { publishingRefusals: { ...state.publishingRefusals, [worktreePath]: publishingError } }),
     }));
     if (settled && entry !== undefined) {
       const toState = derivePillState(row, defaults).id;
-      emitOutcome(worktreePath, entry, toState, failed || toState === entry.fromState ? 'unchanged' : 'advanced', failure);
+      if (result !== undefined) settlePublishing(worktreePath, entry, row, result);
+      else emitOutcome(worktreePath, entry, toState, failed || toState === entry.fromState ? 'unchanged' : 'advanced', failure);
     }
     if (worktreePath === openWorktree) emitShownIfChanged();
   },
@@ -490,10 +505,13 @@ function notePrToolResult(event: StudioEvent): void {
     const operation = input !== null && typeof input === 'object' && 'operation' in input ? input.operation : undefined;
     const action = operation === 'create-pr' ? 'create-pr' : operation === 'pull' ? 'download-changes' : operation === 'push' ? 'push' : undefined;
     if (action !== undefined) {
+      const entry = state.working[cwd] ?? { route: 'agent' as const, clickedAt: event.ts, action, fromState: derivePillState(state.rows[cwd], state.defaults).id };
+      const previous = agentPublishing.get(entry);
+      if (event.ts < entry.clickedAt || (previous !== undefined && (event.ts < previous.startedAt
+        || (previous.sessionId === event.sessionId && previous.toolCallId === event.toolCallId)))) return;
+      agentPublishing.set(entry, { phase: 'pending', action, sessionId: event.sessionId, toolCallId: event.toolCallId, startedAt: event.ts });
       useGitStatusStore.setState({
-        working: state.working[cwd] !== undefined ? state.working : {
-          ...state.working, [cwd]: { route: 'agent', clickedAt: event.ts, action, fromState: derivePillState(state.rows[cwd], state.defaults).id },
-        },
+        working: state.working[cwd] !== undefined ? state.working : { ...state.working, [cwd]: entry },
         publishingRefusals: without(state.publishingRefusals, cwd),
       });
       return;
@@ -511,6 +529,16 @@ function notePrToolResult(event: StudioEvent): void {
     return;
   }
   const entry = useGitStatusStore.getState().working[event.cwd];
+  if (entry !== undefined && event.type === 'tool.end') {
+    const attempt = agentPublishing.get(entry);
+    if (attempt !== undefined && attempt.sessionId === event.sessionId && attempt.toolCallId === event.toolCallId) {
+      if (attempt.phase === 'pending' && event.ts >= attempt.startedAt) {
+        const result = event.status === 'completed' || event.status === 'failed' ? readPublishingResult(event.result) : undefined;
+        agentPublishing.set(entry, { ...attempt, phase: 'answered', result });
+      }
+      return;
+    }
+  }
   if (entry?.action !== 'create-pr' || event.ts < entry.clickedAt) return;
   const tools = prTools.get(entry) ?? new Map<string, string>();
   if (event.type === 'tool.start' || event.type === 'tool.update') {

@@ -1,5 +1,28 @@
 import type { GithubProjectResult, GitSnapshotRow } from '@studio/events';
 
+export function readPublishingResult(text: string | undefined): GithubProjectResult | undefined {
+  if (text === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value === null || typeof value !== 'object' || !('code' in value) || !('message' in value) || typeof value.message !== 'string') return undefined;
+    const { code, message } = value;
+    switch (code) {
+      case 'created':
+        if ('number' in value && typeof value.number === 'number' && 'url' in value && typeof value.url === 'string') return { code, message, number: value.number, url: value.url };
+        return undefined;
+      case 'pushed': case 'pulled': case 'fetched': case 'no_changes': case 'push_refused': case 'pull_refused':
+      case 'sso_required': case 'approval_required': case 'disconnected': case 'revoked': case 'expired': case 'missing_scopes':
+      case 'not_configured': case 'provider_unavailable': case 'rate_limited': case 'token_lifetime': case 'git_unavailable':
+      case 'not_found': case 'invalid_request': case 'not_offered': case 'read_only': case 'forbidden':
+      case 'dirty': case 'busy': case 'cancelled': case 'changed':
+        return { code, message };
+      default: return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 export interface PublishingRefusal {
   context: string;
   message: string;

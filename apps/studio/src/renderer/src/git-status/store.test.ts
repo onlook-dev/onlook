@@ -7,6 +7,7 @@ import type {
   GitSnapshotRow,
   GitStatusChange,
   GitStatusList,
+  GithubProjectResult,
   PenView,
   RendererLogLine,
   StudioEvent,
@@ -15,6 +16,7 @@ import { GITHUB_PROJECT_TOOL_NAME, GIT_PILL_SHIPPED_DEFAULTS } from '@studio/eve
 import { MEASUREMENT_FIXTURES, measurement, row } from '@studio/git-ui/measurement-fixtures';
 import type { GitPillState } from '@studio/git-ui/state';
 import { useOnScreenStore } from '../tips/onScreen.js';
+import { publishingState } from './publishing.js';
 import {
   noteGitStatusAssignment,
   noteBrowserOpen,
@@ -208,6 +210,80 @@ it('tracks an agent GitHub push in the shared slot until turn-end measurement', 
   expect(useGitStatusStore.getState().working[WT]?.action).toBe('push');
   store.apply(change(row(facts, { measuredAt: at(3), trigger: 'turn-end' })));
   expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+});
+
+describe('agent GitHub outcome settlement', () => {
+  const facts = measurement({ connectionMeasured: true, ahead: 1 });
+  const event = (id: string, offset: number) => ({ cwd: WT, sessionId: 'session', toolCallId: id, eventId: `${id}-${offset}`, seq: offset, ts: T0 + offset });
+  const start = (id: string, offset: number, operation: string) => bridge.agentEvent({ ...event(id, offset), type: 'tool.start',
+    name: GITHUB_PROJECT_TOOL_NAME, title: 'GitHub', kind: 'other', input: { operation }, status: 'in_progress' });
+  const answer = (id: string, offset: number, result: GithubProjectResult, status: 'failed' | 'canceled' = 'failed') =>
+    bridge.agentEvent({ ...event(id, offset), type: 'tool.end', status, result: JSON.stringify(result) });
+  const measure = (offset: number, trigger: GitSnapshotRow['trigger'] = 'turn-end', requestIds?: string[], repoFacts = facts) =>
+    useGitStatusStore.getState().apply(change(row(repoFacts, { measuredAt: at(offset), trigger, requestIds })));
+  const button = () => {
+    const { rows, working, publishingRefusals } = useGitStatusStore.getState();
+    return publishingState(true, rows[WT], publishingAction(working[WT]), publishingRefusals[WT]);
+  };
+
+  beforeEach(async () => {
+    void primeGitStatus();
+    await bridge.releaseReads();
+    measure(0, 'interval');
+  });
+
+  it.each([
+    ['push', 'push', 'push_refused'],
+    ['pull', 'download-changes', 'sso_required'],
+    ['create-pr', 'create-pr', 'push_refused'],
+  ] as const)('shows agent and native refusal parity for %s after turn-end', (operation, action, code) => {
+    const result = { code, message: 'Review access on GitHub and try again.' };
+    start('agent', 1, operation);
+    answer('agent', 2, result);
+    measure(3, 'interval');
+    expect(button()).toEqual({ kind: 'working', action });
+    measure(4);
+    const agent = button();
+    expect(agent).toEqual({ kind: 'attention', action, message: result.message });
+    measure(5, 'interval');
+    expect(button()).toEqual(agent);
+    measure(1, 'interval', undefined, { ...facts, ahead: 0 });
+    expect(button()).toEqual(agent);
+    measure(6, 'interval', undefined, { ...facts, ahead: 2 });
+    expect(button().kind).not.toBe('attention');
+    const store = useGitStatusStore.getState();
+    expect(store.startNative(WT, action, 'native')).toBe(true);
+    expect(store.answerNative(WT, 'native', result)).toBe(true);
+    measure(7, 'turn-end', ['native']);
+    expect(button()).toEqual(agent);
+    start('retry', 8, operation);
+    expect(button()).toEqual({ kind: 'working', action });
+  });
+
+  it('ignores duplicate starts, superseded results and canceled outcomes', () => {
+    const result = { code: 'push_refused', message: 'Check branch rules.' } as const;
+    start('older', 1, 'push');
+    start('current', 2, 'push');
+    answer('older', 3, result);
+    answer('current', 4, result);
+    start('current', 5, 'push');
+    measure(6);
+    expect(button()).toMatchObject({ kind: 'attention', message: result.message });
+    start('canceled', 7, 'push');
+    answer('canceled', 8, result, 'canceled');
+    answer('canceled', 9, result);
+    measure(10);
+    expect(button().kind).not.toBe('attention');
+  });
+
+  it('does not attach a refusal to a replacement connection', () => {
+    start('old-connection', 1, 'push');
+    useGitStatusStore.getState().apply(change(row(facts, { measuredAt: at(2), trigger: 'interval', invalidated: true })));
+    answer('old-connection', 3, { code: 'sso_required', message: 'Authorize the connection.' });
+    measure(4, 'turn-end', undefined, { ...facts, connectionAccount: 'new-account' });
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(button().kind).not.toBe('attention');
+  });
 });
 
 it('the inert-press producer records the state without sending an agent prompt', () => {
