@@ -13,9 +13,19 @@ export interface ServerState {
 
 export type ServerPortMeasurement = 'live' | 'dead' | 'stranger' | 'unverified';
 
+export type PreviewClaim =
+  | { kind: 'port'; port: number }
+  | { kind: 'manual'; port: number; url: string }
+  | { kind: 'detected'; port: number; url: string };
+
+export function previewClaimUrl(claim: PreviewClaim): string {
+  return claim.kind === 'port' ? originForPort(claim.port) : claim.url;
+}
+
 export interface ServerPortState {
   port: number;
   origin: string;
+  preview: PreviewClaim;
   measured: ServerPortMeasurement;
   everLive: boolean;
   listener?: 'container';
@@ -34,6 +44,8 @@ export interface ServerEntryState {
 export interface ServerBookState {
   entries: ServerEntryState[];
   pending: boolean;
+  blockedPorts?: number[];
+  blockedPreviewFrames?: string[];
   /** Studio's own starter is spawning, before its port is reported. */
   starterSpawning?: boolean;
 }

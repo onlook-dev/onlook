@@ -165,7 +165,7 @@ describe("the report of an agent's own server", () => {
   const reporting = (overrides: Partial<Parameters<typeof createServerReport>[0]> = {}) =>
     createServerReport({
       project: () => ({ repoIdentity: 'repo' }),
-      report: () => ({ seated: Promise.resolve(), starterPortAtReport: undefined }),
+      report: (cwd) => ({ seated: Promise.resolve(), starterPortAtReport: undefined, folder: cwd }),
       frames: () => Promise.resolve([{ id: 'f1', homeUrl: 'http://localhost:5173/' }]),
       ...overrides,
     });

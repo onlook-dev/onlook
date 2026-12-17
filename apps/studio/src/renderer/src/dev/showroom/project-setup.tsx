@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
-import type { ProjectSetupSnapshot } from '@studio/events';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { replacePreviewUrl, type ProjectSetupResult, type ProjectSetupSnapshot } from '@studio/events';
 import { t } from '@studio/i18n';
 import { PANEL_HREF, PANEL_RULES } from '../../panel/panelStyles.js';
 import { ProjectSetupBody } from '../../project-setup/ProjectSetupPanel.js';
 import type { AskState } from '../../project-setup/store.js';
+import type { SavePreviewUrl } from '../../project-setup/previewUrlState.js';
 import { noop, type Gallery } from './Showroom.js';
 
 const SAVED: NonNullable<ProjectSetupSnapshot['saved']> = {
@@ -61,6 +62,24 @@ const LONG: ProjectSetupSnapshot = {
 
 export const PROJECT_SETUP_EMPTY: ProjectSetupSnapshot = { saved: null, verified: null, state: 'idle', failure: null };
 
+function previewSnapshot(previewUrl: string): ProjectSetupSnapshot {
+  return { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, saved: {
+    ...SAVED, definition: { ...SAVED.definition, servers: SAVED.definition.servers.map((server) => ({ ...server, previewUrl })) },
+  } };
+}
+
+const PREVIEW_CONFIGURED = previewSnapshot('https://studio.localhost/designs?theme=dark');
+const PREVIEW_CONFLICT: ProjectSetupSnapshot = {
+  ...PREVIEW_CONFIGURED,
+  previews: { web: { kind: 'conflict', port: 3000, url: 'https://studio.localhost/designs?theme=dark', heldBy: 'another-project' } },
+};
+const PREVIEW_LONG = previewSnapshot(`https://studio.localhost/projects/design-system/components/navigation/preview?theme=dark&viewport=desktop&variant=${'expanded-navigation-'.repeat(12)}`);
+const PREVIEW_SERVERS = [
+  { id: 'web', cwd: 'apps/web', start: 'bun run dev', port: 3000 },
+  { id: 'docs', cwd: 'apps/docs', start: 'bun run dev', port: 4000, previewUrl: 'https://docs.localhost/guide' },
+  { id: 'api', cwd: 'apps/api', start: 'bun run dev', port: 5000 },
+];
+
 const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskState; readFailed?: boolean; note?: string }[] = [
   { id: 'empty', snapshot: PROJECT_SETUP_EMPTY, note: 'The state a project opens in before its agent has saved anything: what a setup script is for, and the one press that asks for it.' },
   { id: 'empty-focus', snapshot: PROJECT_SETUP_EMPTY },
@@ -72,6 +91,23 @@ const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskStat
   { id: 'unverified', snapshot: PROJECT_SETUP_SHOWROOM_SNAPSHOT },
   { id: 'verified', snapshot: PROJECT_SETUP_VERIFIED },
   { id: 'verified-focus', snapshot: PROJECT_SETUP_VERIFIED },
+  { id: 'preview-empty-focus', snapshot: PROJECT_SETUP_SHOWROOM_SNAPSHOT, note: 'No manual override, with field focus. Saving an empty field leaves detection or the local port in charge; no detected value is fabricated here.' },
+  { id: 'preview-detected', snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, previews: { web: { kind: 'detected' as const, port: 3000, url: 'https://web.localhost/design?theme=dark' } } } },
+  { id: 'preview-configured-hover', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-conflict', snapshot: PREVIEW_CONFLICT },
+  { id: 'preview-conflict-hover', snapshot: PREVIEW_CONFLICT },
+  { id: 'preview-conflict-focus', snapshot: PREVIEW_CONFLICT },
+  { id: 'preview-server-conflict', snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, previews: { web: { kind: 'conflict', port: 3000, url: 'https://web.localhost/', heldBy: 'api' } } } },
+  { id: 'preview-conflict-cleared', snapshot: { ...PREVIEW_CONFIGURED, previews: { web: { kind: 'manual', port: 3000, url: 'https://studio.localhost/designs?theme=dark' } } } },
+  { id: 'preview-error', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-saving', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-saved', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-long-url', snapshot: PREVIEW_LONG },
+  ...[1, 2, 3].map((count) => ({ id: `preview-rest-${String(count)}`, snapshot: {
+    ...PROJECT_SETUP_SHOWROOM_SNAPSHOT,
+    saved: { ...SAVED, definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: PREVIEW_SERVERS.slice(0, count) } },
+    previews: { api: { kind: 'detected' as const, port: 5000, url: 'https://api.localhost/' } },
+  } })),
   ...(['preparing', 'installing', 'starting', 'running', 'stopping'] as const).map((state) => ({
     id: state, snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, state },
   })),
@@ -94,6 +130,11 @@ const PANEL_MAIN_WIDTH = 648;
 /* One column and no rise: the shell's own height and entrance belong to the modal, and a still has to hold whatever the state is tall enough to need. */
 const PAGE: React.CSSProperties = { gridTemplateColumns: '1fr', width: PANEL_MAIN_WIDTH, height: 'auto', animation: 'none' };
 
+const PREVIEW_STILL_RULES = `[data-project-setup-still="preview-configured-hover"] [data-testid="project-setup-preview-edit-web"],
+[data-project-setup-still="preview-conflict-hover"] [data-testid="project-setup-preview-edit-web"] {
+  text-decoration: underline; color: var(--color-text-primary);
+}`;
+
 /** The section's real host, without the modal around it: `.panel-content` is what the Settings modal gives it. */
 function Page({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <div className="panel-shell" style={PAGE}>
@@ -106,24 +147,57 @@ const FOCUS_TARGET: Record<string, string> = {
   'verified-focus': '[data-testid="project-setup-install"] [role="group"]',
   'repair-focus': '[data-testid="project-setup-ask"]',
   'empty-focus': '[data-testid="project-setup-ask"]',
+  'preview-empty-focus': '[data-testid="project-setup-preview-web"] input',
+  'preview-conflict-focus': '[data-testid="project-setup-preview-web"] input',
 };
 
-function SectionStill({ id, snapshot, ask, readFailed }: (typeof STATES)[number]): React.JSX.Element {
+function SectionStill({ id, snapshot: initialSnapshot, ask, readFailed }: (typeof STATES)[number]): React.JSX.Element {
+  const [snapshot, setSnapshot] = useState(initialSnapshot);
   const root = useRef<HTMLDivElement>(null);
+  const savePreviewUrl: SavePreviewUrl = async (request) => {
+    if (id === 'preview-saving') return new Promise<ProjectSetupResult>(() => {});
+    if (id === 'preview-error') throw new Error('Showroom save refusal');
+    if (snapshot?.saved == null) throw new Error('Showroom has no saved setup');
+    const next: ProjectSetupSnapshot = { ...snapshot, previews: undefined, saved: {
+      revision: `${request.expectedRevision}-preview`,
+      definition: replacePreviewUrl(snapshot.saved.definition, request.serverId, request.preview.kind === 'port' ? null : request.preview.url),
+    } };
+    setSnapshot(next);
+    return { ok: true, snapshot: next };
+  };
+  useLayoutEffect(() => {
+    if (id === 'preview-empty-focus' || id === 'preview-conflict-focus' || id === 'preview-saving' || id === 'preview-error') {
+      root.current?.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-web"] button[aria-expanded]')?.click();
+    }
+  }, [id]);
+  useLayoutEffect(() => {
+    if (id !== 'preview-saving' && id !== 'preview-error') return;
+    const editor = root.current?.querySelector('[data-testid="project-setup-preview-web"]');
+    if (editor === undefined || editor === null) return;
+    const observer = new MutationObserver(() => {
+      if (editor.getAttribute('data-phase') !== 'editing') return;
+      observer.disconnect();
+      editor.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')?.click();
+    });
+    if (editor.getAttribute('data-phase') === 'editing') editor.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')?.click();
+    else observer.observe(editor, { attributes: true, attributeFilter: ['data-phase'] });
+    return () => observer.disconnect();
+  }, [id]);
   useLayoutEffect(() => {
     const selector = FOCUS_TARGET[id];
     if (selector === undefined || !window.location.hash.includes(id)) return;
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     root.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }, [id]);
-  return <div ref={root}><Page>
+  return <div ref={root} data-project-setup-still={id}><Page>
+    <style href="project-setup-preview-stills" precedence="medium">{PREVIEW_STILL_RULES}</style>
     <ProjectSetupBody snapshot={snapshot} {...(ask === undefined ? {} : { ask })}
-      {...(readFailed === undefined ? {} : { readFailed })} onAsk={noop} />
+      {...(readFailed === undefined ? {} : { readFailed })} onAsk={noop} onSavePreviewUrl={savePreviewUrl} />
   </Page></div>;
 }
 
 export const PROJECT_SETUP_GALLERY: Gallery = {
-  id: 'project-setup', title: 'Setup script', subtitle: 'Read-only saved scripts and explicit agent recovery, in the column Project settings gives them.',
+  id: 'project-setup', title: 'Project setup', subtitle: 'Preparation, installation, servers, and editable preview addresses.',
   categories: STATES.map((state) => ({
     id: state.id, title: state.id,
     stories: [{

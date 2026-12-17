@@ -17,7 +17,7 @@ import {
 } from './store.js';
 
 function claimed(port: number, over: Partial<ServerPortState> = {}): ServerPortState {
-  return { port, origin: originForPort(port), measured: 'unverified', everLive: false, ...over };
+  return { port, origin: originForPort(port), preview: { kind: 'port', port }, measured: 'unverified', everLive: false, ...over };
 }
 
 function entry(over: Partial<ServerEntryState> = {}): ServerEntryState {
@@ -59,6 +59,21 @@ describe('the mirror holds the book as broadcast', () => {
 });
 
 describe('the frame↔server join — per origin, per port', () => {
+  it('joins a named preview to its child port without claiming another proxy host', () => {
+    const web = entry({ ports: [claimed(3000, { preview: { kind: 'detected', port: 3000, url: 'https://web.localhost/design?mode=dark' }, measured: 'dead' })] });
+    const api = entry({ entryId: 'api', ports: [claimed(3001, { preview: { kind: 'manual', port: 3001, url: 'https://api.localhost/' }, measured: 'live' })] });
+    expect(matchServerPort([web, api], 'https://web.localhost/another?mode=light')?.entry).toBe(web);
+    expect(matchServerPort([web, api], 'https://api.localhost/')?.entry).toBe(api);
+    expect(matchServerPort([web, api], 'https://other.localhost/')).toBeUndefined();
+    expect(matchServerPort([web], 'http://web.localhost/')).toBeUndefined();
+    expect(frameServerCover([web], 'https://web.localhost/design?mode=dark')).toBe('non-started');
+    expect(frameServerFacts([api], { pointedUrl: 'https://api.localhost/', pendingHome: false }).serverLive).toBe(true);
+  });
+
+  it('does not join a named host to a legacy server just because it shares the proxy port', () => {
+    expect(matchServerPort([entry({ ports: [claimed(443)] })], 'https://unrelated.localhost/')).toBeUndefined();
+  });
+
   it('an external site never matches, and an unclaimed localhost matches nothing', () => {
     const entries = [entry({ ports: [claimed(3000)] })];
     expect(matchServerPort(entries, 'https://example.com:3000/')).toBeUndefined();

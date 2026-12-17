@@ -145,6 +145,15 @@ describe('the sidecar map’s url, which the page names', () => {
 
   it('refuses a module that is not on a local address', () => {
     expect(sidecarUrlOf('Hero.map', 'https://example.com/src/Hero.jsx')).toBeNull();
+    expect(sidecarUrlOf('Hero.map', 'https://web.localhost/src/Hero.jsx')).toBeNull();
+  });
+
+  it('admits a claimed preview but never a sidecar on another claimed origin', () => {
+    const ownsPage = (url: string): boolean => ['https://preview.example.test', 'https://other.example.test'].includes(new URL(url).origin);
+    const moduleUrl = 'https://preview.example.test/src/Hero.jsx';
+    expect(sidecarUrlOf('Hero.map', moduleUrl, ownsPage)).toBe('https://preview.example.test/src/Hero.map');
+    expect(sidecarUrlOf('https://other.example.test/Hero.map', moduleUrl, ownsPage)).toBeNull();
+    expect(sidecarUrlOf('Hero.map', 'https://unclaimed.localhost/src/Hero.jsx', ownsPage)).toBeNull();
   });
 
   /* A name that is not a url is a relative path, and resolving one cannot leave
@@ -220,6 +229,35 @@ describe('resolving a position through the map', () => {
 
 describe('the whole resolution', () => {
   const inline = `//# sourceMappingURL=data:application/json;base64,${Buffer.from(MAP, 'utf8').toString('base64')}`;
+
+  it('resolves modules and sidecars on the project’s claimed arbitrary host', async () => {
+    const fetched: string[] = [];
+    const checked: string[] = [];
+    const moduleUrl = 'https://preview.example.test/src/Hero.jsx';
+    const answer = await resolveThroughMap({
+      ownsPage: (url) => {
+        checked.push(url);
+        return new URL(url).origin === 'https://preview.example.test';
+      },
+      fetchText: async (url) => {
+        fetched.push(url);
+        return url.endsWith('.map') ? MAP : '//# sourceMappingURL=Hero.jsx.map';
+      },
+    }, { url: moduleUrl, line: 5, column: 11 });
+    expect(answer).toEqual({ path: 'src/Hero.jsx', line: 2, column: 5 });
+    expect(fetched).toEqual([moduleUrl, `${moduleUrl}.map`]);
+    expect(checked).toContain(`${moduleUrl}.map`);
+  });
+
+  it('does not fetch unclaimed named hosts, including localhost subdomains', async () => {
+    const fetched: string[] = [];
+    for (const url of ['https://preview.example.test/src/Hero.jsx', 'https://unclaimed.localhost/src/Hero.jsx']) {
+      const fetchText = async (target: string): Promise<string> => { fetched.push(target); return inline; };
+      expect(await resolveThroughMap({ fetchText }, { url, line: 5, column: 11 })).toBeNull();
+      expect(await resolveThroughMap({ fetchText, ownsPage: () => false }, { url, line: 5, column: 11 })).toBeNull();
+    }
+    expect(fetched).toEqual([]);
+  });
 
   it('resolves through an inline map with no second fetch', async () => {
     const asked: string[] = [];

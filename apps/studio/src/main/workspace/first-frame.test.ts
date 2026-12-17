@@ -51,8 +51,8 @@ function setup(name: string): { host: ReturnType<typeof createCanvasHost>; workt
   resetCanvasRegistryCache();
   const host = createCanvasHost({ store: memoryStore(), emitUpdate: () => {}, emitRejection: () => {}, markDirty: () => {} });
   const worktree = join(root, 'repo', 'w');
-  void awaitStartOutcome(worktree, createCancelToken(), (port) =>
-    placeFirstFrame((resolve) => host.apply('system', resolve, worktree), port),
+  void awaitStartOutcome(worktree, createCancelToken(), (preview) =>
+    placeFirstFrame((resolve) => host.apply('system', resolve, worktree), preview),
   );
   return { host, worktree };
 }
@@ -66,7 +66,7 @@ describe("the server report answers with Studio's first frame, on the real canva
     const { host, worktree } = setup('placed');
     await host.open(worktree);
 
-    const answer = await noteSetupReport(worktree, 5173);
+    const answer = await noteSetupReport(worktree, { kind: 'port', port: 5173 });
 
     if (answer.kind !== 'placed') throw new Error(`expected placed, got ${JSON.stringify(answer)}`);
     expect((await frames(host, worktree)).map((node) => node.id)).toEqual([answer.node.id]);
@@ -99,7 +99,7 @@ describe("the server report answers with Studio's first frame, on the real canva
     );
     expect(existing.ok).toBe(true);
 
-    const answer = await noteSetupReport(worktree, 5173);
+    const answer = await noteSetupReport(worktree, { kind: 'port', port: 5173 });
 
     expect(answer).toMatchObject({ kind: 'already-shown', node: { id: 'fr_agent' } });
     expect((await frames(host, worktree)).map((node) => node.id)).toEqual(['fr_agent']);
@@ -112,7 +112,7 @@ describe("the server report answers with Studio's first frame, on the real canva
     expect(parked.ok).toBe(true);
     expect((await frames(host, worktree))[0]).toMatchObject({ content: { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:5173/app' } });
 
-    const answer = await noteSetupReport(worktree, 4801);
+    const answer = await noteSetupReport(worktree, { kind: 'port', port: 4801 });
 
     expect(answer).toMatchObject({ kind: 'placed', node: { id: 'fr_waiting', content: { homeUrl: 'http://localhost:4801/app' } } });
     const after = await frames(host, worktree);
@@ -125,7 +125,7 @@ describe("the server report answers with Studio's first frame, on the real canva
     const refused = await host.apply('system', () => [], worktree);
     if (refused.ok) throw new Error('expected the unopened canvas to refuse');
 
-    const answer = await noteSetupReport(worktree, 5173);
+    const answer = await noteSetupReport(worktree, { kind: 'port', port: 5173 });
 
     expect(answer).toEqual({ kind: 'not-placed', reason: refused.reason });
     expect(await frames(host, worktree)).toEqual([]);
@@ -188,10 +188,10 @@ describe('the start report lands on an open project, whenever the tab opens it (
       awaitStart: awaitStartOutcome,
       sendStartIntent: async (cwd) => {
         intents.push(cwd);
-        void server.report(cwd, cwd, PORT).then(() => noteSetupReport(cwd, PORT));
+        void server.report(cwd, cwd, PORT).then(() => noteSetupReport(cwd, { kind: 'port', port: PORT }));
         return true;
       },
-      authorFrame: (cwd, port) => placeFirstFrame((resolve) => canvas.apply('system', resolve, cwd), port),
+      authorFrame: (cwd, preview) => placeFirstFrame((resolve) => canvas.apply('system', resolve, cwd), preview),
       awaitRunning: (cwd, port, boundMs) => server.awaitRunning(cwd, port, boundMs),
       runningBoundMs: 2_000,
       emit: () => undefined,
