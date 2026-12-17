@@ -1,4 +1,5 @@
 import type { PreviewClaim } from './server.js';
+import type { StartHold } from './start-hold.js';
 
 export type PreviewSetting = { kind: 'manual'; url: string } | { kind: 'port' };
 
@@ -43,6 +44,8 @@ export interface ProjectSetupSnapshot {
   failure: ProjectSetupFailure | null;
   portMoves?: { from: number; to: number }[];
   previews?: Record<string, PreviewClaim | { kind: 'conflict'; port: number; url: string; heldBy: string }>;
+  /** Main's answer, sent to the Project's views only: why a Start would not reach the Project's agent (ONL-3732). */
+  startHold?: StartHold | null;
 }
 
 export interface ProjectSetupAction {

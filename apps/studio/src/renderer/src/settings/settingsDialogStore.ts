@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { SettingsOpenSource } from '@studio/events';
+import type { HarnessId, SettingsOpenSource } from '@studio/events';
 import { telemetryProjectFields } from '../workspace/store.js';
 import { studio } from '../bridge.js';
 
@@ -17,25 +17,31 @@ export interface SettingsDialogState {
   source: SettingsOpenSource | null;
   /** A section to bring into view once, on the open that named it. */
   focus: SettingsSection | null;
+  /** An agent whose setup opens once, on the open that named it. */
+  setup: HarnessId | null;
 }
 
-const INITIAL: SettingsDialogState = { isOpen: false, area: 'global', source: null, focus: null };
+const INITIAL: SettingsDialogState = { isOpen: false, area: 'global', source: null, focus: null, setup: null };
 
 export const useSettingsDialogStore = create<SettingsDialogState>()(() => INITIAL);
 
 /** A request over an open modal is not a second open: it keeps the area being read, and reports nothing. */
-export function openSettings(source: SettingsOpenSource, focus?: SettingsSection): void {
+export function openSettings(source: SettingsOpenSource, focus?: SettingsSection, setup?: HarnessId): void {
   if (useSettingsDialogStore.getState().isOpen) return;
-  useSettingsDialogStore.setState({ isOpen: true, source, ...(focus === undefined ? {} : { area: 'global' as const, focus }) });
+  useSettingsDialogStore.setState({ isOpen: true, source, ...(focus === undefined ? {} : { area: 'global' as const, focus }), ...(setup === undefined ? {} : { area: 'global' as const, setup }) });
   studio().telemetryEvent({ event: 'settings_opened', properties: { ...telemetryProjectFields(), source } });
 }
 
 export function closeSettings(): void {
-  useSettingsDialogStore.setState({ isOpen: false, focus: null });
+  useSettingsDialogStore.setState({ isOpen: false, focus: null, setup: null });
 }
 
 export function clearSettingsFocus(): void {
   useSettingsDialogStore.setState({ focus: null });
+}
+
+export function clearSettingsSetup(): void {
+  useSettingsDialogStore.setState({ setup: null });
 }
 
 export function setSettingsArea(area: SettingsArea): void {

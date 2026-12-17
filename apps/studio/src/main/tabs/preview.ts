@@ -9,6 +9,7 @@ import { previewPageAllows, registerPreviewPage } from '../frames/preview-access
 import { registerViewSender } from '../ipc/roles.js';
 import { projectKey } from '../project/key.js';
 import { setupState } from '../project-setup/state.js';
+import { shownStartHold } from '../project-setup/start-holds.js';
 import { serverHost } from '../server/index.js';
 import { capture } from '../telemetry/index.js';
 import { appViewPreferences } from '../window/preferences.js';
@@ -82,8 +83,14 @@ export class PreviewViews implements PreviewSurface {
     if (current.phase === 'closed') throw new Error('Preview is closed');
     const history = this.page.webContents.navigationHistory;
     return { id: this.id, name: this.name, revision: this.revision, phase: current.phase, url: current.url, placement: this.placement, canGoBack: history.canGoBack(), canGoForward: history.canGoForward(),
-      ...(current.phase === 'failed' ? { recovery: this.recovery(current.url).actions } : {}),
+      ...(current.phase === 'failed' ? { recovery: this.recovery(current.url).actions, ...this.held() } : {}),
     };
+  }
+
+  private held(): Pick<PreviewState, 'startHold'> {
+    if (!registeredProject(this.worktreePath)) return {};
+    const startHold = shownStartHold(this.worktreePath, setupState.read(this.worktreePath).saved !== null);
+    return startHold === null ? {} : { startHold };
   }
 
   private recovery(url: string): ReturnType<typeof previewRecovery> {

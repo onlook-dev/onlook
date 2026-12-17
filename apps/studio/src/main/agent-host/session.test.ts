@@ -28,6 +28,7 @@ import { WINDOWS_ADVERSARIAL_COMMANDS } from './windows-shell.test-cases.js';
 import { AgentHost } from './index.js';
 import { SessionMap } from './session-map.js';
 import { readStateFile } from '../state/file.js';
+import { createStartHolds } from '../project-setup/start-hold.js';
 import { claudeAccountKey } from './claude-quota.js';
 import { CLAUDE_STARTING_RECHECK } from './connectors.js';
 
@@ -78,6 +79,25 @@ afterAll(() => {
   if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   cleanupTempFixtures();
+});
+
+describe('the start turn a start hold reads (ONL-3732)', () => {
+  it('marks the prompt sent inside beginStart as the start turn, because its row is pushed before prompt returns', async () => {
+    const holds = createStartHolds({ isWsl: () => false });
+    const rows: StudioEvent[] = [];
+    const { session, sdk } = makeSession({ onEvent: (event) => { rows.push(event); holds.observe(CWD, 'claude', event); } });
+    session.open();
+    await drain();
+    const endStart = holds.beginStart(CWD);
+    expect(session.prompt('start the project', [], undefined, 'studio')).toBe(true);
+    endStart();
+    const asked = rows.find((event) => event.type === 'message.user');
+    if (asked?.type !== 'message.user') throw new Error('no start row');
+    holds.observe(CWD, 'claude', { ...asked, type: 'session.error', message: 'Not logged in', code: 'unauthenticated' } as StudioEvent);
+    expect(holds.read(CWD, 'claude')).toEqual({ harness: 'claude', reason: 'signed-out' });
+    await session.close();
+    sdk.end();
+  });
 });
 
 describe('Claude skill discovery and invocation', () => {

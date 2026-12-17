@@ -7,6 +7,7 @@ import {
   IPC_EMIT,
   type CopyFailure,
   type ProjectCreateState,
+  type StartHold,
   type WorkspaceCreated,
   type WorkspaceCreateResult,
   type WorkspacePlan,
@@ -46,13 +47,18 @@ import type { DetectionOutcome } from './detect.js';
 import { fabricateFromPlan, planWorkspace, rollbackFromPlan, type ReadyWorkspacePlan } from './index.js';
 import {
   awaitSessionIdle,
+  awaitStartOutcome,
   isSessionStreaming,
+  noteSetupEvent,
   noteSetupStreaming,
   resetSetupSignals,
   type FirstFrameAnswer,
   type StartOutcome,
 } from './setup-signals.js';
 import { knownProject, listWorkspaces, rememberProject, resetWorkspaceCache } from './store.js';
+import { EventLog } from '../agent-host/event-log.js';
+import { handleSdkMessage } from '../agent-host/reduce.js';
+import { createStartHolds } from '../project-setup/start-hold.js';
 import { configureLogExport, flushLog, peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 
 const savedFailAt = process.env['STUDIO_SETUP_FAIL_AT'];
@@ -1002,6 +1008,61 @@ describe('the stages inside the project failing (ONL-2179)', () => {
     expect(recorder.captured.find((entry) => entry.event === 'project_setup_failed')?.properties).toMatchObject({
       stage: 'starting', error_class: 'agent_turn_failed',
     });
+  });
+
+  it('a Start turn that showed its agent signed out lands the project ready and records a hold, not a failure (ONL-3732)', async () => {
+    const hold: StartHold = { harness: 'claude', reason: 'signed-out', hasLocalAgentApp: true };
+    const asked: string[] = [];
+    const recorder = makeRecorder({ heldStart: (cwd) => { asked.push(cwd); return hold; } }, { start: { kind: 'turn-failed' } });
+
+    const state = await createProject({ sourcePath: '/somewhere/agent-signed-out', entryPoint: 'projects' }, recorder.deps);
+
+    const ready = expectKind(state, 'ready');
+    expect(asked).toEqual([ready.workspace.workspacePath]);
+    expect(recorder.calls).not.toContain('awaitRunning');
+    expect(recorder.captured.some((entry) => entry.event === 'project_setup_failed')).toBe(false);
+    expect(recorder.captured.find((entry) => entry.event === 'project_setup_held')?.properties).toMatchObject({
+      harness: 'claude', reason: 'signed-out', has_local_agent_app: true, stage: 'starting',
+    });
+    expect(recorder.captured.find((entry) => entry.event === 'project_setup_held')?.properties['duration_ms']).toBeNumber();
+  });
+
+  it('a failed Start turn that left no hold still fails, and a hold is never read after any other ending (ONL-3732)', async () => {
+    const hold: StartHold = { harness: 'codex', reason: 'not-installed', hasLocalAgentApp: false };
+    const unheld = makeRecorder({ heldStart: () => null }, { start: { kind: 'turn-failed' } });
+    expect((await createProject({ sourcePath: '/somewhere/agent-errs', entryPoint: 'projects' }, unheld.deps)).kind).toBe('failed');
+    for (const start of [{ kind: 'turn-stopped' }, { kind: 'turn-ended' }] as const) {
+      const recorder = makeRecorder({ heldStart: () => hold }, { start });
+      expect((await createProject({ sourcePath: `/somewhere/agent-${start.kind}`, entryPoint: 'projects' }, recorder.deps)).kind).toBe('failed');
+      expect(recorder.captured.some((entry) => entry.event === 'project_setup_held')).toBe(false);
+    }
+  });
+
+  it('a signed-out Claude result is held by the time its failed Start turn is answered (ONL-3732)', async () => {
+    resetSetupSignals();
+    const holds = createStartHolds({ isWsl: () => false });
+    const recorder = makeRecorder({
+      awaitStart: awaitStartOutcome,
+      sendStartIntent: async (cwd) => {
+        const log = new EventLog({ sessionId: 'session-1', cwd, emit: (event) => { noteSetupEvent(event); holds.observe(cwd, 'claude', event); } });
+        setTimeout(() => {
+          const sent = holds.beginStart(cwd);
+          log.beginTurn('studio');
+          log.push({ type: 'message.user', turnId: log.turnId, messageId: 'm', text: 'start', origin: 'studio' });
+          sent();
+          handleSdkMessage(log, { type: 'result', subtype: 'success', is_error: true, terminal_reason: 'api_error', result: 'Not logged in · Please run /login' });
+        }, 0);
+        return true;
+      },
+      heldStart: (cwd) => {
+        const held = holds.read(cwd, 'claude');
+        return held === null ? null : { ...held, hasLocalAgentApp: false };
+      },
+    });
+
+    const state = await createProject({ sourcePath: '/somewhere/claude-signed-out', entryPoint: 'projects' }, recorder.deps);
+
+    expect(state.kind).toBe('ready');
   });
 
   it('a Start turn that is over with no verdict names the agent and records a stopped turn (ONL-3343)', async () => {
