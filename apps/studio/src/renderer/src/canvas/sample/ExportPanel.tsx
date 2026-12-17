@@ -22,6 +22,8 @@ import { SampleLoading } from './SampleLoading.js';
 import './gallery.css';
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
+import { SharePanel } from './SharePanel.js';
+import { useOnlookState } from '../../app/onlookState.js';
 import '../../fan/fan.css';
 
 const FORMAT_LABEL = {
@@ -134,8 +136,11 @@ function Filetypes({ formats, allowed, isDisabled = false }: { formats: readonly
   );
 }
 
-export function ExportPanel(): React.JSX.Element | null {
+export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string, text: string): Promise<boolean> }): React.JSX.Element | null {
   const isOpen = useExportPanel((state) => state.isOpen);
+  const { state: account, sessionRevision } = useOnlookState();
+  const shareEnabled = account?.session === 'signed-in' && account.shareEnabled === true;
+  const [chatVisit, setChatVisit] = useState<{ nodeId: string; sessionRevision: number } | null>(null);
   const chosenFormats = useExportPanel((state) => state.formats);
   const selectedNodes = useCanvasStore(useShallow(selectedExportNodes));
   const unexportable = useCanvasStore(selectedUnexportableKind);
@@ -182,7 +187,9 @@ export function ExportPanel(): React.JSX.Element | null {
     };
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  const shareNode = shareEnabled && selectedNodes.length === 1 ? selectedNodes[0] : undefined;
+  const visitingChat = shareNode !== undefined && chatVisit?.nodeId === shareNode.id && chatVisit.sessionRevision === sessionRevision;
+  if (!isOpen && !visitingChat) return null;
 
   const exportAll = async (): Promise<void> => {
     if (running.current) return;
@@ -219,10 +226,14 @@ export function ExportPanel(): React.JSX.Element | null {
     }
   };
 
-  return <ExportPanelSurface targets={targets} formats={formats} allowed={allowed} isExporting={isExporting} refusal={refusal} savedName={savedName} unexportable={unexportable} onExport={() => { void exportAll(); }} onClose={closeExportPanel} />;
+  return <ExportPanelSurface hidden={!isOpen} targets={targets} formats={formats} allowed={allowed} isExporting={isExporting} refusal={refusal} savedName={savedName} unexportable={unexportable} onExport={() => { void exportAll(); }} onClose={closeExportPanel}
+    share={shareNode === undefined ? null : <SharePanel key={`${sessionRevision}:${shareNode.id}`} nodeId={shareNode.id} isFrame={shareNode.kind === 'browser'} onViewChat={() => {
+      setChatVisit({ nodeId: shareNode.id, sessionRevision });
+      closeExportPanel();
+    }} onFixDone={() => setChatVisit(null)} submitFix={submitShareFix} />} />;
 }
 
-export function ExportPanelSurface({ targets, formats, allowed, isExporting, refusal, savedName, unexportable, onExport, onClose }: {
+export function ExportPanelSurface({ targets, formats, allowed, isExporting, refusal, savedName, unexportable, onExport, onClose, share = null, hidden = false }: {
   targets: readonly ExportTarget[];
   formats: readonly ArtifactExportFormat[];
   allowed: readonly ArtifactExportFormat[];
@@ -232,6 +243,8 @@ export function ExportPanelSurface({ targets, formats, allowed, isExporting, ref
   unexportable: UnexportableKind | null;
   onExport(): void;
   onClose(): void;
+  share?: React.ReactNode;
+  hidden?: boolean;
 }): React.JSX.Element {
   const count = exportOperations(targets, formats).length;
   const action = count === 1 && targets[0] !== undefined
@@ -239,13 +252,14 @@ export function ExportPanelSurface({ targets, formats, allowed, isExporting, ref
     : count === 0 ? t('artifact.export.panel.title') : t('artifact.export.panel.actionMany', { count: String(count) });
 
   return (
-    <VStack gap={0} data-testid="artifact-export-panel" style={{ position: 'absolute', inset: 0, zIndex: LAYER.over, ...SURFACE, borderLeft: HAIRLINE }}>
+    <VStack gap={0} data-testid="artifact-export-panel" style={{ position: 'absolute', inset: 0, zIndex: LAYER.over, ...SURFACE, borderLeft: HAIRLINE, ...(hidden ? { display: 'none' } : {}) }}>
       <HStack align="center" justify="between" style={{ flexShrink: 0, height: REGION.panelHeader, paddingInlineStart: 'var(--spacing-4)', paddingInlineEnd: 'var(--spacing-2)', borderBottom: HAIRLINE }}>
         {/* The chat header's own band and edge, so swapping the two never moves the divider (ONL-2744). */}
-        <Text type="body" weight="medium" color="primary">{t('artifact.export.panel.title')}</Text>
+        <Text type="body" weight="medium" color="primary">{t(share === null ? 'artifact.export.panel.title' : 'canvas.share.panel')}</Text>
         <IconButton label={t('artifact.export.panel.close')} variant="ghost" size="sm" icon={<Icon icon={CloseIcon} size="sm" color="inherit" />} onClick={onClose} data-testid="artifact-export-close" />
       </HStack>
-      <VStack gap={4} style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: 'var(--spacing-4)' }}>
+      <VStack gap={4} style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', padding: share === null ? 'var(--spacing-4)' : '0 17px var(--spacing-4)' }}>
+        {share !== null && <>{share}<div aria-hidden="true" style={{ borderTop: HAIRLINE }} /><Text size="sm" color="secondary">{t('artifact.export.panel.title')}</Text></>}
         {targets.length === 0 ? <EmptyPreview unexportable={unexportable} /> : (
           <FannedPreview cards={targets.map((target) => ({ id: target.nodeId, label: target.title, content: target.artifact ? <PreviewImage artifact={target.artifact} /> : <Text size="sm" color="secondary">{target.title}</Text> }))} />
         )}

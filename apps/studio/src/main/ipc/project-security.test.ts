@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ipcMain, webContents } from 'electron';
-import { IPC_EMIT, IPC_INVOKE, IPC_SEND, type ComposerDraft } from '@studio/events';
+import { IPC_EMIT, IPC_INVOKE, IPC_SEND, type ComposerDraft, type ShareSnapshot } from '@studio/events';
 import { protectAppContents, setViewSource } from '../window/host.js';
 import { views, workspaceOf } from '../tabs/views.js';
 import { registerLocationHandlers } from '../location/index.js';
@@ -17,6 +17,8 @@ import { frameMirror, installFrameMirror } from '../canvas/mirror.js';
 import { resetWorkspaceCache } from '../workspace/store.js';
 import { registerAgentHost, disposeAgentHost } from '../agent-host/index.js';
 import { registerCodeHandlers } from '../code/index.js';
+import * as canvasHost from '../canvas/host.js';
+import { canvasSharingChanged, setCanvasSharing } from '../cloud/share.js';
 
 const invokes = new Map<string, Parameters<typeof ipcMain.handle>[1]>();
 const sends = new Map<string, Parameters<typeof ipcMain.on>[1]>();
@@ -197,6 +199,57 @@ test('publication Canvas camera writes require the asking Tab document', () => {
   expect(readCanvasPageCameras(foreignDoc)).toEqual({});
   sends.get(IPC_SEND.canvasViewport)!(sendEvent, { docId: ownDoc, pageId: 'page-1', camera });
   expect(readCanvasPageCameras(ownDoc)['page-1']).toEqual(camera);
+});
+
+test('canvas share only accepts commands from the current request, project and account', async () => {
+  registerCanvasHandlers();
+  const snapshot = spyOn(canvasHost, 'snapshotOf').mockResolvedValue({ doc: {
+    schemaVersion: 1, docId: 'fixture-doc', revision: 1, pages: {}, nodes: {
+      frame: { id: 'frame', name: 'Example', pageId: 'page', kind: 'browser', x: 0, y: 0, width: 500, height: 400, order: 0, content: { homeUrl: 'http://localhost:9999/' } },
+    },
+  } });
+  const invoke = invokes.get(IPC_INVOKE.canvasShare)!;
+  const command = invokes.get(IPC_INVOKE.canvasShareCommand)!;
+  let state: ShareSnapshot = { phase: 'not-shared' };
+  const calls: string[] = [];
+  const signals: AbortSignal[] = [];
+  let resolveOpening!: () => void;
+  const opening = new Promise<void>(resolve => { resolveOpening = resolve; });
+  let epoch = 1;
+  setCanvasSharing(() => ({ epoch, async share(_target, signal) {
+    signals.push(signal);
+    await opening;
+    return {
+      snapshot: () => state,
+      subscribe: () => () => {},
+      command: async value => { calls.push(value); },
+    };
+  } }));
+  try {
+    const first = invoke(event, { nodeId: 'frame', requestId: 'old' });
+    await Promise.resolve();
+    await command(event, { requestId: 'old', command: 'close' });
+    resolveOpening();
+    expect(await first).toBeNull();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(await invoke(event, { nodeId: 'frame', requestId: 'current' })).toMatchObject({ snapshot: { phase: 'not-shared' } });
+    expect(await command(event, { requestId: 'old', command: 'share' })).toBe(false);
+    expect(await command(event, { requestId: 'current', command: 'update' })).toBe(false);
+    expect(await command(event, { requestId: 'current', command: 'share' })).toBe(true);
+    state = { phase: 'shared', url: 'https://example.test/s/example', publishedRevision: 'fixture' };
+    views.register(tab.id, other, { send: () => {} });
+    expect(await command(event, { requestId: 'current', command: 'stop' })).toBe(false);
+    views.register(tab.id, own, { send: () => {} });
+    epoch += 1;
+    canvasSharingChanged();
+    expect(signals[1]?.aborted).toBe(true);
+    expect(await command(event, { requestId: 'current', command: 'stop' })).toBe(false);
+    expect(calls).toEqual(['share']);
+  } finally {
+    canvasSharingChanged();
+    setCanvasSharing(() => undefined);
+    snapshot.mockRestore();
+  }
 });
 
 test('publication Frame evidence cannot claim another Tab guest', () => {

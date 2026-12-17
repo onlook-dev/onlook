@@ -1,6 +1,7 @@
 export * from './artifacts.js';
 export * from './app-commands.js';
 export * from './canvas.js';
+export * from './canvas-share.js';
 export * from './capture-view.js';
 export * from './canvas-sections.js';
 export * from './canvas-pages.js';

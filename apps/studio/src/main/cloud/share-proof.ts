@@ -1,16 +1,77 @@
 import { proofSwitchOn } from '../diagnostics/gate.js';
+import { shareCommands, type ShareSnapshot } from '@studio/events';
 import type { OnlookClient } from './client.js';
 
 type Share = NonNullable<OnlookClient['shareCanvasItem']>;
 type RecordedShare = Pick<Parameters<Share>[0], 'kind' | 'nodeId'>;
-type ShareFixtureGlobal = typeof globalThis & { __studioShareProof?: { calls(): RecordedShare[] } };
+type ShareFixtureGlobal = typeof globalThis & { __studioShareProof?: { calls(): RecordedShare[]; failNextPublish(): void; disableLink(): void } };
 
 export function shareFixture(): Share | undefined {
   if (!proofSwitchOn('STUDIO_SHARE_PROOF')) return undefined;
   const calls: RecordedShare[] = [];
-  (globalThis as ShareFixtureGlobal).__studioShareProof = { calls: () => calls.map((call) => ({ ...call })) };
-  return async ({ kind, nodeId }, signal) => {
+  let nextPublish: 'succeed' | 'fail' = 'succeed';
+  let disableLink: (() => void) | undefined;
+  (globalThis as ShareFixtureGlobal).__studioShareProof = {
+    calls: () => calls.map((call) => ({ ...call })),
+    failNextPublish: () => { nextPublish = 'fail'; },
+    disableLink: () => disableLink?.(),
+  };
+  const shares = new Map<string, ShareSnapshot>();
+  let nextLink = 0;
+  return async ({ kind, nodeId, docId }, signal, source) => {
     signal.throwIfAborted();
-    calls.push({ kind, nodeId });
+    const key = JSON.stringify([docId, nodeId]);
+    let state: ShareSnapshot = shares.get(key) ?? { phase: 'not-shared' };
+    let reviewed: string | undefined;
+    let previous: Extract<ShareSnapshot, { phase: 'shared' }> | undefined;
+    const listeners = new Set<() => void>();
+    const publish = (next: ShareSnapshot) => {
+      signal.throwIfAborted();
+      state = next;
+      if (next.phase === 'shared' || next.phase === 'taken-down' || next.phase === 'disabled') shares.set(key, next);
+      for (const listener of listeners) listener();
+    };
+    const hold = () => new Promise<void>(resolve => setTimeout(resolve, 850));
+    const updateLink = async (revision: string) => {
+      publish(previous ? { phase: 'updating', live: previous } : { phase: 'publishing' });
+      await hold();
+      if (nextPublish === 'fail') {
+        nextPublish = 'succeed';
+        publish(previous ? { ...previous, issue: 'update' } : { phase: 'failed', issue: 'publish' });
+        return;
+      }
+      publish({ phase: 'shared', url: previous?.url ?? `https://example.test/s/${++nextLink}`, publishedRevision: revision });
+    };
+    disableLink = () => {
+      if (!signal.aborted && state.phase === 'shared') publish({ phase: 'disabled', reason: 'disabled-by-onlook' });
+    };
+    return {
+      snapshot: () => state,
+      subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      async command(command) {
+        if (signal.aborted || !shareCommands(state.phase).includes(command)) return;
+        if (command === 'cancel' || command === 'dismiss') { publish(previous ?? { phase: 'not-shared' }); return; }
+        if (command === 'retry' && reviewed !== undefined) { await updateLink(reviewed); return; }
+        if (command === 'stop') {
+          publish({ phase: 'taking-down' });
+          await hold();
+          publish({ phase: 'taken-down' });
+          return;
+        }
+        previous = state.phase === 'shared' ? state : state.phase === 'needs-review' && state.live ? { ...state.live, phase: 'shared' } : undefined;
+        reviewed = undefined;
+        publish(previous ? { phase: 'updating', live: previous } : { phase: 'checking' });
+        calls.push({ kind, nodeId });
+        const result = await source.capture(signal);
+        await hold();
+        if (!result.ok) { publish(previous ? { ...previous, issue: 'update' } : { phase: 'failed', issue: 'capture' }); return; }
+        reviewed = result.revision;
+        if (result.findings.length > 0) {
+          publish({ phase: 'needs-review', findings: result.findings, ...(previous ? { live: previous } : {}) });
+          return;
+        }
+        await updateLink(result.revision);
+      },
+    };
   };
 }
