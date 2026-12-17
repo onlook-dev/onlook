@@ -4,14 +4,17 @@ import { PAGE_FILE_TYPES } from './files.js';
 import { offersRunTools } from './run-tools.js';
 import { insideLibrary } from './where.js';
 
-const primer = (mac: string) => `Onlook is a desktop app on ${mac}. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
+const OTHER_SERVERS = "For any other Project it does not start or track a dev server for you: run the Project's server yourself and show it with create_frame by its url, such as http://localhost:3000.";
+const OTHER_SERVERS_REPORTED = 'For any other Project, run_project_setup starts its saved setup as Start does; with none, run its server, report its port with server_running and show it with create_frame.';
+
+const primer = (mac: string, runTools: boolean) => `Onlook is a desktop app on ${mac}. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
 
 How it works:
 - A Project is a folder shown on its own canvas, and its path is the \`project\` argument every canvas tool takes. list_projects lists the ones Onlook holds. To work on the folder you are in, call open_folder with its absolute path: Onlook shows it in place, and its reply names anything it changed. In a new, empty folder, call it before writing any file: Onlook starts a git repository only in an empty folder.
 - In a folder you opened that has its own dev server, the person has no Start to press: do what the work needs yourself, such as running that server.
 - A Frame shows a url, usually a dev server on localhost: the person's real running app. A save shows in a Frame only if that server reloads the page itself.
 - With no folder of your own to work in, create_project makes a new Project in Onlook's projects folder from a first page you write: Onlook serves it and shows it in a Frame at once, and reloads the Frame on every save in its folder.
-- Onlook serves only the Projects it made blank, such as create_project's, and a folder you opened with neither package.json nor server.mjs. For any other Project it does not start or track a dev server for you: run the Project's server yourself and show it with create_frame by its url, such as http://localhost:3000.
+- Onlook serves only the Projects it made blank, such as create_project's, and a folder you opened with neither package.json nor server.mjs. ${runTools ? OTHER_SERVERS_REPORTED : OTHER_SERVERS}
 - Before you edit a Project's files, check a Frame shows its page (list_frames). In a blank Project Onlook still serves as a plain page, or a folder you opened with neither package.json nor server.mjs, open_project puts one up when none does; in any other, run its server and call create_frame.
 - read_frame reads a Frame's page and capture_frame returns a screenshot of it. Look before you say an edit worked.
 
@@ -85,11 +88,11 @@ export function primerFor(kind: ClientKind): string {
   const mac = macFor('local');
   const here = whereYouAre(mac)[kind];
   const where = offersRunTools(kind, 'local') ? `${here}\n${ON_THIS_MAC}` : here;
-  return `${primer(mac)}\n\nWhere you are:\n${where}`;
+  return `${primer(mac, offersRunTools(kind, 'local'))}\n\nWhere you are:\n${where}`;
 }
 
 export function guideText(kind: ClientKind, via: Via, projectsFolder: string): string {
-  if (via === 'cloud') return `${primer(macFor('cloud'))}\n\nWhere you are:\n${relayedWhere(macFor('cloud'))}\n\n${details(PAGE_FILE_TOOLS_LINE)}\n${NOT_OFFERED}`;
+  if (via === 'cloud') return `${primer(macFor('cloud'), false)}\n\nWhere you are:\n${relayedWhere(macFor('cloud'))}\n\n${details(PAGE_FILE_TOOLS_LINE)}\n${NOT_OFFERED}`;
   const tail = offersRunTools(kind, via) ? `${COPY_PERMISSION}\n${RUN_DETAILS}` : NOT_OFFERED;
   return `${primerFor(kind)}\n\n${details(PROJECT_FILE_TOOLS_LINE)}\n${COPIES(projectsFolder)}\n${tail}`;
 }

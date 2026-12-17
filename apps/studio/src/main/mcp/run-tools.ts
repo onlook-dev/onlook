@@ -1,4 +1,4 @@
-import { DEFAULT_DEV_PORT, type ProjectSetupAction, type ProjectSetupDefinition, type ProjectSetupResult } from '@studio/events';
+import { DEFAULT_DEV_PORT, localPort, normalizeDevUrl, type ProjectSetupAction, type ProjectSetupDefinition, type ProjectSetupResult } from '@studio/events';
 import { PROJECT_SETUP_RUN_ACTION, SERVER_STOPPED, stopRefusal } from '../agent-host/project-setup-tools.js';
 import type { ProjectSetupService } from '../project-setup/runner.js';
 import { projectSetupService } from '../project-setup/service.js';
@@ -17,6 +17,28 @@ export const RUN_IN_PLACE: ReadonlySet<LocalRunToolName> = new Set(['server_runn
 
 export const NOT_IN_PLACE =
   "Onlook keeps no setup for a folder shown in place. Run the folder's dev server yourself, tell Onlook its port with server_running so it tracks it, and show it with create_frame by its url.";
+
+const FRAME_URL_TOOLS: ReadonlySet<string> = new Set(['create_frame', 'set_frame_url']);
+
+export interface FrameHintFacts {
+  runTools: boolean;
+  starterServed: boolean;
+  tracked: ReadonlySet<number>;
+}
+
+/** Onlook's own server in a Project it serves is retired by server_running, so the hint stays out of those. */
+export function withUntrackedServerHint<Result extends { isError?: boolean; content: unknown[] }>(tool: string, result: Result, url: unknown, facts: FrameHintFacts): Result {
+  if (!facts.runTools || !FRAME_URL_TOOLS.has(tool) || result.isError === true || facts.starterServed) return result;
+  const hint = untrackedServerHint(url, facts.tracked);
+  return hint === undefined ? result : ({ ...result, content: [...result.content, { type: 'text', text: hint }] } as Result);
+}
+
+export function untrackedServerHint(url: unknown, tracked: ReadonlySet<number>): string | undefined {
+  const address = typeof url === 'string' ? normalizeDevUrl(url) : null;
+  const port = address === null ? null : localPort(address);
+  if (port === null || tracked.has(port)) return undefined;
+  return `Onlook doesn't track the server on port ${String(port)}. If you started it, call server_running with port ${String(port)} so Onlook tracks it.`;
+}
 
 /** Inside the 60 seconds Codex gives a tool call by default, opening the tab included. */
 const CALL_BUDGET_MS = 40_000;
