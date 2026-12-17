@@ -3,6 +3,12 @@ import { SERVER_RUNNING_TOOL_NAME } from '../main/agent-host/tool-names.js';
 import { startPrompt } from './start.js';
 
 describe('startPrompt', () => {
+  it.each([['claude', 'AskUserQuestion'], ['codex', 'request_user_input']] as const)(
+    'asks for repair approval through the %s question tool', (harness, tool) => {
+      expect(startPrompt([], { harness })).toContain(`Use the \`${tool}\` tool for that question and wait for my answer.`);
+    },
+  );
+
   it('names the registered server_running tool in both forms', () => {
     expect(startPrompt()).toContain(SERVER_RUNNING_TOOL_NAME);
     expect(startPrompt(['apps/web'])).toContain(SERVER_RUNNING_TOOL_NAME);

@@ -13,7 +13,7 @@
   "project.create.installingPackages": "{repo} のパッケージをインストール中",
   "project.create.failed.installingPackages": "{repo} のパッケージをインストールできませんでした",
   "project.create.detail.noSession": "このコピーではエージェントが実行されていませんでした。",
-  "project.create.detail.noServer": "Onlook は実行中のアプリを見つけられませんでした。",
+  "project.create.detail.noServer": "Web アプリが起動しませんでした。アプリが入っているフォルダを開くか、起動方法をエージェントに伝えてください。",
   "project.create.detail.agentFailed": "アプリの起動中にエージェントでエラーが発生しました。",
   "project.create.detail.agentStopped": "アプリが起動する前にエージェントが停止しました。",
   "project.create.detail.neverOpened": "このタブでプロジェクトが開かれなかったため、エージェントにアプリの起動を依頼しませんでした。",

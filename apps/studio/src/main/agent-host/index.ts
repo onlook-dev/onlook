@@ -121,7 +121,7 @@ import { connectorInventoryProperties, connectorMenuProperties, connectorToolPro
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
-import { noteSetupEvent, noteSetupParked, noteSetupReport, noteSetupStreaming, noteSetupTabClosed, noteSetupTurnStopped } from '../workspace/setup-signals.js';
+import { noteSetupEvent, noteSetupParked, noteSetupReport, noteSetupStreaming, noteSetupTabClosed, noteSetupTurnStopped, observeSetupCommand } from '../workspace/setup-signals.js';
 import { setProjectHarness, workspaceOrigin } from '../workspace/store.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
 import { codexSetupStatus } from '../codex/index.js';
@@ -1545,7 +1545,9 @@ export class AgentHost {
       projectSetup: respectServerStop(cwd, {
         read: () => projectSetupService().read(cwd),
         save: (definition, expectedRevision) => projectSetupService().save(cwd, definition, expectedRevision),
-        run: (action) => projectSetupService().run(cwd, action),
+        run: (action) => action.action === 'stop'
+          ? projectSetupService().run(cwd, action)
+          : observeSetupCommand(cwd, () => projectSetupService().run(cwd, action)),
       }),
       onSaveAttachment: (id, path) => saveAttachment(cwd, this.sessions.get(cwd)?.events ?? [], id, path),
       onDeleteProjectFile: (paths, signal) => deleteProjectFiles(projectKey(cwd), paths, signal),
