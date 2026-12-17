@@ -435,9 +435,19 @@ interface LocalServer {
 }
 
 let localServer: LocalServer | undefined;
+let localSignInsChanged: () => void = () => undefined;
 
 export function offerLocalServer(server: LocalServer): void {
   localServer = server;
+  localSignInsChanged();
+}
+
+export function hasLocalSignIns(): boolean {
+  return (localServer?.auth.approvals().length ?? 0) > 0;
+}
+
+export function onLocalSignInsChanged(listener: () => void): void {
+  localSignInsChanged = listener;
 }
 
 const LOCAL_CLIENTS: Record<LocalAppId, string> = { 'claude-code': CLAUDE_CODE_CLIENT, codex: CODEX_CLIENT };
@@ -463,6 +473,7 @@ export function agentSignIns(auth: Pick<LocalAuth, 'approvals'> | undefined): Ag
 
 export function noteLocalSignIns(): void {
   broadcastToRenderers(IPC_EMIT.agentSignInsChanged, undefined as void);
+  localSignInsChanged();
 }
 
 /** A sign-in the CLI prints is answered once, through the server that printed it: at the CLI's callback, or typed at its prompt when the callback doesn't answer. */

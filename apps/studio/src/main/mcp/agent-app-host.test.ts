@@ -4,8 +4,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, findAgentCli, hasAgentApp, hostEnvironment, installedOffPath, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
-import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval } from './local-auth.js';
+import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, findAgentCli, hasAgentApp, hasLocalSignIns, hostEnvironment, installedOffPath, localSignInsOf, offerLocalServer, onLocalSignInsChanged, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
+import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval, type LocalAuth } from './local-auth.js';
 
 describe('a sign-in that waits on the browser', () => {
   test('keeps its input open, so the CLI never reads an end of input while it waits', () => {
@@ -97,6 +97,17 @@ describe('what the local server approved, as agent apps read it', () => {
       { clientId: 'local-abc', name: 'Zed', isSelfNamed: true, approvedAt: 1 },
     ]);
     expect(agentSignIns(undefined)).toEqual([]);
+  });
+});
+
+describe('a local server that comes up with sign-ins already approved', () => {
+  test('tells the start holds, which then read the approval', () => {
+    const heard: boolean[] = [];
+    onLocalSignInsChanged(() => heard.push(hasLocalSignIns()));
+    expect(hasLocalSignIns()).toBe(false);
+    const auth = { approvals: () => [{ clientId: CODEX_CLIENT, label: 'Codex', isSelfNamed: false, approvedAt: 1 }] } as unknown as LocalAuth;
+    offerLocalServer({ url: 'http://127.0.0.1:1/mcp', auth });
+    expect(heard).toEqual([true]);
   });
 });
 

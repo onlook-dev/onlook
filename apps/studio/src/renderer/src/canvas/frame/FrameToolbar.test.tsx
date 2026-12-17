@@ -176,6 +176,13 @@ async function openField() {
   expect(phases).toEqual([true]);
 }
 
+it('selects the current address when the field opens', async () => {
+  await openField();
+  const input = field()!;
+  expect(document.activeElement).toBe(input);
+  expect([input.selectionStart, input.selectionEnd]).toEqual([0, URL.length]);
+});
+
 it('tells the node the address is open, and that it has closed again on Escape', async () => {
   await openField();
   await type('http://localhost:3000/next');

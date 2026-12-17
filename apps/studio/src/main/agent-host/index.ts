@@ -125,7 +125,8 @@ import { connectorInventoryProperties, connectorMenuProperties, connectorToolPro
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
-import { noteSetupEvent, noteSetupParked, noteSetupReport, noteSetupStreaming, noteSetupTabClosed, noteSetupTurnStopped } from '../workspace/setup-signals.js';
+import { startHolds } from '../project-setup/start-holds.js';
+import { noteSetupEvent, noteSetupParked, noteSetupReport, noteSetupStreaming, noteSetupTabClosed, noteSetupTurnStopped, observeSetupCommand } from '../workspace/setup-signals.js';
 import { setProjectHarness, workspaceOrigin } from '../workspace/store.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
 import { codexSetupStatus } from '../codex/index.js';
@@ -439,6 +440,7 @@ export class AgentHost {
       return;
     }
     if (!own?.isRestoringTranscript) noteSetupEvent(event);
+    if (own !== undefined && event.cwd !== undefined) startHolds.observe(event.cwd, harnessIdOf(own.harness), event);
     if (own !== undefined && event.type === 'session.settings' && event.connectors !== undefined) {
       if (event.connectors === null) this.connectorInventories.delete(own);
       else {
@@ -1417,7 +1419,13 @@ export class AgentHost {
   async studioPrompt(cwd: string, text: string, context?: string, signal?: AbortSignal): Promise<boolean> {
     const session = await this.restartIfStale(cwd);
     if (session === undefined || signal?.aborted) return false;
-    const sent = session.prompt(text, [], serverStopContext(cwd, context), 'studio');
+    const endStart = startHolds.beginStart(cwd);
+    let sent: boolean;
+    try {
+      sent = session.prompt(text, [], serverStopContext(cwd, context), 'studio');
+    } finally {
+      endStart();
+    }
     const record = knownProject(cwd);
     if (sent && record !== undefined && opensSetupSteps({ text, ...(context === undefined ? {} : { context }) })) {
       recordSetupStepsShown({ repoIdentity: record.repoIdentity, sessionId: session.id, harness: session.harness });
@@ -1547,7 +1555,9 @@ export class AgentHost {
       projectSetup: respectServerStop(cwd, {
         read: () => projectSetupService().read(cwd),
         save: (definition, expectedRevision) => projectSetupService().save(cwd, definition, expectedRevision),
-        run: (action) => projectSetupService().run(cwd, action),
+        run: (action) => action.action === 'stop'
+          ? projectSetupService().run(cwd, action)
+          : observeSetupCommand(cwd, () => projectSetupService().run(cwd, action)),
       }),
       onSaveAttachment: (id, path) => saveAttachment(cwd, this.sessions.get(cwd)?.events ?? [], id, path),
       onDeleteProjectFile: (paths, signal) => deleteProjectFiles(projectKey(cwd), paths, signal),

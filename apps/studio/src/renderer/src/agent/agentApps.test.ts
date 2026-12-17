@@ -183,6 +183,23 @@ describe('the rows the dialog shows', () => {
     expect(view()).toMatchObject({ status: 'sign-in-failed', isBusy: false });
   });
 
+  test('a Connect whose sign-in ended keeps reading as connecting until the check after it answers', async () => {
+    for (const isSignedIn of [true, false]) {
+      const recheck = deferred<'signed-in' | 'signed-out'>();
+      let checks = 0;
+      installBridge({ telemetryEvent: () => {}, agentAppsConnect: async () => ({ ok: true, row: row({ entry: 'current' }) }), agentAppsCheck: () => (++checks === 1 ? Promise.resolve('pending' as const) : recheck.promise) });
+      const view = () => { const state = useAgentAppsStore.getState(); return agentAppView(state.rows[0]!, state); };
+      useAgentAppsStore.setState({ rows: [row()], signIns: {}, failures: {}, connecting: [] });
+      await connectAgentApp('claude-code');
+      const ended = noteSignInEnded(isSignedIn ? { id: 'claude-code', isSignedIn } : { id: 'claude-code', isSignedIn, cause: 'exited' });
+      await Promise.resolve();
+      expect(view()).toMatchObject({ status: 'signing-in', action: 'connect', isBusy: true });
+      recheck.settle(isSignedIn ? 'signed-in' : 'signed-out');
+      await ended;
+      expect(view()).toMatchObject(isSignedIn ? { status: 'connected', isBusy: false } : { status: 'sign-in-failed', isBusy: false });
+    }
+  });
+
   test('a sign-in started from Sign in, not Connect, still reads as waiting on the person', async () => {
     installBridge({ telemetryEvent: () => {}, agentAppsSignIn: async () => ({ ok: true, row: row({ entry: 'current' }) }), agentAppsCheck: async () => 'pending' });
     useAgentAppsStore.setState({ rows: [row({ entry: 'current' })], signIns: { 'claude-code': 'signed-out' } });

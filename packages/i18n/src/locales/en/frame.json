@@ -18,6 +18,7 @@
   "frame.recovery.restart": "Restart",
   "frame.recovery.prompt": "The preview at {url} is not working: {reason} Find the cause and fix it so I can keep editing.",
   "frame.recovery.sendFailed": "Couldn’t send the request. Try again in Project Chat.",
+  "frame.recovery.sendFailedShort": "Couldn’t send.",
   "frame.recovery.agentUnavailable": "Connect an agent in Project Chat to ask for a fix.",
   "frame.health.failed.https": "The page moved to https at {url}, but your dev server at {home} serves http, so it could not load.",
   "frame.health.failed.title": "Let’s open your page",

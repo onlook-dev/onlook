@@ -112,6 +112,9 @@ const PERMITTED: Record<string, string> = {
   'onboarding_survey_answered.answer': 'an enumerated survey option key, never the words typed for other (ONL-3259)',
   has_detail: 'a flag: words were typed for other, which never ride',
   'flags_turned_on_after_sign_in.flags': 'enumerated flag keys (ONL-3608)',
+  'project_setup_held.has_local_agent_app': 'a flag: an agent app on this Mac is signed in to Onlook',
+  'project_setup_held.stage': 'the enumerated setup stage, as project_setup_failed names it',
+  'project_setup_held.duration_ms': 'a duration',
 };
 
 // A property whose name carries any of these is content or a measure of it.
@@ -208,6 +211,7 @@ const MAIN_EVENTS: Record<string, readonly string[]> = {
   onboarding_screen_passed: ['screen', 'choice', 'is_first_launch'],
   onboarding_survey_answered: ['question', 'answer', 'has_detail'],
   flags_turned_on_after_sign_in: ['flags'],
+  project_setup_held: ['project_id', 'harness', 'reason', 'has_local_agent_app', 'stage', 'duration_ms'],
 };
 
 const RENDERER_EVENTS: Record<string, readonly string[]> = {

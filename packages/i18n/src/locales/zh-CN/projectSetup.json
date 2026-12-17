@@ -83,5 +83,10 @@
   "projectSetup.ask.setup.sending": "正在将请求发送给智能体…",
   "projectSetup.ask.setup.sent": "已发送给智能体。脚本保存后会显示在这里。",
   "projectSetup.ask.setup.busy": "智能体正忙，等它空闲后再试一次。",
-  "projectSetup.ask.setup.unavailable": "智能体不可用。连接智能体后再试一次。"
+  "projectSetup.ask.setup.unavailable": "智能体不可用。连接智能体后再试一次。",
+  "projectSetup.held.agentApp": "请让你的智能体应用配置并启动此项目。",
+  "projectSetup.held.claude.signedOut": "要启动此项目，请在“设置”中登录 Claude。",
+  "projectSetup.held.claude.notInstalled": "Claude 无法启动。请重新下载 Onlook 并替换已安装的版本。",
+  "projectSetup.held.codex.signedOut": "要启动此项目，请在“设置”中登录 ChatGPT。",
+  "projectSetup.held.codex.notInstalled": "要启动此项目，请在“设置”中配置 ChatGPT。"
 }

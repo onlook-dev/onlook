@@ -92,7 +92,7 @@ describe('explicit setup requests to the agent', () => {
       const current = snapshot();
       current.failure = { ...current.failure!, stage };
       let delivered: { prompt: string; context?: string } | undefined;
-      const ask = createProjectSetupAsk({ read: () => current, busy: () => false, detect: async () => undefined, deliver: async (_cwd, prompt, context) => { delivered = { prompt, context }; return true; } });
+      const ask = createProjectSetupAsk({ read: () => current, busy: () => false, harness: () => 'codex', detect: async () => undefined, deliver: async (_cwd, prompt, context) => { delivered = { prompt, context }; return true; } });
       expect(await ask('.')).toEqual({ ok: true });
       return { ...delivered!, current };
     };
@@ -104,6 +104,7 @@ describe('explicit setup requests to the agent', () => {
     expect(opensSetupSteps(row)).toBe(false);
     const [framing, facts] = context!.split('\n\n');
     expect(framing).toContain('get_project_setup');
+    expect(framing).toContain('Use the `request_user_input` tool for that question');
     expect(JSON.parse(facts!)).toEqual(current);
   });
 
