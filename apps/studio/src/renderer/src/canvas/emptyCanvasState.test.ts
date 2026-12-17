@@ -146,3 +146,20 @@ describe('which captions the character morph can carry', () => {
     expect(hasJoinedCharacters('Creating a copy of silt 😀')).toBe(false);
   });
 });
+
+describe('a project waiting for something to start it (ONL-3732)', () => {
+  const hold = { harness: 'claude', reason: 'signed-out', hasLocalAgentApp: true } as const;
+  const inputs = { hasLiveServer: false, needsAnswer: false, ...known, startHold: hold } as const;
+
+  it('carries main’s hold on the ready canvas, under a failure or a question', () => {
+    expect(emptyCanvasState({ kind: 'ready', workspace }, inputs)).toStrictEqual({ kind: 'ready', held: hold });
+    expect(emptyCanvasState(null, inputs)).toStrictEqual({ kind: 'ready', held: hold });
+    expect(emptyCanvasState(null, { ...inputs, needsAnswer: true }).kind).toBe('question');
+    expect(emptyCanvasState({ kind: 'failed', sourceRepoName: 'silt', phase: 'starting', workspace }, inputs).kind).toBe('failed');
+  });
+
+  it('says nothing of a hold once the app is running, or while main holds nothing', () => {
+    expect(emptyCanvasState(null, { ...inputs, hasLiveServer: true })).toStrictEqual({ kind: 'ready' });
+    expect(emptyCanvasState(null, { ...inputs, startHold: null })).toStrictEqual({ kind: 'ready' });
+  });
+});

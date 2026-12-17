@@ -13,7 +13,7 @@ import type { GitPrFailure } from './git-status.js';
 export const TIPS_OPEN_SOURCES = ['button', 'shortcut', 'help', 'pill', 'rail_tip'] as const;
 
 /** `menu` is main's app-command dispatch, behind the rail mark, Windows' app menu and a cloud build's account menu; `sidebar` is the Projects row (ONL-2499). */
-export const SETTINGS_OPEN_SOURCES = ['menu', 'sidebar', 'agent-setup-card'] as const;
+export const SETTINGS_OPEN_SOURCES = ['menu', 'sidebar', 'agent-setup-card', 'chat-agent-choice'] as const;
 export type SettingsOpenSource = (typeof SETTINGS_OPEN_SOURCES)[number];
 
 /** How the code panel came to be showing this file. */

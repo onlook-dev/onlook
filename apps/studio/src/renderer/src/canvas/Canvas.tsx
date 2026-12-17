@@ -4,7 +4,7 @@ import { scheduleFrameReload } from './frame/reloadRequests.js';
 import { CanvasNotice } from './CanvasNotice.js';
 import { CanvasReady } from './CanvasReady.js';
 import { NOTICE_RISE_MS, showStageNotice } from '../notifications/stageNotice.js';
-import type { RunIntent } from '@studio/events';
+import type { RunIntent, StartHold } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
 import { useFrameZoomStyle } from './frame/useFrameZoomStyle.js';
 import { beginCameraMotion, endCameraMotion, noteCameraMotion, useCameraMotionLifetime } from './cameraMotion.js';
@@ -450,9 +450,11 @@ const GESTURE_TOLERANCE = 3;
 
 export function Canvas({
   inlineChatEntry = 'input',
+  startHold = null,
 }: {
   /** `input` is the default; `orb` is undecided (ONL-2455). */
   inlineChatEntry?: InlineChatEntry;
+  startHold?: StartHold | null;
 } = {}): React.JSX.Element {
   useSelectionMappingRequest();
   // In the store, not `useNodesState`: a guest's load and a user's drag would race two copies.
@@ -539,7 +541,7 @@ export function Canvas({
   const inspirationId = useCanvasStore((state) => state.inspiration?.frameId ?? null);
   const hasSavedFrames = useCanvasStore((state) => hasSavedAppFramesOnAnyPage(state.doc, inspirationId));
   const isOnlyInspiration = useCanvasStore((state) => state.nodes.length === 1 && state.nodes[0]?.id === inspirationId);
-  const emptyState = useEmptyCanvasState({ hasLiveServer, hasNodes: hasNodes && !isOnlyInspiration });
+  const emptyState = useEmptyCanvasState({ hasLiveServer, hasNodes: hasNodes && !isOnlyInspiration, startHold });
   const holdsForInspiration = isOnlyInspiration && (emptyState.kind === 'ideas' || emptyState.kind === 'quiet');
   const agentFailed = useSetupTurnStore((state) => state.agentFailed);
   const centre = canvasCentre({ progress: setupProgress, snapshot: projectSetup, agentFailed, hasNodes, isCreateFailed: paintedCreate?.kind === 'failed', isFootOn });

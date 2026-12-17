@@ -11,6 +11,7 @@ import { StatusDot } from '../chrome/StatusDot.js';
 import { STATUS_DOT_SIZE } from '../chrome/tabs/geometry.js';
 import { t, type StringKey } from '@studio/i18n';
 import { setupFailure, setupHeader, setupSteps, type SetupHeader, type SetupStep } from './state.js';
+import { startHoldLine } from '../agent/startHold.js';
 import type { AskState } from './store.js';
 
 const ASK: Record<ProjectSetupAskKind | 'redo', { label: StringKey; status: Record<Exclude<AskState, 'idle'>, StringKey> }> = {
@@ -153,7 +154,12 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', o
   const actions = askKind === null ? null : <Button label={t(ASK[askKind].label)} variant={askKind === 'redo' ? 'secondary' : 'primary'}
     isDisabled={ask === 'sending'} onClick={onAsk} data-testid={askKind === 'redo' ? 'project-setup-redo' : 'project-setup-ask'} />;
   const rows: React.ReactNode[] = [<StatusRow key="status" header={header} actions={actions} />];
-  if (askKind !== null && ask !== 'idle') {
+  const held = snapshot?.startHold ?? null;
+  if (held !== null) {
+    rows.push(<div key="held" style={ROW}>
+      <Text type="supporting" role="status" data-testid="project-setup-held">{t(startHoldLine(held))}</Text>
+    </div>);
+  } else if (askKind !== null && ask !== 'idle') {
     rows.push(<div key="ask" style={ROW}>
       <Text type="supporting" role="status" data-testid="project-setup-ask-status">{t(ASK[askKind].status[ask])}</Text>
     </div>);

@@ -342,7 +342,7 @@ export function noteAccountGrants(access: Pick<AgentAccessState, 'phase' | 'gran
 }
 
 /** A list read before a connect or remove settled keeps that row as the change left it. False when the read failed or a later read answered first. */
-async function listAgentApps(): Promise<boolean> {
+export async function listAgentApps(): Promise<boolean> {
   const startedAt = ++changes;
   try {
     const snapshot = await studio().agentAppsList();
@@ -383,6 +383,11 @@ export async function removeLocalSignIn(clientId: string): Promise<void> {
     useAgentAppsStore.setState((state) => ({ removingSignIns: state.removingSignIns.filter((item) => item !== clientId) }));
     await loadLocalSignIns();
   }
+}
+
+/** The list alone, once: enough for Onlook MCP's address in the Manual setup prompt, without checking each app. */
+export function primeAgentApps(): void {
+  if (!useAgentAppsStore.getState().isPrimed) void listAgentApps();
 }
 
 export async function refreshAgentApps(): Promise<void> {

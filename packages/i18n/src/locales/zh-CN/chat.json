@@ -511,5 +511,11 @@
   "chat.workingRow.doneGeneric": "完成",
   "chat.workingRow.done": "完成，请查看 {frame}",
   "chat.workingRow.doneMany": "完成，请查看 {frames}",
-  "chat.workingRow.separator": "、"
+  "chat.workingRow.separator": "、",
+  "chat.agentChoice.title": "选择与智能体对话的地方",
+  "chat.agentChoice.chat.name": "在 Onlook 中聊天",
+  "chat.agentChoice.chat.line": "你的 Claude 或 ChatGPT 套餐",
+  "chat.agentChoice.app.name": "你的智能体应用",
+  "chat.agentChoice.app.line": "此电脑上的 Onlook MCP",
+  "chat.agentChoice.app.connectedLine": "让它启动此项目"
 }

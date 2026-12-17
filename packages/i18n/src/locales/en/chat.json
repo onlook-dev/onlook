@@ -511,5 +511,11 @@
   "chat.workingRow.doneGeneric": "Done",
   "chat.workingRow.done": "Done — look at {frame}",
   "chat.workingRow.doneMany": "Done — look at {frames}",
-  "chat.workingRow.separator": ", "
+  "chat.workingRow.separator": ", ",
+  "chat.agentChoice.title": "Choose where you talk to your agent",
+  "chat.agentChoice.chat.name": "Chat in Onlook",
+  "chat.agentChoice.chat.line": "Your Claude or ChatGPT plan",
+  "chat.agentChoice.app.name": "Your agent app",
+  "chat.agentChoice.app.line": "Onlook MCP on this computer",
+  "chat.agentChoice.app.connectedLine": "Ask it to start this project"
 }

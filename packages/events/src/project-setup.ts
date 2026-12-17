@@ -1,3 +1,5 @@
+import type { StartHold } from './start-hold.js';
+
 export interface ProjectSetupDefinition {
   prepare: string;
   install: { script: string; inputs: string[]; outputs: string[] };
@@ -27,6 +29,8 @@ export interface ProjectSetupSnapshot {
   state: 'idle' | 'preparing' | 'installing' | 'starting' | 'running' | 'stopping' | 'failed';
   failure: ProjectSetupFailure | null;
   portMoves?: { from: number; to: number }[];
+  /** Main's answer, sent to the Project's views only: why a Start would not reach the Project's agent (ONL-3732). */
+  startHold?: StartHold | null;
 }
 
 export interface ProjectSetupAction {

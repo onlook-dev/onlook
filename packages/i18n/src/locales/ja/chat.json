@@ -511,5 +511,11 @@
   "chat.workingRow.doneGeneric": "完了",
   "chat.workingRow.done": "完了 — {frame} を確認してください",
   "chat.workingRow.doneMany": "完了 — {frames} を確認してください",
-  "chat.workingRow.separator": "、"
+  "chat.workingRow.separator": "、",
+  "chat.agentChoice.title": "エージェントと話す場所を選択",
+  "chat.agentChoice.chat.name": "Onlook でチャット",
+  "chat.agentChoice.chat.line": "Claude または ChatGPT のプラン",
+  "chat.agentChoice.app.name": "エージェントアプリ",
+  "chat.agentChoice.app.line": "このコンピュータの Onlook MCP",
+  "chat.agentChoice.app.connectedLine": "このプロジェクトの起動を依頼"
 }

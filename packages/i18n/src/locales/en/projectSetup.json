@@ -84,5 +84,10 @@
   "projectSetup.ask.setup.sending": "Sending your request to the agent…",
   "projectSetup.ask.setup.sent": "Sent to the agent. The script will appear here when it is saved.",
   "projectSetup.ask.setup.busy": "The agent is busy. Try again when it is ready.",
-  "projectSetup.ask.setup.unavailable": "The agent is unavailable. Connect an agent and try again."
+  "projectSetup.ask.setup.unavailable": "The agent is unavailable. Connect an agent and try again.",
+  "projectSetup.held.agentApp": "Ask your agent app to set up and start this project.",
+  "projectSetup.held.claude.signedOut": "To start this project, sign in to Claude in Settings.",
+  "projectSetup.held.claude.notInstalled": "Claude couldn’t start. Download Onlook again and replace your installed copy.",
+  "projectSetup.held.codex.signedOut": "To start this project, sign in to ChatGPT in Settings.",
+  "projectSetup.held.codex.notInstalled": "To start this project, set up ChatGPT in Settings."
 }

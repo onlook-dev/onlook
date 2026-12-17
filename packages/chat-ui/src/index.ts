@@ -61,7 +61,7 @@ export type {
 export type { ChatFailureLineStrings, ChatFailureStrings, ChatStrings, InlineElementBubbleStrings } from './strings.js';
 /** The one definition of "the composer is usable"; the app gates image-drop on the same predicate the panel disables itself by (ONL-1981). */
 export { isComposerConnected } from './composerSubmission.js';
-export { connectionSurface, connectionVerdict, isSignInShaped, signInPlacement, type SignInPlacement } from './connectionSurface.js';
+export { connectionSurface, connectionVerdict, isSignInShaped, signInLineTurn, signInPlacement, type SignInPlacement } from './connectionSurface.js';
 
 export { fill, sentenceParts, type SentencePart } from './fill.js';
 export { GlyphSlot } from './GlyphSlot.js';

@@ -139,7 +139,6 @@ apps/studio/src/renderer/src/projects/ProjectsScreen.tsx → apps/studio/src/ren
 apps/studio/src/renderer/src/projects/ProjectsScreen.tsx → apps/studio/src/renderer/src/create/store.ts
 apps/studio/src/renderer/src/projects/ProjectsSidebar.tsx → apps/studio/src/renderer/src/create/store.ts
 apps/studio/src/renderer/src/projects/ProjectsSidebar.tsx → apps/studio/src/renderer/src/github-import/AddCodebase.tsx
-apps/studio/src/renderer/src/projects/ProjectsSidebar.tsx → apps/studio/src/renderer/src/settings/settingsDialogStore.ts
 apps/studio/src/renderer/src/projects/ProjectsView.tsx → apps/studio/src/renderer/src/github-import/AddCodebase.tsx
 apps/studio/src/renderer/src/projects/WorkspacePreviewCard.tsx → apps/studio/src/renderer/src/canvas/spring.ts
 apps/studio/src/renderer/src/rail/Rail.tsx → apps/studio/src/renderer/src/canvas/store.ts

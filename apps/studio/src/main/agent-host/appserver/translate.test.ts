@@ -621,6 +621,7 @@ describe('a credential the API refuses ends the turn signed out (ONL-2114)', () 
     codexErrorInfo: 'other',
     additionalDetails: null,
   };
+  const NO_CREDENTIAL_ON_CONNECTION = { ...NO_CREDENTIAL, codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } };
   const failed = (error: unknown): Record<string, unknown> => ({
     method: 'turn/completed',
     params: { turn: { id: 't1', status: 'failed', error } },
@@ -641,6 +642,7 @@ describe('a credential the API refuses ends the turn signed out (ONL-2114)', () 
   it.each([
     ['a refresh token codex could not renew', REFRESH_REFUSED],
     ['a request the API answered 401 with no recovery left', NO_CREDENTIAL],
+    ['the same 401 codex 0.171 sends on its HTTP connection (ONL-3732)', NO_CREDENTIAL_ON_CONNECTION],
   ])('%s is `unauthenticated`, and reports codex signed out', (_label, error) => {
     expect(end(failed(error))).toEqual({
       code: 'unauthenticated',
@@ -652,6 +654,8 @@ describe('a credential the API refuses ends the turn signed out (ONL-2114)', () 
     ['another status on the same shape', { ...NO_CREDENTIAL, message: 'unexpected status 500 Internal Server Error: boom' }],
     ['a 401 quoted later in the message', { message: 'stream disconnected: upstream said 401', codexErrorInfo: 'other' }],
     ['a usage limit', { message: 'usage limit reached', codexErrorInfo: 'usageLimitExceeded' }],
+    ['a 503 on the HTTP connection', { message: 'unexpected status 503 Service Unavailable: busy', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 503 } } }],
+    ['a 401 status beside a message that names no refusal', { message: 'stream disconnected', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 401 } } }],
   ])('%s leaves the connection alone', (_label, error) => {
     const { code, connections } = end(failed(error));
     expect(code).not.toBe('unauthenticated');
