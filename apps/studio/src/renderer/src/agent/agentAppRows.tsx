@@ -72,7 +72,7 @@ function signInLine(row: Pick<AgentAppRow, 'id'>, status: 'signed-out' | 'signin
     case 'signed-out':
       return isClaudeCode ? 'onboarding.agentApps.status.signedOut.claude-code' : 'onboarding.agentApps.status.signedOut.browser';
     case 'signing-in':
-      return isClaudeCode ? 'onboarding.agentApps.status.waiting.claude-code' : 'onboarding.agentApps.status.waiting.browser';
+      return 'onboarding.tile.signingIn';
     case 'sign-in-failed':
       return isClaudeCode ? 'onboarding.agentApps.status.signInFailed.claude-code' : 'onboarding.agentApps.status.signInFailed.browser';
   }
