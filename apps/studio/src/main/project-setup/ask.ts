@@ -1,4 +1,4 @@
-import { canRedoProjectSetup, PROJECT_SETUP_REPAIR_PROMPT, projectSetupAskKind, setupRepairStep, type ProjectSetupAskKind, type ProjectSetupAskResult, type ProjectSetupSnapshot } from '@studio/events';
+import { canRedoProjectSetup, PROJECT_SETUP_REPAIR_PROMPT, projectSetupAskKind, setupRepairStep, type HarnessId, type ProjectSetupAskKind, type ProjectSetupAskResult, type ProjectSetupSnapshot } from '@studio/events';
 import { repairContext } from '../../instructions/repair.js';
 import { startPrompt } from '../../instructions/start.js';
 import { t } from '@studio/i18n';
@@ -9,6 +9,7 @@ import { log } from '../log/index.js';
 export function createProjectSetupAsk(deps: {
   read(cwd: string): ProjectSetupSnapshot;
   busy(cwd: string): boolean;
+  harness?(cwd: string): HarnessId;
   /** The briefing project creation pairs with the same prompt: without it the agent picks a port the user's own server already answers on (ONL-2499). */
   detect(cwd: string): Promise<string | undefined>;
   deliver(cwd: string, prompt: string, context?: string): Promise<boolean>;
@@ -20,7 +21,7 @@ export function createProjectSetupAsk(deps: {
     const failure = snapshot.failure;
     if (failure === null) return deps.deliver(cwd, PROJECT_SETUP_REPAIR_PROMPT, JSON.stringify(snapshot));
     const shown = setupRepairStep(failure) === 'install' ? t('projectSetup.ask.install') : t('projectSetup.ask.start');
-    return deps.deliver(cwd, shown, repairContext({ ...snapshot, failure }));
+    return deps.deliver(cwd, shown, repairContext({ ...snapshot, failure }, deps.harness?.(cwd)));
   };
   return async (cwd: string): Promise<ProjectSetupAskResult> => {
     cwd = canonicalPath(cwd);
@@ -38,7 +39,7 @@ export function createProjectSetupAsk(deps: {
     let result: ProjectSetupAskResult;
     try {
       const sent = kind === 'setup'
-        ? await deps.deliver(cwd, startPrompt([], { pendingFrame: flagOn('frame-covers') }), await deps.detect(cwd))
+        ? await deps.deliver(cwd, startPrompt([], { pendingFrame: flagOn('frame-covers'), harness: deps.harness?.(cwd) }), await deps.detect(cwd))
         : await deliverRepair(cwd, snapshot);
       result = sent ? { ok: true } : { ok: false, reason: deps.busy(cwd) ? 'busy' : 'unavailable' };
     } catch {

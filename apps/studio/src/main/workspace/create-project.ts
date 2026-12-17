@@ -29,7 +29,7 @@ import {
   type WorkspacePlan,
 } from '@studio/events';
 import { startPrompt } from '../../instructions/start.js';
-import { selectedHarness } from '../agent-host/appserver/index.js';
+import { projectHarness } from '../agent-host/project-harness.js';
 import { sendStudioPrompt, startAgentSession } from '../agent-host/index.js';
 import { resolveCreateFrameOps } from '../canvas/authors.js';
 import { applyCanvasOps, type CanvasAuthorResult } from '../canvas/index.js';
@@ -85,6 +85,7 @@ export interface ProjectCreateRequest {
 export interface ProjectCreateDeps {
   diagnoseFailure?: () => Promise<string | undefined>;
   hasSavedSetup?: (cwd: string) => boolean;
+  hasFailedSavedSetup?: (cwd: string) => boolean;
   runSavedSetup?: (cwd: string, signal: AbortSignal) => Promise<ProjectSetupResult | null>;
   plan(sourcePath: string, request?: ProjectCreateRequest): Promise<WorkspacePlan>;
   fabricate(plan: ReadyWorkspacePlan, signal?: AbortSignal): Promise<WorkspaceCreateResult>;
@@ -98,7 +99,7 @@ export interface ProjectCreateDeps {
   detect(workspace: WorkspaceCreated): Promise<DetectionOutcome>;
   awaitOpen(cwd: string, token: CancelToken): Promise<ProjectOpenOutcome>;
   awaitStart(cwd: string, token: CancelToken, place: FirstFramePlacer): Promise<StartOutcome>;
-  sendStartIntent(cwd: string, context: string | undefined): Promise<boolean>;
+  sendStartIntent(cwd: string, context: string | undefined, repair?: boolean): Promise<boolean>;
   authorFrame(cwd: string, port: number, signal?: AbortSignal): Promise<FirstFrameAnswer>;
   awaitRunning(cwd: string, port: number, boundMs: number): Promise<AwaitRunningOutcome>;
   runningBoundMs?: number;
@@ -158,10 +159,12 @@ export async function createProject(
     detail: string | undefined,
     context: FailContext,
     errorClass: SetupErrorClass = classifySetupFailure(phase, detail),
+    diagnose = true,
   ): Promise<ProjectCreateState> => {
     // Recorded before the diagnosis: a cancel landing while the machine is checked must not erase a failure that happened.
     deps.capture('project_setup_failed', {
-      ...(errorClass === 'dev_server_failed' ? previewDiagnostics(context.workspace?.workspacePath) : {}),
+      ...(phase === 'starting' && (errorClass === 'dev_server_failed' || errorClass === 'dependency_install_failed')
+        ? previewDiagnostics(context.workspace?.workspacePath) : {}),
       ...(context.repoIdentity === undefined ? {} : workspaceTelemetryProperties(context.repoIdentity)),
       stage: phase,
       duration_ms: Date.now() - startedAt,
@@ -171,7 +174,7 @@ export async function createProject(
     // A copy failure is explained by its own classification, never by the machine probe.
     if (context.copyFailure !== undefined) {
       logger.warn('project copy failed', { failure_step: context.copyFailure.step, failure_cause: context.copyFailure.cause });
-    } else if (deps.diagnoseFailure !== undefined) {
+    } else if (diagnose && deps.diagnoseFailure !== undefined) {
       detail = await deps.diagnoseFailure() ?? detail;
       // The checks are the only await here, so with no diagnosis there is no window a cancel can land in.
       if (token.canceled) return settle({ kind: 'canceled' });
@@ -205,14 +208,15 @@ export async function createProject(
     repoIdentity: workspace.repoIdentity,
   };
 
-  if (deps.runSavedSetup && (deps.hasSavedSetup?.(cwd) ?? true)) {
+  const repair = resume?.phase === 'starting' && deps.hasFailedSavedSetup?.(cwd);
+  if (!repair && deps.runSavedSetup && (deps.hasSavedSetup?.(cwd) ?? true)) {
     const controller = new AbortController();
     void token.whenCanceled.then(() => controller.abort());
     deps.emit({ kind: 'starting', workspace });
     const cached = await deps.runSavedSetup(cwd, controller.signal);
     if (token.canceled) return settle({ kind: 'canceled' });
     if (cached !== null) {
-      if (!cached.ok) return fail('starting', cached.reason, context);
+      if (!cached.ok) return fail('starting', cached.reason, context, setupErrorClass(cached));
       return settle({ kind: 'live', workspace });
     }
   }
@@ -269,11 +273,11 @@ export async function createProject(
   let outcome = deps.awaitStart(cwd, token, placeFor);
   let sent: boolean;
   try {
-    sent = await deps.sendStartIntent(cwd, detected.context);
+    sent = await deps.sendStartIntent(cwd, detected.context, repair);
     if (!sent) {
       if ((await deps.awaitIdle(cwd, token)) === 'canceled') return settle({ kind: 'canceled' });
       outcome = deps.awaitStart(cwd, token, placeFor);
-      sent = await deps.sendStartIntent(cwd, detected.context);
+      sent = await deps.sendStartIntent(cwd, detected.context, repair);
     }
   } catch (err) {
     recordProjectPreviewDiagnostics(cwd, { cause: 'start_request_failed' });
@@ -286,7 +290,10 @@ export async function createProject(
   }
 
   const started = await outcome;
-  if (started.kind === 'canceled') return settle({ kind: 'canceled' });
+  if (started.kind === 'canceled' || token.canceled) return settle({ kind: 'canceled' });
+  if (started.kind === 'setup-failed') {
+    return fail('starting', started.result.reason, context, setupErrorClass(started.result), false);
+  }
   if (started.kind === 'turn-failed') {
     return fail('starting', t('project.create.detail.agentFailed'), context, 'agent_turn_failed');
   }
@@ -313,6 +320,12 @@ export async function createProject(
     );
   }
   return settle({ kind: 'live', workspace });
+}
+
+function setupErrorClass(result: Extract<ProjectSetupResult, { ok: false }>): SetupErrorClass {
+  const stage = result.snapshot.failure?.stage;
+  if (stage === 'install' || stage === 'prepare') return 'dependency_install_failed';
+  return 'dev_server_failed';
 }
 
 interface FailContext {
@@ -634,6 +647,11 @@ export function appProjectCreateDeps(
     },
     capture,
     hasSavedSetup: (cwd) => projectSetupService().read(cwd).saved !== null,
+    hasFailedSavedSetup: (cwd) => {
+      const { saved, failure, state } = projectSetupService().read(cwd);
+      return state === 'failed' && failure !== null && failure.revision === saved?.revision &&
+        (failure.stage === 'prepare' || failure.stage === 'install' || failure.stage === 'start');
+    },
     runSavedSetup: async (cwd, signal) => {
       const setup = projectSetupService();
       if (!setup.read(cwd).saved) return null;
@@ -659,12 +677,15 @@ export function appProjectCreateDeps(
         worktree: workspace.workspacePath,
         sourcePath: workspace.sourcePath,
         repoIdentity: workspace.repoIdentity,
-        harness: selectedHarness(),
+        harness: projectHarness(workspace.workspacePath),
       }),
     awaitOpen: (cwd, token) => awaitProjectOpen(cwd, token, PROJECT_OPEN_BOUND_MS),
     awaitStart: awaitStartOutcome,
-    sendStartIntent: (cwd, context) =>
-      takeStartIntentForProof(cwd, context) ? Promise.resolve(true) : sendStudioPrompt(cwd, startPrompt([], { pendingFrame: flagOn('frame-covers') }), context),
+    sendStartIntent: (cwd, context, repair) => {
+      if (takeStartIntentForProof(cwd, context)) return Promise.resolve(true);
+      const prompt = startPrompt([], { pendingFrame: flagOn('frame-covers'), harness: projectHarness(cwd), repair: repair ?? false });
+      return sendStudioPrompt(cwd, prompt, context);
+    },
     authorFrame: async (cwd, port, signal) => {
       const frame = await placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal?.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), port);
       if (frame.kind === 'not-placed') logger.warn('first frame declined', { reason: frame.reason });
