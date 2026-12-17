@@ -12,7 +12,12 @@ import type { McpConnectionFile } from './server.js';
 
 mock.module('./bridge-source.js', () => ({ bridgeSource: undefined }));
 const sent: { event: string; properties: Record<string, unknown> }[] = [];
-mock.module('../telemetry/index.js', () => ({ ...telemetry, capture: (event: string, properties: Record<string, unknown>) => { sent.push({ event, properties }); } }));
+let isSending = true;
+mock.module('../telemetry/index.js', () => ({ ...telemetry, capture: (event: string, properties: Record<string, unknown>) => {
+  if (!isSending) return false;
+  sent.push({ event, properties });
+  return true;
+} }));
 const sentAs = (event: string): Record<string, unknown>[] => sent.filter((item) => item.event === event).map((item) => item.properties);
 
 const root = mkdtempSync(join(tmpdir(), 'mcp-index-'));
@@ -82,6 +87,30 @@ test('a connection says which known app it was and how it was let in, and a name
   const logged = peekLinesForTesting().filter((line) => line.msg === 'mcp client connected');
   expect(logged.map((line) => (line as unknown as Record<string, unknown>)['client'])).toEqual(['opencode', 'other']);
   expect(JSON.stringify([sent, peekLinesForTesting()])).not.toContain('Acme');
+});
+
+test('a read of the setup guide says what read it, once per kind of reader, and never what it sent', async () => {
+  recordLinesForTesting();
+  const guide = `${new URL(connection.url).origin}/setup`;
+  const read = (userAgent: string, init: RequestInit = {}): Promise<number> => fetch(guide, { ...init, headers: { 'user-agent': userAgent, ...init.headers } }).then((reply) => reply.status);
+  expect(await read('curl/8.7.1')).toBe(200);
+  expect(await read('curl/8.7.1')).toBe(200);
+  expect(await read('Claude-User (claude-code/2.1.347; +https://support.anthropic.com/)')).toBe(200);
+  expect(await read('Go-http-client/1.1', { method: 'HEAD' })).toBe(200);
+  expect(await read('node', { headers: { origin: 'https://example.com' } })).toBe(403);
+  expect(await read('Acme rebrand review/1.0')).toBe(200);
+  expect(sentAs('outside_agent_setup_guide_read')).toEqual([{ reader: 'curl' }, { reader: 'claude-code' }, { reader: 'other' }]);
+  expect(JSON.stringify(peekLinesForTesting())).not.toContain('Acme');
+});
+
+test('a guide read while telemetry is off is sent the next time that reader reads it with telemetry on', async () => {
+  const guide = `${new URL(connection.url).origin}/setup`;
+  isSending = false;
+  expect((await fetch(guide, { headers: { 'user-agent': 'python-requests/2.32.3' } })).status).toBe(200);
+  isSending = true;
+  expect(sentAs('outside_agent_setup_guide_read')).toEqual([]);
+  expect((await fetch(guide, { headers: { 'user-agent': 'python-requests/2.32.3' } })).status).toBe(200);
+  expect(sentAs('outside_agent_setup_guide_read')).toEqual([{ reader: 'python' }]);
 });
 
 test('the log keeps a release or prerelease version, and no other text an agent gives as one', async () => {

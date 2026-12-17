@@ -26,7 +26,7 @@ function windowsApp() {
   const root = mkdtempSync(join(tmpdir(), 'studio-win-arch-'));
   roots.push(root);
   const modules = 'resources/app.asar.unpacked/node_modules';
-  const files = ['Onlook.exe', `${modules}/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe`, `${modules}/node-pty/prebuilds/win32-x64/conpty.node`, `${modules}/node-pty/prebuilds/win32-x64/conpty_console_list.node`];
+  const files = ['Onlook.exe', `${modules}/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe`, `${modules}/node-pty/prebuilds/win32-x64/conpty.node`, `${modules}/node-pty/prebuilds/win32-x64/conpty_console_list.node`, `${modules}/node-pty/prebuilds/win32-x64/conpty/conpty.dll`, `${modules}/node-pty/prebuilds/win32-x64/conpty/OpenConsole.exe`];
   for (const file of files) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), pe('x64')); }
   return { root, modules, files };
 }
@@ -131,6 +131,14 @@ test('packaged Windows validation rejects wrong-priority build modules despite v
     const problems = packagedWindowsProblems(root, 'Onlook');
     for (const name of ['conpty.node', 'conpty_console_list.node']) expect(problems).toContain(`Not an x64 PE executable: ${join(build, name)}`);
   }
+});
+
+test('packaged Windows validation rejects a rebuilt terminal module without the conpty.dll it loads from beside it', () => {
+  const { root, modules } = windowsApp();
+  const release = join(root, modules, 'node-pty/build/Release');
+  mkdirSync(release, { recursive: true });
+  for (const name of ['conpty.node', 'conpty_console_list.node']) writeFileSync(join(release, name), pe('x64'));
+  expect(packagedWindowsProblems(root, 'Onlook')).toEqual([`Missing Windows executable: ${join(release, 'conpty/conpty.dll')}`, `Missing Windows executable: ${join(release, 'conpty/OpenConsole.exe')}`]);
 });
 
 test('packaged Windows validation rejects a foreign Claude platform package', () => {

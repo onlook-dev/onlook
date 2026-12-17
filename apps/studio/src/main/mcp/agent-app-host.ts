@@ -20,6 +20,7 @@ import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
 import { agentAppRow, checkAgentApp, connectAgentApp, noteClaudeConnectorHeard, removeAgentApp, signInAgentApp, windowsAppData, type AgentAppHost, type AgentAppPlaces, type LocalAppId, type LocalSignIns } from './agent-apps.js';
+import { provideOnlookAddresses } from './own-addresses.js';
 import { appOfClient, CLAUDE_CODE_CLIENT, CODEX_CLIENT, type LocalAuth } from './local-auth.js';
 import { SETUP_CLIENT_APP, type ClientKind } from './clients.js';
 import { currentWindowsAppInstalls, type WindowsAppInstalls } from './windows-app-installs.js';
@@ -135,6 +136,13 @@ export function cliArgs(bin: 'claude' | 'codex', args: readonly string[], isScra
   return bin === 'codex' && (isScratch || platform === 'darwin') ? ['-c', 'mcp_oauth_credentials_store="file"', ...args] : [...args];
 }
 
+/** The apps whose sign-in Onlook runs in a terminal of its own; on Windows only Claude Code's, since Codex's login there is not yet understood. */
+export function terminalSignIns(platform: NodeJS.Platform, isPtyOff: boolean): readonly LocalAppId[] {
+  if (isPtyOff) return [];
+  if (platform === 'darwin') return ['claude-code', 'codex'];
+  return platform === 'win32' ? ['claude-code'] : [];
+}
+
 /** The parts of a running sign-in the book reads: a child process, or a terminal Onlook holds for one. */
 export interface SignInChild {
   stdout?: { on: (event: 'data', listener: (chunk: Buffer | string) => void) => unknown } | null;
@@ -233,10 +241,23 @@ export function holdTerminal(terminal: IPty): (data: string) => void {
   };
 }
 
+/** On Windows node-pty 1.1.0 keeps a terminal's console until kill() and its output thread until output after that, so a finished sign-in would hold both for good. */
+export function releaseWindowsTerminal(terminal: IPty, isKilled: boolean): void {
+  try {
+    if (!isKilled) terminal.kill();
+  } catch {}
+  try {
+    void Promise.resolve((terminal as IPty & { _agent?: { _conoutSocketWorker?: { dispose?: () => unknown } } })._agent?._conoutSocketWorker?.dispose?.()).catch(() => undefined);
+  } catch {}
+}
+
 /** `--no-browser` sign-ins refuse without a terminal and read the pasted answer from it, so Onlook gives them one nobody types into. */
-export function spawnTerminalSignIn(path: string, args: readonly string[], options: { cwd: string; env: Env }): SignInChild {
-  const terminal = spawnPty(path, [...args], { name: 'xterm-color', cols: 1000, rows: 40, cwd: options.cwd, env: options.env });
+export function spawnTerminalSignIn(path: string, args: readonly string[], options: { cwd: string; env: Env }, platform: NodeJS.Platform = process.platform): SignInChild {
+  const launch = windowsLaunch(path, [...args], options.env, platform);
+  const [bin, argv] = launch.isThroughCmd ? [path, [...args]] : [launch.bin, launch.args];
+  const terminal = spawnPty(bin, argv, { name: 'xterm-color', cols: 1000, rows: 40, cwd: options.cwd, env: options.env, ...(platform === 'win32' ? { useConptyDll: true } : {}) });
   const write = holdTerminal(terminal);
+  let isKilled = false;
   const stdout = new EventEmitter();
   const child = Object.assign(new EventEmitter(), {
     stdout,
@@ -245,7 +266,9 @@ export function spawnTerminalSignIn(path: string, args: readonly string[], optio
     signalCode: null as NodeJS.Signals | null,
     kill: (signal?: NodeJS.Signals): boolean => {
       try {
-        terminal.kill(signal);
+        isKilled = true;
+        if (platform === 'win32') terminal.kill();
+        else terminal.kill(signal);
         return true;
       } catch {
         return false;
@@ -253,8 +276,16 @@ export function spawnTerminalSignIn(path: string, args: readonly string[], optio
     },
     write,
   });
-  terminal.onData((chunk) => stdout.emit('data', chunk));
+  let isAttributesAnswered = platform !== 'win32';
+  terminal.onData((chunk) => {
+    if (!isAttributesAnswered && chunk.includes(DEVICE_ATTRIBUTES_QUERY)) {
+      isAttributesAnswered = true;
+      write(DEVICE_ATTRIBUTES_REPLY);
+    }
+    stdout.emit('data', chunk);
+  });
   terminal.onExit(({ exitCode }) => {
+    if (platform === 'win32') releaseWindowsTerminal(terminal, isKilled);
     child.exitCode = exitCode;
     child.emit('exit', exitCode);
     child.emit('close', exitCode);
@@ -262,12 +293,28 @@ export function spawnTerminalSignIn(path: string, args: readonly string[], optio
   return child;
 }
 
-const URL_THEN_END = /^([^\s\u001b\u0007"'<>]+)[\s\u001b\u0007"'<>]/;
+/** OpenConsole asks the terminal what it is before it paints anything, and waits about 3 s for an answer that never comes unless Onlook gives one. */
+const DEVICE_ATTRIBUTES_QUERY = '\u001b[c';
+const DEVICE_ATTRIBUTES_REPLY = '\u001b[?61c';
 
-/** The sign-in address a CLI printed for this server, once printed in full, read from the raw output so a terminal link's own copy counts too. */
+/** A sign-in that could not start, heard by the book as ended like any other. */
+export function failedSignIn(error: unknown): SignInChild {
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, kill: (): boolean => false });
+  setTimeout(() => child.emit('error', error instanceof Error ? error : new Error('sign-in did not start')), 0);
+  return child;
+}
+
+const URL_THEN_END = /^([^\s\u001b\u0007"'<>]+)[\s\u001b\u0007"'<>]/;
+const LINK_TARGETS = /\u001b\]8;[^;\u0007\u001b]*;([^\u0007\u001b]*)(?:\u0007|\u001b\\)/g;
+const UNSEEN_CODES = /\u001b\[\?[0-9;]*[hl]|\u001b\[[0-9;]*m/g;
+
+/** The sign-in address a CLI printed for this server, once printed in full: a terminal link's own copy first, since a terminal redraws its text but never splits a link, else the text with codes that move nothing left out. */
 export function authorizeUrlIn(output: string, serverOrigin: string): string | undefined {
-  const at = output.indexOf(`${serverOrigin}/authorize?`);
-  return at === -1 ? undefined : URL_THEN_END.exec(output.slice(at))?.[1];
+  const start = `${serverOrigin}/authorize?`;
+  for (const [, target] of output.matchAll(LINK_TARGETS)) if (target?.startsWith(start) === true) return target;
+  const text = output.replace(LINK_TARGETS, '').replace(UNSEEN_CODES, '');
+  const at = text.indexOf(start);
+  return at === -1 ? undefined : URL_THEN_END.exec(text.slice(at))?.[1];
 }
 
 const OUTPUT_KEPT = 4_096;
@@ -293,10 +340,14 @@ const KILL_GRACE_MS = 2_000;
 /** How long a sign-in that has exited waits for its output to close before it is heard as ended anyway. */
 const CLOSE_GRACE_MS = 1_000;
 
-/** `onEnded` hears a sign-in that ended on its own, never one stopped or replaced; one still running after `timeoutMs` is stopped and heard as timed out. */
-export function signInBook(onEnded: (id: AgentAppId, code: number, cause: AgentAppSignInEndCause) => void, options: { home?: string; timeoutMs?: number; killGraceMs?: number } = {}) {
+/** How long a sign-in Onlook answers has to print its address before it is stopped, so a CLI stuck before it never waits out the whole sign-in. */
+const ADDRESS_TIMEOUT_MS = 30_000;
+
+/** `onEnded` hears a sign-in that ended on its own, never one stopped or replaced; one still running after `timeoutMs`, or that hasn't printed what `isPrinted` looks for within `addressTimeoutMs`, is stopped and heard as timed out. */
+export function signInBook(onEnded: (id: AgentAppId, code: number, cause: AgentAppSignInEndCause) => void, options: { home?: string; timeoutMs?: number; addressTimeoutMs?: number; killGraceMs?: number } = {}) {
   const home = options.home ?? homedir();
   const timeoutMs = options.timeoutMs ?? SIGN_IN_TIMEOUT_MS;
+  const addressTimeoutMs = options.addressTimeoutMs ?? ADDRESS_TIMEOUT_MS;
   const killGraceMs = options.killGraceMs ?? KILL_GRACE_MS;
   const live = new Map<AgentAppId, SignInChild>();
   const stop = (id: AgentAppId): void => {
@@ -305,12 +356,14 @@ export function signInBook(onEnded: (id: AgentAppId, code: number, cause: AgentA
     live.delete(id);
     running.kill();
   };
-  const start = (id: AgentAppId, child: SignInChild, command: string, watch?: (output: string) => void): Promise<number> => {
+  const start = (id: AgentAppId, child: SignInChild, command: string, watch?: (output: string) => void, isPrinted?: (output: string) => boolean): Promise<number> => {
     stop(id);
     live.set(id, child);
     let output = '';
+    let hasPrinted = false;
     const keep = (chunk: Buffer | string): void => {
       output = (output + String(chunk)).slice(-OUTPUT_KEPT);
+      if (!hasPrinted && isPrinted?.(output) === true) hasPrinted = true;
       watch?.(output);
     };
     child.stdout?.on('data', keep);
@@ -318,14 +371,21 @@ export function signInBook(onEnded: (id: AgentAppId, code: number, cause: AgentA
     let isTimedOut = false;
     let killer: ReturnType<typeof setTimeout> | undefined;
     const hasExited = (): boolean => child.exitCode !== null || child.signalCode !== null;
-    const timer = setTimeout(() => {
-      if (live.get(id) !== child || hasExited()) return;
+    const timeOut = (): void => {
+      if (isTimedOut || live.get(id) !== child || hasExited()) return;
       isTimedOut = true;
       child.kill();
       killer = setTimeout(() => {
         if (!hasExited()) child.kill('SIGKILL');
       }, killGraceMs);
-    }, timeoutMs);
+    };
+    const timer = setTimeout(timeOut, timeoutMs);
+    const addressTimer =
+      isPrinted === undefined
+        ? undefined
+        : setTimeout(() => {
+            if (!hasPrinted) timeOut();
+          }, addressTimeoutMs);
     return new Promise<number>((resolve) => {
       let isEnded = false;
       let grace: ReturnType<typeof setTimeout> | undefined;
@@ -333,19 +393,22 @@ export function signInBook(onEnded: (id: AgentAppId, code: number, cause: AgentA
         if (isEnded) return;
         isEnded = true;
         clearTimeout(timer);
+        clearTimeout(addressTimer);
         clearTimeout(killer);
         clearTimeout(grace);
         const cause: AgentAppSignInEndCause = isTimedOut ? 'timed-out' : 'exited';
-        logger.info('agent app sign-in ended', { app: id, command, code, cause, stdout: signInOutputTail(output, home) });
+        const heard = isTimedOut && code === 0 ? 1 : code;
+        logger.info('agent app sign-in ended', { app: id, command, code: heard, cause, stdout: signInOutputTail(output, home) });
         if (live.get(id) === child) {
           live.delete(id);
-          onEnded(id, code, cause);
+          onEnded(id, heard, cause);
         }
-        resolve(code);
+        resolve(heard);
       };
       child.once('error', () => end(127));
       child.once('exit', (code) => {
         clearTimeout(timer);
+        clearTimeout(addressTimer);
         clearTimeout(killer);
         grace = setTimeout(() => end(code ?? 1), CLOSE_GRACE_MS);
       });
@@ -468,7 +531,7 @@ async function agentAppHost(): Promise<AgentAppHost> {
     hostedUrl: relayOf()?.serverUrl(),
     localUrl: localServer?.url,
     signIns: localSignInsOf(localServer?.auth),
-    hasTerminal: process.platform === 'darwin' && devSwitches.noPty !== '1',
+    hasTerminal: (id) => terminalSignIns(process.platform, devSwitches.noPty === '1').includes(id),
     find,
     hasApp: (bundle) => hasAgentApp(bundle, folders, installs),
     shownCommand: (bin, args) => {
@@ -489,10 +552,11 @@ async function agentAppHost(): Promise<AgentAppHost> {
         child = answers ? spawnTerminalSignIn(path, cli, options) : spawnSignIn(path, cli, options);
       } catch (error) {
         logger.warn('agent app sign-in did not start', { app: id, error: error instanceof Error ? error.message : 'unknown', code: startError(error) });
-        return { exited: Promise.resolve(127) };
+        child = failedSignIn(error);
       }
-      const watch = answers && server !== undefined ? answerPrinted(id, server, child) : undefined;
-      return { exited: signIns.start(id, child, args.slice(0, 2).join(' '), watch) };
+      if (!answers || server === undefined) return { exited: signIns.start(id, child, args.slice(0, 2).join(' ')) };
+      const origin = new URL(server.url).origin;
+      return { exited: signIns.start(id, child, args.slice(0, 2).join(' '), answerPrinted(id, server, child), (output) => authorizeUrlIn(output, origin) !== undefined) };
     },
     stopSignIn,
     isSigningIn: signIns.has,
@@ -537,6 +601,7 @@ export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'ca
 
 export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUrl'> | undefined): void {
   relayOf = relay;
+  provideOnlookAddresses(() => [localServer?.url, relayOf()?.serverUrl()]);
   app.on('will-quit', () => {
     for (const id of AGENT_APP_IDS) stopSignIn(id);
   });

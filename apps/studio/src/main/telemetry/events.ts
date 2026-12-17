@@ -121,7 +121,9 @@ export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
 export type { OutsideAgentClientKind } from '@studio/events';
 
-export type OutsideAgentClientApp = 'vscode' | 'zed' | 'opencode' | 'hermes-agent' | 'joycode';
+export type OutsideAgentClientApp = 'vscode' | 'zed' | 'opencode' | 'hermes-agent' | 'joycode' | 'roo-code' | 'kilo-code' | 'continue' | 'cline' | 'gemini-cli';
+
+export type OutsideAgentGuideReader = 'claude-code' | 'claude' | 'codex' | 'opencode' | 'gemini' | 'powershell' | 'curl' | 'wget' | 'python' | 'node' | 'bun' | 'go' | 'browser' | 'other' | 'none';
 
 export type OutsideAgentTool =
   | 'get_onlook_guide'
@@ -1218,6 +1220,11 @@ export interface TelemetryEventMap {
     auth: 'sign_in' | 'connection_file';
     /** The random part of the session's id, on its calls too. */
     mcp_session_id?: string;
+  };
+
+  /** The setup guide served from this computer, once per kind of reader each launch: an agent that read it could reach Onlook's server. */
+  outside_agent_setup_guide_read: {
+    reader: OutsideAgentGuideReader;
   };
 
   /** An app signing in to the local MCP server without its token; `connect` is a sign-in Onlook's Connect answered itself. */
