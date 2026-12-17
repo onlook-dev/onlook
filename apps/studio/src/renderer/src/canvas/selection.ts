@@ -173,7 +173,7 @@ export interface SelectedNodeFacts {
   label: string;
   /** Image objects only: the blob the composer resolves bytes from (ONL-2486). */
   imageId?: string;
-  artifactId?: string;
+  sampleId?: string;
   pagePath?: string;
   /** Text objects only: what a blank name derives its label from. */
   text?: string;
@@ -192,12 +192,12 @@ export function canvasNodeLabelFacts(node: CanvasNode): CanvasNodeLabelFacts {
       return { kind: 'image', name: node.name };
     case 'text':
       return { kind: 'text', name: node.name, text: node.content.text };
-    case 'artifact':
+    case 'sample':
       return {
-        kind: 'artifact',
+        kind: 'sample',
         name: node.name,
         title: node.content.title,
-        artifactId: node.content.artifactId,
+        sampleId: node.content.sampleId,
       };
     case 'browser':
       return { kind: 'browser', name: node.name };
@@ -209,11 +209,11 @@ export function canvasNodeFacts(
   node: CanvasNode | undefined,
   translate: Translate,
   among: readonly CanvasNode[],
-  artifactTitles?: ReadonlyMap<string, string>,
+  sampleTitles?: ReadonlyMap<string, string>,
   labelOf?: ReturnType<typeof canvasNodeLabeller>,
 ): SelectedNodeFacts | undefined {
   if (node === undefined) return undefined;
-  const label = (labelOf ?? canvasNodeLabeller(among.map(canvasNodeLabelFacts), translate, artifactTitles))(
+  const label = (labelOf ?? canvasNodeLabeller(among.map(canvasNodeLabelFacts), translate, sampleTitles))(
     canvasNodeLabelFacts(node),
   );
   if (node.kind === 'image') {
@@ -222,8 +222,8 @@ export function canvasNodeFacts(
   if (node.kind === 'text') {
     return { kind: 'text', name: node.name, label, text: node.content.text };
   }
-  if (node.kind === 'artifact') {
-    return { kind: 'artifact', name: artifactTitles?.get(node.content.artifactId) ?? node.content.title, label, artifactId: node.content.artifactId, ...(node.content.pagePath === undefined ? {} : { pagePath: node.content.pagePath }) };
+  if (node.kind === 'sample') {
+    return { kind: 'sample', name: sampleTitles?.get(node.content.sampleId) ?? node.content.title, label, sampleId: node.content.sampleId, ...(node.content.pagePath === undefined ? {} : { pagePath: node.content.pagePath }) };
   }
   return { kind: node.kind, name: node.name, label };
 }
@@ -289,8 +289,8 @@ export function selectionFrameIdentity(
         return `canvas frame ${objectLabel(object)}`;
       case 'text':
         return `the canvas text object ${objectLabel(object)}`;
-      case 'artifact':
-        return `the canvas artifact ${objectLabel(object)}`;
+      case 'sample':
+        return `the canvas sample ${objectLabel(object)}`;
       case 'image':
         return `the canvas image ${objectLabel(object)}`;
     }
@@ -313,8 +313,8 @@ export function selectionFrameIdentity(
           return objectLabel(object);
         case 'text':
           return `the text object ${objectLabel(object)}`;
-        case 'artifact':
-          return `the artifact ${objectLabel(object)}`;
+        case 'sample':
+          return `the sample ${objectLabel(object)}`;
         case 'image':
           return `the image ${objectLabel(object)}`;
       }

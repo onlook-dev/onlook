@@ -15,7 +15,7 @@ interface LayoutNode {
   height?: number;
 }
 
-const emptyInsets = () => ({ frame: Infinity, artifact: Infinity });
+const emptyInsets = () => ({ frame: Infinity, sample: Infinity });
 
 export function sectionDesignInsets(
   nodes: readonly LayoutNode[], id: string, planted: PlantedPositions, hoveredId?: string | null, settled?: CanvasDoc | null,
@@ -31,13 +31,13 @@ export function sectionDesignInsets(
   const nested = nodes.filter((node) => !node.hidden && node.type === 'section').map(box)
     .filter((child) => isInsideSection(child, bounds));
   for (const node of nodes) {
-    if (node.hidden || (node.type !== 'frame' && node.type !== 'artifact')) continue;
+    if (node.hidden || (node.type !== 'frame' && node.type !== 'sample')) continue;
     const design = box(node);
     if (isInsideSection(design, bounds)) {
       const top = nested.reduce((top, child) => isInsideSection(design, child) ? Math.max(top, child.y) : top, bounds.y);
       const inset = design.y - top;
       insets.all[node.type] = Math.min(insets.all[node.type], inset);
-      if (node.selected || (node.type === 'artifact' && node.id === hoveredId)) {
+      if (node.selected || (node.type === 'sample' && node.id === hoveredId)) {
         insets.held[node.type] = Math.min(insets.held[node.type], inset);
       }
     }
@@ -47,10 +47,10 @@ export function sectionDesignInsets(
 
 /** Reserve the tallest bar so wrapping a name cannot move the title. */
 export function sectionTitleLift(insets: ReturnType<typeof sectionDesignInsets>, zoom: number): number {
-  const { frame, artifact } = zoom >= CHROME_MIN_ZOOM ? insets.all : insets.held;
+  const { frame, sample } = zoom >= CHROME_MIN_ZOOM ? insets.all : insets.held;
   return Math.max(
     0,
     CHROME_WRAP_HEIGHT + CHROME_GAP + DESIGN_LABEL_CLEARANCE - SECTION_TITLE_GAP - frame * zoom,
-    ARTIFACT_LABEL_ABOVE + DESIGN_LABEL_CLEARANCE - SECTION_TITLE_GAP - artifact * zoom,
+    ARTIFACT_LABEL_ABOVE + DESIGN_LABEL_CLEARANCE - SECTION_TITLE_GAP - sample * zoom,
   );
 }

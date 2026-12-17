@@ -24,7 +24,7 @@ import { primePanels } from './panels/store.js';
 import { ignoreRefusal } from './refusal.js';
 import { ProjectsScreen } from './projects/ProjectsScreen.js';
 import { primeProjects } from './projects/store.js';
-import { primeArtifactListing } from './canvas/artifact/listing.js';
+import { primeArtifactListing } from './canvas/sample/listing.js';
 import { ReportDialog } from './report/ReportDialog.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
 import { openSettings, useSettingsDialogStore } from './settings/settingsDialogStore.js';

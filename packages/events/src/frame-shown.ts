@@ -103,18 +103,18 @@ export function shownOverFrame(facts: FrameShownFacts): FrameShown {
   return facts.turnRunning || !isBroken ? { kind: 'quote', quote: facts.quote } : under;
 }
 
-export type ArtifactShown = { kind: 'artifact' } | { kind: 'quote'; quote: string };
+export type SampleShown = { kind: 'sample' } | { kind: 'quote'; quote: string };
 
-export interface ArtifactShownFacts {
+export interface SampleShownFacts {
   quote: string | undefined;
   turnRunning: boolean;
   state: ArtifactReadState;
 }
 
-/** An artifact has no server, so only a missing one outranks the quote, and only once the turn ends (ONL-2960). */
-export function shownOverArtifact(facts: ArtifactShownFacts): ArtifactShown {
+/** A Sample has no server, so only a missing one outranks the quote, and only once the turn ends (ONL-2960). */
+export function shownOverSample(facts: SampleShownFacts): SampleShown {
   if (facts.quote !== undefined && (facts.turnRunning || facts.state !== 'missing')) {
     return { kind: 'quote', quote: facts.quote };
   }
-  return { kind: 'artifact' };
+  return { kind: 'sample' };
 }

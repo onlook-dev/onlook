@@ -387,6 +387,24 @@ describe('the sequence', () => {
     expect(kinds(recorder)).toEqual(['starting', 'live']);
   });
 
+  it('sends Retry to the agent when the saved setup has failed', async () => {
+    const workspace = fakeCut(fakePlan('/somewhere/needs-repair'));
+    if (!workspace.ok) throw new Error('fixture failed');
+    const recorder = makeRecorder({
+      hasFailedSavedSetup: () => true,
+      runSavedSetup: async () => { throw new Error('Retry should not repeat failed setup'); },
+    });
+    const send = recorder.deps.sendStartIntent;
+    const repairs: (boolean | undefined)[] = [];
+    recorder.deps.sendStartIntent = (cwd, context, repair) => {
+      repairs.push(repair);
+      return send(cwd, context, repair);
+    };
+    const state = await createProject({ sourcePath: '/somewhere/needs-repair', entryPoint: 'projects' }, recorder.deps, createCancelToken(), { phase: 'starting', workspace: workspace.workspace });
+    expect(state.kind).toBe('live');
+    expect(repairs).toEqual([true]);
+  });
+
   it('emits planning before it awaits anything — the press is answered first', () => {
     const project = { path: '/somewhere/optimistic' };
     const recorder = makeRecorder({ plan: () => new Promise<WorkspacePlan>(() => undefined) });
@@ -957,6 +975,21 @@ describe('the stages inside the project failing (ONL-2179)', () => {
     expect(recorder.calls).not.toContain('awaitRunning');
     expect(recorder.captured.find((entry) => entry.event === 'project_setup_failed')?.properties).toMatchObject({
       stage: 'starting', error_class: 'dev_server_failed', cause: 'start_turn_no_report',
+    });
+  });
+
+  it('keeps the setup command failure instead of replacing it with a machine diagnosis', async () => {
+    const reason = 'The install command exited.';
+    const recorder = makeRecorder({ diagnoseFailure: async () => 'Unrelated diagnosis' }, {
+      start: { kind: 'setup-failed', result: { ok: false, reason, snapshot: {
+        state: 'failed', saved: null, verified: null,
+        failure: { stage: 'install', revision: 'test', reason, command: 'exit 1', outputTail: '', elapsedMs: 1 },
+      } } },
+    });
+    const state = await createProject({ sourcePath: '/somewhere/install-fails', entryPoint: 'projects' }, recorder.deps);
+    expect(state).toMatchObject({ kind: 'failed', phase: 'starting', detail: reason });
+    expect(recorder.captured.find((entry) => entry.event === 'project_setup_failed')?.properties).toMatchObject({
+      stage: 'starting', error_class: 'dependency_install_failed',
     });
   });
 

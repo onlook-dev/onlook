@@ -104,7 +104,7 @@ function isClipboardNode(value: unknown): value is ClipboardNode {
       finite(held.originalHeight)
     );
   }
-  if (node.kind === 'artifact') return isArtifactId(held.artifactId) && typeof held.title === 'string' && (held.pagePath === undefined || (typeof held.pagePath === 'string' && held.pagePath.startsWith('pages/') && !held.pagePath.includes('..')));
+  if (node.kind === 'sample') return isArtifactId(held.sampleId) && typeof held.title === 'string' && (held.pagePath === undefined || (typeof held.pagePath === 'string' && held.pagePath.startsWith('pages/') && !held.pagePath.includes('..')));
   return false;
 }
 

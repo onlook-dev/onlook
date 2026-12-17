@@ -645,7 +645,7 @@ export async function noteSignInEnded(end: AgentAppSignInEnd): Promise<void> {
     if (isSignedIn) {
       if (failures[id] === 'sign-in') delete failures[id];
     } else failures[id] = 'sign-in';
-    return { failures, connecting: without(state.connecting, id) };
+    return { failures };
   });
   if (!end.isSignedIn) {
     signInFailedAt.set(id, ++changes);
@@ -653,6 +653,7 @@ export async function noteSignInEnded(end: AgentAppSignInEnd): Promise<void> {
     void (signInsStarting.get(id) ?? Promise.resolve()).then(() => reportSetupStep('sign_in_failed', { id, failure: 'sign-in', error }));
   }
   await checkAgentApp(id);
+  useAgentAppsStore.setState((state) => ({ connecting: without(state.connecting, id) }));
 }
 
 function onFocus(): void {

@@ -182,9 +182,9 @@ describe('Designs subscription projection', () => {
       ...frame('image', 2), kind: 'image',
       content: { imageId: 'image', name: 'image.png', originalWidth: 100, originalHeight: 100 },
     };
-    const artifact: Extract<NewCanvasNode, { kind: 'artifact' }> = {
-      ...frame('artifact', 3), kind: 'artifact',
-      content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Checkout' },
+    const artifact: Extract<NewCanvasNode, { kind: 'sample' }> = {
+      ...frame('artifact', 3), kind: 'sample',
+      content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Checkout' },
     };
     const canvas = fixture([
       frame('frame'),
@@ -195,8 +195,8 @@ describe('Designs subscription projection', () => {
     ]);
     const select = createDesignsProjectionSelector();
     const initial = select(canvas.state());
-    expect(initial.rows.map((row) => row.facts.kind)).toEqual(['artifact', 'image', 'text', 'browser', 'section']);
-    expect(initial.rows[0]?.facts).toMatchObject({ title: 'Checkout', artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa' });
+    expect(initial.rows.map((row) => row.facts.kind)).toEqual(['sample', 'image', 'text', 'browser', 'section']);
+    expect(initial.rows[0]?.facts).toMatchObject({ title: 'Checkout', sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa' });
     canvas.dispatch({ type: 'set-text', id: 'note', text: 'Final draft', width: 100, height: 100 });
     const next = select(canvas.state());
     expect(next.rows[2]?.facts).toMatchObject({ kind: 'text', text: 'Final draft' });

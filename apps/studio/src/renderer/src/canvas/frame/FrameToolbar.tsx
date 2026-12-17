@@ -285,6 +285,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               aria-label={t('frame.url.label')}
               value={edit.draft}
               autoFocus
+              onFocus={(event) => event.currentTarget.select()}
               style={{ ...INPUT_STYLE, paddingInlineEnd: URL_RESERVE }}
               onChange={(event) => {
                 const draft = event.target.value;

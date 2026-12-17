@@ -9,7 +9,7 @@ import { Center } from '@astryxdesign/core/Center';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 
-import { CANVAS_ARTIFACT_DEFAULT_BOX, CANVAS_TEXT_SIZES, DEFAULT_FRAME_SIZE, type CanvasTextSize } from '@studio/events';
+import { CANVAS_SAMPLE_DEFAULT_BOX, CANVAS_TEXT_SIZES, DEFAULT_FRAME_SIZE, type CanvasTextSize } from '@studio/events';
 
 import { App } from '../../App.js';
 import { FrameLoadFailedCover, FrameLoadingLabel, FrameNode } from '../../canvas/frame/FrameNode.js';
@@ -17,9 +17,9 @@ import { useFrameZoomStyle } from '../../canvas/frame/useFrameZoomStyle.js';
 import { FrameIdleThumbnail } from '../../canvas/frame/FrameIdleThumbnail.js';
 import { frameRingScale } from '../../canvas/frame/geometry.js';
 import {
-  ArtifactNodeSurface,
-  type ArtifactNodeSurfaceProps,
-} from '../../canvas/artifact/ArtifactNode.js';
+  SampleNodeSurface as ArtifactNodeSurface,
+  type SampleNodeSurfaceProps as ArtifactNodeSurfaceProps,
+} from '../../canvas/sample/SampleNode.js';
 import {
   ImageNodeSurface,
   type ImageNodeSurfaceProps,
@@ -43,7 +43,7 @@ import { FRAME_SCROLLBAR } from './frameScrollbar.js';
 import { FRAME_COVERS } from './frameCovers.js';
 import { EDITOR_POLISH_CATEGORY } from './editorPolish.js';
 import { READY_CANVAS } from './readyCanvas.js';
-import { SelectPreview, PanPreview, FrameToolPreview, SectionToolPreview, ArtifactToolPreview, TextToolPreview, ImageToolPreview, RunPreview } from '../../canvas/toolPreview/illustrations.js';
+import { SelectPreview, PanPreview, FrameToolPreview, SectionToolPreview, SampleToolPreview, TextToolPreview, ImageToolPreview, RunPreview } from '../../canvas/toolPreview/illustrations.js';
 
 /** The design's own editor framing, so the band and toolbar sit at real size. */
 const SCREEN = {
@@ -156,7 +156,7 @@ const TOOL_PREVIEWS: Category = {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 200px)', gap: 16 }}>
         {[
           ['Select', <SelectPreview />], ['Pan', <PanPreview />],
-          ['Frame', <FrameToolPreview />], ['Artifact', <ArtifactToolPreview />],
+          ['Frame', <FrameToolPreview />], ['Artifact', <SampleToolPreview />],
           ['Section', <SectionToolPreview />],
           ['Text', <TextToolPreview />], ['Image', <ImageToolPreview />],
           ['Run', <RunPreview running={false} />], ['Stop', <RunPreview running />],
@@ -198,17 +198,17 @@ const QUOTE_WIDTHS = [
 const FULL_ZOOM = 0.5;
 const QUOTE_FITS = [
   { id: 'full-1512', label: '1512 × 982, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: DEFAULT_FRAME_SIZE },
-  { id: 'full-artifact', label: '480 × 640, the artifact default, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: CANVAS_ARTIFACT_DEFAULT_BOX },
+  { id: 'full-artifact', label: '480 × 640, the artifact default, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: CANVAS_SAMPLE_DEFAULT_BOX },
   { id: 'full-390', label: '390 × 844, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: { width: 390, height: 844 } },
   { id: 'full-wide', label: '1512 × 400, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: { width: 1512, height: 400 } },
 ] as const;
 
 const QUOTE_GROUNDS = [
   { id: 'desktop', label: '1512 × 982 frame, canvas zoom 0.5', quote: LONG_QUOTE, size: DEFAULT_FRAME_SIZE, zoom: 0.5 },
-  { id: 'artifact', label: '480 × 640 artifact, a full brief, canvas zoom 0.8', quote: FULL_QUOTE, size: CANVAS_ARTIFACT_DEFAULT_BOX, zoom: 0.8 },
+  { id: 'artifact', label: '480 × 640 artifact, a full brief, canvas zoom 0.8', quote: FULL_QUOTE, size: CANVAS_SAMPLE_DEFAULT_BOX, zoom: 0.8 },
   { id: 'phone', label: '390 × 844 frame, a full brief, canvas zoom 0.8', quote: FULL_QUOTE, size: { width: 390, height: 844 }, zoom: 0.8 },
   { id: 'wide', label: '1512 × 400 frame, a full brief, canvas zoom 0.5', quote: FULL_QUOTE, size: { width: 1512, height: 400 }, zoom: 0.5 },
-  { id: 'gone', label: '480 × 640 artifact, canvas zoom 0.4: too small to read', quote: FULL_QUOTE, size: CANVAS_ARTIFACT_DEFAULT_BOX, zoom: 0.4 },
+  { id: 'gone', label: '480 × 640 artifact, canvas zoom 0.4: too small to read', quote: FULL_QUOTE, size: CANVAS_SAMPLE_DEFAULT_BOX, zoom: 0.4 },
 ] as const;
 
 function QuoteOnGround({ id, label, quote, size, zoom }: (typeof QUOTE_GROUNDS)[number]): React.JSX.Element {
@@ -820,7 +820,7 @@ const QUOTE_ZOOMS = [
 ] as const;
 
 function QuotedArtifact({ quote, zoom, isWorking = false }: { quote: string; zoom: number; isWorking?: boolean }): React.JSX.Element {
-  const { width, height } = CANVAS_ARTIFACT_DEFAULT_BOX;
+  const { width, height } = CANVAS_SAMPLE_DEFAULT_BOX;
   return (
     <div data-testid="quoted-artifact" style={{ position: 'relative', width: width * zoom, height: height * zoom, flex: '0 0 auto' }}>
       <div style={{ position: 'absolute', left: 0, top: 0, width, height, transform: `scale(${String(zoom)})`, transformOrigin: '0 0' }}>

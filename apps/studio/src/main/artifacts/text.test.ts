@@ -20,7 +20,7 @@ function fixture() {
   let revision = 0;
   let updatedAt = 'one';
   let readOnly = false;
-  let current: ArtifactTextNode | undefined = {docId: 'doc', updatedAt, pagePath: path, node: {id: 'node', kind: 'artifact', pageId: 'page', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: {artifactId: id, title: 'Idea', pagePath: path}}};
+  let current: ArtifactTextNode | undefined = {docId: 'doc', updatedAt, pagePath: path, node: {id: 'node', kind: 'sample', pageId: 'page', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: {sampleId: id, title: 'Idea', pagePath: path}}};
   let bundle: ArtifactFileBundle = {pages: [{path, name: 'Home'}], files: [{path, bytes: Buffer.from('<p>Hello</p>')}, {path: 'pages/design.css', bytes: Buffer.from('p { color: black }')}]};
   let raw: unknown = selected;
   let valid: unknown = true;

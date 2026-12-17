@@ -82,11 +82,11 @@ import {
 } from './reduce.js';
 import type { SessionEndSummary, TurnSummary } from './event-log.js';
 import { canvasSinksFrom, DETACHED_CANVAS_SINKS, noCanvas, type CanvasToolSinks } from './canvas-tools.js';
-import type { ArtifactToolReport } from './artifact-tools.js';
+import type { SampleToolReport } from './sample-tools.js';
 import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { briefing, type StarterBriefing } from '../../instructions/context.js';
 import { sessionBriefingContext } from './briefing-context.js';
-import { DELETE_PROJECT_FILE_TOOL, STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL, SHARE_CANVAS_ITEM_TOOL, STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
 import { validateDeleteProjectFiles } from './delete-project-file.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, settleWithin } from './close-limits.js';
 import {
@@ -149,7 +149,8 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   onCreateProjectTab?: CreateProjectTabReport;
   onSuggestNextTasks?: NextTasksReport;
   onClipNextTaskPictures?: import('./studio-tools.js').StudioToolSinks['onClipNextTaskPictures'];
-  onArtifact?: ArtifactToolReport;
+  onArtifact?: SampleToolReport;
+  shareCanvasItem?: import('./share-tool.js').ShareTool;
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: import('./studio-tools.js').StudioToolSinks['onSaveAttachment'];
   onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
@@ -636,6 +637,9 @@ export class AgentSession {
     }
 
     const { signal, toolUseID, requestId, agentID, suggestions } = opts;
+    const share = toolName === SHARE_CANVAS_ITEM_TOOL;
+    const runShare = share ? await this.opts.shareCanvasItem?.prepare(input['nodeId'], signal) : undefined;
+    if (share && !runShare) return { behavior: 'deny', message: 'Share is unavailable.' };
 
     // The request routinely beats the assistant's `tool_use` block; announce now so the approval UI has a row.
     this.parked.add(toolUseID);
@@ -672,7 +676,7 @@ export class AgentSession {
 
     const presentation = toolPresentation(toolName, input, this.cwd);
     const destructive = destructiveClassOf(toolName, input, this.opts.placement);
-    const always = askedEveryTime(toolName, input, destructive, opts.matchedAskRule)
+    const always = share || askedEveryTime(toolName, input, destructive, opts.matchedAskRule)
       ? undefined
       : alwaysAllowGrant(suggestions, opts.suppressAlwaysAllowRule, toolName === 'Bash' && typeof input['command'] === 'string' ? input['command'] : undefined);
     this.log.push({
@@ -682,7 +686,7 @@ export class AgentSession {
       toolName,
       title: opts.title ?? `Claude wants to run ${presentation.title}`,
       displayName: opts.displayName ?? presentation.title,
-      description: opts.description,
+      description: runShare?.title ?? opts.description,
       decisionReason: opts.decisionReason,
       blockedPath: opts.blockedPath,
       input,
@@ -728,7 +732,7 @@ export class AgentSession {
     const outcome: PermissionOutcome =
       grant !== undefined
         ? 'allow_always'
-        : optionId === 'allow' || optionId === 'allow_always'
+        : optionId === 'allow' || (!share && optionId === 'allow_always')
           ? 'allow_once'
           : 'deny';
 
@@ -748,6 +752,11 @@ export class AgentSession {
       this.log.endTool(toolUseID, 'denied', { errorMessage: 'Denied by user' });
       // The SDK also synthesizes a `tool_result`; the log's terminal-once rule drops it.
       return { behavior: 'deny', message: 'User denied this action.' };
+    }
+    if (runShare) {
+      const approval = this.opts.shareCanvasItem?.approve(runShare, signal);
+      if (!approval) return { behavior: 'deny', message: 'Share was cancelled.' };
+      return { behavior: 'allow', updatedInput: { nodeId: input['nodeId'], approval } };
     }
 
     this.log.push({
@@ -799,6 +808,10 @@ export class AgentSession {
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
     }
+    if (input.tool_name === SHARE_CANVAS_ITEM_TOOL) return {
+      continue: true,
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'Share needs your approval.' },
+    };
     // The SDK reloads user settings, but copied rules belong to this spawn. Recheck to deny newly restricted calls until the next spawn.
     const currentShellPolicy = isWindows() && input.tool_name?.toLowerCase() === 'powershell'
       ? windowsShellPermissions(shellPolicy.env) : undefined;
@@ -1207,6 +1220,7 @@ export class AgentSession {
             ...(this.opts.projectSetup ? { projectSetup: this.opts.projectSetup } : {}),
             ...(this.opts.onSaveAttachment ? { onSaveAttachment: this.opts.onSaveAttachment } : {}),
             ...(this.opts.onDeleteProjectFile ? { onDeleteProjectFile: this.opts.onDeleteProjectFile } : {}),
+            ...(this.opts.shareCanvasItem ? { shareCanvasItem: this.opts.shareCanvasItem } : {}),
             onArtifact: (verb, input) => this.opts.onArtifact?.(verb, input) ??
               Promise.resolve({ ok: false as const, reason: 'No project is attached to this artifact session.' }),
             // Both forward: dropping `cwd` collapsed a monorepo's apps into one server-book entry with every suite green (ONL-1995).

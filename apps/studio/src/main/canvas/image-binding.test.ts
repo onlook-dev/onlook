@@ -5,20 +5,20 @@ import { createFrameMirror } from './mirror.js';
 import { createImageTargetResolver } from './image-target.js';
 import { createImageExportHandler } from './image-export.js';
 
-function setup(artifact = false) {
+function setup(sample = false) {
   const sender = { id: 7 } as Electron.WebContents;
   const session = {} as Electron.Session;
-  const artifactId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+  const sampleId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
   const bindings = createFrameBindings();
   const mirror = createFrameMirror();
   const first: CanvasNode = { id: 'a', pageId: 'page', name: 'Frame A', kind: 'browser', x: 0, y: 0, width: 800, height: 600, order: 0, content: { homeUrl: 'https://same.test/' } };
   const second: CanvasNode = { ...first, id: 'b', name: 'Frame B' };
-  const nodes: Record<string, CanvasNode> = artifact ? {
-    a: { ...first, kind: 'artifact', content: { artifactId, title: 'Artifact', pagePath: 'pages/a.html' } },
-    b: { ...second, kind: 'artifact', content: { artifactId, title: 'Artifact', pagePath: 'pages/b.html' } },
+  const nodes: Record<string, CanvasNode> = sample ? {
+    a: { ...first, kind: 'sample', content: { sampleId, title: 'Sample', pagePath: 'pages/a.html' } },
+    b: { ...second, kind: 'sample', content: { sampleId, title: 'Sample', pagePath: 'pages/b.html' } },
   } : { a: first, b: second };
   const makeGuest = (node: CanvasNode, id: number) => {
-    const url = node.kind === 'artifact' ? `studio-artifact://${artifactId}/${node.content.pagePath}` : 'https://same.test/';
+    const url = node.kind === 'sample' ? `studio-sample://${sampleId}/${node.content.pagePath}` : 'https://same.test/';
     const preferences: Electron.WebPreferences = {};
     const params = { src: bindings.issue(sender, 'doc', node, url)! };
     expect(bindings.prepare(sender, preferences, params)).toBe(true);
@@ -46,7 +46,7 @@ function setup(artifact = false) {
     snapshot: async (): Promise<CanvasSnapshot> => ({ doc: { schemaVersion: 1, docId: 'doc', revision: 1, nodes, pages: {} } }),
     boundGuest: (owner, docId, node, pageUrl) => bindings.guest(owner, docId, node, pageUrl) as typeof guestA | undefined,
     session: () => session,
-    artifact: async (_id, pagePath) => ({ title: 'Artifact', revision: 1, pagePath: pagePath! }),
+    sample: async (_id, pagePath) => ({ title: 'Sample', revision: 1, pagePath: pagePath! }),
     revision: () => 1,
     navigation: () => () => {},
     capture: async guest => { captured.push(guest.id); return new Uint8Array([1]); },
@@ -77,7 +77,7 @@ it('fails closed without A’s native binding even when B is a genuine same-owne
   expect(test.writes).toEqual([]);
 });
 
-it('keeps two pages of the same Artifact independently bound despite a forged mirror', async () => {
+it('keeps two pages of the same Sample independently bound despite a forged mirror', async () => {
   const test = setup(true);
   test.forge();
   expect((await test.save({ sender: test.sender }, { nodeId: 'a', format: 'png' })).outcome).toBe('saved');

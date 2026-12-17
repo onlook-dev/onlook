@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "data": {
+    "cwd": "PROJECT_PATH",
+    "journalId": "f46c77ea-3dee-4ce4-bc9e-eb95c8953f19",
+    "byHarness": {
+      "claude": [
+        {
+          "type": "message.user", "sessionId": "session-legacy", "eventId": "first", "seq": 1, "ts": 1765450800000, "turnId": "turn-1",
+          "text": "Keep this <artifact-references> text unchanged.",
+          "attachments": [
+            {"kind": "artifact", "artifactId": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "title": "Cart study", "pagePath": "pages/cart.html"},
+            {"id": "aaaaaaaaaaaa-1", "mediaType": "image/png"}
+          ]
+        }
+      ],
+      "appserver": [
+        {"type": "message.user", "sessionId": "session-other", "eventId": "other", "seq": 1, "ts": 1765450800000, "turnId": "turn-other", "text": "Other drawer"}
+      ]
+    }
+  }
+}

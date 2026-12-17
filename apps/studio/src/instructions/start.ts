@@ -1,3 +1,6 @@
+import type { HarnessId } from '@studio/events';
+import { repairApprovalInstruction } from './harness.js';
+
 const SAY_FIRST =
   'Before your first tool call, tell me in one short line what you are about to do: look through ' +
   'the code to work out how to run it, then put it on the canvas. Someone new to Onlook cannot ' +
@@ -17,14 +20,16 @@ const REPAIR_PROPOSED =
   'what failed and what you would change, your pick first, and ask me before you save or run it; ' +
   'once I agree, save with the current expectedRevision and run again.';
 
-function generic(pendingFrame: boolean): string {
+function generic(pendingFrame: boolean, harness: HarnessId | undefined, repair: boolean): string {
   return [
     SAY_FIRST,
+    repair ? 'First call get_project_setup. Diagnose the saved setup using its retained failure before running any commands again.' :
     'First call get_project_setup. Reuse saved setup with run_project_setup. If none exists, ' +
       'detect runtime, package manager, install inputs/outputs and environment prerequisites, ' +
       'save_project_setup with repeatable preparation and foreground server commands, then ' +
       'run_project_setup.',
     REPAIR_PROPOSED,
+    ...repairApprovalInstruction(harness),
     'A user Stop cancels this request and is not a failure to repair. Do not launch a ' +
       'session-owned background server. Get this project running so I can design against it on ' +
       'the canvas, live in a browser frame. Onlook measures readiness and places the app when ' +
@@ -32,12 +37,13 @@ function generic(pendingFrame: boolean): string {
       'the saved setup runtime.',
     ...(pendingFrame ? [FRAME_FIRST] : []),
     'Before you finish, make sure the app is in a frame.',
+    ...(harness === undefined ? [] : ['If you find no web app to run, say so and explain what folder I should open or what information I can give you.']),
   ].join(' ');
 }
 
 /** `pendingFrame` is the `frame-covers` flag, read by the caller: only there does `create_frame` take `pending` (ONL-2960). */
-export function startPrompt(folders: readonly string[] = [], { pendingFrame = false }: { pendingFrame?: boolean } = {}): string {
-  if (folders.length === 0) return generic(pendingFrame);
+export function startPrompt(folders: readonly string[] = [], { pendingFrame = false, harness, repair = false }: { pendingFrame?: boolean; harness?: HarnessId; repair?: boolean } = {}): string {
+  if (folders.length === 0) return generic(pendingFrame, harness, repair);
   return (
     `${SAY_FIRST} ` +
     'First call get_project_setup and reuse run_project_setup for saved commands. If missing, ' +

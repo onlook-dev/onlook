@@ -35,7 +35,7 @@ import { relativeTime } from './relativeTime.js';
 import { refreshProjects, useProjectsStore } from './store.js';
 import { useSettingsStore } from '../settings/store.js';
 import { useAppInfoStore } from '../app/store.js';
-import { useArtifactListing } from '../canvas/artifact/listing.js';
+import { useArtifactListing } from '../canvas/sample/listing.js';
 import { ArtifactsPage } from './ArtifactsPage.js';
 import { useFillWindowBar } from '../topbar/slots.js';
 import { openProject } from '../workspace/session.js';

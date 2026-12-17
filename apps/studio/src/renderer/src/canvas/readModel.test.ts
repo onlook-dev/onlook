@@ -49,14 +49,14 @@ function artifactNode(id: string, pageId: CanvasPageId, order = 0): CanvasNode {
   return {
     id,
     pageId,
-    kind: 'artifact',
+    kind: 'sample',
     name: '',
     x: 0,
     y: 0,
     width: 480,
     height: 640,
     order,
-    content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing idea' },
+    content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing idea' },
   };
 }
 
@@ -176,9 +176,9 @@ describe('the kind dispatch (ONL-2568)', () => {
     const composed = composeCanvasNodes(inputOf(docOf([artifactNode('a', 'pg_a')]), 'pg_a'));
 
     expect(composed).toHaveLength(1);
-    expect(composed[0]?.type).toBe('artifact');
+    expect(composed[0]?.type).toBe('sample');
     expect(composed[0]?.data).toMatchObject({
-      artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+      sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
       title: 'Pricing idea',
     });
   });

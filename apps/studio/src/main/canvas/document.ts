@@ -113,11 +113,11 @@ function nodeIssue(node: CanvasNode): string | undefined {
         ? undefined
         : 'image node alt must be a string';
 
-    case 'artifact':
+    case 'sample':
       // An id, never a path and never bytes: the store is the only thing that resolves it.
-      return isArtifactId(node.content.artifactId)
+      return isArtifactId(node.content.sampleId)
         ? undefined
-        : 'artifact node needs a minted artifact id';
+        : 'sample node needs a minted sample id';
 
     default: {
       const { kind } = node as { kind?: unknown };

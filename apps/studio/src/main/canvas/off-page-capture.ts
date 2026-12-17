@@ -70,7 +70,7 @@ export function offPageCaptureIdentity(snapshot: CanvasPagedSnapshot, frameId: C
 }
 
 export function offPageCaptureDimensions(node: CanvasNode): { width: number; height: number } | undefined {
-  if ((node.kind !== 'browser' && node.kind !== 'artifact') ||
+  if ((node.kind !== 'browser' && node.kind !== 'sample') ||
     ![node.width, node.height].every(value => Number.isFinite(value) && value >= 1 && value <= 16384) ||
     node.width * node.height > 32_000_000) return undefined;
   return { width: Math.round(node.width), height: Math.round(node.height) };

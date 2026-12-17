@@ -20,7 +20,7 @@
   "projects.menu.rename": "重命名",
   "projects.menu.duplicate": "创建副本",
   "projects.copy.error.sourceUnavailable": "请选择文件夹仍然可用的项目。",
-  "projects.copy.error.snapshotUnavailable": "副本快照不可用。",
+  "projects.copy.error.snapshotUnavailable": "无法读取创建副本所需的项目数据。",
   "projects.copy.error.repositoryUnavailable": "原项目的仓库已不可用。",
   "projects.copy.error.folderExists": "目标文件夹已存在。",
   "projects.copy.error.branchExists": "目标分支已存在。",

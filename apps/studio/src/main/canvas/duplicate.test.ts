@@ -209,7 +209,7 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     expect(result.reason).toContain('pendingHomeUrl');
   });
 
-  it('copies every page and node, keeps routes and artifacts, and owns independent image bytes', async () => {
+  it('copies every page and node, keeps routes and Samples, and owns independent image bytes', async () => {
     const sourceCwd = join(root, 'source');
     const destinationCwd = join(root, 'destination');
     const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
@@ -226,7 +226,7 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
       frame: { ...box, id: 'frame', pageId: 'first', kind: 'browser', content: { homeUrl: 'http://localhost:4317/products?sort=new#details' } },
       text: { ...box, id: 'text', pageId: 'second', kind: 'text', content: { text: 'Notes', size: 'medium' } },
       image: { ...box, id: 'image', pageId: 'second', kind: 'image', content: { imageId: registered.image.id, name: 'Sketch', originalWidth: 640, originalHeight: 480 } },
-      artifact: { ...box, id: 'artifact', pageId: 'first', kind: 'artifact', content: { artifactId: 'independent-artifact', title: 'Guide', pagePath: '/guide.html' } },
+      sample: { ...box, id: 'sample', pageId: 'first', kind: 'sample', content: { sampleId: 'independent-sample', title: 'Guide', pagePath: '/guide.html' } },
     };
     const before = structuredClone(source);
 
@@ -251,10 +251,10 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     expect(duplicateFrameRebindOps(doc, 5182)).toEqual([
       { type: 'set-home-url', id: frame.id, homeUrl: 'http://localhost:5182/products?sort=new#details' },
     ]);
-    const artifact = Object.values(doc.nodes).find((node) => node.kind === 'artifact');
-    const originalArtifact = before.nodes.artifact;
-    if (artifact?.kind !== 'artifact' || originalArtifact?.kind !== 'artifact') throw new Error('expected original and cloned artifact nodes');
-    expect(artifact.content).toEqual(originalArtifact.content);
+    const sample = Object.values(doc.nodes).find((node) => node.kind === 'sample');
+    const originalSample = before.nodes.sample;
+    if (sample?.kind !== 'sample' || originalSample?.kind !== 'sample') throw new Error('expected original and cloned sample nodes');
+    expect(sample.content).toEqual(originalSample.content);
     const image = Object.values(doc.nodes).find((node) => node.kind === 'image');
     if (image?.kind !== 'image') throw new Error('expected cloned image node');
     expect(image.content.imageId).not.toBe(registered.image.id);

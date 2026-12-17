@@ -1,15 +1,15 @@
 import { expect, it } from 'bun:test';
-import type { ArtifactNode, BrowserNode, CanvasNode, CanvasSnapshot } from '@studio/events';
+import type { BrowserNode, CanvasNode, CanvasSnapshot, SampleNode } from '@studio/events';
 import { createFrameAttachHandler } from './frame-attach.js';
 
-const artifactId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+const sampleId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 
 function browser(): BrowserNode {
   return { id: 'frame', pageId: 'page', name: 'Design', kind: 'browser', x: 0, y: 0, width: 800, height: 600, order: 0, content: { homeUrl: 'https://main.test/design' } };
 }
 
-function artifact(pagePath?: string): ArtifactNode {
-  return { ...browser(), kind: 'artifact', content: { artifactId, title: 'Artifact', ...(pagePath === undefined ? {} : { pagePath }) } };
+function sample(pagePath?: string): SampleNode {
+  return { ...browser(), kind: 'sample', content: { sampleId, title: 'Sample', ...(pagePath === undefined ? {} : { pagePath }) } };
 }
 
 function snapshot(node: CanvasNode | undefined, docId = 'doc'): CanvasSnapshot {
@@ -20,16 +20,16 @@ function fixture(node: CanvasNode = browser()) {
   const sender = { id: 7 } as Electron.WebContents;
   const issued: { sender: Electron.WebContents; docId: string; node: CanvasNode; url: string }[] = [];
   const reads: string[] = [];
-  const artifactReads: ArtifactNode[] = [];
+  const sampleReads: SampleNode[] = [];
   const state = {
     admitted: true,
     cwd: '/project' as string | undefined,
     snapshot: snapshot(node),
     manifestPages: ['pages/index.html', 'pages/detail.html'],
-    artifactReadable: true,
+    sampleReadable: true,
     lease: 'about:blank#studio-frame-attach=main-issued' as string | undefined,
     duringSnapshot: (_read: number): void => {},
-    duringArtifact: (): void => {},
+    duringSample: (): void => {},
   };
   const handler = createFrameAttachHandler({
     admitted: event => event.sender === sender && state.admitted,
@@ -40,11 +40,11 @@ function fixture(node: CanvasNode = browser()) {
       state.duringSnapshot(reads.length);
       return current;
     },
-    artifactUrl: async current => {
-      artifactReads.push(current);
+    sampleUrl: async current => {
+      sampleReads.push(current);
       const pagePath = current.content.pagePath ?? state.manifestPages[0];
-      const url = state.artifactReadable && pagePath !== undefined && state.manifestPages.includes(pagePath) ? `studio-artifact://${current.content.artifactId}/${pagePath}` : undefined;
-      state.duringArtifact();
+      const url = state.sampleReadable && pagePath !== undefined && state.manifestPages.includes(pagePath) ? `studio-sample://${current.content.sampleId}/${pagePath}` : undefined;
+      state.duringSample();
       return url;
     },
     issue: (owner, docId, current, url) => {
@@ -52,7 +52,7 @@ function fixture(node: CanvasNode = browser()) {
       return state.lease;
     },
   });
-  return { sender, state, handler, issued, reads, artifactReads };
+  return { sender, state, handler, issued, reads, sampleReads };
 }
 
 it('derives the browser destination only from the main snapshot and returns only the opaque lease', async () => {
@@ -62,24 +62,24 @@ it('derives the browser destination only from the main snapshot and returns only
   expect(await test.handler({ sender: test.sender }, request)).toEqual({ url: test.state.lease! });
   expect(test.issued).toEqual([{ sender: test.sender, docId: 'doc', node, url: node.content.homeUrl }]);
   expect(test.reads).toEqual(['/project', '/project']);
-  expect(test.artifactReads).toEqual([]);
+  expect(test.sampleReads).toEqual([]);
 });
 
-it('derives an exact Artifact page URL through the main manifest resolver, including the default page', async () => {
+it('derives an exact Sample page URL through the main manifest resolver, including the default page', async () => {
   for (const pagePath of [undefined, 'pages/detail.html']) {
-    const node = artifact(pagePath);
+    const node = sample(pagePath);
     const test = fixture(node);
-    const request = { nodeId: node.id, artifactId: 'forged', pagePath: 'pages/secret.html', url: 'https://forged.test/' };
+    const request = { nodeId: node.id, sampleId: 'forged', pagePath: 'pages/secret.html', url: 'https://forged.test/' };
     expect(await test.handler({ sender: test.sender }, request)).toEqual({ url: test.state.lease! });
-    expect(test.artifactReads).toEqual([node]);
-    expect(test.issued).toEqual([{ sender: test.sender, docId: 'doc', node, url: `studio-artifact://${artifactId}/${pagePath ?? 'pages/index.html'}` }]);
+    expect(test.sampleReads).toEqual([node]);
+    expect(test.issued).toEqual([{ sender: test.sender, docId: 'doc', node, url: `studio-sample://${sampleId}/${pagePath ?? 'pages/index.html'}` }]);
   }
 });
 
-it('does not issue a lease for an unresolved Artifact or a page absent from its manifest', async () => {
-  for (const missing of ['artifact', 'page', 'default-page'] as const) {
-    const test = fixture(artifact(missing === 'page' ? 'pages/secret.html' : undefined));
-    if (missing === 'artifact') test.state.artifactReadable = false;
+it('does not issue a lease for an unresolved Sample or a page absent from its manifest', async () => {
+  for (const missing of ['sample', 'page', 'default-page'] as const) {
+    const test = fixture(sample(missing === 'page' ? 'pages/secret.html' : undefined));
+    if (missing === 'sample') test.state.sampleReadable = false;
     if (missing === 'default-page') test.state.manifestPages = [];
     expect(await test.handler({ sender: test.sender }, { nodeId: 'frame' }), missing).toBeNull();
     expect(test.issued).toEqual([]);
@@ -116,25 +116,25 @@ it('rejects malformed requests, missing documents and nodes, and non-webview nod
   }
 });
 
-it('denies admission and workspace changes during the first snapshot or Artifact resolution', async () => {
-  for (const stage of ['snapshot', 'artifact'] as const) {
+it('denies admission and workspace changes during the first snapshot or Sample resolution', async () => {
+  for (const stage of ['snapshot', 'sample'] as const) {
     for (const denied of ['admission', 'workspace', 'closed-workspace'] as const) {
-      const test = fixture(stage === 'artifact' ? artifact() : browser());
+      const test = fixture(stage === 'sample' ? sample() : browser());
       const change = (): void => {
         if (denied === 'admission') test.state.admitted = false;
         else test.state.cwd = denied === 'workspace' ? '/other-project' : undefined;
       };
       if (stage === 'snapshot') test.state.duringSnapshot = change;
-      else test.state.duringArtifact = change;
+      else test.state.duringSample = change;
       expect(await test.handler({ sender: test.sender }, { nodeId: 'frame' }), `${stage}:${denied}`).toBeNull();
       expect(test.issued).toEqual([]);
     }
   }
 });
 
-it('denies a changed or removed authoritative document, node, viewport or Artifact page before issuance', async () => {
-  for (const changed of ['document', 'node', 'kind', 'content', 'page', 'viewport', 'artifact-page'] as const) {
-    const node = changed === 'artifact-page' ? artifact('pages/index.html') : browser();
+it('denies a changed or removed authoritative document, node, viewport or Sample page before issuance', async () => {
+  for (const changed of ['document', 'node', 'kind', 'content', 'page', 'viewport', 'sample-page'] as const) {
+    const node = changed === 'sample-page' ? sample('pages/index.html') : browser();
     const test = fixture(node);
     test.state.duringSnapshot = read => {
       if (read !== 1) return;
@@ -144,7 +144,7 @@ it('denies a changed or removed authoritative document, node, viewport or Artifa
       if (changed === 'content') test.state.snapshot = snapshot({ ...browser(), content: { homeUrl: 'https://other.test/' } });
       if (changed === 'page') test.state.snapshot = snapshot({ ...node, pageId: 'replacement-page' });
       if (changed === 'viewport') test.state.snapshot = snapshot({ ...node, width: 900 });
-      if (changed === 'artifact-page') test.state.snapshot = snapshot(artifact('pages/detail.html'));
+      if (changed === 'sample-page') test.state.snapshot = snapshot(sample('pages/detail.html'));
     };
     expect(await test.handler({ sender: test.sender }, { nodeId: node.id }), changed).toBeNull();
     expect(test.issued).toEqual([]);

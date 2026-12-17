@@ -5,7 +5,7 @@ import { SHIMMER_SWEEP_MS } from '@studio/chat-ui';
 import { DEFAULT_NOTIFICATIONS, type CanvasDoc, type CanvasNode } from '@studio/events';
 
 import {
-  ARTIFACT_NODE_TYPE,
+  SAMPLE_NODE_TYPE,
   FRAME_NODE_TYPE,
   IMAGE_NODE_TYPE,
   SECTION_NODE_TYPE,
@@ -83,21 +83,21 @@ function seed({ selectedIndex, workingIndex }: { selectedIndex: number; workingI
 const MIXED: CanvasFlowNode[] = [
   {
     id: 'mixed-artifact',
-    type: ARTIFACT_NODE_TYPE,
+    type: SAMPLE_NODE_TYPE,
     position: { x: 0, y: 0 },
     width: 480,
     height: 640,
     zIndex: 7,
-    data: { artifactId: '3f9c1d20-0000-4000-8000-000000000001', title: 'Pricing', name: '' },
+    data: { sampleId: '3f9c1d20-0000-4000-8000-000000000001', title: 'Pricing', name: '' },
   },
   {
     id: 'mixed-artifact-twin',
-    type: ARTIFACT_NODE_TYPE,
+    type: SAMPLE_NODE_TYPE,
     position: { x: 0, y: 0 },
     width: 480,
     height: 640,
     zIndex: 6,
-    data: { artifactId: 'b71e4a55-0000-4000-8000-000000000002', title: 'Pricing', name: '' },
+    data: { sampleId: 'b71e4a55-0000-4000-8000-000000000002', title: 'Pricing', name: '' },
   },
   {
     id: 'mixed-image',
@@ -233,8 +233,8 @@ function docNode(node: CanvasFlowNode, order: number): CanvasNode {
           originalHeight: node.data.originalHeight,
         },
       };
-    case ARTIFACT_NODE_TYPE:
-      return { ...box, kind: 'artifact', name: node.data.name, content: { artifactId: node.data.artifactId, title: node.data.title } };
+    case SAMPLE_NODE_TYPE:
+      return { ...box, kind: 'sample', name: node.data.name, content: { sampleId: node.data.sampleId, title: node.data.title } };
     case FRAME_NODE_TYPE:
       return { ...box, kind: 'browser', name: node.data.name, content: { homeUrl: node.data.homeUrl } };
   }
@@ -364,21 +364,21 @@ const GROUPED: CanvasFlowNode[] = [
   },
   {
     id: 'grouped-option-b',
-    type: ARTIFACT_NODE_TYPE,
+    type: SAMPLE_NODE_TYPE,
     position: { x: 360, y: 80 },
     width: 240,
     height: 240,
     zIndex: 4,
-    data: { artifactId: '3f9c1d20-0000-4000-8000-00000000000b', title: 'Venue tiles — Option B', name: '' },
+    data: { sampleId: '3f9c1d20-0000-4000-8000-00000000000b', title: 'Venue tiles — Option B', name: '' },
   },
   {
     id: 'grouped-option-a',
-    type: ARTIFACT_NODE_TYPE,
+    type: SAMPLE_NODE_TYPE,
     position: { x: 60, y: 80 },
     width: 240,
     height: 240,
     zIndex: 3,
-    data: { artifactId: '3f9c1d20-0000-4000-8000-00000000000a', title: 'Venue tiles — Option A', name: '' },
+    data: { sampleId: '3f9c1d20-0000-4000-8000-00000000000a', title: 'Venue tiles — Option A', name: '' },
   },
   {
     id: 'grouped-note',

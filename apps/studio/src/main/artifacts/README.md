@@ -1,16 +1,16 @@
-# Artifacts
+# Samples
 
-An Artifact is one HTML document, its manifest and its local files under `stateRoot()/artifacts/<id>/`. Canvas nodes carry its id and a page path, never its bytes. Removing a node leaves the Artifact; only an explicit delete removes it, and deleting one shows it as gone everywhere it is placed. Project teardown never touches this store.
+A Sample is one HTML document, its manifest and its local files. Canvas nodes carry its ID and page path, never its bytes. Removing a node removes only that placement. Deleting the Sample makes it unavailable everywhere it is placed. Project teardown never touches the Samples store.
 
 ## Identity
 
-Every user gesture that places an Artifact (sidebar Add or drag, duplicate, copy and paste within a canvas or into another Tab or Project) places another node with the same id, so an edit shows everywhere. Only the agent's `fork_artifact` copies one under a new id. Main checks every Artifact in a batch before placing any: a missing record, an unlisted page or a manifest from a newer version refuses the whole batch.
+Every user gesture that places a Sample (sidebar Add or drag, duplicate, copy and paste within a canvas or into another Tab or Project) places another node with the same ID, so an edit shows everywhere. Only the agent's fork operation copies a Sample under a new ID. Main checks every Sample in a batch before placing any: a missing record, an unlisted page or a manifest from a newer version refuses the whole batch.
 
-The agent reaches Artifacts through `create_artifact`, `read_artifact`, `set_artifact`, `import_artifact`, `place_artifact` and `fork_artifact`, the same implementation on both Harnesses. It can't browse the library: an id has to come from its canvas, an attachment or something its own session created. `read_artifact` returns the markup as untrusted text, never a machine path.
+Both Harnesses use the same Sample tools. The agent can't browse the library: an ID has to come from its canvas, an attachment or something its own session created. Reading a Sample returns its markup as untrusted text, never a machine path.
 
 ## Writes
 
-`writeFiles` takes an optional `expectedUpdatedAt` and compares it before touching disk. Direct text editing and `set_artifact` both pass the revision they read, so a competing save can't overwrite newer content. Only a committed write broadcasts the change.
+`writeFiles` takes an optional `expectedUpdatedAt` and compares it before touching disk. The direct text editor and the agent's edit tool both pass the revision they read, so a competing save can't overwrite newer content. Only a committed write broadcasts the change.
 
 Direct text editing works on static HTML only: a script, inline handler, JavaScript URL, embedded document or editable region refuses the whole document. A target is one literal text node whose DOM path and live value match the parsed source. Save rechecks the renderer, workspace, canvas document, node, guest, session, URL and revision after every asynchronous step, then changes only that literal's source range.
 
@@ -24,6 +24,6 @@ Export checks content for private data and unsupported references before the sav
 
 ## Rendering
 
-The Artifacts session has no guest preload, storage or network access, and every document loads in an opaque sandbox origin. `session.ts` is the only module that registers `webRequest` on it. The dev-Frame session has no Artifact protocol handler.
+The Samples session has no guest preload, storage or network access, and every document loads in an opaque sandbox origin. `session.ts` is the only module that registers `webRequest` on it. The dev-Frame session has no Sample protocol handler.
 
-Previews are PNGs that main renders in a hidden offscreen window on the same session and policies, never live guests per row. Captures are deduplicated by Artifact, page and revision and run a few at a time (`preview-cache.ts`). A committed edit or a delete invalidates cached and in-flight previews.
+Previews are PNGs that main renders in a hidden offscreen window on the same session and policies, never live guests per row. The preview cache deduplicates renders by Sample, page and revision and runs a few at a time (`preview-cache.ts`). A committed edit or a delete invalidates cached and in-flight previews.

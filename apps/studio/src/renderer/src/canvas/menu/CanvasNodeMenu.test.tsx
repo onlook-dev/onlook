@@ -2,7 +2,9 @@ import '../../testing/dom.js';
 import { expect, it, spyOn } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { CanvasDoc } from '@studio/events';
+import type { CanvasDoc, OnlookState } from '@studio/events';
+import { seedCapabilities } from '../../capabilities.js';
+import { installBridge } from '../../testing/bridge.js';
 
 import { useCanvasStore } from '../store.js';
 import { CanvasNodeMenu } from './CanvasNodeMenu.js';
@@ -27,6 +29,25 @@ function openMenu(trigger: Element): void {
 }
 
 const items = (): Element[] => [...document.querySelectorAll('[role="menuitem"]')];
+
+it('shows Share only while the signed-in provider supports it', async () => {
+  const signedIn: OnlookState = { revision: 1, session: 'signed-in', connection: 'connected', me: null, profile: null, shareEnabled: true };
+  let notify: ((state: OnlookState) => void) | undefined;
+  const previous = window.studio;
+  installBridge({ onOnlookState: (listener) => { notify = listener; return () => {}; }, onlookState: async () => signedIn });
+  seedCapabilities({ account: true });
+  try {
+    await mounted(async (trigger) => {
+      await act(async () => openMenu(trigger));
+      expect(items().some((item) => item.textContent?.trim() === 'Share')).toBe(true);
+      await act(async () => notify?.({ revision: 2, session: 'signed-out', connection: 'idle', me: null, profile: null }));
+      expect(items().some((item) => item.textContent?.trim() === 'Share')).toBe(false);
+    });
+  } finally {
+    seedCapabilities();
+    window.studio = previous;
+  }
+});
 
 async function mounted(run: (trigger: Element) => Promise<void>): Promise<void> {
   const previous = { doc: useCanvasStore.getState().doc, selectedNodeIds: useCanvasStore.getState().selectedNodeIds };

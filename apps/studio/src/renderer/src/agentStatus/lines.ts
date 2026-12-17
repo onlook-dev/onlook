@@ -107,7 +107,7 @@ export function statusSubject(facts: CanvasNodeLabelFacts): StatusSubject {
 
 const CREATED = {
   browser: 'agentStatus.created.browser',
-  artifact: 'agentStatus.created.artifact',
+  sample: 'agentStatus.created.artifact',
   image: 'agentStatus.created.image',
   section: 'agentStatus.created.section',
   text: 'agentStatus.created.text',
