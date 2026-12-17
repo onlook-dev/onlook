@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from 'bun:test';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -131,8 +131,34 @@ test("a call carries its session's app and id and how long it took, so it joins 
   const [connected] = sentAs('outside_agent_connected');
   const [called] = sentAs('outside_agent_tool_called');
   expect(connected?.['mcp_session_id']).toMatch(/^[0-9a-f-]{36}$/);
-  expect(called).toEqual({ client_kind: 'other', client_app: 'opencode', tool: 'list_projects', outcome: 'ok', via: 'local', duration_ms: expect.any(Number), mcp_session_id: connected?.['mcp_session_id'] });
+  expect(called).toEqual({ client_kind: 'other', client_app: 'opencode', tool: 'list_projects', outcome: 'ok', via: 'local', duration_ms: expect.any(Number), mcp_session_id: connected?.['mcp_session_id'], call_id: expect.stringMatching(/^[0-9a-f]{16}$/) });
   expect(Number.isInteger(called?.['duration_ms'])).toBe(true);
+});
+
+test('a call is known by its request, so one request counted twice would show as one id, and the id an app chose cannot be read back from what is sent (ONL-3612)', async () => {
+  const sessionId = await initialize('opencode');
+  const callWith = async (id: string | number, name: string, args: Record<string, unknown>): Promise<void> => {
+    const reply = await fetch(connection.tokenUrl, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-session-id': sessionId, 'mcp-protocol-version': '2025-06-18' },
+      body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    expect(reply.status).toBe(200);
+    await reply.text();
+  };
+  for (const id of ['acme-rebrand', 7, '7', 'acme-rebrand']) await callWith(id, 'list_projects', {});
+  await callWith('acme-folder', 'open_folder', { folder: '/srv/elsewhere' });
+
+  const calls = sentAs('outside_agent_tool_called');
+  const ids = calls.map((called) => called['call_id']);
+  expect(calls.map((called) => called['tool'])).toEqual(['list_projects', 'list_projects', 'list_projects', 'list_projects', 'open_folder']);
+  expect(ids.every((id) => typeof id === 'string' && /^[0-9a-f]{16}$/.test(id))).toBe(true);
+  expect(new Set([...ids.slice(0, 3), ids[4]]).size).toBe(4);
+  expect(ids[3]).toBe(ids[0]);
+  const session = String(calls[0]?.['mcp_session_id']);
+  const unkeyed = [createHash('sha256'), createHmac('sha256', '')].map((hash) => hash.update(`${session}\0string:acme-rebrand`).digest('hex').slice(0, 16));
+  expect(unkeyed).not.toContain(ids[0]);
+  expect(JSON.stringify(sent)).not.toContain('acme');
 });
 
 test('a refused call says why in the event, and nothing the agent sent goes with it (ONL-3612)', async () => {

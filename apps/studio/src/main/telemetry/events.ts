@@ -220,6 +220,9 @@ export type OutsideAgentErrorReason =
 
 export type OutsideAgentCallEnd = { outcome: 'ok'; error_reason?: never } | { outcome: 'error'; error_reason: OutsideAgentErrorReason };
 
+/** On a canvas object an agent app made through Onlook's MCP; absent when a person or the Onlook Agent made it (ONL-3612). */
+export type OutsideAgentMade = Pick<TelemetryEventMap['frame_created'], 'client_kind' | 'client_app' | 'via'>;
+
 export interface WorkspaceTelemetryProperties {
   project_id: string;
   workspace_instance_id: string;
@@ -705,7 +708,10 @@ export interface TelemetryEventMap {
   frame_created: {
     project_id?: string;
     method: FrameCreateMethod;
-    source: FrameSource;
+    source: FrameSource | 'outside_agent';
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   first_run_shown: Forwarded<'first_run_shown'>;
@@ -756,6 +762,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: 'tool' | 'paste' | 'duplicate' | 'agent';
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
   canvas_menu_used: Forwarded<'canvas_menu_used'>;
 
@@ -764,6 +773,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: CanvasTextCreateMethod;
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** The artifact exists, by whichever path made it; never its title, which is text the user authored (ONL-2568). */
@@ -815,6 +827,9 @@ export interface TelemetryEventMap {
     project_id?: string;
     method: CanvasImageCreateMethod;
     count: number;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** `reason` is the classifier's id or the gesture's own, never a sentence and never a filename (ONL-2486). */
@@ -1241,6 +1256,8 @@ export interface TelemetryEventMap {
     duration_ms: number;
     /** Local calls only: a hosted agent sends no connection to join. */
     mcp_session_id?: string;
+    /** Local calls only: a hash of the session and the request's JSON-RPC id, so a request counted twice shows as one id. */
+    call_id?: string;
     /** `cloud`: relayed from Onlook's hosted MCP server (ONL-2765). */
     via: 'cloud' | 'local';
   } & OutsideAgentCallEnd;
@@ -1359,6 +1376,9 @@ export interface TelemetryEventMap {
   page_created: {
     project_id?: string;
     method: CanvasPageCreateMethod;
+    client_kind?: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via?: 'cloud' | 'local';
   };
 
   /** Of the page arrived at, zero included; the `_held_` pair is read before its nodes mount, so each counts what is already held rather than what painted. `ms_since_open` is what the within-a-minute signal reads (ONL-2488, ONL-2791). */

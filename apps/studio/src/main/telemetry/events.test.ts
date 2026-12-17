@@ -49,6 +49,9 @@ const PERMITTED: Record<string, string> = {
   had_attachments: 'a flag',
   next_action: 'an enumerated recall outcome',
   project_id: 'the hashed source repo',
+  client_kind: 'an enumerated agent app kind, on what an outside agent made',
+  client_app: 'an enumerated agent app, on what an outside agent made',
+  via: 'an enumerated route, on what an outside agent made',
   worktreePath: "main's to swap for the hash, or drop the event",
   agent_session_id: "the host's session id",
   turn_id: "the session's turn id",
@@ -163,12 +166,15 @@ function proseOffenders(rows: Array<{ event: string; property: string; type: str
     .map((row) => `${row.event}.${row.property}`);
 }
 
+/** Main alone knows an outside agent made the object, so the renderer's map never declares these. */
+const OUTSIDE_AGENT_MADE: readonly string[] = ['client_kind', 'client_app', 'via'];
+
 // Events main declares itself; one the renderer sends unchanged is `Forwarded` in main's map and listed under RENDERER_EVENTS alone.
 const MAIN_EVENTS: Record<string, readonly string[]> = {
   agent_turn_started: ['project_id', 'agent_session_id', 'harness', 'turn_id', 'origin'],
   agent_turn_stalled: ['project_id', 'agent_session_id', 'harness', 'turn_id', 'silent_ms'],
-  text_node_created: ['project_id', 'method', 'count'],
-  section_created: ['project_id', 'method', 'count'],
+  text_node_created: ['project_id', 'method', 'count', 'client_kind', 'client_app', 'via'],
+  section_created: ['project_id', 'method', 'count', 'client_kind', 'client_app', 'via'],
   artifact_created: ['project_id', 'method'],
   artifact_placed: ['project_id', 'method', 'count'],
   artifact_integrity: ['outcome', 'count'],
@@ -176,7 +182,7 @@ const MAIN_EVENTS: Record<string, readonly string[]> = {
   artifact_edited: ['page_count', 'first_write'],
   artifact_imported: ['page_count'],
   artifact_codebase_target: ['count'],
-  image_node_created: ['project_id', 'method', 'count'],
+  image_node_created: ['project_id', 'method', 'count', 'client_kind', 'client_app', 'via'],
   project_opened: [
     'project_id',
     'dev_server_source',
@@ -193,7 +199,7 @@ const MAIN_EVENTS: Record<string, readonly string[]> = {
   chat_agent_switched: ['project_id', 'from_harness', 'to_harness', 'entry_point'],
   frame_quote_placed: ['project_id', 'by', 'node', 'onto'],
   frame_quote_lifted: ['project_id', 'ms_to_lift', 'node', 'trigger'],
-  page_created: ['project_id', 'method'],
+  page_created: ['project_id', 'method', 'client_kind', 'client_app', 'via'],
   page_renamed: ['project_id', 'method', 'became_divider'],
   page_deleted: ['project_id', 'method', 'had_nodes', 'confirmed'],
   page_nodes_moved: ['project_id', 'method', 'node_count'],
@@ -338,15 +344,15 @@ describe('what a registered event is allowed to declare (ONL-2486, ONL-2488, ONL
     expect(Object.keys(PROSE_PERMITTED)).toEqual(['error_message', 'report_submitted.message', 'app_opened_from_link.utm_content']);
   });
 
-  it('moves the two maps together: each event declares the same properties on both sides, bar the id main derives', () => {
+  it('moves the two maps together: each event declares the same properties on both sides, bar what main derives: the project id and the outside agent', () => {
     for (const event of Object.keys(RENDERER_EVENTS)) {
       if (!Object.hasOwn(MAIN_EVENTS, event)) {
         expect(MAIN_MAP).toContain(`\n  ${event}: Forwarded<'${event}'>;\n`);
         continue;
       }
-      const main = declaredProperties(MAIN_MAP, event).map((property) =>
-        property === 'project_id' ? 'worktreePath' : property,
-      );
+      const main = declaredProperties(MAIN_MAP, event)
+        .filter((property) => !OUTSIDE_AGENT_MADE.includes(property))
+        .map((property) => (property === 'project_id' ? 'worktreePath' : property));
       expect(main).toEqual(declaredProperties(RENDERER_MAP, event));
     }
   });

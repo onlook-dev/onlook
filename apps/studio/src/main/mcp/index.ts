@@ -11,7 +11,7 @@ import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
 import type { OutsideAgentClientApp, OutsideAgentGuideReader } from '../telemetry/events.js';
 import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, appOfSession, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryCallId, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -47,20 +47,27 @@ function sessionField(sessionId: string | undefined): { mcp_session_id?: string 
   return id === undefined ? {} : { mcp_session_id: id };
 }
 
+function callField(sessionId: string | undefined, requestId: string | number | undefined): { call_id?: string } {
+  const id = telemetryCallId(sessionId, requestId);
+  return id === undefined ? {} : { call_id: id };
+}
+
 /** @parked ONL-2765 */
 export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: Via, seat?: string, appName?: string): McpServer {
   if (via === 'cloud' && seat !== undefined) firstReplies?.seated(seat, { key: appKeyOf(clientKind, appName), label: outsideAgentDisplayName(from) ?? undefined });
   const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
+  const clientApp = via === 'local' ? appOfSession(seat) : appOf(appName);
   registerTools(
     server,
     clientKind,
     {
-      called: (tool, ended, durationMs) => {
-        const from = via === 'local' ? { ...appField(appOfSession(seat)), ...sessionField(seat) } : appField(appOf(appName));
+      called: (tool, ended, durationMs, requestId) => {
+        const from = via === 'local' ? { ...appField(clientApp), ...sessionField(seat), ...callField(seat, requestId) } : appField(clientApp);
         capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), ...from, tool, ...ended, via, duration_ms: durationMs });
         reportAgentAppActivity(clientKind, 'called', via);
       },
       firstReply: firstReplyIn(seat, via),
+      ...(clientApp === undefined ? {} : { app: clientApp }),
     },
     from,
     seat,
