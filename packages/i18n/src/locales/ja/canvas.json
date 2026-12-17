@@ -100,6 +100,7 @@
   "canvas.empty.failed.setup.title": "セットアップが完了しませんでした",
   "canvas.empty.failed.preview.title": "プレビューが実行されていません",
   "canvas.empty.failed.body": "次の手順はチャットで確認してください",
+  "canvas.empty.held.title": "プロジェクトはまだ実行されていません",
   "canvas.setupFailure.install.body": "インストールコマンドがエラーで止まりました。エージェントが原因を調べ、修正するか、何が問題になっているかを伝えることができます。",
   "canvas.setupFailure.start.body": "起動コマンドがエラーで止まりました。エージェントが原因を調べ、修正するか、何が問題になっているかを伝えることができます。",
   "canvas.setupFailure.ready.body": "起動コマンドは実行されましたが、アプリが応答しませんでした。エージェントが原因を調べ、修正するか、何が問題になっているかを伝えることができます。",
@@ -125,5 +126,7 @@
   "canvas.node.menu.delete": "削除",
   "canvas.reload.one": "フレームを再読み込みしました",
   "canvas.reload.many": "{count} 個のフレームを再読み込みしました",
-  "canvas.agentEmote.yourAgent": "あなたのエージェント"
+  "canvas.agentEmote.yourAgent": "あなたのエージェント",
+  "canvas.frameCover.hostTaken.title": "別のアプリが {host} を使用しています",
+  "canvas.frameCover.hostTaken.body": "このアドレスで動いているのは、このプロジェクトのアプリではありません。"
 }

@@ -16,7 +16,7 @@ import {
   type ServerState,
 } from '@studio/events';
 import { createReverifyMoveAuthor, createServerPortFollow, type PortMoveOutcome } from '../canvas/authors.js';
-import { applyCanvasOps } from '../canvas/index.js';
+import { applyCanvasOps, canvasFrameAddresses } from '../canvas/index.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import type { WorkspaceTelemetryProperties } from '../telemetry/events.js';
 import { recordPreviewSettlement } from '../telemetry/preview.js';
@@ -32,6 +32,8 @@ import {
   workspaceRoot,
 } from '../workspace/store.js';
 import {
+  blockedServerPorts,
+  blockedPreviewFrames,
   capturePortMeasurement,
   createServerEntry,
   discriminatePortReport,
@@ -87,6 +89,7 @@ interface PortReading {
   measured: Measured;
   verified: boolean;
   identity?: ListenerIdentity;
+  listenerFolder?: string;
   current(): boolean;
   listener?: PortListener;
   studioOwned?: boolean;
@@ -106,12 +109,13 @@ export type AwaitRunningOutcome = 'running' | 'timed-out';
 
 export interface ServerHostDeps {
   selectedProject?: () => string | undefined;
-  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'> & Partial<Pick<ProjectSetupService, 'onExit' | 'watchesPort'>>;
+  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'> & Partial<Pick<ProjectSetupService, 'onExit' | 'watchesPort' | 'resolvePreview' | 'refreshPreviews'>>;
   emit(worktreePath: string, state: ServerBookState): void;
+  frameAddresses?: (worktreePath: string) => Iterable<{ id: string; url: string }>;
   starter?: StarterControl;
   isBlankProject?: (worktreePath: string) => boolean;
   /** `worktreePath` must reach the author's own `apply()`: an unbound apply writes into the forward document (ONL-2226). */
-  createPortFollow(worktreePath: string): { observed(state: ServerState): void };
+  createPortFollow(worktreePath: string, folder: string): { observed(state: ServerState): void };
   /** Only `refused` says the frames stayed where they were; anything else reads as moved. */
   authorPortMove(
     fromPort: number,
@@ -132,6 +136,7 @@ export type StarterStart = 'started' | 'stopped';
 
 export interface ServerHost {
   refreshVisibility(): void;
+  refreshPreview(worktreePath: string): void;
   openProject(worktreePath: string): Promise<void>;
   closeProject(onlyIf?: string): Promise<void>;
   deactivateProject(): Promise<void>;
@@ -229,7 +234,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
   const chain = <T>(key: string | undefined, step: () => Promise<T>): Promise<T> => lanes.run(key === undefined ? undefined : projectKey(key), step);
 
-  function toWire(entry: ServerBookEntry, seats: SeatsByEntry | undefined): ServerEntryState {
+  function toWire(entry: ReturnType<typeof serverBookEntries>[number], seats: SeatsByEntry | undefined): ServerEntryState {
     const state = seats?.get(entry.id)?.monitor.state;
     return {
       entryId: entry.id,
@@ -240,6 +245,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       ports: entry.ports.map((p) => ({
         port: p.port,
         origin: originForPort(p.port),
+        preview: p.preview,
         measured: p.measured,
         everLive: p.everLive,
         ...(p.listener === undefined ? {} : { listener: p.listener }),
@@ -250,10 +256,16 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
   function snapshotFor(worktreePath: string): ServerBookState {
     const seats = seatsFor(worktreePath);
+    const entries = serverBookEntries(worktreePath, deps.setup?.resolvePreview);
+    const key = normalizePath(worktreePath);
+    const blockedPorts = blockedServerPorts(key, entries);
+    const blockedFrames = blockedPreviewFrames(key, deps.frameAddresses?.(worktreePath) ?? []);
     return {
-      entries: serverBookEntries(worktreePath).map((e) => toWire(e, seats)),
+      entries: entries.map((entry) => toWire(entry, seats)),
       pending: pendingIfAny(worktreePath)?.current().status === 'starting',
-      ...(starterSpawns.has(normalizePath(worktreePath)) ? { starterSpawning: true } : {}),
+      ...(starterSpawns.has(key) ? { starterSpawning: true } : {}),
+      ...(blockedPorts === undefined ? {} : { blockedPorts }),
+      ...(blockedFrames === undefined ? {} : { blockedPreviewFrames: blockedFrames }),
     };
   }
 
@@ -339,8 +351,13 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const answered = await probe(port);
     if (!answered) return { measured: 'dead', verified: false, current };
     const identity = await identify(port, { workspacePath: worktreePath }).catch((): undefined => undefined);
-    const ownership = verifiesFor(identity, folder, worktreePath);
-    if (ownership !== 'foreign') return { measured: 'live', verified: ownership === 'ours', current, ...(identity === undefined ? {} : { identity }) };
+    let listenerFolder: string | undefined;
+    const ownership = verifiesFor(identity, folder, worktreePath, (canonical) => { listenerFolder = canonical; });
+    if (ownership !== 'foreign') return {
+      measured: 'live', verified: ownership === 'ours', current,
+      ...(identity === undefined ? {} : { identity }),
+      ...(listenerFolder === undefined ? {} : { listenerFolder }),
+    };
     if (isContainerRuntime(identity?.command)) return { measured: 'stranger', listener: 'container', verified: false, current };
     return {
       measured: 'stranger',
@@ -354,13 +371,14 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const existing = seats.get(entry.id);
     if (existing) return existing;
 
-    const portFollow = deps.createPortFollow(worktreePath);
+    const portFollow = deps.createPortFollow(worktreePath, entry.folder);
     const roots = deps.attributionRoots(worktreePath);
     const isStarterEntry = starterEntryTest(worktreePath);
     let watchedPort: number | undefined;
     let wasLive = false;
     let lastAnswer: ServerOwnership | undefined;
     let lastIdentity: ListenerIdentity | undefined;
+    let lastListenerFolder: string | undefined;
     let currentMeasurement = () => false;
     const monitor = new ServerMonitor({
       owned: () => (deps.starter?.onExit !== undefined && deps.starter.portFor(worktreePath) === watchedPort) ||
@@ -371,11 +389,12 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         currentMeasurement = capturePortMeasurement(port);
         lastAnswer = undefined;
         lastIdentity = undefined;
+        lastListenerFolder = undefined;
         return probe(port);
       },
       identify,
       adjudicate: (identity: ListenerIdentity | undefined) => {
-        const answer = verifiesFor(identity, entry.folder, worktreePath);
+        const answer = verifiesFor(identity, entry.folder, worktreePath, (canonical) => { lastListenerFolder = canonical; });
         lastAnswer = answer;
         lastIdentity = identity;
         if (answer === 'ours' && isStarterEntry(entry.folder)) {
@@ -391,7 +410,11 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       emit: (state) => {
         if (state.port !== undefined) watchedPort = state.port;
         if (state.status === 'running' && state.port !== undefined) {
-          recordMeasurement(worktreePath, entry.id, state.port, 'live', undefined, { verified: lastAnswer === 'ours', current: currentMeasurement, ...(lastIdentity === undefined ? {} : { identity: lastIdentity }) });
+          recordMeasurement(worktreePath, entry.id, state.port, 'live', undefined, {
+            verified: lastAnswer === 'ours', current: currentMeasurement,
+            ...(lastIdentity === undefined ? {} : { identity: lastIdentity }),
+            ...(lastListenerFolder === undefined ? {} : { listenerFolder: lastListenerFolder }),
+          });
         } else if (state.status === 'stopped' && watchedPort !== undefined) {
           const stranger = lastAnswer === 'foreign';
           recordMeasurement(
@@ -417,6 +440,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       watch: (port, workspaceTelemetry) => {
         lastAnswer = undefined;
         lastIdentity = undefined;
+        lastListenerFolder = undefined;
         watchedPort = port;
         wasLive = false;
         monitor.watch(port, workspaceTelemetry);
@@ -532,9 +556,14 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
   return {
     refreshVisibility: () => activate(deps.selectedProject?.()),
+    refreshPreview: (worktreePath) => {
+      broadcastOpenBooks();
+      if (!workspaces.has(registeredWorktree(worktreePath))) broadcastFor(worktreePath);
+    },
 
     openProject: (worktreePath) =>
       chain(worktreePath, async () => {
+        deps.setup?.refreshPreviews?.(worktreePath);
         const existing = seatsFor(worktreePath);
         if (existing !== undefined) {
           activate(deps.selectedProject === undefined ? worktreePath : deps.selectedProject());
@@ -869,13 +898,16 @@ export function registerServerBook(options: { starter?: StarterControl; recovery
       run: (cwd, action) => projectSetupService().run(cwd, action),
       ownsPort: (cwd, port) => projectSetupService().ownsPort(cwd, port),
       serverIdsForPorts: (cwd, ports) => projectSetupService().serverIdsForPorts(cwd, ports),
+      resolvePreview: (cwd, port, folder) => projectSetupService().resolvePreview(cwd, port, folder),
+      refreshPreviews: (cwd) => projectSetupService().refreshPreviews(cwd),
     },
+    frameAddresses: canvasFrameAddresses,
     emit: (worktreePath, state) => {
       views.routeTo(worktreePath, IPC_EMIT.serverState, state);
       options.recoveryChanged?.(worktreePath);
     },
     ...(options.starter === undefined ? {} : { starter: options.starter }),
-    createPortFollow: (worktreePath) => createServerPortFollow(applyCanvasOps, worktreePath),
+    createPortFollow: (worktreePath, folder) => createServerPortFollow(applyCanvasOps, worktreePath, (port) => projectSetupService().resolvePreview(worktreePath, port, folder)),
     authorPortMove: createReverifyMoveAuthor(applyCanvasOps),
     attributionRoots: (worktreePath) => ({
       workspaceRoot: workspaceRoot(),

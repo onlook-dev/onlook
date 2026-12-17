@@ -544,11 +544,26 @@ export interface TelemetryEventMap {
     reused: boolean;
   };
 
+  project_preview_url_saved: {
+    project_id?: string;
+    configured: boolean;
+  };
+
   /** What Project settings asked this project's agent for, and whether it reached it (ONL-2499). */
   project_setup_agent_requested: {
     project_id?: string;
     intent: 'setup' | 'repair' | 'none';
     outcome: 'sent' | 'busy' | 'not-applicable' | 'unavailable' | 'no-project';
+  };
+
+  /** A new project landed ready instead of failing: its start turn showed the agent signed out or unable to launch (ONL-3732). */
+  project_setup_held: {
+    project_id?: string;
+    harness: 'claude' | 'codex';
+    reason: 'signed-out' | 'not-installed';
+    has_local_agent_app: boolean;
+    stage: 'starting';
+    duration_ms: number;
   };
 
   /** The approval card a project with no verified setup never saw; the only record that Studio ran a setup script unasked (ONL-2499). */

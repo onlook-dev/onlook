@@ -3,6 +3,7 @@ import { Stack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { CharMorphText } from '@studio/chat-ui';
 import { t } from '@studio/i18n';
+import { startHoldLine } from '../agent/startHold.js';
 import { hasJoinedCharacters, shortName, type EmptyCanvasState } from './emptyCanvasState.js';
 import { entranceWrapperPaint, originCss, poseTransform, type Box, type Pose, type WrapperPaint } from './emptyCanvasEntrance.js';
 import { prefersReducedMotion, step, type Spring } from './spring.js';
@@ -590,6 +591,7 @@ function caption(state: Illustrated, long: boolean, hasChat: boolean): { title: 
         body: t('canvas.empty.failed.body'),
       };
     case 'ready':
+      if (state.held !== undefined) return { title: t('canvas.empty.held.title'), body: t(startHoldLine(state.held)) };
       return { title: t('canvas.empty.title'), body: hasChat ? t('canvas.empty.body') : '' };
   }
 }
@@ -701,10 +703,13 @@ function EmptyCanvasIllustration({
   );
 }
 
+const heldLine = (state: EmptyCanvasState): string | undefined => state.kind === 'ready' && state.held !== undefined ? startHoldLine(state.held) : undefined;
+
 const sameState = (a: EmptyCanvasState, b: EmptyCanvasState): boolean =>
   a.kind === b.kind &&
   (a.kind !== 'copying' || (b.kind === 'copying' && a.repo === b.repo)) &&
-  (a.kind !== 'failed' || (b.kind === 'failed' && a.stage === b.stage));
+  (a.kind !== 'failed' || (b.kind === 'failed' && a.stage === b.stage)) &&
+  heldLine(a) === heldLine(b);
 
 /** Fades the art out on a hide instead of dropping it; while leaving it keeps its last state and copy clock. */
 export const EmptyCanvasSlot = memo(function EmptyCanvasSlot({

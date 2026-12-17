@@ -59,7 +59,7 @@ async function registerThrough(
     awaitIdle: async () => 'idle',
     detect: async () => ({ asks: [] }),
     awaitOpen: async () => 'open',
-    awaitStart: async () => ({ kind: 'reported', port: 3000, frame: { kind: 'no-setup' } }),
+    awaitStart: async () => ({ kind: 'reported', preview: { kind: 'port', port: 3000 }, frame: { kind: 'no-setup' } }),
     sendStartIntent: async () => true,
     authorFrame: async () => ({ kind: 'no-setup' }),
     awaitRunning: async () => 'running',
@@ -552,7 +552,7 @@ describe('the tab machine — the copied plan through createProject', () => {
       awaitIdle: async () => 'idle',
       detect: async () => ({ asks: [] }),
       awaitOpen: async () => 'open',
-      awaitStart: async () => ({ kind: 'reported', port: 3000, frame: { kind: 'no-setup' } }),
+      awaitStart: async () => ({ kind: 'reported', preview: { kind: 'port', port: 3000 }, frame: { kind: 'no-setup' } }),
       sendStartIntent: async () => {
         calls.push('sendStartIntent');
         return true;

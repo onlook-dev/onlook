@@ -72,7 +72,7 @@ function signInLine(row: Pick<AgentAppRow, 'id'>, status: 'signed-out' | 'signin
     case 'signed-out':
       return isClaudeCode ? 'onboarding.agentApps.status.signedOut.claude-code' : 'onboarding.agentApps.status.signedOut.browser';
     case 'signing-in':
-      return isClaudeCode ? 'onboarding.agentApps.status.waiting.claude-code' : 'onboarding.agentApps.status.waiting.browser';
+      return 'onboarding.tile.signingIn';
     case 'sign-in-failed':
       return isClaudeCode ? 'onboarding.agentApps.status.signInFailed.claude-code' : 'onboarding.agentApps.status.signInFailed.browser';
   }
@@ -366,7 +366,8 @@ export interface PromptRowState {
   isOpen: boolean;
   isCopied: boolean;
   show: () => void;
-  copy: () => Promise<void>;
+  /** Copies `text` when given, for a prompt that arrived after this render. */
+  copy: (text?: string) => Promise<void>;
 }
 
 /** Copied reads for two seconds after each copy, then the button offers the copy again. */
@@ -382,9 +383,9 @@ export function usePromptRow(writeText: (text: string) => Promise<void>, prompt:
     isOpen,
     isCopied: copied !== null,
     show: () => setOpen(true),
-    copy: async () => {
+    copy: async (text = prompt) => {
       try {
-        await writeText(prompt);
+        await writeText(text);
       } catch {
         return;
       }

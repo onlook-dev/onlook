@@ -6,7 +6,7 @@ const url = 'http://localhost:3000/';
 const empty: ServerBookState = { entries: [], pending: false };
 function server(measured: ServerPortMeasurement, entry: Partial<ServerEntryState> = {}): ServerEntryState {
   return { entryId: 'app', folderName: 'app', ownership: 'agent-started', status: 'stopped', everMeasuredLive: true,
-    ports: [{ port: 3000, origin: url, measured, everLive: true }], ...entry };
+    ports: [{ port: 3000, origin: url, preview: { kind: 'port', port: 3000 }, measured, everLive: true }], ...entry };
 }
 
 it('projects running, stopped and unknown Preview recovery from the matching server measurement', () => {

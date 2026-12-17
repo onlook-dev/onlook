@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { DefaultPatch, EffortLevel, HarnessId } from '@studio/events';
 import { SetupDialogHost } from '../agent-setup/SetupDialogHost.js';
@@ -13,6 +13,7 @@ import { SettingsSections } from './SettingsPane.js';
 import type { ResetTipsRowProps } from './rows.js';
 import { AgentAppsSettings } from './AgentAppsSettings.js';
 import { useSettingsStore } from './store.js';
+import { clearSettingsSetup, useSettingsDialogStore } from './settingsDialogStore.js';
 import { ExperimentalPane, SettingsNavigation, type SettingsPaneId } from './ExperimentalPane.js';
 
 export function redetectForSetup(harness: HarnessId): void {
@@ -75,6 +76,12 @@ export function SettingsSurface(): React.JSX.Element {
     redetectForSetup(harness);
   }, []);
   const close = useCallback((): void => setOpen(null), []);
+  const requestedSetup = useSettingsDialogStore((state) => state.setup);
+  useEffect(() => {
+    if (requestedSetup === null) return;
+    onSetUp(requestedSetup);
+    clearSettingsSetup();
+  }, [requestedSetup, onSetUp]);
 
   const models = {
     value: selected.model,

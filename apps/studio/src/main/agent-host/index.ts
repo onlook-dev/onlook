@@ -121,6 +121,7 @@ import { connectorInventoryProperties, connectorMenuProperties, connectorToolPro
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
+import { startHolds } from '../project-setup/start-holds.js';
 import { noteSetupEvent, noteSetupParked, noteSetupReport, noteSetupStreaming, noteSetupTabClosed, noteSetupTurnStopped, observeSetupCommand } from '../workspace/setup-signals.js';
 import { setProjectHarness, workspaceOrigin } from '../workspace/store.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
@@ -213,7 +214,7 @@ import { recordingQuery } from './recorded-stream.js';
 import { replayedQuery } from './replayed-stream.js';
 import type { StudioToolSinks } from './studio-tools.js';
 import { githubProjectService } from '../github-project/index.js';
-import { projectSetupService } from '../project-setup/service.js';
+import { projectSetupService, resolveProjectPreview } from '../project-setup/service.js';
 import { finalTabClose } from './final-tab-close.js';
 import { harnessStoredAs, STORED_HARNESSES } from './harness.js';
 import { saveAttachment } from '../images/save-attachment.js';
@@ -436,6 +437,7 @@ export class AgentHost {
       return;
     }
     if (!own?.isRestoringTranscript) noteSetupEvent(event);
+    if (own !== undefined && event.cwd !== undefined) startHolds.observe(event.cwd, harnessIdOf(own.harness), event);
     if (own !== undefined && event.type === 'session.settings' && event.connectors !== undefined) {
       if (event.connectors === null) this.connectorInventories.delete(own);
       else {
@@ -1414,7 +1416,13 @@ export class AgentHost {
   async studioPrompt(cwd: string, text: string, context?: string, signal?: AbortSignal): Promise<boolean> {
     const session = await this.restartIfStale(cwd);
     if (session === undefined || signal?.aborted) return false;
-    const sent = session.prompt(text, [], serverStopContext(cwd, context), 'studio');
+    const endStart = startHolds.beginStart(cwd);
+    let sent: boolean;
+    try {
+      sent = session.prompt(text, [], serverStopContext(cwd, context), 'studio');
+    } finally {
+      endStart();
+    }
     const record = knownProject(cwd);
     if (sent && record !== undefined && opensSetupSteps({ text, ...(context === undefined ? {} : { context }) })) {
       recordSetupStepsShown({ repoIdentity: record.repoIdentity, sessionId: session.id, harness: session.harness });
@@ -1597,9 +1605,9 @@ export class AgentHost {
       }),
       onServerRunning: async (port, reportedCwd) => {
         if (own.current !== undefined && this.sessions.get(cwd) !== own.current) return;
-        const { seated, starterPortAtReport } = reportRunningServer(cwd, workspace.repoIdentity, port, reportedCwd);
+        const { seated, starterPortAtReport, folder } = reportRunningServer(cwd, workspace.repoIdentity, port, reportedCwd);
         // After the report has seated the server: the machine's next move is `awaitRunning`.
-        const frame = await seated.then(() => noteSetupReport(cwd, port ?? DEFAULT_DEV_PORT));
+        const frame = await seated.then(() => noteSetupReport(cwd, resolveProjectPreview(cwd, port ?? DEFAULT_DEV_PORT, folder)));
         return starterPortAtReport === undefined || starterPortAtReport === port
           ? { frame }
           : { retiringStarterPort: starterPortAtReport, frame };
