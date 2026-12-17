@@ -252,7 +252,7 @@ test('canvas share only accepts commands from the current request, project and a
   }
 });
 
-test.each([false, true])('canvas share learns its own sign-in epoch only before cancellation (%s)', async (cancelled) => {
+for (const cancelled of [false, true]) test(`canvas share learns its own sign-in epoch only before cancellation: ${cancelled ? 'cancelled' : 'continued'}`, async () => {
   registerCanvasHandlers();
   const snapshot = spyOn(canvasHost, 'snapshotOf').mockResolvedValue({ doc: {
     schemaVersion: 1, docId: 'fixture-doc', revision: 1, pages: {}, nodes: {

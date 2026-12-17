@@ -64,7 +64,7 @@ async function mount(children: React.ReactNode, requiresSession = false, editor 
 }
 
 describe('account access gate', () => {
-  it.each([false, true])('routes the canvas sign-in dialog to its request (cancelled: %s)', async (cancelled) => {
+  for (const cancelled of [false, true]) it(`routes the canvas sign-in dialog to its request: ${cancelled ? 'cancelled' : 'continued'}`, async () => {
     const cloud = fixture();
     const signInForShare = mock(async (_method: SignInMethod) => ({ ok: true } as const));
     const cancel = mock(() => {});
