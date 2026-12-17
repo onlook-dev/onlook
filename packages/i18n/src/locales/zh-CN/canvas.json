@@ -48,6 +48,7 @@
   "canvas.share.open": "打开链接",
   "canvas.share.copied": "已复制",
   "canvas.share.update": "更新链接",
+  "canvas.share.retry": "重试",
   "canvas.share.stop": "停止共享",
   "canvas.share.again": "再次共享",
   "canvas.share.visibleData": "知道链接的任何人都可以看到此框架显示的内容，包括登录后可见的信息。",

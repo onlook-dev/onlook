@@ -48,6 +48,7 @@
   "canvas.share.open": "Open link",
   "canvas.share.copied": "Copied",
   "canvas.share.update": "Update",
+  "canvas.share.retry": "Try again",
   "canvas.share.stop": "Stop sharing",
   "canvas.share.again": "Share again",
   "canvas.share.visibleData": "Anyone with the link can see what this Frame shows, including information visible when signed in.",

@@ -4,6 +4,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { VStack, HStack } from '@astryxdesign/core/Layout';
 import { Switch } from '@astryxdesign/core/Switch';
+import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
 import { shareCommands, shareLink, type CanvasShareView, type ShareCommand, type ShareFinding, type ShareIssue, type ShareSnapshot } from '@studio/events';
 import { t } from '@studio/i18n';
@@ -26,7 +27,7 @@ const PHASE_KEYS = {
 } as const satisfies Record<ShareSnapshot['phase'], string>;
 
 const COMMAND_KEYS = {
-  share: 'canvas.menu.share', recheck: 'canvas.share.checking', cancel: 'canvas.share.cancel', retry: 'account.retry',
+  share: 'canvas.menu.share', recheck: 'canvas.share.checking', cancel: 'canvas.share.cancel', retry: 'canvas.share.retry',
   dismiss: 'canvas.share.dismiss', update: 'canvas.share.update', stop: 'canvas.share.stop', 'share-again': 'canvas.share.again',
 } as const satisfies Record<ShareCommand, string>;
 
@@ -74,7 +75,7 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
         {link ? <HStack align="center" justify="between"><Text size="sm" data-testid="canvas-share-url" color="secondary" style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{link.url.slice('https://'.length)}</Text>
           <IconButton label={t('canvas.share.open')} size="sm" variant="ghost" icon={<Icon icon={OpenExternalIcon} size="sm" color="inherit" />} onClick={() => { window.open(link.url, '_blank', 'noopener'); }} />
         </HStack>
-          : moving ? <progress aria-label={status} className="canvas-share-progress" /> : <Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text>}
+          : moving ? <span aria-hidden="true" className="canvas-share-progress" /> : <Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text>}
       </div>
       <HStack justify="between" align="center" className="canvas-share-strip">
         <HStack gap={2} align="center">
@@ -92,9 +93,9 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
     {snapshot.phase === 'disabled' && <Text size="sm" color="secondary">{t('canvas.share.disabledReason')}</Text>}
     <div className="canvas-share-actions">
       {copy}
-      {moving && <Button label={t(PHASE_KEYS[snapshot.phase])} size="sm" isLoading isDisabled />}
+      {moving && <Button icon={<Spinner size="sm" shade="subtle" />} label={t(PHASE_KEYS[snapshot.phase])} size="sm" isDisabled />}
       {snapshot.phase === 'needs-review' && <Button icon={<Icon icon={ShareChatIcon} size="sm" color="inherit" />} label={t(fixing ? 'canvas.share.viewChat' : 'canvas.share.fixInChat')} size="sm" variant={fixing ? 'secondary' : 'primary'} isDisabled={!fixing && pending} onClick={fixing ? viewChat : fix} />}
-      {(snapshot.phase === 'failed' || snapshot.phase === 'shared' && issue) && <Button icon={<Icon icon={ReloadIcon} size="sm" color="inherit" />} label={t(COMMAND_KEYS.retry)} size="sm" variant="secondary" isDisabled={pending} onClick={() => command(snapshot.phase === 'shared' ? 'update' : 'retry')} />}
+      {(snapshot.phase === 'failed' || snapshot.phase === 'shared' && issue) && <Button icon={<Icon icon={ReloadIcon} size="sm" color="inherit" />} label={t(COMMAND_KEYS.retry)} size="sm" variant="outline" isDisabled={pending} onClick={() => command(snapshot.phase === 'shared' ? issue === 'stop' ? 'stop' : 'update' : 'retry')} />}
       {snapshot.phase === 'shared' && !issue && outOfDate && <Button icon={<Icon icon={ReloadIcon} size="sm" color="inherit" />} size="sm" variant="primary" label={t(COMMAND_KEYS.update)} isDisabled={pending} onClick={() => command('update')} />}
     </div>
   </VStack>;

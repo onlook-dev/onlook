@@ -26,7 +26,14 @@
 .canvas-share-dot[data-tone="warning"] { background: var(--color-warning); }
 .canvas-share-dot[data-tone="error"] { background: var(--color-error); }
 
-.canvas-share-progress { width: 78%; height: 12px; vertical-align: middle; }
+.canvas-share-progress {
+  display: inline-block;
+  width: 78%;
+  height: 12px;
+  vertical-align: middle;
+  border-radius: var(--radius-element);
+  background: linear-gradient(90deg, var(--color-border), var(--color-text-gray), var(--color-border));
+}
 .canvas-share-actions { display: flex; gap: var(--spacing-2); margin-block-start: var(--spacing-1); }
 .canvas-share-actions:empty { display: none; }
 .canvas-share-actions > button { flex: 1 1 0; min-width: 0; min-height: 32px; }
