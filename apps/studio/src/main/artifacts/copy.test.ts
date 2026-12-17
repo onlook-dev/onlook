@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, it } from 'bun:test';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
-import type { ArtifactNode, CanvasOp } from '@studio/events';
+import type { CanvasOp, SampleNode } from '@studio/events';
 import { createArtifactStore } from './store.js';
 import { resetArtifactIndexCache } from './state.js';
 import { forkArtifact, prepareArtifactPlacements } from './copy.js';
@@ -12,7 +12,7 @@ it('authoritative existing placement preserves saved identity and count', async 
   const source = await store.create({title: 'Canonical title', html: '<h1>Shared</h1>'});
   if ('code' in source) throw new Error(source.reason);
   const seed = duplicate(source.id);
-  if (seed.type !== 'duplicate' || seed.node.kind !== 'artifact') throw new Error('Expected node');
+  if (seed.type !== 'duplicate' || seed.node.kind !== 'sample') throw new Error('Expected node');
   const {provenance: _provenance, ...node} = seed.node;
   const create = {type: 'create' as const, node};
   const prepared = await prepareArtifactPlacements(store, [create, {...create, node: {...node, id: crypto.randomUUID()}}]);
@@ -21,8 +21,8 @@ it('authoritative existing placement preserves saved identity and count', async 
   expect((await store.list()).map((row) => row.id)).toEqual([source.id]);
   for (const op of prepared.ops) {
     expect(op.type).toBe('create');
-    if (op.type !== 'create' || op.node.kind !== 'artifact') throw new Error('Expected placement');
-    expect(op.node.content.artifactId).toBe(source.id);
+    if (op.type !== 'create' || op.node.kind !== 'sample') throw new Error('Expected placement');
+    expect(op.node.content.sampleId).toBe(source.id);
     expect(op.node.content.title).toBe('Canonical title');
   }
   await store.writePage(source.id, '<h1>Shared edit</h1>');
@@ -59,12 +59,12 @@ afterAll(() => {
 });
 
 function duplicate(artifactId: string, pagePath = 'pages/index.html'): CanvasOp {
-  const node: ArtifactNode = { kind: 'artifact', id: crypto.randomUUID(), pageId: 'pg_main', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: { artifactId, title: 'Idea', pagePath } };
+  const node: SampleNode = { kind: 'sample', id: crypto.randomUUID(), pageId: 'pg_main', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: { sampleId: artifactId, title: 'Idea', pagePath } };
   return { type: 'duplicate', node: { ...node, provenance: { from: artifactId, at: new Date().toISOString() } } };
 }
 
 const duplicatedIds = (ops: readonly CanvasOp[]): string[] =>
-  ops.flatMap((op) => op.type === 'duplicate' && op.node.kind === 'artifact' ? [op.node.content.artifactId] : []);
+  ops.flatMap((op) => op.type === 'duplicate' && op.node.kind === 'sample' ? [op.node.content.sampleId] : []);
 
 it('new placements use the latest dimensions while duplicates keep their rectangle and forks inherit the size', async () => {
   const store = createArtifactStore();
@@ -95,11 +95,11 @@ it('duplicates and pastes share the source identity, so one edit shows in every 
   if (!prepared.ok) return;
   expect(duplicatedIds(prepared.ops)).toEqual([original.id, original.id]);
   for (const op of prepared.ops) {
-    if (op.type !== 'duplicate' || op.node.kind !== 'artifact') throw new Error('Expected duplicate');
+    if (op.type !== 'duplicate' || op.node.kind !== 'sample') throw new Error('Expected duplicate');
     expect(op.node.content.title).toBe('Renamed idea');
   }
   expect((await store.list()).map((record) => record.id)).toEqual([original.id]);
-  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'artifacts'))).toEqual([original.id]);
+  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'samples'))).toEqual([original.id]);
   await store.writePage(original.id, '<h1>Changed</h1>');
   expect(await store.readPage(duplicatedIds(prepared.ops)[0]!, 'pages/index.html')).toBe('<h1>Changed</h1>');
 });
@@ -112,7 +112,7 @@ it('refuses the whole group, placing and minting nothing, when one member is mis
   if ('code' in second) throw new Error(second.reason);
   expect(await prepareArtifactPlacements(store, [duplicate(original.id), duplicate(second.id), duplicate('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa')])).toMatchObject({ ok: false });
   expect((await store.list()).map((record) => record.id).sort()).toEqual([original.id, second.id].sort());
-  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'artifacts')).sort()).toEqual([original.id, second.id].sort());
+  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'samples')).sort()).toEqual([original.id, second.id].sort());
 });
 
 it('refuses to duplicate a newer-reader record or an unlisted page, leaving the record unchanged', async () => {
@@ -120,7 +120,7 @@ it('refuses to duplicate a newer-reader record or an unlisted page, leaving the 
   const created = await store.create({ title: 'Idea', html: '<h1>Idea</h1>' });
   if ('code' in created) throw new Error(created.reason);
   expect(await prepareArtifactPlacements(store, [duplicate(created.id, 'pages/unlisted.html')])).toMatchObject({ ok: false });
-  const path = join(process.env['STUDIO_STATE_ROOT']!, 'artifacts', created.id, 'manifest.json');
+  const path = join(process.env['STUDIO_STATE_ROOT']!, 'samples', created.id, 'manifest.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
   manifest.minReaderVersion = 99;
   const bytes = JSON.stringify(manifest);

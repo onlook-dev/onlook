@@ -16,6 +16,7 @@ import { wslProject } from '../env/wsl.js';
 import { forkWslStarter, occupiedWslStarterPorts } from './wsl.js';
 import { ensureWslEnvironment } from '../env/wsl-env.js';
 import { servesPlainFolder } from '../workspace/store.js';
+import { wakeFramesServedOn } from '../frames/activity.js';
 
 const logger = log('starter');
 
@@ -62,6 +63,7 @@ export function registerStarter(): StarterHost {
       return servesPlainFolder(worktree) ? staticServer() : starterModulePath(worktree, staticServer);
     },
   });
+  runner.onReload((_cwd, port) => { void wakeFramesServedOn(port); });
   app.on('child-process-gone', (_event, details) => {
     if (!details.name?.startsWith(STARTER_SERVICE_PREFIX)) return;
     logger.warn('starter child gone', { reason: details.reason, exit_code: details.exitCode });

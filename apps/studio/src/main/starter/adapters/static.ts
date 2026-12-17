@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { writeAtomicFile } from '../../fs-atomic.js';
-import { STARTER_BACKSTOP_JS, STARTER_PORT_GUARD_JS, STARTER_SERVER_FILE } from '../scaffold.js';
+import { STARTER_BACKSTOP_JS, STARTER_PORT_GUARD_JS, STARTER_RELOADED_LINE, STARTER_SERVER_FILE } from '../scaffold.js';
 import type { StarterAdapter } from '../adapter.js';
 
 // The page copy is the user's file from the init commit, and main cannot import the renderer's `strings.ts`.
@@ -234,6 +234,7 @@ function changed(name) {
         clients.delete(socket);
       }
     }
+    console.log('${STARTER_RELOADED_LINE}');
   }, 50);
 }
 try {

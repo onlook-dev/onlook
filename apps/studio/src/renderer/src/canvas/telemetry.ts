@@ -52,16 +52,16 @@ export function reportSectionsCreated(method: 'tool' | 'paste' | 'duplicate', co
   sendTelemetry({ event: 'section_created', properties: { ...telemetryProjectFields(), method, count } });
 }
 
-/** The artifact itself came into being; its title never rides (ONL-2568). */
-export function reportArtifactCreated(method: Exclude<ArtifactCreateMethod, 'agent'>): void {
+/** The Sample itself came into being; its title never rides (ONL-2568). */
+export function reportSampleCreated(method: Exclude<ArtifactCreateMethod, 'agent'>): void {
   sendTelemetry({
     event: 'artifact_created',
     properties: { ...telemetryProjectFields(), method },
   });
 }
 
-/** A node placed for an artifact that already existed. */
-export function reportArtifactsPlaced(
+/** A node placed for a Sample that already existed. */
+export function reportSamplesPlaced(
   method: Exclude<ArtifactCreateMethod, 'agent'>,
   count: number,
 ): void {

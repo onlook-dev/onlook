@@ -72,7 +72,7 @@ describe('statusLines', () => {
 
   it('a line for an added object names its kind, unless its name already does', () => {
     expect(statusSubject({ kind: 'browser', name: 'Pricing' })).toEqual({ name: 'Pricing', noun: 'browser' });
-    expect(statusSubject({ kind: 'artifact', name: '', title: 'Pricing', artifactId: 'a1' })).toEqual({ name: 'Pricing', noun: 'artifact' });
+    expect(statusSubject({ kind: 'sample', name: '', title: 'Pricing', sampleId: 'a1' })).toEqual({ name: 'Pricing', noun: 'sample' });
     expect(statusSubject({ kind: 'text', name: '', text: 'Hello there' })).toEqual({ name: 'Hello there', noun: 'text' });
     expect(statusSubject({ kind: 'browser', name: '' }).noun).toBeUndefined();
     expect(statusSubject({ kind: 'image', name: '' }).noun).toBeUndefined();

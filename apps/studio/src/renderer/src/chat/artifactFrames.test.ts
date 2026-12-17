@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { ArtifactNode, BrowserNode, CanvasDoc, TextNode } from '@studio/events';
+import type { BrowserNode, CanvasDoc, SampleNode, TextNode } from '@studio/events';
 import { defaultTextBox } from '@studio/events';
 import { artifactTag } from '../nodeLabel.js';
 import type { StringKey, StringParams } from '@studio/i18n';
@@ -38,25 +38,25 @@ function note(id: string, pageId: string): TextNode {
   };
 }
 
-/** `name` is blank as `addArtifact` mints it; the title is what a chip shows (ONL-2568). */
+/** `name` is blank as `addSample` mints it; the title is what a chip shows (ONL-2568). */
 function artifact(
   id: string,
   pageId: string,
   title = id,
   name = '',
   artifactId = `art-${id}`,
-): ArtifactNode {
+): SampleNode {
   return {
     id,
     pageId,
-    kind: 'artifact',
+    kind: 'sample',
     name,
     x: 0,
     y: 0,
     width: 480,
     height: 640,
     order: 0,
-    content: { artifactId, title },
+    content: { sampleId: artifactId, title },
   };
 }
 
@@ -146,7 +146,7 @@ describe('which transcript chips wear the artifact treatment', () => {
     const nodes = [artifact('one', 'pg_a', 'Pricing', 'Checkout')];
 
     expect(artifactFrameNames(nodes, translate)).toBe('Pricing');
-    expect(artifactFrameNames(nodes, translate, new Map([[nodes[0]!.content.artifactId, 'Renamed sketch']]))).toBe('Renamed sketch');
+    expect(artifactFrameNames(nodes, translate, new Map([[nodes[0]!.content.sampleId, 'Renamed sketch']]))).toBe('Renamed sketch');
     expect(nodes[0]!.name).toBe('Checkout');
     expect(nodes[0]!.content.title).toBe('Pricing');
   });

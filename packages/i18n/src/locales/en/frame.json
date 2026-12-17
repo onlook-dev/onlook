@@ -26,7 +26,7 @@
   "frame.health.failed.back": "Back to {home}",
   "frame.health.loading.label": "Starting your app",
   "frame.menu.label": "Frame options",
-  "frame.kind.htmlArtifact": "HTML Artifact",
+  "frame.kind.htmlArtifact": "HTML Sample",
   "frame.size.mobile": "Mobile",
   "frame.size.tablet": "Tablet",
   "frame.size.desktop": "Desktop",

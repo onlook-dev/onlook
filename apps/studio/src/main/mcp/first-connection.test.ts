@@ -24,7 +24,7 @@ const HOUR = 60 * 60_000;
 const HERMES = { key: appKeyOfClient('Hermes Agent'), label: undefined };
 const CLAUDE_CODE = { key: appKeyOfClient('claude-code'), label: 'Claude Code' };
 const PROJECTS: Front = { kind: 'projects', count: 2 };
-const on = { isOn: () => true, front: (): Front => PROJECTS };
+const on = { front: (): Front => PROJECTS };
 const fresh = (): { keys: string[]; wasInUse: boolean } => ({ keys: [], wasInUse: false });
 
 /** The record as Onlook opens it, on a data folder as an earlier launch left it. */
@@ -158,29 +158,6 @@ describe('the first reply to an app’s first connection', () => {
     expect(replies.firstReply('claude-desktop.claude.b', "the person's Mac")).toBeUndefined();
   });
 
-  test('is held, not spent, while agent app setup is off', () => {
-    let isOn = false;
-    const replies = createFirstReplies(createConnectedApps({ store: storeIn(), seed: fresh }), { isOn: () => isOn, front: () => PROJECTS });
-    replies.connected('s', HERMES);
-    expect(replies.firstReply('s', 'this Mac')).toBeUndefined();
-    isOn = true;
-    expect(replies.firstReply('s', 'this Mac')).toBeDefined();
-  });
-
-  test('never goes to an app that has been connecting since before agent app setup was turned on', () => {
-    let isOn = false;
-    let at = DAY;
-    const replies = createFirstReplies(createConnectedApps({ store: storeIn(), now: () => at, seed: fresh }), { isOn: () => isOn, front: () => PROJECTS });
-    expect(replies.connected('weeks-ago', HERMES)).toBe('new');
-    expect(replies.firstReply('weeks-ago', 'this Mac')).toBeUndefined();
-    at += 21 * 24 * HOUR;
-    isOn = true;
-    replies.connected('today', HERMES);
-    expect(replies.firstReply('today', 'this Mac')).toBeUndefined();
-    replies.connected('just-set-up', CLAUDE_CODE);
-    expect(replies.firstReply('just-set-up', 'this Mac')).toBeDefined();
-  });
-
   test('never goes to an app that connects every day and makes its first call days later', () => {
     let at = DAY;
     const replies = createFirstReplies(createConnectedApps({ store: storeIn(), now: () => at, seed: fresh }), on);
@@ -219,7 +196,6 @@ describe('the first reply to an app’s first connection', () => {
 
   test('still opens the reply when what is in front can’t be read', () => {
     const replies = createFirstReplies(createConnectedApps({ store: storeIn(), seed: fresh }), {
-      isOn: () => true,
       front: () => {
         throw new Error('no tabs yet');
       },

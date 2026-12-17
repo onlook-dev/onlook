@@ -9,9 +9,9 @@ import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
-import type { OutsideAgentClientApp } from '../telemetry/events.js';
+import type { OutsideAgentClientApp, OutsideAgentGuideReader } from '../telemetry/events.js';
 import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, appOfSession, kindOf, kindOfSession, macFor, sessionPolicy, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryCallId, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -19,6 +19,7 @@ import { bridgeSource } from './bridge-source.js';
 import { publishStdioBridge } from './stdio.js';
 import { endAgentSession, hearFollowChanges } from './cursor-tools.js';
 import { registerTools, revealProject } from './tools.js';
+import { endAgentVisits } from './visit-telemetry.js';
 import { hostedExecutor } from './hosted.js';
 import { offerAgentRelay } from '../cloud/index.js';
 import { dialogParent } from '../window/host.js';
@@ -47,20 +48,27 @@ function sessionField(sessionId: string | undefined): { mcp_session_id?: string 
   return id === undefined ? {} : { mcp_session_id: id };
 }
 
+function callField(sessionId: string | undefined, requestId: string | number | undefined): { call_id?: string } {
+  const id = telemetryCallId(sessionId, requestId);
+  return id === undefined ? {} : { call_id: id };
+}
+
 /** @parked ONL-2765 */
 export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: Via, seat?: string, appName?: string): McpServer {
   if (via === 'cloud' && seat !== undefined) firstReplies?.seated(seat, { key: appKeyOf(clientKind, appName), label: outsideAgentDisplayName(from) ?? undefined });
   const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
+  const clientApp = via === 'local' ? appOfSession(seat) : appOf(appName);
   registerTools(
     server,
     clientKind,
     {
-      called: (tool, ended, durationMs) => {
-        const from = via === 'local' ? { ...appField(appOfSession(seat)), ...sessionField(seat) } : appField(appOf(appName));
+      called: (tool, ended, durationMs, requestId) => {
+        const from = via === 'local' ? { ...appField(clientApp), ...sessionField(seat), ...callField(seat, requestId) } : appField(clientApp);
         capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), ...from, tool, ...ended, via, duration_ms: durationMs });
         reportAgentAppActivity(clientKind, 'called', via);
       },
       firstReply: firstReplyIn(seat, via),
+      ...(clientApp === undefined ? {} : { app: clientApp }),
     },
     from,
     seat,
@@ -72,7 +80,7 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
 let asking: Promise<unknown> = Promise.resolve();
 
 /** One dialog at a time, in front of everything: the person is in their agent app, waiting on this answer. */
-function askToConnect(request: { label: string; isSelfNamed: boolean; process: string }, signal: AbortSignal): Promise<boolean> {
+function askToConnect(request: { label: string; isSelfNamed: boolean; process: string; isWsl: boolean }, signal: AbortSignal): Promise<boolean> {
   const turn = asking.then(async () => {
     if (signal.aborted) return false;
     app.focus({ steal: true });
@@ -82,7 +90,7 @@ function askToConnect(request: { label: string; isSelfNamed: boolean; process: s
     const options: Electron.MessageBoxOptions = {
       type: 'question',
       title: t('app.name'),
-      message: t(request.isSelfNamed ? 'onboarding.agentApps.approve.messageSelfNamed' : 'onboarding.agentApps.approve.message', { app: request.label, process: request.process }),
+      message: t(request.isWsl ? 'onboarding.agentApps.approve.messageWsl' : request.isSelfNamed ? 'onboarding.agentApps.approve.messageSelfNamed' : 'onboarding.agentApps.approve.message', { app: request.label, process: request.process }),
       detail: t('onboarding.agentApps.approve.detail'),
       buttons: [t('onboarding.agentApps.approve.approve'), t('onboarding.agentApps.approve.deny')],
       defaultId: 0,
@@ -105,6 +113,15 @@ function noteSignIn(answer: SignInAnswer): void {
   capture('outside_agent_local_sign_in', { client_kind: clientKindOf(answer.clientId), outcome: answer.outcome, via: answer.via });
 }
 
+const guideReaders = new Set<OutsideAgentGuideReader>();
+
+function noteGuideRead(userAgent: string | undefined): void {
+  const reader = guideReaderOf(userAgent);
+  if (guideReaders.has(reader) || !capture('outside_agent_setup_guide_read', { reader })) return;
+  guideReaders.add(reader);
+  logger.info('mcp setup guide read', { reader });
+}
+
 export async function startOutsideAgentServer(): Promise<void> {
   let isFollowHeard = false;
   const hearFollow = (): void => {
@@ -114,10 +131,7 @@ export async function startOutsideAgentServer(): Promise<void> {
   };
   const connectionFile = join(stateRoot(), 'mcp.json');
   const localAuth = createLocalAuth({ store: join(stateRoot(), 'mcp-sign-ins.json'), ask: askToConnect, onAnswer: noteSignIn, onChange: () => noteLocalSignIns() });
-  firstReplies = createFirstReplies(connectedAppsIn({ root: stateRoot(), connectionFile }, { approvals: () => localAuth.approvals(), hasOnboarded: () => readOnboardingState().hasOnboarded }), {
-    isOn: () => flagOn('outside-agent-setup'),
-    front: frontNow,
-  });
+  firstReplies = createFirstReplies(connectedAppsIn({ root: stateRoot(), connectionFile }, { approvals: () => localAuth.approvals(), hasOnboarded: () => readOnboardingState().hasOnboarded }), { front: frontNow });
   whenFlagOn('cloud-mcp', () => {
     hearFollow();
     offerAgentRelay(hostedExecutor((kind, from, seat, appName) => serverFor(kind, from, 'cloud', seat, appName)), { appVersion: app.getVersion() });
@@ -139,13 +153,15 @@ export async function startOutsideAgentServer(): Promise<void> {
   const running = await startMcpServer({
     port,
     connectionFile,
-    localAuth: () => (flagOn('outside-agent-setup') ? localAuth : undefined),
-    guide: (connection) => (flagOn('outside-agent-setup') ? setupGuide({ url: connection.url, connectionFile }) : undefined),
+    localAuth,
+    guide: (connection) => setupGuide({ url: connection.url, connectionFile }),
+    onGuideRead: noteGuideRead,
     build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), 'local', sessionId),
     ...sessionPolicy(shownTo),
     onSessionEnd: (sessionId) => {
       firstReplies?.ended(sessionId);
       endAgentSession(sessionId);
+      void endAgentVisits(sessionId);
     },
     onConnect: (client, sessionId, authorization) => {
       const approval = localAuth.approvalFor(authorization);

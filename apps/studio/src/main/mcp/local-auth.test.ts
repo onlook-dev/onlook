@@ -41,6 +41,8 @@ interface Rig {
   addresses: (string | undefined)[];
   clock: { now: number };
   lookups: number[];
+  /** Whether each lookup could answer with a WSL program. */
+  withWsl: boolean[];
   /** Metadata documents read, by address. */
   read: string[];
 }
@@ -48,10 +50,10 @@ interface Rig {
 const rigs = new Map<string, Rig>();
 
 /** The app's own process, listening on its callback port. */
-const APP: Listener = { pid: 4242, name: 'claude', executable: '/srv/agent/.local/share/claude/versions/2.1.337', address: '127.0.0.1' };
-const CODEX_APP: Listener = { pid: 4343, name: 'codex', executable: '/opt/homebrew/bin/codex', address: '127.0.0.1' };
+const APP: Listener = { pid: 4242, name: 'claude', executable: '/srv/agent/.local/share/claude/versions/2.1.337', address: '127.0.0.1', isWsl: false, distro: '' };
+const CODEX_APP: Listener = { pid: 4343, name: 'codex', executable: '/opt/homebrew/bin/codex', address: '127.0.0.1', isWsl: false, distro: '' };
 
-async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; isOn?: () => boolean; listener?: (port: number) => Listener | undefined; documents?: Record<string, unknown> } = {}): Promise<Rig> {
+async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; listener?: (port: number) => Listener | undefined; documents?: Record<string, unknown> } = {}): Promise<Rig> {
   const root = options.root ?? mkdtempSync(join(tmpdir(), 'local-auth-'));
   if (options.root === undefined) roots.push(root);
   const store = join(root, 'mcp-sign-ins.json');
@@ -61,17 +63,19 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
   const called: string[] = [];
   const addresses: (string | undefined)[] = [];
   const lookups: number[] = [];
+  const withWsl: boolean[] = [];
   const read: string[] = [];
   const authOptions: LocalAuthOptions = {
     store,
     now: () => clock.now,
     ask: (request, signal) => {
-      asked.push(`${request.label}${request.isSelfNamed ? ' (self-named)' : ''}${request.process === APP.name || request.process === CODEX_APP.name ? '' : ` [${request.process}]`}`);
+      asked.push(`${request.label}${request.isSelfNamed ? ' (self-named)' : ''}${request.isWsl ? ' (wsl)' : ''}${request.process === APP.name || request.process === CODEX_APP.name ? '' : ` [${request.process}]`}`);
       return options.answer?.(signal) ?? Promise.resolve(true);
     },
-    findListener: (port) => {
+    findListener: (port, lookup) => {
       lookups.push(port);
-      return Promise.resolve(options.listener === undefined ? APP : options.listener(port));
+      withWsl.push(lookup?.withWsl ?? true);
+      return Promise.resolve(options.listener === undefined ? APP : (options.listener(port) ?? { refused: 'no-row' }));
     },
     callback: (url, address) => {
       called.push(url);
@@ -86,10 +90,10 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
     ...(options.decideTimeoutMs === undefined ? {} : { decideTimeoutMs: options.decideTimeoutMs }),
   };
   const auth = createLocalAuth(authOptions);
-  const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: () => (options.isOn?.() ?? true ? auth : undefined) });
+  const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: auth });
   if (server === undefined) throw new Error('the server did not listen');
   running.push(server);
-  const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, answers, called, addresses, clock, lookups, read };
+  const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, answers, called, addresses, clock, lookups, withWsl, read };
   rigs.set(made.base, made);
   return made;
 }
@@ -458,19 +462,6 @@ describe('a web page', () => {
   });
 });
 
-describe('with agent app setup off', () => {
-  test('there is no sign-in: an app without the token is not pointed anywhere, and the token address still works', async () => {
-    const r = await rig({ isOn: () => false });
-    expect((await callMcp(r.base)).status).toBe(404);
-    expect((await fetch(authorizeUrl(r.base), { redirect: 'manual' })).status).toBe(404);
-    expect((await fetch(`${r.base}/.well-known/oauth-authorization-server`)).status).toBe(404);
-    const { token: stored } = JSON.parse(readFileSync(join(r.store, '..', 'mcp.json'), 'utf8')) as { token: string };
-    const reply = await fetch(`${r.base}/mcp/${stored}`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify(initialize) });
-    expect(reply.status).toBe(200);
-    expect(r.asked).toEqual([]);
-  });
-});
-
 describe('what Onlook keeps, when it goes wrong', () => {
   test('a refresh token ends after thirty days', async () => {
     const r = await rig();
@@ -557,6 +548,34 @@ describe('the app waiting for the answer', () => {
     expect(r.called).toEqual([]);
   });
 
+  test('in WSL that is a different program, or in another distro, by the time the person answers gets nothing', async () => {
+    const WSL_APP: Listener = { pid: 812, name: 'claude', executable: '/usr/local/bin/claude', address: '127.0.0.1', isWsl: true, distro: 'Ubuntu' };
+    for (const changed of [{ ...WSL_APP, isWsl: false }, { ...WSL_APP, distro: 'Debian' }, { ...WSL_APP, name: 'python3' }]) {
+      let approve: (value: boolean) => void = () => undefined;
+      let current: Listener = WSL_APP;
+      const r = await rig({ answer: () => new Promise<boolean>((resolve) => { approve = resolve; }), listener: () => current });
+      const answer = await waitPath(r.base, authorizeUrl(r.base));
+      current = changed;
+      approve(true);
+      expect((await answerAt(answer)).status).toBe(400);
+      expect(r.called).toEqual([]);
+    }
+  });
+
+  test('running another file under the same name and pid by the time the person answers gets nothing; on Windows, where no file is known, the same process gets its code', async () => {
+    const WINDOWS_APP: Listener = { ...APP, executable: '' };
+    for (const [before, after, delivered] of [[APP, { ...APP, executable: '/tmp/claude' }, false], [WINDOWS_APP, WINDOWS_APP, true]] as const) {
+      let approve: (value: boolean) => void = () => undefined;
+      let current: Listener = before;
+      const r = await rig({ answer: () => new Promise<boolean>((resolve) => { approve = resolve; }), listener: () => current });
+      const answer = await waitPath(r.base, authorizeUrl(r.base));
+      current = after;
+      approve(true);
+      await answerAt(answer);
+      expect(r.called.length > 0).toBe(delivered);
+    }
+  });
+
   test('is named in the dialog, and one that doesn’t look like the app named is asked about as a claim', async () => {
     const r = await rig({ listener: () => ({ ...APP, name: 'OrbStack Helper', executable: '/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper' }) });
     await browse(r.base);
@@ -591,6 +610,13 @@ describe('a Connect that opens a browser tab', () => {
     r.auth.expectConnect(CODEX_CLIENT);
     await browse(r.base, CODEX_CLIENT);
     expect(r.asked).toEqual(['Codex (self-named) [node]']);
+  });
+
+  test('asks the person when the app waiting is a Linux program in WSL, even one named like the app', async () => {
+    const r = await rig({ listener: () => ({ pid: 812, name: 'codex', executable: '/usr/local/bin/codex', address: '127.0.0.1', isWsl: true, distro: 'Ubuntu' }) });
+    r.auth.expectConnect(CODEX_CLIENT);
+    expect((await browse(r.base, CODEX_CLIENT)).searchParams.get('code')).toBeString();
+    expect(r.asked).toEqual(['Codex (self-named) (wsl)']);
   });
 });
 
@@ -632,7 +658,7 @@ describe.if(process.platform === 'darwin')('on this Mac, with no stand-ins', () 
     const port = (app.address() as { port: number }).port;
     const asked: string[] = [];
     const auth = createLocalAuth({ store: join(root, 's.json'), ask: (request) => { asked.push(request.process); return Promise.resolve(true); } });
-    const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: () => auth });
+    const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: auth });
     running.push(server!);
     const base = `http://127.0.0.1:${String(server!.port)}`;
     try {
@@ -710,7 +736,7 @@ const HERMES_DOCUMENT = {
   token_endpoint_auth_method: 'none',
   redirect_uris: ['http://127.0.0.1:27890/callback', 'http://localhost:27890/callback'],
 };
-const PYTHON: Listener = { pid: 4545, name: 'Python', executable: '/opt/homebrew/Cellar/python@3.12/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python', address: '127.0.0.1' };
+const PYTHON: Listener = { pid: 4545, name: 'Python', executable: '/opt/homebrew/Cellar/python@3.12/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python', address: '127.0.0.1', isWsl: false, distro: '' };
 
 describe('an app Onlook does not know, named by its metadata document', () => {
   test('signs in on a redirect its document lists, asked about as its own claim, and its document is read once', async () => {
@@ -778,6 +804,7 @@ describe('a sign-in whose app and redirect check out', () => {
     const back = new URL(reply.headers.get('location') ?? '');
     expect([back.origin + back.pathname, back.searchParams.get('error'), back.searchParams.get('state'), back.searchParams.get('iss')]).toEqual([CALLBACK, 'invalid_request', 's9', r.base]);
     expect(r.asked).toEqual([]);
+    expect(r.withWsl).toEqual([false]);
   });
 
   test('goes nowhere when the redirect’s port is not the app’s own process, or the app named itself', async () => {

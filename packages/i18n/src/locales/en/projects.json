@@ -20,7 +20,7 @@
   "projects.menu.rename": "Rename",
   "projects.menu.duplicate": "Make a copy",
   "projects.copy.error.sourceUnavailable": "Choose a Project whose folder is available.",
-  "projects.copy.error.snapshotUnavailable": "The copy snapshot is unavailable.",
+  "projects.copy.error.snapshotUnavailable": "Couldn’t read the project data needed to make a copy.",
   "projects.copy.error.repositoryUnavailable": "The original Project's repository is no longer available.",
   "projects.copy.error.folderExists": "The destination folder already exists.",
   "projects.copy.error.branchExists": "The destination branch already exists.",

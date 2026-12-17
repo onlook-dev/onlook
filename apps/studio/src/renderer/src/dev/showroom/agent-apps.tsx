@@ -83,7 +83,7 @@ const SCENES: Record<Scene, SceneFacts> = {
 /** The lab's bridge answers for this scene, so the surface's own refresh reads it back instead of the lab's defaults. */
 function answerFor(scene: Scene): void {
   const { rows, signIns, grants = [], isCloudOff } = SCENES[scene];
-  seedFlags({ outsideAgentSetup: true, cloudMcp: isCloudOff !== true });
+  seedFlags({ cloudMcp: isCloudOff !== true });
   Object.assign(studio(), {
     agentAppsList: async () => ({ rows, connectionFile: 'mcp.json', hostedUrl: HOSTED_URL, localUrl: LOCAL_URL }),
     agentSignInsList: async () => (IN_SETTINGS.includes(scene) ? [{ clientId: 'local-example', name: 'Zed', isSelfNamed: true, approvedAt: 0 }] : []),

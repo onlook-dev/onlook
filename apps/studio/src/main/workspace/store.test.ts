@@ -259,6 +259,14 @@ describe('the projects record', () => {
     expect(listWorkspaces()[0]?.name).toBe('Amber Swift');
   });
 
+  it('says whether a record took the name, so a rename under a key it has no record for reports nothing changed (ONL-3529)', () => {
+    const { root } = useOwnWorkspaceRoot('rename-took');
+    const path = draft(root, 'first');
+    expect(renameProject(path, 'Trail Map', 'user')).toBe(true);
+    expect(renameProject(join(root, 'no-record-here'), 'Trail Map', 'user')).toBe(false);
+    expect(renameProject(path, '  ', 'user')).toBe(false);
+  });
+
   it('distinguishes Draft workspace labels without changing matching Project names', () => {
     const { root } = useOwnWorkspaceRoot('same-project-name');
     renameProject(draft(root, 'first'), 'Trail Map', 'agent');

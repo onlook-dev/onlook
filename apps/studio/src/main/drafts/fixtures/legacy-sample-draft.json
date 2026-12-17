@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "data": {
+    "byWorkspace": {
+      "WORKSPACE_HASH": {
+        "text": "Compare the Artifact with studio-artifact://aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/pages/cart.html",
+        "images": [{"id": "aaaaaaaaaaaa-1", "mediaType": "image/png", "width": 16, "height": 9}],
+        "artifacts": [{
+          "kind": "artifact",
+          "artifactId": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+          "title": "Cart study",
+          "pagePath": "pages/cart.html"
+        }]
+      },
+      "OTHER_WORKSPACE_HASH": {"text": "Keep this draft", "images": []}
+    }
+  }
+}

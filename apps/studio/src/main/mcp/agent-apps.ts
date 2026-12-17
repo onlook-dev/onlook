@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, sep } from 'node:path';
 import type { AgentAppConnectPlan, AgentAppConnectRequest, AgentAppEntry, AgentAppFailure, AgentAppId, AgentAppResult, AgentAppRow, AgentAppSignIn } from '@studio/events';
+import { hostPlatform, isWindows } from '../env/platform.js';
 import { child, editList, isJsonObject, readJsonObject, readProjectMcp, writeJsonObject, writeText, type JsonObject } from './agent-app-files.js';
 import { BRIDGE_FILE } from './stdio.js';
 
@@ -18,6 +19,10 @@ export interface AgentAppPlaces {
   home: string;
   claudeConfigDir?: string;
   codexHome?: string;
+  /** Windows' %APPDATA%, where it isn't `home\AppData\Roaming`. */
+  appData?: string;
+  /** Windows' %LOCALAPPDATA%, where it isn't `home\AppData\Local`. */
+  localAppData?: string;
 }
 
 interface SignInRun {
@@ -40,8 +45,8 @@ export interface AgentAppHost {
   /** The local server's address with no token in it; undefined while it isn't listening. */
   localUrl: string | undefined;
   signIns: LocalSignIns;
-  /** Whether Onlook can run an app's sign-in in a terminal of its own and answer it there. */
-  hasTerminal: boolean;
+  /** Whether Onlook can run this app's sign-in in a terminal of its own and answer it there. */
+  hasTerminal: (id: LocalAppId) => boolean;
   find: (bin: 'claude' | 'codex' | 'agy') => string | undefined;
   /** How Connect names a CLI it runs: its bare name when the login shell's PATH finds it, else its full path. */
   shownCommand: (bin: 'claude' | 'codex', args: readonly string[]) => string[];
@@ -56,7 +61,11 @@ export interface AgentAppHost {
   records: string;
 }
 
-export function agentAppPaths(places: AgentAppPlaces) {
+export function windowsAppData(places: AgentAppPlaces): { roaming: string; local: string } {
+  return { roaming: places.appData ?? join(places.home, 'AppData', 'Roaming'), local: places.localAppData ?? join(places.home, 'AppData', 'Local') };
+}
+
+export function agentAppPaths(places: AgentAppPlaces, platform: NodeJS.Platform = hostPlatform()) {
   const claudeDir = places.claudeConfigDir ?? join(places.home, '.claude');
   const legacyClaudeJson = join(claudeDir, '.config.json');
   const gemini = join(places.home, '.gemini');
@@ -64,7 +73,9 @@ export function agentAppPaths(places: AgentAppPlaces) {
     claudeJson: existsSync(legacyClaudeJson) ? legacyClaudeJson : places.claudeConfigDir === undefined ? join(places.home, '.claude.json') : join(places.claudeConfigDir, '.claude.json'),
     claudeSettings: join(claudeDir, 'settings.json'),
     codexConfig: join(places.codexHome ?? join(places.home, '.codex'), 'config.toml'),
-    desktopConfig: join(places.home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
+    desktopConfig: isWindows(platform)
+      ? join(windowsAppData(places).roaming, 'Claude', 'claude_desktop_config.json')
+      : join(places.home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
     antigravityServers: join(gemini, 'config', 'mcp_config.json'),
     antigravityApp: join(gemini, 'config', 'config.json'),
     antigravityCli: join(gemini, 'antigravity-cli', 'settings.json'),
@@ -174,6 +185,15 @@ function readEntry(path: string, target: string | undefined, hostedUrl: string |
   return { entry: isJsonObject(value) ? judgeOf(jsonFields(value), target, hostedUrl) : 'foreign', root, value };
 }
 
+/** The command line of an `onlook` entry that starts Onlook's old stdio bridge; another server under that name gives none. */
+export function claudeCodeBridgeCommand(claudeJson: string): [string, ...string[]] | undefined {
+  const { entry, value } = readEntry(claudeJson, undefined, undefined);
+  if (entry !== 'stale' || !isJsonObject(value)) return undefined;
+  const { command, args } = value;
+  if (typeof command !== 'string' || !Array.isArray(args) || !args.every((arg): arg is string => typeof arg === 'string')) return undefined;
+  return [command, ...args];
+}
+
 interface CodexTable {
   lines: string[];
   start: number;
@@ -222,6 +242,43 @@ function codexEntry(text: string, target: string | undefined, hostedUrl: string 
   const body = table.lines.slice(table.start + 1, table.end);
   const url = tomlString(tomlValue(body, 'url'));
   return judge(url !== undefined ? { url } : { args: tomlStrings(tomlValue(body, 'args')) }, target, hostedUrl);
+}
+
+const ONLOOK_KEY = /(?:^|[[.{,\s])\s*(?:onlook|"onlook"|'onlook')\s*[\].=]/;
+const ONLOOK_HTTP_HEADER = /^\s*\[\s*mcp_servers\s*\.\s*(?:onlook|"onlook")\s*(?:\]|\.\s*(?:http_headers|env_http_headers|oauth|tools)\b)/;
+const STDIO_KEY = /^\s*(["']?)(?:command|args|env|env_vars|cwd)\1\s*[=.]/;
+const URL_KEY = /^\s*(["']?)url\1\s*=/;
+
+/** Drops a comment, and the text of every quoted string but `onlook` itself, so a key is all that can match. */
+function keyText(line: string): string {
+  let out = '';
+  for (let at = 0; at < line.length;) {
+    const char = line[at]!;
+    if (char === '#') break;
+    if (char !== '"' && char !== "'") {
+      out += char;
+      at += 1;
+      continue;
+    }
+    let end = at + 1;
+    while (end < line.length && line[end] !== char) end += char === '"' && line[end] === '\\' ? 2 : 1;
+    out += line.slice(at + 1, end) === 'onlook' ? `${char}onlook${char}` : char + char;
+    at = end + 1;
+  }
+  return out;
+}
+
+/** Sure only of the table `codex mcp add` writes: any other form of an `onlook` key reads `unknown`. */
+export function codexOnlookTransport(text: string): 'none' | 'http' | 'stdio' | 'unknown' {
+  const lines = text.replace(/^\uFEFF/, '').split('\n');
+  const mentions = lines.map(keyText).filter((line) => ONLOOK_KEY.test(line));
+  if (mentions.length === 0) return 'none';
+  const table = codexTable(lines.join('\n'));
+  if (table === undefined) return 'unknown';
+  const body = table.lines.slice(table.start + 1, table.end);
+  if (body.some((line) => STDIO_KEY.test(line))) return 'stdio';
+  if (mentions.some((line) => !ONLOOK_HTTP_HEADER.test(line))) return 'unknown';
+  return body.some((line) => URL_KEY.test(line)) ? 'http' : 'unknown';
 }
 
 function codexBlock(text: string): string | undefined {
@@ -376,7 +433,7 @@ function isInstalled(host: AgentAppHost, id: AgentAppId): boolean {
 
 /** Antigravity signs in only from its own MCP servers list; Claude Code's sign-in needs a terminal Onlook answers. */
 function canSignIn(host: AgentAppHost, id: AgentAppId): boolean {
-  if (id === 'claude-code') return host.hasTerminal;
+  if (id === 'claude-code') return host.hasTerminal('claude-code');
   return id !== 'antigravity';
 }
 
@@ -401,7 +458,7 @@ function connectPlan(host: AgentAppHost, id: AgentAppId): AgentAppConnectPlan | 
   const command = (bin: 'claude' | 'codex', args: readonly string[]): string => host.shownCommand(bin, args).map(shellWord).join(' ');
   switch (id) {
     case 'claude-code':
-      return { command: command('claude', claudeAdd(url)), files: [shownPath(host.places, paths.claudeSettings)], ...(host.hasTerminal ? { after: 'signs-in' as const } : {}) };
+      return { command: command('claude', claudeAdd(url)), files: [shownPath(host.places, paths.claudeSettings)], ...(host.hasTerminal('claude-code') ? { after: 'signs-in' as const } : {}) };
     case 'codex':
       return { command: command('codex', codexAdd(url)), files: [shownPath(host.places, paths.codexConfig)], after: 'opens-browser' };
     case 'claude-desktop':
@@ -474,7 +531,7 @@ const ANSWERED_LOGIN = [...LOGIN, '--no-browser'] as const;
 /** Onlook answers the sign-in the CLI prints; without a terminal of its own, Codex's opens a browser tab, and its first sign-in is approved since the press was the consent. */
 function startLocalSignIn(host: AgentAppHost, id: LocalAppId): void {
   const bin = id === 'codex' ? 'codex' : 'claude';
-  if (host.hasTerminal) {
+  if (host.hasTerminal(id)) {
     host.startSignIn(id, bin, ANSWERED_LOGIN, { answers: true });
     return;
   }
@@ -521,7 +578,7 @@ async function connectClaudeCode(host: AgentAppHost, url: string, replace: boole
   }
   noteRules(host, 'claude-code', rules);
   const result = done(host, 'claude-code');
-  if (result.ok && (entry !== 'current' || !host.signIns.isApproved('claude-code')) && host.hasTerminal) startLocalSignIn(host, 'claude-code');
+  if (result.ok && (entry !== 'current' || !host.signIns.isApproved('claude-code')) && host.hasTerminal('claude-code')) startLocalSignIn(host, 'claude-code');
   return result;
 }
 

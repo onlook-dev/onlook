@@ -15,7 +15,7 @@ import type {
   OutsideAgentSetupStep,
 } from '@studio/events';
 import { studio } from '../bridge.js';
-import { flagEnabled, useFlag } from '../flags/store.js';
+import { flagEnabled } from '../flags/store.js';
 import { ignoreRefusal } from '../refusal.js';
 import { useSettingsStore } from '../settings/store.js';
 import { agentAccessAnswered, agentAppOf, loadAgentAccess, revokeAgentAccess, useAgentAccessStore, type AgentAccessState } from './agentAccess.js';
@@ -181,8 +181,8 @@ export function hasAgentApp(state: Pick<AgentAppsState, 'rows' | 'connectedHere'
 }
 
 /** "Ask your agent" stands in for the first project only with an agent app and no subscription. */
-export function showsAskYourAgent(facts: { isOn: boolean; hasSubscription: boolean; isCloudOn: boolean } & Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
-  return facts.isOn && !facts.hasSubscription && hasAgentApp(facts);
+export function showsAskYourAgent(facts: { hasSubscription: boolean; isCloudOn: boolean } & Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
+  return !facts.hasSubscription && hasAgentApp(facts);
 }
 
 function telemetryClient(id: AgentAppId): OutsideAgentClientKind {
@@ -567,11 +567,6 @@ export async function removeAgentApp(id: AgentAppId): Promise<void> {
     delete signIns[id];
     return { signIns, connecting: without(state.connecting, id), connectedHere: state.connectedHere.filter((item) => item !== id), reached: state.reached.filter((item) => item !== id) };
   });
-}
-
-/** Setup for apps on this computer needs only Onlook's local server; the hosted server's apps join under `cloudMcp`. */
-export function useAgentSetupOn(): boolean {
-  return useFlag('outsideAgentSetup');
 }
 
 interface SetupSurface {

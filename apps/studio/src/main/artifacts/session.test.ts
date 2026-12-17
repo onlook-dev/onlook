@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ARTIFACT_SCHEME, ARTIFACTS_PARTITION } from '@studio/events';
+import { SAMPLE_SCHEME, SAMPLE_SCHEMES, ARTIFACTS_PARTITION } from '@studio/events';
 import { artifactRequestAllowed, installArtifactSessionPolicies } from './session.js';
 
 type BeforeRequest = (
@@ -86,11 +86,11 @@ describe('the artifacts session', () => {
     expect(ARTIFACTS_PARTITION).not.toBe('persist:studio-frames');
   });
 
-  it('installs the artifact handler on the session it is given, and only that scheme', () => {
+  it('installs both Sample URL schemes only on the session it is given', () => {
     const session = fakeSession();
     installArtifactSessionPolicies(session.target, store);
 
-    expect(session.schemes).toEqual([ARTIFACT_SCHEME]);
+    expect(session.schemes).toEqual([...SAMPLE_SCHEMES]);
   });
 
   it('denies every destination but its own scheme', () => {
@@ -98,7 +98,7 @@ describe('the artifacts session', () => {
     installArtifactSessionPolicies(session.target, store);
     const egress = session.egress();
 
-    expect(decide(egress, `${ARTIFACT_SCHEME}://aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/pages/index.html`)).toBe(
+    expect(decide(egress, `${SAMPLE_SCHEME}://aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/pages/index.html`)).toBe(
       false,
     );
 

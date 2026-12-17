@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { frameServerFacts, shownOverArtifact, shownOverFrame, type FrameShownFacts } from './frame-shown.js';
+import { frameServerFacts, shownOverSample, shownOverFrame, type FrameShownFacts } from './frame-shown.js';
 import { originForPort, type ServerEntryState } from './server.js';
 
 const healthy: FrameShownFacts = { health: 'live', cover: undefined, serverLive: true, serverStarting: false, loadFailed: false, crashed: false, quote: undefined, turnRunning: false };
@@ -71,24 +71,24 @@ describe('a frame’s server facts (ONL-2960)', () => {
   });
 });
 
-describe('the quote against an artifact’s read (ONL-2960)', () => {
+describe('the quote against a Sample’s read (ONL-2960)', () => {
   const quoted = { quote: 'A pricing card for my plans', turnRunning: false } as const;
 
-  it('shows the artifact when it has no quote, whatever its read', () => {
+  it('shows the Sample when it has no quote, whatever its read', () => {
     for (const state of ['reading', 'missing', 'resolved'] as const) {
-      expect(shownOverArtifact({ quote: undefined, turnRunning: true, state })).toEqual({ kind: 'artifact' });
+      expect(shownOverSample({ quote: undefined, turnRunning: true, state })).toEqual({ kind: 'sample' });
     }
   });
 
-  it('outranks a read in flight and a missing artifact while its turn runs', () => {
+  it('outranks a read in flight and a missing Sample while its turn runs', () => {
     for (const state of ['reading', 'missing', 'resolved'] as const) {
-      expect(shownOverArtifact({ ...quoted, turnRunning: true, state })).toEqual({ kind: 'quote', quote: quoted.quote });
+      expect(shownOverSample({ ...quoted, turnRunning: true, state })).toEqual({ kind: 'quote', quote: quoted.quote });
     }
   });
 
-  it('yields to a missing artifact once the turn ends, and stays over one still reading or resolved', () => {
-    expect(shownOverArtifact({ ...quoted, state: 'missing' })).toEqual({ kind: 'artifact' });
-    expect(shownOverArtifact({ ...quoted, state: 'reading' })).toEqual({ kind: 'quote', quote: quoted.quote });
-    expect(shownOverArtifact({ ...quoted, state: 'resolved' })).toEqual({ kind: 'quote', quote: quoted.quote });
+  it('yields to a missing Sample once the turn ends, and stays over one still reading or resolved', () => {
+    expect(shownOverSample({ ...quoted, state: 'missing' })).toEqual({ kind: 'sample' });
+    expect(shownOverSample({ ...quoted, state: 'reading' })).toEqual({ kind: 'quote', quote: quoted.quote });
+    expect(shownOverSample({ ...quoted, state: 'resolved' })).toEqual({ kind: 'quote', quote: quoted.quote });
   });
 });

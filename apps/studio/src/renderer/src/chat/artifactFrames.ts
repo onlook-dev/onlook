@@ -1,4 +1,4 @@
-import { isArtifactNode, type CanvasDoc, type CanvasNode } from '@studio/events';
+import { isSampleNode, type CanvasDoc, type CanvasNode } from '@studio/events';
 import { canvasNodeLabeller, type Translate } from '../nodeLabel.js';
 import { canvasNodeFacts, canvasNodeLabelFacts, selectedObjects } from '../canvas/selection.js';
 
@@ -15,7 +15,7 @@ export function createChatCanvasSelector(translate: Translate, artifactTitles: R
     const labelOf = canvasNodeLabeller(nodes.map(canvasNodeLabelFacts), translate, artifactTitles);
     const next = {
       selected: selectedObjects(state.selectedNodeIds, (id) => canvasNodeFacts(state.doc?.nodes[id], translate, nodes, artifactTitles, labelOf)),
-      artifacts: nodes.flatMap((node) => isArtifactNode(node) ? [{ id: node.content.artifactId, title: node.content.title }] : []),
+      artifacts: nodes.flatMap((node) => isSampleNode(node) ? [{ id: node.content.sampleId, title: node.content.title }] : []),
       names: artifactFrameNames(nodes, translate, artifactTitles, labelOf),
       isEmpty: nodes.length === 0,
     };
@@ -29,7 +29,7 @@ export function createChatCanvasSelector(translate: Translate, artifactTitles: R
 export function artifactFrameNames(nodes: readonly CanvasNode[], translate: Translate, artifactTitles?: ReadonlyMap<string, string>, labelOf = canvasNodeLabeller(nodes.map(canvasNodeLabelFacts), translate, artifactTitles)): string {
   const labels: string[] = [];
   for (const node of nodes) {
-    if (!isArtifactNode(node)) continue;
+    if (!isSampleNode(node)) continue;
     const label = labelOf(canvasNodeLabelFacts(node));
     // An empty label names nothing, so it would make every unnamed chip an artifact.
     if (label !== '') labels.push(label);

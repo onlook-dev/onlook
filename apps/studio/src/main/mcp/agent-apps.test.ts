@@ -65,7 +65,7 @@ interface Fake {
 }
 
 /** Each CLI does to its own file what the real one does, so a test reads the files, never the calls alone. */
-function fake(options: { hostedUrl?: string | undefined; localUrl?: string | undefined; hasTerminal?: boolean } = {}): Fake {
+function fake(options: { hostedUrl?: string | undefined; localUrl?: string | undefined; hasTerminal?: boolean | readonly LocalAppId[] } = {}): Fake {
   const home = mkdtempSync(join(tmpdir(), 'agent-apps-'));
   homes.push(home);
   const paths = agentAppPaths({ home });
@@ -120,7 +120,7 @@ function fake(options: { hostedUrl?: string | undefined; localUrl?: string | und
         state.expected.push(id);
       },
     },
-    hasTerminal: options.hasTerminal ?? true,
+    hasTerminal: (id) => (typeof options.hasTerminal === 'object' ? options.hasTerminal.includes(id) : (options.hasTerminal ?? true)),
     find: (bin) => (state.installed.has(bin) ? `/bin/${bin}` : undefined),
     hasApp: (bundle) => state.installed.has(bundle),
     shownCommand: (bin, args) => [state.shownAs[bin] ?? bin, ...args],
@@ -405,6 +405,20 @@ describe('Codex', () => {
       expect(app.signIns).toEqual([hasTerminal ? 'codex: codex mcp login onlook --no-browser (answered)' : 'codex: codex mcp login onlook']);
       expect(app.expected).toEqual(hasTerminal ? [] : ['codex']);
     }
+  });
+
+  test('where a terminal can run only Claude Code’s sign-in, Connect signs Claude Code in and Codex keeps its browser sign-in', async () => {
+    const app = fake({ hasTerminal: ['claude-code'] });
+    expect(agentAppRow(app.host, 'claude-code')).toMatchObject({ connects: { after: 'signs-in' } });
+    expect(agentAppRow(app.host, 'claude-code').canSignIn).toBeUndefined();
+    expect((await connectAgentApp(app.host, { id: 'claude-code' })).ok).toBe(true);
+    expect(app.signIns).toEqual(['claude-code: claude mcp login onlook --no-browser (answered)']);
+    await connectAgentApp(app.host, { id: 'codex' });
+    app.signIns.length = 0;
+    app.expected.length = 0;
+    expect((await signInAgentApp(app.host, 'codex')).ok).toBe(true);
+    expect(app.signIns).toEqual(['codex: codex mcp login onlook']);
+    expect(app.expected).toEqual(['codex']);
   });
 
   test('remove signs Codex out of every store whatever its check says, since an older sign-in in the Keychain reads as signed out', async () => {
@@ -699,6 +713,12 @@ describe('rows', () => {
   test('a person’s own CLAUDE_CONFIG_DIR and CODEX_HOME are where Onlook looks', () => {
     const paths = agentAppPaths({ home: '/h', claudeConfigDir: '/c', codexHome: '/x' });
     expect([paths.claudeJson, paths.claudeSettings, paths.codexConfig]).toEqual(['/c/.claude.json', '/c/settings.json', '/x/config.toml']);
+  });
+
+  test('Claude Desktop’s settings are in its own folder on each system', () => {
+    expect(agentAppPaths({ home: '/h' }, 'darwin').desktopConfig).toBe('/h/Library/Application Support/Claude/claude_desktop_config.json');
+    expect(agentAppPaths({ home: '/h', appData: '/roaming' }, 'win32').desktopConfig).toBe(join('/roaming', 'Claude', 'claude_desktop_config.json'));
+    expect(agentAppPaths({ home: '/h' }, 'win32').desktopConfig).toBe(join('/h', 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json'));
   });
 });
 

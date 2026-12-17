@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ClientKind } from './clients.js';
+import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
 import { blankProjects, type BlankFrame, type BlankProjectDeps } from './blank-projects.js';
 import type { FileToolsRefusal } from './inside.js';
 
@@ -7,18 +8,22 @@ const cwd = '/projects/blank/page';
 
 function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
   let port: number | undefined;
+  let held = false;
   const frames: BlankFrame[] = [];
   const calls = { starts: 0, frames: 0, creates: [] as Record<string, string>[], asked: [] as (number | undefined)[], order: [] as string[] };
   const deps: BlankProjectDeps = {
     project: () => ({ repoIdentity: 'onlook-blank/abc123', name: 'Page' }),
     starter: () => ({ portFor: () => port, isPresent: () => true }),
     startServer: async (_cwd, preferred) => {
+      if (held) return 'stopped';
       calls.starts += 1;
       calls.asked.push(preferred);
       await Promise.resolve();
       port = preferred ?? 4100 + calls.starts;
+      return 'started';
     },
     previousPort: () => undefined,
+    stopped: () => held,
     whyNoFileTools: () => 'not-plain',
     frames: async () => {
       await Promise.resolve();
@@ -53,7 +58,7 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
     turnLimitMs: 20,
     ...overrides,
   };
-  return { tools: blankProjects(deps), calls, frames, stop: () => { port = undefined; } };
+  return { tools: blankProjects(deps), calls, frames, stop: () => { port = undefined; }, personStops: () => { port = undefined; held = true; } };
 }
 
 const saved = { ok: true as const, text: 'Wrote index.html.' };
@@ -71,6 +76,16 @@ describe("an agent's saves in a blank Project", () => {
     stop();
     await tools.afterSave(cwd, saved);
     expect(calls).toMatchObject({ starts: 2, frames: 2 });
+  });
+
+  it('start nothing after the person pressed Stop, and say they did (ONL-3682)', async () => {
+    const { tools, calls, personStops } = fakeApp();
+    await tools.afterSave(cwd, saved);
+    personStops();
+    const reply = await tools.afterSave(cwd, saved);
+    expect(calls).toMatchObject({ starts: 1, frames: 1 });
+    expect(reply.content[0]?.text).toContain(SERVER_STOPPED);
+    expect(await tools.onOpen(cwd)).toContain(SERVER_STOPPED);
   });
 
   it('start nothing in a Project Onlook no longer serves as a plain page, such as one whose starter it retired', async () => {
@@ -134,7 +149,7 @@ describe('opening a folder shown in place that Onlook serves', () => {
       ...inPlace,
       previousPort: () => undefined,
       starter: () => ({ portFor: () => port }),
-      startServer: () => { starts += 1; if (starts > 1) port = 4100; return Promise.resolve(); },
+      startServer: () => { starts += 1; if (starts > 1) port = 4100; return Promise.resolve('started' as const); },
     });
     expect(await tools.servePlainFolder(cwd)).toBeUndefined();
     expect(await tools.onOpen(cwd)).toContain('http://localhost:4100');
@@ -152,6 +167,24 @@ describe('opening a folder shown in place that Onlook serves', () => {
     stop();
     await tools.onOpen(cwd);
     expect(calls.starts).toBe(2);
+  });
+
+  it('starts nothing in a folder whose server the person stopped, and says so instead of asking for another server (ONL-3682)', async () => {
+    const { tools, calls, personStops } = fakeApp(inPlace);
+    await tools.onOpen(cwd);
+    personStops();
+    const reply = await tools.onOpen(cwd);
+    expect(calls.starts).toBe(1);
+    expect(reply).toContain(SERVER_STOPPED);
+    expect(reply).not.toContain('Run one yourself');
+    expect(await tools.servePlainFolder(cwd)).toBe('stopped');
+  });
+
+  it("answers open_project in a Project Onlook doesn't serve with the person's Stop, not a request to run its server (ONL-3682)", async () => {
+    const { tools, calls, personStops } = fakeApp({ servedAsPlainPage: () => false });
+    personStops();
+    expect(await tools.onOpen(cwd)).toBe(SERVER_STOPPED);
+    expect(calls.starts).toBe(0);
   });
 
   it('starts its server again on the port it had before, so the Frame that showed it shows it again', async () => {

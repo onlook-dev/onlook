@@ -1,6 +1,7 @@
 import { describe, expect, it, jest } from 'bun:test';
 import { connectorRowAction, type ConnectorInventory } from '@studio/events';
 import { ConnectorSignIn, ConnectorFailure, configuredConnector, unusedConnectorName, connectorAuthorizationUrl, type ConnectorActivity, type ConnectorSignInAdapter } from './connector-sign-in.js';
+import { ConnectorMonitor } from './connectors.js';
 
 const tick = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)); };
 
@@ -322,6 +323,24 @@ describe('connector sign-in lifecycle', () => {
     expect(given.published.at(-1)?.servers[0]?.state).toBe('awaiting-sign-in');
     given.finish(); await tick();
     expect(given.published.at(-1)?.servers).toEqual([{ id: 'private-linear', name: 'My private server', state: 'connected' }]);
+    given.controller.close();
+  });
+
+  it('a finished sign-in stays connected when the inventory later changes another row', async () => {
+    const given = fixture();
+    const monitor = new ConnectorMonitor(
+      async () => [{ id: 'private-linear', name: 'My private server', state: 'needs-sign-in' }, { id: 'search', name: 'search', state: 'starting' }],
+      (inventory) => given.controller.update(inventory),
+      { readOne: async (id) => ({ id, name: id, state: 'connected' }) },
+    );
+    given.controller.whenSettled((server) => monitor.settle(server));
+    await monitor.refresh();
+    expect(given.controller.act('private-linear')).toBe(true);
+    await tick();
+    given.finish(); await tick();
+    await monitor.refreshServer('search');
+    expect(given.published.at(-1)?.servers).toEqual([{ id: 'private-linear', name: 'My private server', state: 'connected' }, { id: 'search', name: 'search', state: 'connected' }]);
+    monitor.close();
     given.controller.close();
   });
 

@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { beforeEach, describe, expect, it, jest, spyOn } from 'bun:test';
+import { fakeElapsed } from '@studio/fixtures';
 import { EventEmitter } from 'node:events';
 import electron, { type WebContents } from 'electron';
 import { IPC_EMIT, IPC_INVOKE, type FrameIdleChanged, type FrameIdleRequest, type FrameIdleResult } from '@studio/events';
-import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAwake } from './activity.js';
+import { activityFor, checkFrameProcessSharing, createFrameActivity, wakeFramesServedOn, withFrameAwake } from './activity.js';
 import { checkRendererSharing, invalidateRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList } from './sharing.js';
 import { installFramePolicies, registerFrameHandlers } from './index.js';
 import { setViewSource } from '../window/host.js';
@@ -1071,6 +1072,7 @@ function rig() {
     isLoading: () => loading,
     isBusy: () => false,
     isFrozen: () => false,
+    settle: async () => {},
     thumbnail: async () => { snapshots += 1; return 'data:image/png;base64,thumb'; },
     transition: async (paused) => { transitions.push(paused); },
   });
@@ -1089,6 +1091,7 @@ describe('Frame activity', () => {
         isLoading: () => false,
         isBusy: () => false,
         isFrozen: () => false,
+        settle: async () => {},
         thumbnail: async () => {
           if (held && stage === 'capturing') await work;
           return 'thumbnail';
@@ -1135,6 +1138,7 @@ describe('Frame activity', () => {
       isLoading: () => false,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: async () => 'thumbnail',
       transition: async (paused) => {
         transitions.push(paused);
@@ -1159,6 +1163,7 @@ describe('Frame activity', () => {
       isLoading: () => false,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: async () => undefined,
       transition: async (paused) => { transitions.push(paused); },
     });
@@ -1187,6 +1192,7 @@ describe('Frame activity', () => {
       isLoading: () => false,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: () => new Promise<string>((resolve) => { finish = resolve; }),
       transition: async (paused) => { transitions.push(paused); },
     });
@@ -1257,6 +1263,7 @@ describe('Frame activity', () => {
       isLoading: () => false,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: () => new Promise<string>((resolve) => { finish = resolve; }),
       transition: async (paused) => { transitions.push(paused); },
     });
@@ -1278,6 +1285,7 @@ describe('Frame activity', () => {
       isLoading: () => loading,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: async () => {
         captures += 1;
         if (captures === 1) return new Promise<string>((resolve) => { finish = resolve; });
@@ -1306,6 +1314,7 @@ describe('Frame activity', () => {
       isLoading: () => false,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: async () => 'thumbnail',
       transition: async (paused) => {
         transitions.push(paused);
@@ -1328,6 +1337,7 @@ describe('Frame activity', () => {
       isLoading: () => false,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: async () => { if (fails) throw new Error('capture unavailable'); return 'thumbnail'; },
       transition: async () => {},
     });
@@ -1343,6 +1353,7 @@ describe('Frame activity', () => {
       isLoading: () => false,
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: async () => 'thumbnail',
       transition: async (paused) => { if (!paused && failResume) throw new Error('debugger busy'); },
     });
@@ -1361,9 +1372,180 @@ describe('Frame activity', () => {
       isLoading: () => { if (destroyed) throw new Error('guest destroyed'); return false; },
       isBusy: () => false,
       isFrozen: () => false,
+      settle: async () => {},
       thumbnail: async () => 'thumbnail',
       transition: async () => { destroyed = true; },
     });
     expect(await activity.setIdle(true)).toEqual({ paused: false });
+  });
+});
+
+async function turnsUntil(done: () => boolean): Promise<void> {
+  for (let turn = 0; turn < 200 && !done(); turn += 1) await new Promise<void>((resolve) => { setImmediate(resolve); });
+  expect(done()).toBe(true);
+}
+
+function settlingRig() {
+  const steps: string[] = [];
+  let picture = 0;
+  let finish: () => void = () => {};
+  let holdSettle = false;
+  const activity = createFrameActivity({
+    isDestroyed: () => false,
+    isLoading: () => false,
+    isBusy: () => false,
+    isFrozen: () => false,
+    thumbnail: async () => { picture += 1; steps.push(`picture ${String(picture)}`); return `picture ${String(picture)}`; },
+    transition: async (paused) => { steps.push(paused ? 'pause' : 'wake'); },
+    settle: async (reloadSent) => {
+      steps.push(reloadSent ? 'settle reload' : 'settle');
+      if (holdSettle) await new Promise<void>((resolve) => { finish = resolve; });
+      steps.push('settled');
+    },
+  });
+  return {
+    activity,
+    steps,
+    hold: () => { holdSettle = true; },
+    finish: () => { holdSettle = false; finish(); },
+  };
+}
+
+describe('a page that changed while its Frame was paused', () => {
+  it('wakes the Frame, keeps it awake until the page has settled, then pauses it again under a new picture', async () => {
+    const test = settlingRig();
+    expect(await test.activity.setIdle(true)).toMatchObject({ paused: true, thumbnail: 'picture 1' });
+    test.hold();
+    const changing = test.activity.changed();
+    await turnsUntil(() => test.steps.includes('settle reload'));
+    expect(test.activity.snapshot()).toEqual({ paused: false });
+    expect(await test.activity.setIdle(true)).toEqual({ paused: false });
+    test.finish();
+    await changing;
+    await Bun.sleep(0);
+    expect(test.activity.snapshot()).toMatchObject({ paused: true, thumbnail: 'picture 2' });
+    expect(test.steps).toEqual(['picture 1', 'pause', 'wake', 'settle reload', 'settled', 'picture 2', 'pause']);
+  });
+
+  it('settles a Frame whose pause lands just after the change', async () => {
+    const test = settlingRig();
+    const pausing = test.activity.setIdle(true);
+    const changing = test.activity.changed();
+    await Promise.all([pausing, changing]);
+    await Bun.sleep(0);
+    expect(test.steps).toEqual(['picture 1', 'pause', 'wake', 'settle reload', 'settled', 'picture 2', 'pause']);
+  });
+
+  it('leaves a paused Frame off screen paused, and lets its page settle when it is next read', async () => {
+    const test = settlingRig();
+    await test.activity.setIdle(true, false, false);
+    await test.activity.changed();
+    expect(test.steps).toEqual(['pause']);
+    await test.activity.withAwake(async () => { test.steps.push('read'); });
+    expect(test.steps.slice(0, 5)).toEqual(['pause', 'wake', 'settle reload', 'settled', 'read']);
+  });
+
+  it('lets the page of a paused Frame off screen settle when it comes back on screen', async () => {
+    const test = settlingRig();
+    await test.activity.setIdle(true, false, false);
+    await test.activity.changed();
+    await test.activity.setIdle(true, false, true);
+    await Bun.sleep(0);
+    expect(test.steps).toEqual(['pause', 'wake', 'settle reload', 'settled', 'picture 1', 'pause']);
+  });
+
+  it('leaves an awake Frame alone, since its page acts on the change itself', async () => {
+    const test = settlingRig();
+    await test.activity.changed();
+    expect(test.steps).toEqual([]);
+  });
+
+  it('runs a read made while the page settles only once it has settled', async () => {
+    const test = settlingRig();
+    await test.activity.setIdle(true);
+    test.hold();
+    const changing = test.activity.changed();
+    await turnsUntil(() => test.steps.includes('settle reload'));
+    const reading = test.activity.withAwake(async () => { test.steps.push('read'); });
+    await Bun.sleep(0);
+    expect(test.steps).not.toContain('read');
+    test.finish();
+    await Promise.all([changing, reading]);
+    expect(test.steps.indexOf('read')).toBeGreaterThan(test.steps.indexOf('settled'));
+  });
+
+  it('lets a page a read woke settle before reading it, and reads an awake page at once', async () => {
+    const test = settlingRig();
+    await test.activity.withAwake(async () => { test.steps.push('read'); });
+    expect(test.steps).toEqual(['read']);
+    await test.activity.setIdle(true);
+    test.steps.length = 0;
+    await test.activity.withAwake(async () => { test.steps.push('read'); });
+    expect(test.steps.slice(0, 4)).toEqual(['wake', 'settle', 'settled', 'read']);
+  });
+});
+
+describe('a starter that reloaded its pages', () => {
+  it('wakes the paused Frames on screen showing its port, and pauses them again', async () => {
+    const shared: WebContents[] = [];
+    const served = nativeRig(4101, undefined, shared);
+    const other = nativeRig(4102, undefined, shared);
+    Object.defineProperty(other.guest, 'getURL', { value: () => 'http://localhost:3001/' });
+    try {
+      await served.activity.setIdle(true);
+      await other.activity.setIdle(true);
+      expect([served.frozen(), other.frozen()]).toEqual([true, true]);
+      const waking = wakeFramesServedOn(3000, () => shared);
+      const page = served.guest as unknown as EventEmitter;
+      await turnsUntil(() => page.listenerCount('did-start-loading') > 1);
+      page.emit('did-start-loading');
+      await waking;
+      expect(served.commands.filter((command) => command === 'Debugger.disable')).toHaveLength(1);
+      expect(served.frozen()).toBe(true);
+      expect(other.commands).not.toContain('Debugger.disable');
+    } finally {
+      served.destroy();
+      other.destroy();
+    }
+  });
+
+  it('leaves a paused Frame off screen paused, and lets its page settle on the next read', async () => {
+    const shared: WebContents[] = [];
+    const off = nativeRig(4103, undefined, shared);
+    try {
+      await off.activity.setIdle(true, false, false);
+      await wakeFramesServedOn(3000, () => shared);
+      expect(off.frozen()).toBe(true);
+      expect(off.commands).not.toContain('Debugger.disable');
+      const page = off.guest as unknown as EventEmitter;
+      const reading = withFrameAwake(off.guest, async () => off.commands.includes('Debugger.disable') && page.listenerCount('did-start-loading') === 1);
+      await turnsUntil(() => page.listenerCount('did-start-loading') > 1);
+      page.emit('did-start-loading');
+      expect(await reading).toBe(true);
+    } finally {
+      off.destroy();
+    }
+  });
+
+  it('gives up on a page that never runs its queue or starts its reload, and pauses it again', async () => {
+    const shared: WebContents[] = [];
+    const stuck = nativeRig(4104, undefined, shared);
+    const painted = stuck.guest.executeJavaScriptInIsolatedWorld.bind(stuck.guest);
+    Object.defineProperty(stuck.guest, 'executeJavaScriptInIsolatedWorld', {
+      value: (world: number, scripts: { code: string }[]) =>
+        scripts[0]?.code.includes('setTimeout') ? new Promise(() => {}) : painted(world, scripts),
+    });
+    try {
+      await stuck.activity.setIdle(true);
+      jest.useFakeTimers();
+      const elapsed = await fakeElapsed(wakeFramesServedOn(3000, () => shared), { advance: (ms) => jest.advanceTimersByTime(ms), limitMs: 3_000 });
+      expect(elapsed).toBeGreaterThanOrEqual(1_500);
+      expect(elapsed).toBeLessThan(1_600);
+      jest.useRealTimers();
+      await turnsUntil(() => stuck.frozen());
+    } finally {
+      jest.useRealTimers();
+      stuck.destroy();
+    }
   });
 });

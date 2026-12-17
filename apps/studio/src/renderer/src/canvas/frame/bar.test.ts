@@ -60,7 +60,7 @@ describe('clearance above a Frame', () => {
       id: 'above', type, hidden, position: { x: 0, y: 0 }, width: 480, height: 360,
     });
     const below = { id: 'below', type: 'frame', position: { x: 0, y: 400 }, width: 480, height: 360 };
-    expect(clearanceAbove([node('artifact'), below], 'below')).toBe(GAP);
+    expect(clearanceAbove([node('sample'), below], 'below')).toBe(GAP);
     expect(clearanceAbove([node('frame', true), below], 'below')).toBe(Infinity);
     for (const type of ['section', 'text', 'image']) {
       expect(clearanceAbove([node(type), below], 'below')).toBe(Infinity);

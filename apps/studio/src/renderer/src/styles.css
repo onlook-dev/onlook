@@ -1265,7 +1265,7 @@
   }
 
   [data-tool='frame'] .react-flow__pane,
-  [data-tool='artifact'] .react-flow__pane,
+  [data-tool='sample'] .react-flow__pane,
   [data-tool='section'] .react-flow__pane {
     cursor: crosshair;
   }

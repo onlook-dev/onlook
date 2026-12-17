@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
-import { artifactPageUrl, type ArtifactNode, type ArtifactTextPrepareRequest, type ArtifactTextPrepareResult, type ArtifactTextSaveRequest, type ArtifactTextSaveResult, type ArtifactTextTarget } from '@studio/events';
+import { samplePageUrl, type ArtifactTextPrepareRequest, type ArtifactTextPrepareResult, type ArtifactTextSaveRequest, type ArtifactTextSaveResult, type ArtifactTextTarget, type SampleNode } from '@studio/events';
 import { withDeadline } from '../../lib/with-deadline.js';
 import type { ArtifactFileBundle, ArtifactStore } from './adapter.js';
 import { validArtifactBundle } from './files.js';
@@ -12,7 +12,7 @@ import { ARTIFACT_TEXT_WORLD, artifactTextDisposeScript, artifactTextPrepareScri
 
 type Guest = Pick<Electron.WebContents, 'id' | 'isDestroyed' | 'hostWebContents' | 'session' | 'getURL' | 'getType' | 'executeJavaScriptInIsolatedWorld'>;
 type Event = {sender: Electron.WebContents; senderFrame: Electron.WebFrameMain | null};
-export interface ArtifactTextNode { node: ArtifactNode; docId: string; updatedAt: string; pagePath: string }
+export interface ArtifactTextNode { node: SampleNode; docId: string; updatedAt: string; pagePath: string }
 interface Prepared {
   token: string;
   sender: Electron.WebContents;
@@ -66,7 +66,7 @@ export function createArtifactTextHandlers(deps: {
     } catch {}
   };
   const prune = () => { for (const target of tokens.values()) if (target.sender.isDestroyed() || target.guest.isDestroyed()) retire(target); };
-  const wanted = (event: Event, target: Prepared): boolean => artifactRendererAdmitted(event, deps.renderers()) && event.sender === target.sender && event.senderFrame === target.frame && deps.scope(event.sender.id) === target.scope && deps.revision(target.node.node.content.artifactId) === target.revision && deps.guest(target.guest.id) === target.guest && !target.guest.isDestroyed() && target.guest.getType() === 'webview' && target.guest.hostWebContents === event.sender && target.guest.session === deps.session() && target.guest.getURL() === target.url && deps.boundGuest(event.sender, target.node, target.url)?.id === target.guest.id;
+  const wanted = (event: Event, target: Prepared): boolean => artifactRendererAdmitted(event, deps.renderers()) && event.sender === target.sender && event.senderFrame === target.frame && deps.scope(event.sender.id) === target.scope && deps.revision(target.node.node.content.sampleId) === target.revision && deps.guest(target.guest.id) === target.guest && !target.guest.isDestroyed() && target.guest.getType() === 'webview' && target.guest.hostWebContents === event.sender && target.guest.session === deps.session() && target.guest.getURL() === target.url && deps.boundGuest(event.sender, target.node, target.url)?.id === target.guest.id;
   const current = async (event: Event, target: Prepared): Promise<boolean> => {
     if (!wanted(event, target)) return false;
     const node = await bounded(deps.node(event.sender.id, target.node.node.id));
@@ -91,12 +91,12 @@ export function createArtifactTextHandlers(deps: {
         const guest = deps.guest(request.guestId);
         if (!guest || !event.senderFrame) return {outcome: 'unavailable'};
         const token = randomUUID();
-        const target: Prepared = {token, sender: event.sender, frame: event.senderFrame, scope, node, guest, url: new URL(artifactPageUrl(node.node.content.artifactId, node.pagePath)).href, revision: deps.revision(node.node.content.artifactId), saving: false};
+        const target: Prepared = {token, sender: event.sender, frame: event.senderFrame, scope, node, guest, url: new URL(samplePageUrl(node.node.content.sampleId, node.pagePath)).href, revision: deps.revision(node.node.content.sampleId), saving: false};
         if (!await current(event, target) || !wanted(event, target)) return {outcome: 'stale'};
-        const read = await bounded(deps.store.read(node.node.content.artifactId));
+        const read = await bounded(deps.store.read(node.node.content.sampleId));
         if (!await current(event, target) || !wanted(event, target) || read.outcome !== 'resolved' || read.manifest.updatedAt !== node.updatedAt) return {outcome: 'stale'};
         if (read.readOnly) return {outcome: 'readOnly'};
-        const bundle = await bounded(deps.store.readFiles(node.node.content.artifactId));
+        const bundle = await bounded(deps.store.readFiles(node.node.content.sampleId));
         if (!await current(event, target) || !wanted(event, target)) return {outcome: 'stale'};
         if ('code' in bundle) return {outcome: refusal(bundle.code)};
         if (!bundleSafe(event, bundle)) return {outcome: 'unsupported'};
@@ -132,7 +132,7 @@ export function createArtifactTextHandlers(deps: {
       const stale = (): ArtifactTextSaveResult => { retire(target); return {outcome: 'stale'}; };
       try {
         if (!await current(event, target) || !wanted(event, target)) return stale();
-        const id = target.node.node.content.artifactId;
+        const id = target.node.node.content.sampleId;
         const read = await bounded(deps.store.read(id));
         if (!await current(event, target) || !wanted(event, target) || read.outcome !== 'resolved' || read.manifest.updatedAt !== target.node.updatedAt) return stale();
         if (read.readOnly) return {outcome: 'readOnly'};

@@ -79,7 +79,7 @@ describe('the fit an arrival onto an empty canvas earns (ONL-2486, ONL-2960)', (
   });
 
   it("flies to the agent's first object of any kind, over a camera saved on the empty page", () => {
-    for (const kind of ['browser', 'artifact', 'text', 'image', 'section'] as const) {
+    for (const kind of ['browser', 'sample', 'text', 'image', 'section'] as const) {
       expect(arrival({ kind, author: 'agent', hasRestoredViewport: true })).toBe('fly');
     }
   });
@@ -90,6 +90,6 @@ describe('the fit an arrival onto an empty canvas earns (ONL-2486, ONL-2960)', (
 
   it('moves for nothing once the canvas already holds something', () => {
     expect(arrival({ previousNodeCount: 1 })).toBe('none');
-    expect(arrival({ previousNodeCount: 1, author: 'agent', kind: 'artifact' })).toBe('none');
+    expect(arrival({ previousNodeCount: 1, author: 'agent', kind: 'sample' })).toBe('none');
   });
 });

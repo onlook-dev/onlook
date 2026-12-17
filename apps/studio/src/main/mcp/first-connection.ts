@@ -164,8 +164,6 @@ interface SessionApp {
 export type Front = { kind: 'onboarding' } | { kind: 'projects'; count: number } | { kind: 'project'; name: string; project: string } | { kind: 'no-window' };
 
 export interface FirstRepliesOptions {
-  /** Off: no reply carries the paragraph, and no app's first reply is spent. */
-  isOn: () => boolean;
   front: () => Front;
 }
 
@@ -207,7 +205,6 @@ export function createFirstReplies(record: ConnectedApps, options: FirstRepliesO
     },
     firstReply: (sessionId, mac) => {
       try {
-        if (!options.isOn()) return undefined;
         const app = waiting.get(sessionId);
         if (app === undefined) return undefined;
         waiting.delete(sessionId);

@@ -228,12 +228,13 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
     const id = deleteFileLineId(call.displayStatus);
     return file === undefined ? line(id) : { kind: 'line', id, target: file };
   },
-  create_artifact: (call) => line('artifactCreate', { name: field(call, 'title') ?? '' }),
-  read_artifact: (call, nameOf) => named('artifactRead', 'artifactReadNamed', nameOfField(call, nameOf, 'artifactId')),
-  set_artifact: (call, nameOf) => named('artifactEdit', 'artifactEditNamed', nameOfField(call, nameOf, 'artifactId')),
-  import_artifact: (call) => line('artifactImport', { file: fileName(field(call, 'path')) ?? '' }),
-  place_artifact: (call, nameOf) => named('artifactPlace', 'artifactPlaceNamed', nameOfField(call, nameOf, 'artifactId')),
-  fork_artifact: (call) => line('artifactFork', { name: field(call, 'title') ?? '' }),
+  create_sample: (call) => line('artifactCreate', { name: field(call, 'title') ?? '' }),
+  read_sample: (call, nameOf) => named('artifactRead', 'artifactReadNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
+  set_sample: (call, nameOf) => named('artifactEdit', 'artifactEditNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
+  import_sample: (call) => line('artifactImport', { file: fileName(field(call, 'path')) ?? '' }),
+  place_sample: (call, nameOf) => named('artifactPlace', 'artifactPlaceNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
+  fork_sample: (call) => line('artifactFork', { name: field(call, 'title') ?? '' }),
+  share_canvas_item: () => line('other'),
 };
 
 /** The Studio tools a line is written for, by their bare name; a test holds this against the tools main registers. */
@@ -278,8 +279,10 @@ export const BUILT_INS_WITH_LINES: ReadonlySet<string> = new Set([...HIDDEN_BUIL
 const STUDIO_PREFIX = `mcp__${STUDIO_TOOL_SERVER}__`;
 
 function studioLeaf(name: string): string | undefined {
-  if (name.startsWith(STUDIO_PREFIX)) return name.slice(STUDIO_PREFIX.length);
-  return name in STUDIO_LINES ? name : undefined;
+  const fromStudio = name.startsWith(STUDIO_PREFIX);
+  const leaf = fromStudio ? name.slice(STUDIO_PREFIX.length) : name;
+  const current = leaf.replace(/_artifact$/, '_sample');
+  return fromStudio || Object.hasOwn(STUDIO_LINES, current) ? current : undefined;
 }
 
 /**
