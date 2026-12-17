@@ -1476,10 +1476,10 @@ export interface TelemetryEventMap {
     filed_by?: 'cloud';
     lane: 'bug' | 'feature';
     entry_point: 'menu' | 'canvas' | 'rail' | 'agent';
-    /** Only on a report an agent sent once the person agreed in its chat, which never carries `message` (ONL-3737). */
+    /** Only on a report an agent sent once the person agreed in its chat (ONL-3737). */
     author?: 'onlook-agent' | 'outside-agent';
     install_id: string;
-    message?: string;
+    message: string;
     email?: string;
     account_id?: string;
     $geoip_disable: true;

@@ -3,7 +3,6 @@ import { REPORT_MESSAGE_MAX, type ReportSubmitRequest } from '@studio/events';
 import type { DurableOutcome } from '../telemetry/index.js';
 import type { AgentReportFacts, ReportProviderRequest } from '@studio/events';
 import {
-  AGENT_REPORTS_PER_LAUNCH,
   MIN_REPORT_INTERVAL_MS,
   REPORTS_PER_LAUNCH,
   resetReportBoundsForTesting,
@@ -179,52 +178,18 @@ describe('a report an agent sends (ONL-3737)', () => {
     expect(sent).toEqual([]);
   });
 
-  it('leaves its words out of the analytics event, which says only that an agent filed it', async () => {
+  it('carries its words on the analytics event as the form does', async () => {
     const { deps, captured } = filing();
 
     await submitAgentReport({ lane: 'bug', message: 'write_project_file left the file unchanged' }, FACTS, deps);
 
-    expect(captured).toHaveLength(1);
-    expect(Object.keys(captured[0]!)).not.toContain('message');
+    expect(captured[0]).toMatchObject({ message: 'write_project_file left the file unchanged', author: 'outside-agent' });
   });
 
-  it('is refused without the cloud, whose ticket is the only place its words go, and captures nothing', async () => {
+  it('goes to the analytics event alone without the cloud, as the form does', async () => {
     const { deps, captured } = harness();
 
-    expect(await submitAgentReport({ lane: 'bug', message: 'It broke.' }, FACTS, deps)).toEqual({ kind: 'refused', reason: 'disabled' });
-    expect(captured).toEqual([]);
-  });
-
-  it('has a launch limit of its own', async () => {
-    const { deps, sent, advance } = filing();
-
-    for (let i = 0; i < AGENT_REPORTS_PER_LAUNCH; i += 1) {
-      expect(await submitAgentReport({ lane: 'bug', message: `report ${i}` }, FACTS, deps)).toEqual({ kind: 'filed' });
-      advance(MIN_REPORT_INTERVAL_MS);
-    }
-    expect(await submitAgentReport({ lane: 'bug', message: 'one more' }, FACTS, deps)).toEqual({ kind: 'refused', reason: 'agent-limit' });
-    expect(sent).toHaveLength(AGENT_REPORTS_PER_LAUNCH);
-  });
-
-  it("never spends the person's own launch limit or interval, so their form still sends", async () => {
-    const { deps, advance } = filing();
-
-    for (let i = 0; i < AGENT_REPORTS_PER_LAUNCH; i += 1) {
-      await submitAgentReport({ lane: 'bug', message: `report ${i}` }, FACTS, deps);
-      advance(MIN_REPORT_INTERVAL_MS);
-    }
-    expect(await submitAgentReport({ lane: 'bug', message: 'one more' }, FACTS, deps)).toEqual({ kind: 'refused', reason: 'agent-limit' });
-    expect(await submitReport(request(), deps)).toEqual({ kind: 'filed' });
-  });
-
-  it("is not held back by the person's own reports", async () => {
-    const { deps, advance } = filing();
-
-    for (let i = 0; i < REPORTS_PER_LAUNCH; i += 1) {
-      await submitReport(request(), deps);
-      advance(MIN_REPORT_INTERVAL_MS);
-    }
-    expect(await submitReport(request(), deps)).toEqual({ kind: 'refused', reason: 'too-many' });
-    expect(await submitAgentReport({ lane: 'bug', message: 'again' }, FACTS, deps)).toEqual({ kind: 'filed' });
+    expect(await submitAgentReport({ lane: 'bug', message: 'It broke.' }, FACTS, deps)).toEqual({ kind: 'queued' });
+    expect(captured[0]).toMatchObject({ entry_point: 'agent', author: 'outside-agent', message: 'It broke.' });
   });
 });

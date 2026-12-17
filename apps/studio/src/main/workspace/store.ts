@@ -348,10 +348,6 @@ export function projectRoots(): { root: string; workspacePath: string }[] {
     .map(([root, { workspacePath }]) => ({ root, workspacePath }));
 }
 
-export function everyProjectPath(): string[] {
-  return Object.entries(domain.read().workspaces).flatMap(([root, record]) => [root, record.workspacePath, record.sourcePath, record.sourceRepoRoot]);
-}
-
 export function projectCount(): number {
   return Object.values(domain.read().workspaces).filter((record) => record.internal !== 'artifacts').length;
 }

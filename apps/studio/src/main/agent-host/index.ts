@@ -217,7 +217,7 @@ import { agentStream } from '../diagnostics/gate.js';
 import { recordingQuery } from './recorded-stream.js';
 import { replayedQuery } from './replayed-stream.js';
 import type { StudioToolSinks } from './studio-tools.js';
-import { FEEDBACK_BEFORE_THE_PERSON_SPOKE, personSpokeSince, sendAgentFeedback } from '../report/agent.js';
+import { sendAgentFeedback } from '../report/agent.js';
 import { projectSetupService, resolveProjectPreview } from '../project-setup/service.js';
 import { finalTabClose } from './final-tab-close.js';
 import { harnessStoredAs, STORED_HARNESSES } from './harness.js';
@@ -1552,7 +1552,6 @@ export class AgentHost {
       for (const frameId of frameIds) markFrame(frameId);
     };
 
-    const startedAt = Date.now();
     const studioSinks: StudioToolSinks = {
       projectSetup: respectServerStop(cwd, {
         read: () => projectSetupService().read(cwd),
@@ -1629,9 +1628,7 @@ export class AgentHost {
         return renameProjectByAgent(cwd, name);
       },
       onCreateProjectTab: () => createProjectTabByAgent(cwd),
-      onSendFeedback: (args, offered) => personSpokeSince(this.sessions.get(cwd)?.events ?? [], startedAt)
-        ? sendAgentFeedback(args, { kind: 'onlook-agent', harness: harness === 'appserver' ? 'codex' : 'claude' }, offered)
-        : Promise.resolve(FEEDBACK_BEFORE_THE_PERSON_SPOKE),
+      onSendFeedback: (args, offered) => sendAgentFeedback(args, { kind: 'onlook-agent', harness: harness === 'appserver' ? 'codex' : 'claude' }, offered),
       onSuggestNextTasks: (tasks) => {
         const session = this.sessions.get(cwd);
         if (session === undefined) return;

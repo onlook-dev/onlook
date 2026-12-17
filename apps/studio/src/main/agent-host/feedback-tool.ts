@@ -4,19 +4,14 @@ import type { AgentFeedbackAnswer } from '../report/agent.js';
 import { SEND_FEEDBACK_TOOL_NAME } from './tool-names.js';
 
 export const SEND_FEEDBACK_DESCRIPTION =
-  "Send the Onlook team feedback about a problem you had using Onlook: a tool you couldn't use, a tool that said it worked but didn't, " +
-  "a workaround you had to take, or something Onlook had no way to do. First ask the person in your chat. In plain words, say what went " +
-  "wrong and that you'd like to send it to the Onlook team so they can improve Onlook for others. Tell them what goes with it: Onlook's " +
-  "version, their operating system and their Onlook account if they're signed in, but not their files or chat. Call this only after they " +
-  "say yes. Send each problem once. Onlook adds those details itself, along with which agent you are. In Onlook's own Project Chat, the " +
-  'person sees your message exactly as you wrote it.';
+  "Send the Onlook team feedback when an Onlook tool gave you trouble. That can be a tool you couldn't use or one that said it worked but didn't. It can also be a workaround you had to take or something Onlook had no way to do. First ask the person in your chat. Ask the way a person would and never in technical terms. Something like: \"I had trouble with that. I got it done another way but I think an Onlook tool has a problem. I can send the Onlook team a short note about it. Do you mind if I do? It goes with Onlook's version and your operating system. Your Onlook account goes too if you're signed in. None of your files or chat go with it. It could help them make Onlook better for others.\" Call this only after they say yes. Send each problem once. Onlook adds those details itself along with which agent you are. In Onlook's own Project Chat the person sees your message exactly as you wrote it.";
 
 export const sendFeedbackShape = {
   message: z.string().min(1).describe(
-    "What you tried, what happened and what you did instead, in a few plain sentences. Leave out paths, code, file contents, names from the person's work and anything they said.",
+    "What you tried. What happened. What you did instead. Keep it to a few plain sentences and leave out the person's personal details.",
   ),
-  lane: z.enum(['bug', 'feature']).describe('"bug" when something Onlook offers didn\'t work, "feature" when Onlook had no way to do what you needed.'),
-  about_tool: z.string().optional().describe("The name of the Onlook tool this is about, such as create_frame. Leave it out when the problem isn't one tool."),
+  lane: z.enum(['bug', 'feature']).describe('"bug" when something Onlook offers didn\'t work. "feature" when Onlook had no way to do what you needed.'),
+  about_tool: z.string().optional().describe("The name of the Onlook tool this is about (such as create_frame). Leave it out when the problem isn't one tool."),
 };
 
 export const SEND_FEEDBACK_TITLE = 'Send feedback to the Onlook team';
