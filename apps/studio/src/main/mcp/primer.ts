@@ -32,6 +32,7 @@ const details = (fileToolsLine: string) => `More on how Onlook works:
 - Onlook's own agent, the Onlook Agent, works in some of these Projects through Project Chat. Your calls and its calls land on the same canvas.
 - A canvas has pages. list_pages lists them; list_frames lists the objects on every page, or on one page given its page_id, and says where each sits. Frames are placed in canvas coordinates: x grows right and y grows down.
 - create_image puts a picture on the canvas from a file inside the Project's folder.
+- Onlook pauses a Frame that is off screen or too small to read, and it catches up on a save when it is read or looked at again. If read_frame shows the page from before your save, read it again.
 - Onlook serves a Project it made blank with its own server, which needs the folder's server.mjs as Onlook wrote it; leave that file as it is. In such a Project with no Frame, open_project starts the server if it stopped and puts a Frame on the page.
 ${fileToolsLine}
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.

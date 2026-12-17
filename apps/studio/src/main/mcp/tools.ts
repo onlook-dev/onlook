@@ -42,6 +42,7 @@ import { isStarterServedProject, serverHost, studioStarterEntry } from '../serve
 import { isContainedIn } from '../server/owner.js';
 import { serverBookEntries } from '../server/book.js';
 import { reportRunningServer } from '../server/report-running.js';
+import { serverWasStopped } from '../server/user-stop.js';
 import { withPageFiles } from '../starter/adapter.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { starterHost } from '../starter/index.js';
@@ -50,8 +51,9 @@ import type { OutsideAgentCallEnd, OutsideAgentClientApp, OutsideAgentErrorReaso
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js';
+import { renameProjectByUser } from '../workspace/rename.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
-import { blankProjects, refusal, text, type Answer, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
+import { blankProjects, refusal, text, type Answer, type BlankProjectDeps, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
 import { checkFolder } from './folder.js';
@@ -59,6 +61,7 @@ import { hidePanelsIn, openProject } from './open-project.js';
 import { nestedRepository, ownProjectHolding, type NestedRepository } from './nested.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
 import { openFolder, openFolderAnswer } from './open-folder.js';
+import { renameProject } from './rename-project.js';
 import { guideText, reachFor } from './primer.js';
 import type { Front } from './first-connection.js';
 import { readOnboardingState } from '../onboarding/state.js';
@@ -441,14 +444,15 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks, runTools: bool
   );
 }
 
-const blank = blankProjects({
+export const blankProjectDeps: BlankProjectDeps = {
   project: (cwd) => {
     const record = knownProject(cwd);
     return record === undefined ? undefined : { repoIdentity: record.repoIdentity, name: workspaceDisplayName(record) };
   },
   starter: starterHost,
-  startServer: (cwd, port) => serverHost()?.startStarter(cwd, port) ?? Promise.resolve(),
+  startServer: (cwd, port) => serverHost()?.startStarter(cwd, port) ?? Promise.resolve('started' as const),
   previousPort: (cwd) => studioStarterEntry(cwd)?.ports.at(-1)?.port,
+  stopped: (cwd) => serverWasStopped(cwd),
   whyNoFileTools,
   frames: (cwd, repoIdentity) => listAgentFrames(cwd, repoIdentity, { drainConsole: false }),
   addFrame: async (cwd, frame) => {
@@ -465,7 +469,9 @@ const blank = blankProjects({
   reachFor,
   servesPlainFolder,
   hidePanels,
-});
+};
+
+const blank = blankProjects(blankProjectDeps);
 
 const isOpen = (path: string): boolean => openTabFor(path) !== undefined;
 
@@ -619,6 +625,23 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
         onOpen: (cwd) => blank.onOpen(cwd),
         filesLine: (cwd) => filesLine(cwd, via, isOpen, kind),
       }, { hidePanels: args['hide_panels'] === true });
+    }) as never,
+  );
+
+  server.registerTool(
+    'rename_project',
+    {
+      description:
+        "Rename a Project, as the person can from its tab or the Projects screen. The new name shows on its tab and in Onlook's Projects list. Its folder and git branch keep their names, and its tab need not be open.",
+      inputSchema: { project: PROJECT_ARG, name: z.string().min(1).max(60).describe("The Project's new name.") },
+      annotations: outsideAnnotations('rename_project', { title: 'Rename a Project', idempotentHint: true }),
+    },
+    counted('rename_project', hooks, (args) => {
+      return Promise.resolve(renameProject(args['project'] as string, args['name'] as string, {
+        resolveProject,
+        whyNoProject,
+        rename: (cwd, name) => renameProjectByUser(cwd, name, hooks.by),
+      }));
     }) as never,
   );
 

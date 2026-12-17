@@ -358,6 +358,7 @@ const CODE_BY_TERMINAL_REASON = {
   tool_deferred: null,
   background_requested: null,
   completed: null,
+  five_hour_line_reached: null,
 } satisfies Record<TerminalReason, SessionErrorCode | null>;
 
 /** The error subtypes carry no `result` string. */
@@ -397,6 +398,12 @@ type SdkMessage = Record<string, unknown>;
 
 function obj(v: unknown): Record<string, unknown> | undefined {
   return v && typeof v === 'object' ? (v as Record<string, unknown>) : undefined;
+}
+
+/** Claude Code's own mark on a call it canceled itself; sent, but absent from the SDK's types. */
+function callsCanceledByAgent(meta: unknown): ReadonlySet<string> {
+  const entries = Array.isArray(meta) ? meta.map(obj) : [];
+  return new Set(entries.flatMap((entry) => (entry?.non_execution_kind === 'cancelled' ? [String(entry.id)] : [])));
 }
 
 /** `SDKResultError` declares no `result`; its prose is in `errors` (ONL-2495). */
@@ -742,6 +749,7 @@ export function handleSdkMessage(
         0,
       );
       const fileMeta = totalImages === 1 ? imageFileMeta(msg.tool_use_result) : undefined;
+      const canceledCalls = callsCanceledByAgent(msg.tool_result_meta);
 
       for (const raw of content) {
         const block = obj(raw);
@@ -765,10 +773,11 @@ export function handleSdkMessage(
           }
         }
 
-        // Stop mid-command: the CLI answers the aborted tool with an error result
-        // before the sweep — the user stopped it, so it is not a failure (ONL-2231).
-        const status = isError ? (opts.interrupted === true ? 'canceled' : 'failed') : 'completed';
-        log.endTool(String(block.tool_use_id), status, {
+        const toolCallId = String(block.tool_use_id);
+        // A stopped or skipped call comes back as an error result, and neither is a failure (ONL-2231, ONL-3643).
+        const isCanceled = opts.interrupted === true || canceledCalls.has(toolCallId);
+        const status = isError ? (isCanceled ? 'canceled' : 'failed') : 'completed';
+        log.endTool(toolCallId, status, {
           result: text,
           isError,
           errorMessage: isError ? text.slice(0, 400) : undefined,
