@@ -58,6 +58,7 @@ export function shareFixture(): Share | undefined {
           publish({ phase: 'taken-down' });
           return;
         }
+        if ((command === 'share' || command === 'share-again') && source.signIn && !await source.signIn(signal)) return;
         previous = state.phase === 'shared' ? state : state.phase === 'needs-review' && state.live ? { ...state.live, phase: 'shared' } : undefined;
         reviewed = undefined;
         publish(previous ? { phase: 'updating', live: previous } : { phase: 'checking' });

@@ -49,7 +49,7 @@ function methodOf(action: AccountAction): SignInMethod | null {
   return action === 'sign-out' || action === 'delete' ? null : action;
 }
 
-export function useAccountAction(state: OnlookState | null, sessionRevision: number) {
+export function useAccountAction(state: OnlookState | null, sessionRevision: number, signIn?: (method: SignInMethod) => Promise<OnlookActionResult>) {
   const [busy, setBusy] = useState<AccountAction | null>(null);
   // One value, so a method can never outlive the error it belongs to.
   const [failure, setFailure] = useState<{ code: AccountError; method: SignInMethod | null } | undefined>();
@@ -74,7 +74,7 @@ export function useAccountAction(state: OnlookState | null, sessionRevision: num
     try {
       const result = action === 'sign-out' ? await studio().onlookSignOut()
         : action === 'delete' ? await studio().onlookDeleteAccount(state?.sessionEpoch ?? -1)
-          : await studio().onlookSignIn(action);
+          : await (signIn ? signIn(action) : studio().onlookSignIn(action));
       if (flight.current === current && sessionRevision === onlookSessionRevision() && !result.ok) setFailure({ code: result.code, method: methodOf(action) });
     } catch {
       if (flight.current === current && sessionRevision === onlookSessionRevision()) setFailure({ code: 'failed', method: methodOf(action) });

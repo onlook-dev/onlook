@@ -233,6 +233,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   canvasExportImage: async () => ({ outcome: 'cancelled' }),
   canvasShare: async () => null,
   canvasShareCommand: async () => false,
+  canvasShareSignIn: async () => ({ ok: false, code: 'superseded' }),
   onCanvasShareState: () => () => {},
   canvasCapturePage: async () => null,
   canvasFrameAttach: async () => null,
@@ -246,6 +247,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
 
   projectSetupRead: async () => ({ saved: null, verified: null, state: 'idle', failure: null }),
   projectSetupAsk: async () => ({ ok: false, reason: 'unavailable' }),
+  projectSetupPreviewUrl: async () => { throw new Error('project setup is unavailable in the lab'); },
 
   notificationAction: async () => ({}),
 

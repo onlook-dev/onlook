@@ -217,7 +217,7 @@ import { agentStream } from '../diagnostics/gate.js';
 import { recordingQuery } from './recorded-stream.js';
 import { replayedQuery } from './replayed-stream.js';
 import type { StudioToolSinks } from './studio-tools.js';
-import { projectSetupService } from '../project-setup/service.js';
+import { projectSetupService, resolveProjectPreview } from '../project-setup/service.js';
 import { finalTabClose } from './final-tab-close.js';
 import { harnessStoredAs, STORED_HARNESSES } from './harness.js';
 import { saveAttachment } from '../images/save-attachment.js';
@@ -1607,9 +1607,9 @@ export class AgentHost {
       }),
       onServerRunning: async (port, reportedCwd) => {
         if (own.current !== undefined && this.sessions.get(cwd) !== own.current) return;
-        const { seated, starterPortAtReport } = reportRunningServer(cwd, workspace.repoIdentity, port, reportedCwd);
+        const { seated, starterPortAtReport, folder } = reportRunningServer(cwd, workspace.repoIdentity, port, reportedCwd);
         // After the report has seated the server: the machine's next move is `awaitRunning`.
-        const frame = await seated.then(() => noteSetupReport(cwd, port ?? DEFAULT_DEV_PORT));
+        const frame = await seated.then(() => noteSetupReport(cwd, resolveProjectPreview(cwd, port ?? DEFAULT_DEV_PORT, folder)));
         return starterPortAtReport === undefined || starterPortAtReport === port
           ? { frame }
           : { retiringStarterPort: starterPortAtReport, frame };

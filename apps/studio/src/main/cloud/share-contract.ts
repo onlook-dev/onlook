@@ -12,6 +12,7 @@ export type ShareCapture =
   | { ok: false; reason: 'stale' | 'unavailable' };
 
 export interface CanvasShareSource {
+  signIn?(signal: AbortSignal): Promise<boolean>;
   revision(): Promise<string | undefined>;
   capture(signal: AbortSignal): Promise<ShareCapture>;
 }

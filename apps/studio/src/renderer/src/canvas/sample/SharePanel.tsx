@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -11,12 +11,14 @@ import { t } from '@studio/i18n';
 import { studio } from '../../bridge.js';
 import { useOnlookState } from '../../app/onlookState.js';
 import { useLatestRef } from '../../useLatestRef.js';
+import { ShareSignIn } from '../../app/shareSignIn.js';
 import { ChevronDownIcon, OpenExternalIcon, ReloadIcon, ShareAudienceIcon, ShareChatIcon, ShareLinkIcon } from '../../icons/glyphs.js';
 import './sharePanel.css';
 
 export function useCanvasShareEnabled(): boolean {
   const { state } = useOnlookState();
-  return state?.session === 'signed-in' && state.shareEnabled === true;
+  const signIn = useContext(ShareSignIn);
+  return state?.shareEnabled === true && (state.session === 'signed-in' || (state.session === 'signed-out' && state.sessionEnded !== true && signIn !== null));
 }
 
 const PHASE_KEYS = {
@@ -101,7 +103,9 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
   </VStack>;
 }
 
-export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }: { nodeId: string; isFrame: boolean; onViewChat(): void; onFixDone(): void; submitFix(nodeId: string, text: string): Promise<boolean> }): React.JSX.Element {
+export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }: {
+  nodeId: string; isFrame: boolean; onViewChat(): void; onFixDone(): void; submitFix(nodeId: string, text: string): Promise<boolean>;
+}): React.JSX.Element {
   const request = useRef<string | null>(null);
   const [view, setView] = useState<CanvasShareView | null>(null);
   const [action, setAction] = useState<'ready' | 'sending' | 'copied'>('ready');
@@ -109,12 +113,15 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
   const fixRun = useRef<{ phase: 'submitting'; text: string } | { phase: 'fixing'; turnId: string; sessionId: string; messageId?: string } | null>(null);
   const fixDone = useLatestRef(onFixDone);
   const [openAttempt, setOpenAttempt] = useState(0);
+  const requestSignIn = useContext(ShareSignIn);
   useEffect(() => {
     const id = crypto.randomUUID();
     request.current = id;
     const bridge = studio();
     const unlisten = bridge.onCanvasShareState(next => {
-      if (request.current === next.requestId) setView(next);
+      if (request.current !== next.requestId) return;
+      if (next.retired) { setView(null); setAction('ready'); setFixPhase('idle'); setOpenAttempt(attempt => attempt + 1); }
+      else setView(next);
     });
     const stopAgentEvents = bridge.onAgentEvent(event => {
       const fix = fixRun.current;
@@ -153,6 +160,15 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
     };
   }, [nodeId, openAttempt, fixDone]);
 
+  const signInRequestId = view?.snapshot.phase === 'signing-in' ? view.requestId : undefined;
+  useEffect(() => {
+    if (!requestSignIn || !signInRequestId) return;
+    return requestSignIn({
+      signIn: method => studio().canvasShareSignIn({ requestId: signInRequestId, method }),
+      cancel: () => { void studio().canvasShareCommand({ requestId: signInRequestId, command: 'cancel' }).catch(() => {}); },
+    });
+  }, [requestSignIn, signInRequestId]);
+
   const sharedRevision = view?.snapshot.phase === 'shared' ? view.snapshot.publishedRevision : null;
   useEffect(() => {
     const id = request.current;
@@ -173,7 +189,7 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
   }, [sharedRevision]);
 
   const snapshot = view?.snapshot;
-  return <SharePanelSurface snapshot={snapshot ?? { phase: 'not-shared' }} isFrame={isFrame} outOfDate={view?.outOfDate === true} pending={action === 'sending' || fixPhase === 'submitting' || view === null} copied={action === 'copied'} fixing={fixPhase === 'fixing'} viewChat={onViewChat}
+  return <SharePanelSurface snapshot={snapshot ?? { phase: 'not-shared' }} isFrame={isFrame} outOfDate={view?.outOfDate === true} pending={(action === 'sending' && snapshot?.phase !== 'signing-in') || fixPhase === 'submitting' || view === null} copied={action === 'copied'} fixing={fixPhase === 'fixing'} viewChat={onViewChat}
     fix={() => {
       const id = request.current;
       if (snapshot?.phase !== 'needs-review' || id === null || fixRun.current) return;
@@ -194,7 +210,7 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
       });
     }} command={value => {
     const id = request.current;
-    if (id === null || action === 'sending') return;
+    if (id === null || (action === 'sending' && value !== 'cancel')) return;
     setAction('sending');
     void studio().canvasShareCommand({ requestId: id, command: value }).then(ok => {
       if (request.current !== id) return;

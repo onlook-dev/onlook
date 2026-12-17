@@ -22,7 +22,7 @@ import { SampleLoading } from './SampleLoading.js';
 import './gallery.css';
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
-import { SharePanel } from './SharePanel.js';
+import { SharePanel, useCanvasShareEnabled } from './SharePanel.js';
 import { useOnlookState } from '../../app/onlookState.js';
 import '../../fan/fan.css';
 
@@ -138,8 +138,8 @@ function Filetypes({ formats, allowed, isDisabled = false }: { formats: readonly
 
 export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string, text: string): Promise<boolean> }): React.JSX.Element | null {
   const isOpen = useExportPanel((state) => state.isOpen);
-  const { state: account, sessionRevision } = useOnlookState();
-  const shareEnabled = account?.session === 'signed-in' && account.shareEnabled === true;
+  const { sessionRevision } = useOnlookState();
+  const shareEnabled = useCanvasShareEnabled();
   const [chatVisit, setChatVisit] = useState<{ nodeId: string; sessionRevision: number } | null>(null);
   const chosenFormats = useExportPanel((state) => state.formats);
   const selectedNodes = useCanvasStore(useShallow(selectedExportNodes));
@@ -227,7 +227,7 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
   };
 
   return <ExportPanelSurface hidden={!isOpen} targets={targets} formats={formats} allowed={allowed} isExporting={isExporting} refusal={refusal} savedName={savedName} unexportable={unexportable} onExport={() => { void exportAll(); }} onClose={closeExportPanel}
-    share={shareNode === undefined ? null : <SharePanel key={`${sessionRevision}:${shareNode.id}`} nodeId={shareNode.id} isFrame={shareNode.kind === 'browser'} onViewChat={() => {
+    share={shareNode === undefined ? null : <SharePanel key={shareNode.id} nodeId={shareNode.id} isFrame={shareNode.kind === 'browser'} onViewChat={() => {
       setChatVisit({ nodeId: shareNode.id, sessionRevision });
       closeExportPanel();
     }} onFixDone={() => setChatVisit(null)} submitFix={submitShareFix} />} />;

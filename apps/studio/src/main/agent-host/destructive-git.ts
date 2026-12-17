@@ -118,7 +118,7 @@ function segments(command: string): string[] {
 }
 
 /** Quotes are stripped here, so a quoted subcommand reads the same as a bare one. */
-function tokenize(segment: string, shell?: WindowsShellCommand['shell']): string[][] | undefined {
+export function tokenize(segment: string, shell?: WindowsShellCommand['shell']): string[][] | undefined {
   if (shell !== undefined) {
     if (segment.length > 10_000 || /[^\t\n\x20-\x7e]|\\\r?\n/u.test(segment)) return undefined;
     if (/[$`{}()[\]<>*?!#%^]/u.test(segment) || /''|""/u.test(segment)) return undefined;
@@ -187,7 +187,7 @@ export function windowsCommandTokens(command: string, shell: WindowsShellCommand
   return commands === undefined ? undefined : { shell, commands };
 }
 
-function isEnvAssignment(token: string): boolean {
+export function isEnvAssignment(token: string): boolean {
   const eq = token.indexOf('=');
   return eq > 0 && !token.startsWith('-') && /^[A-Za-z_][A-Za-z0-9_]*$/.test(token.slice(0, eq));
 }

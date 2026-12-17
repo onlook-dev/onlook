@@ -252,6 +252,46 @@ test('canvas share only accepts commands from the current request, project and a
   }
 });
 
+test.each([false, true])('canvas share learns its own sign-in epoch only before cancellation (%s)', async (cancelled) => {
+  registerCanvasHandlers();
+  const snapshot = spyOn(canvasHost, 'snapshotOf').mockResolvedValue({ doc: {
+    schemaVersion: 1, docId: 'fixture-doc', revision: 1, pages: {}, nodes: {
+      frame: { id: 'frame', name: 'Example', pageId: 'page', kind: 'browser', x: 0, y: 0, width: 500, height: 400, order: 0, content: { homeUrl: 'http://localhost:9999/' } },
+    },
+  } });
+  const invoked = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>();
+  let signedIn = false;
+  let accepted: boolean | undefined;
+  const share = async (_target: unknown, signal: AbortSignal, source: import('../cloud/share-contract.js').CanvasShareSource) => ({
+    snapshot: (): ShareSnapshot => ({ phase: 'not-shared' }), subscribe: () => () => {},
+    command: async () => { accepted = await source.signIn?.(signal); },
+  });
+  setCanvasSharing(admit => signedIn ? { epoch: 2, share } : admit ? { epoch: 1, share, async signIn() {
+    invoked.resolve();
+    await finished.promise;
+    signedIn = true;
+    canvasSharingChanged();
+    return { ok: true };
+  } } : undefined);
+  try {
+    const command = invokes.get(IPC_INVOKE.canvasShareCommand)!;
+    await invokes.get(IPC_INVOKE.canvasShare)!(event, { nodeId: 'frame', requestId: 'share' });
+    const publish = command(event, { requestId: 'share', command: 'share' });
+    const auth = invokes.get(IPC_INVOKE.canvasShareSignIn)!(event, { requestId: 'share', method: 'github' });
+    await invoked.promise;
+    if (cancelled) expect(await command(event, { requestId: 'share', command: 'cancel' })).toBe(true);
+    finished.resolve();
+    expect(await auth).toMatchObject({ ok: !cancelled });
+    expect(await publish).toBe(!cancelled);
+    expect(accepted).toBe(!cancelled);
+  } finally {
+    canvasSharingChanged();
+    setCanvasSharing(() => undefined);
+    snapshot.mockRestore();
+  }
+});
+
 test('publication Frame evidence cannot claim another Tab guest', () => {
   const fromId = spyOn(webContents, 'fromId').mockImplementation((id) => ({
     id, isDestroyed: () => false, getType: () => 'webview', hostWebContents: id === 901 ? tab : {},

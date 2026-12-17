@@ -20,7 +20,7 @@ function stoppedServer(overrides: Partial<ServerEntryState> = {}): ServerEntrySt
     folderName: 'app',
     ownership: 'studio-started',
     status: 'stopped',
-    ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'unverified', everLive: true }],
+    ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port', port: 3000 }, measured: 'unverified', everLive: true }],
     everMeasuredLive: true,
     ...overrides,
   };
@@ -67,7 +67,7 @@ describe('whether the toolbar shows Start (ONL-2960)', () => {
     for (const ownership of ['studio-started', 'agent-started', 'unknown'] as const) {
       for (const status of ['stopped', 'starting'] as const) {
         for (const measured of ['dead', 'stranger', 'unverified'] as const) {
-          const server = stoppedServer({ ownership, status, ports: [{ port: 3000, origin: 'http://localhost:3000', measured, everLive: true }] });
+          const server = stoppedServer({ ownership, status, ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port', port: 3000 }, measured, everLive: true }] });
           expect(startControlShown({ ...BLANK, serverEntries: [server] })).toBe(true);
         }
       }

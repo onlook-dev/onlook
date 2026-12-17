@@ -8,6 +8,7 @@ import { resolveReportedFolder } from './owner.js';
 const logger = log('server');
 
 export interface RunningReport {
+  folder: string;
   /** Settles once the book has seated the server; never rejects. */
   seated: Promise<void>;
   /** Read before the report, which is what retires it. */
@@ -24,5 +25,5 @@ export function reportRunningServer(cwd: string, repoIdentity: string, port: num
   const seated = (reported ?? Promise.resolve()).catch((err: unknown) => {
     logger.error('server_running report failed', { error: err });
   });
-  return { seated, starterPortAtReport };
+  return { seated, starterPortAtReport, folder };
 }

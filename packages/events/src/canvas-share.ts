@@ -17,11 +17,13 @@ export interface CanvasShareView {
   nodeId: string;
   snapshot: ShareSnapshot;
   outOfDate: boolean;
+  retired?: true;
 }
 
 export function shareCommands(phase: ShareSnapshot['phase']): readonly ShareCommand[] {
   switch (phase) {
     case 'not-shared': return ['share'];
+    case 'signing-in': return ['cancel'];
     case 'needs-review': return ['recheck', 'cancel'];
     case 'shared': return ['update', 'stop'];
     case 'failed': return ['retry', 'dismiss'];

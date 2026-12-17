@@ -14,12 +14,12 @@ function fakeGuest(url: string) {
 }
 
 describe('which pages are calmed', () => {
-  it.each(['http://localhost:3000/', 'http://127.0.0.1:5173/', 'http://0.0.0.0:8080/', 'http://myapp.local/', 'http://app.localhost/', 'http://192.168.1.20:3000/', 'http://10.0.0.4/', 'http://172.20.0.2/'])(
+  it.each(['http://localhost:3000/', 'http://127.0.0.1:5173/', 'http://[::1]:5173/', 'http://0.0.0.0:8080/', 'http://myapp.local/', 'http://app.localhost/', 'https://api.app.localhost:1355/design', 'http://192.168.1.20:3000/', 'http://10.0.0.4/', 'http://172.20.0.2/'])(
     'leaves the person’s own app at %s alone',
     (url) => expect(isOutsidePage(url)).toBe(false),
   );
 
-  it.each(['https://example.com/explore', 'http://172.32.0.1/'])('calms %s', (url) => expect(isOutsidePage(url)).toBe(true));
+  it.each(['https://example.com/explore', 'http://172.32.0.1/', 'https://app.localhost.example.test/'])('calms %s', (url) => expect(isOutsidePage(url)).toBe(true));
 
   it('leaves pages that are not on the web alone', () => {
     expect(isOutsidePage('about:blank')).toBe(false);
