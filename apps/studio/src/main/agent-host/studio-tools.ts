@@ -8,6 +8,7 @@ import { isBrowserNode, MAX_NEXT_TASK_LINE, MAX_NEXT_TASK_TITLE, MAX_NEXT_TASKS,
 import { z } from 'zod';
 import type { FramePicture, PictureMiss, PictureTarget } from '../canvas/clip.js';
 import { flagOn } from '../flags/index.js';
+import { sendFeedbackTool, type SendFeedbackReport } from './feedback-tool.js';
 import {
   captureFrameTool,
   clearFrameQuoteTool,
@@ -72,6 +73,7 @@ import {
   REORDER_FRAME_TOOL_NAME,
   REORDER_PAGE_TOOL_NAME,
   SAVE_ATTACHMENT_TOOL_NAME,
+  SEND_FEEDBACK_TOOL_NAME,
   SET_TEXT_TOOL_NAME,
   UNDO_CANVAS_TOOL_NAME,
   WAITING_ON_TOOL_NAME,
@@ -673,6 +675,7 @@ export interface StudioToolSinks extends CanvasToolSinks {
   onCreateProjectTab: CreateProjectTabReport;
   onSuggestNextTasks: NextTasksReport;
   onClipNextTaskPictures: NextTaskPicturesClip;
+  onSendFeedback?: SendFeedbackReport;
 }
 
 type OfferedTool = SdkMcpToolDefinition<never> | undefined;
@@ -688,7 +691,7 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
   const artifacts = sampleTools(sinks.onArtifact, covers, true);
   const inPlace = sinks.placement === 'in-place';
   const share = sinks.shareCanvasItem;
-  return {
+  const offered: Record<StudioToolName, OfferedTool> = {
     [SHARE_CANVAS_ITEM_TOOL_NAME]: share ? (tool(
       SHARE_CANVAS_ITEM_TOOL_NAME,
       'Share one Frame or Sample on the canvas. The maker must approve this specific request.',
@@ -746,7 +749,13 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
       const result = sinks.onSaveAttachment!(input.attachmentId, input.path);
       return { ...(!result.ok ? { isError: true } : {}), content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
     }, { alwaysLoad: true, annotations: { title: 'Save an attached file in the project', destructiveHint: true } }) as never) : undefined,
+    [SEND_FEEDBACK_TOOL_NAME]: undefined,
   };
+  if (sinks.onSendFeedback !== undefined && flagOn('agent-feedback')) {
+    const names = () => Object.entries(offered).flatMap(([name, definition]) => (definition === undefined ? [] : [name]));
+    offered[SEND_FEEDBACK_TOOL_NAME] = sendFeedbackTool(sinks.onSendFeedback, names) as never;
+  }
+  return offered;
 }
 
 /** The one list: `appserver/tools.ts` projects it into codex's `dynamicTools` (ONL-2054). */

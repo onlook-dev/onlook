@@ -29,6 +29,7 @@ const FIXTURE_USERS: Record<string, readonly string[]> = {
   'apps/studio/src/main/mcp/windows-app-installs.test.ts': ['Zoë'],
   'apps/studio/src/main/perf/resources.test.ts': ['someone'],
   'apps/studio/src/main/perf/sampler.test.ts': ['designer'],
+  'apps/studio/src/main/report/agent.test.ts': ['fixture-user', 'fixture-guest', '42'],
   'apps/studio/src/main/report/payload.test.ts': ['someone', 'me'],
   'apps/studio/src/main/server/owner.test.ts': ['dana'],
   'apps/studio/src/main/server/sweep.test.ts': ['dev'],

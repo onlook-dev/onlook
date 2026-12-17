@@ -100,6 +100,7 @@ import {
   type RenameProjectReport,
   type ServerRunningReport,
 } from './studio-tools.js';
+import type { SendFeedbackReport } from './feedback-tool.js';
 
 const logger = log('agent-host');
 
@@ -146,6 +147,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   onFrameWorking?: FrameWorkingReport;
   onWaitingOn?: WaitingOnReport;
   onRenameProject?: RenameProjectReport;
+  onSendFeedback?: SendFeedbackReport;
   onCreateProjectTab?: CreateProjectTabReport;
   onSuggestNextTasks?: NextTasksReport;
   onClipNextTaskPictures?: import('./studio-tools.js').StudioToolSinks['onClipNextTaskPictures'];
@@ -1219,6 +1221,7 @@ export class AgentSession {
             ...(this.opts.placement === undefined ? {} : { placement: this.opts.placement }),
             ...(this.opts.projectSetup ? { projectSetup: this.opts.projectSetup } : {}),
             ...(this.opts.onSaveAttachment ? { onSaveAttachment: this.opts.onSaveAttachment } : {}),
+            ...(this.opts.onSendFeedback ? { onSendFeedback: this.opts.onSendFeedback } : {}),
             ...(this.opts.onDeleteProjectFile ? { onDeleteProjectFile: this.opts.onDeleteProjectFile } : {}),
             ...(this.opts.shareCanvasItem ? { shareCanvasItem: this.opts.shareCanvasItem } : {}),
             onArtifact: (verb, input) => this.opts.onArtifact?.(verb, input) ??

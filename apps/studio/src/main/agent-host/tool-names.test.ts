@@ -33,6 +33,7 @@ const RUNS_WITHOUT_A_CARD = [
   'rename_project',
   'reorder_frame',
   'reorder_page',
+  'send_feedback',
   'server_running',
   'set_frame_url',
   'set_sample',

@@ -65,6 +65,10 @@ export function rememberWslEnvironment(distro: string, environment: NodeJS.Proce
   else linuxEnvironments.set(distro, { ...environment });
 }
 
+export function wslHomes(): string[] {
+  return [...linuxEnvironments.values()].flatMap((environment) => (environment['HOME'] === undefined ? [] : [environment['HOME']]));
+}
+
 export function wslEnvironment(project: WslProject, built: NodeJS.ProcessEnv, unset: readonly string[] = []): NodeJS.ProcessEnv {
   const env = { ...built };
   const names: string[] = [];

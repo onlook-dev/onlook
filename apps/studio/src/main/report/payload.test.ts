@@ -22,6 +22,7 @@ describe('the report a user sends', () => {
 
     expect(composed).toEqual({
       ok: true,
+      message: 'the canvas froze',
       properties: {
         lane: 'bug',
         entry_point: 'menu',

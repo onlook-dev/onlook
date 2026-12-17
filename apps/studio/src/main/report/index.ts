@@ -1,5 +1,5 @@
 import { handle } from '../ipc/bridge.js';
-import { IPC_INVOKE, reportImageError, REPORT_IMAGE_MAX_EDGE, REPORT_IMAGE_MAX_PIXELS, type ReportSubmitOutcome, type ReportProviderRequest, type ReportFiled, type ReportImage, type StudioIdentity } from '@studio/events';
+import { IPC_INVOKE, reportImageError, REPORT_IMAGE_MAX_EDGE, REPORT_IMAGE_MAX_PIXELS, type AgentReportFacts, type ReportLane, type ReportSubmitOutcome, type ReportProviderRequest, type ReportFiled, type ReportImage, type StudioIdentity } from '@studio/events';
 import { hasOnlookSession } from '../cloud/access.js';
 import { log } from '../log/index.js';
 import { readIdentity } from '../identity/store.js';
@@ -14,6 +14,7 @@ import { ReportSubmissionError } from '../cloud/client.js';
 /** The channel is reachable without the form, so one launch's volume is bounded here (ONL-2350). */
 export const REPORTS_PER_LAUNCH = 20;
 export const MIN_REPORT_INTERVAL_MS = 3_000;
+export const AGENT_REPORTS_PER_LAUNCH = 3;
 
 export interface ReportDeps {
   capture: (properties: ReportProperties) => Promise<DurableOutcome>;
@@ -21,7 +22,7 @@ export interface ReportDeps {
   identity: () => StudioIdentity | null;
   now: () => number;
   provider?: () => Promise<((request: ReportProviderRequest) => Promise<ReportFiled>) | undefined>;
-  context?: () => Omit<ReportProviderRequest, 'message' | 'lane' | 'entryPoint' | 'image'> | undefined;
+  context?: () => Omit<ReportProviderRequest, 'message' | 'lane' | 'entryPoint' | 'image' | 'agent'> | undefined;
   imageSize?: (bytes: Uint8Array) => { width: number; height: number } | null;
 }
 
@@ -40,8 +41,14 @@ const liveDeps: ReportDeps = {
   imageSize: (bytes) => electronImageOps().decode(bytes)?.getSize() ?? null,
 };
 
-let taken = 0;
-let lastTakenAt: number | undefined;
+interface LaunchBound {
+  limit: number;
+  taken: number;
+  lastTakenAt: number | undefined;
+}
+
+const formBound: LaunchBound = { limit: REPORTS_PER_LAUNCH, taken: 0, lastTakenAt: undefined };
+const agentBound: LaunchBound = { limit: AGENT_REPORTS_PER_LAUNCH, taken: 0, lastTakenAt: undefined };
 
 const OUTCOME_OF: Record<DurableOutcome, ReportSubmitOutcome> = {
   queued: { kind: 'queued' },
@@ -50,18 +57,32 @@ const OUTCOME_OF: Record<DurableOutcome, ReportSubmitOutcome> = {
   lost: { kind: 'refused', reason: 'lost' },
 };
 
-export async function submitReport(
-  request: unknown,
+export type AgentReportOutcome = ReportSubmitOutcome | { kind: 'refused'; reason: 'agent-limit' };
+
+export function submitReport(request: unknown, deps: ReportDeps = liveDeps): Promise<ReportSubmitOutcome> {
+  return submit(request, deps, formBound);
+}
+
+/** A report an agent sends once the person agreed in its chat; it files only through the cloud and keeps a launch bound apart from the form's (ONL-3737). */
+export function submitAgentReport(
+  report: { lane: ReportLane; message: string },
+  agent: AgentReportFacts,
   deps: ReportDeps = liveDeps,
-): Promise<ReportSubmitOutcome> {
+): Promise<AgentReportOutcome> {
+  if (agentBound.taken >= agentBound.limit) return Promise.resolve({ kind: 'refused', reason: 'agent-limit' });
+  return submit({ lane: report.lane, entryPoint: 'agent', message: report.message }, deps, agentBound, agent);
+}
+
+async function submit(request: unknown, deps: ReportDeps, bound: LaunchBound, agent?: AgentReportFacts): Promise<ReportSubmitOutcome> {
   const installId = deps.installId();
   if (installId === undefined) return { kind: 'refused', reason: 'disabled' };
-  const composed = composeReport(request, installId, deps.identity());
+  const composed = composeReport(request, installId, deps.identity(), agent?.kind ?? 'form');
   if (!composed.ok) return { kind: 'refused', reason: composed.reason };
   const provider = await deps.provider?.();
-  const submitted = request as { image?: unknown };
+  if (agent !== undefined && provider === undefined) return { kind: 'refused', reason: 'disabled' };
+  const submitted = (agent === undefined ? request : {}) as { image?: unknown };
   const now = deps.now();
-  if (taken >= REPORTS_PER_LAUNCH || (lastTakenAt !== undefined && now - lastTakenAt < MIN_REPORT_INTERVAL_MS)) {
+  if (bound.taken >= bound.limit || (bound.lastTakenAt !== undefined && now - bound.lastTakenAt < MIN_REPORT_INTERVAL_MS)) {
     return { kind: 'refused', reason: 'too-many' };
   }
   let image: ReportImage | undefined;
@@ -79,15 +100,15 @@ export async function submitReport(
     }
   }
   // Reserved before the await: two in flight otherwise both read the same count.
-  const released = { taken, lastTakenAt };
-  taken += 1;
-  lastTakenAt = now;
+  const released = { taken: bound.taken, lastTakenAt: bound.lastTakenAt };
+  bound.taken += 1;
+  bound.lastTakenAt = now;
   if (provider !== undefined) {
     try {
       const context = deps.context?.();
       if (context === undefined) throw new Error('report context unavailable');
       const result = await provider({ ...context, lane: composed.properties.lane, entryPoint: composed.properties.entry_point,
-        message: composed.properties.message, ...(image === undefined ? {} : { image }) });
+        message: composed.message, ...(image === undefined ? {} : { image }), ...(agent === undefined ? {} : { agent }) });
       if (typeof result?.identifier !== 'string' || result.identifier.length === 0 || typeof result.url !== 'string'
         || !URL.canParse(result.url) || new URL(result.url).protocol !== 'https:') {
         throw new ReportSubmissionError('delivery-unknown');
@@ -102,8 +123,8 @@ export async function submitReport(
     } catch (error) {
       const reason = error instanceof ReportSubmissionError ? error.reason : 'send-failed';
       if (reason !== 'delivery-unknown') {
-        taken -= 1;
-        if (lastTakenAt === now) lastTakenAt = released.lastTakenAt;
+        bound.taken -= 1;
+        if (bound.lastTakenAt === now) bound.lastTakenAt = released.lastTakenAt;
       }
       return { kind: 'refused', reason };
     }
@@ -111,8 +132,8 @@ export async function submitReport(
   const outcome = OUTCOME_OF[await deps.capture(composed.properties)];
   // A report the capture would not take spends no slot, or a keyless build burns the launch and then blames volume.
   if (outcome.kind === 'refused') {
-    taken = released.taken;
-    lastTakenAt = released.lastTakenAt;
+    bound.taken = released.taken;
+    bound.lastTakenAt = released.lastTakenAt;
   }
   return outcome;
 }
@@ -129,6 +150,8 @@ export function registerReportHandlers(): void {
 }
 
 export function resetReportBoundsForTesting(): void {
-  taken = 0;
-  lastTakenAt = undefined;
+  for (const bound of [formBound, agentBound]) {
+    bound.taken = 0;
+    bound.lastTakenAt = undefined;
+  }
 }

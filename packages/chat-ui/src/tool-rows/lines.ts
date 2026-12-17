@@ -101,6 +101,7 @@ export type CanvasNameOf = (id: string) => string | undefined;
 
 export type ToolLine =
   | { kind: 'hidden' }
+  | { kind: 'feedback' }
   | { kind: 'line'; id: ToolLineId; params?: Record<string, string>; target?: string; frameId?: string };
 
 const HIDDEN: ToolLine = { kind: 'hidden' };
@@ -161,6 +162,8 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
   [SERVER_RUNNING_TOOL_NAME]: () => HIDDEN,
   [SUGGEST_NEXT_TASKS_TOOL_NAME]: () => HIDDEN,
   clear_frame_quote: () => HIDDEN,
+  // Never folded into a run of steps: the person sees what left their computer (ONL-3737).
+  send_feedback: () => ({ kind: 'feedback' }),
   list_frames: () => line('canvasList'),
   list_pages: () => line('pagesList'),
   create_page: (call) => named('pageAdd', 'pageAddNamed', field(call, 'name')),

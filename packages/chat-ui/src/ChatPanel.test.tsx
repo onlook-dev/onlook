@@ -660,3 +660,32 @@ describe('the notice above the composer', () => {
     expect(draw({ items: [...offered, { kind: 'user', id: 'u2', text: 'Make it blue' }, { kind: 'assistant-text', id: 'a2', text: 'Done.', isStreaming: false }] })).toContain('over-chat-probe');
   });
 });
+
+describe('feedback the agent sent the Onlook team (ONL-3737)', () => {
+  const toolLines = Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: id, done: id }])) as ToolLineStrings;
+  const any = new Proxy({}, { get: () => 'x' });
+  const verbs = new Proxy({}, { get: () => ({ running: 'x', done: 'x' }) });
+  const feedbackStrings = { ...strings, toolVerbs: verbs, toolRows: any, toolLines, feedbackSent: { running: 'FEEDBACK-RUNNING', done: 'FEEDBACK-DONE', failed: 'FEEDBACK-FAILED' } } as ChatStrings;
+  const MESSAGE = 'create_frame said it added the Frame, but the canvas stayed empty.';
+  const bash = { toolCallId: 'b1', name: 'Bash', kind: 'execute' as const, title: 'Bash', status: 'completed' as const, displayStatus: 'completed' as const, startedAt: 0, input: { command: 'ls' } };
+  const feedback = (displayStatus: 'in_progress' | 'completed' | 'failed') => ({
+    toolCallId: 'f1', name: 'mcp__studio__send_feedback', kind: 'other' as const, title: 'send_feedback',
+    status: displayStatus, displayStatus, startedAt: 0, input: { message: MESSAGE, lane: 'bug' },
+  });
+  const draw = (displayStatus: 'in_progress' | 'completed' | 'failed'): string => renderToStaticMarkup(
+    <ChatPanel state={{ ...emptyState, items: [{ kind: 'tools', id: 'g', calls: [bash, feedback(displayStatus), { ...bash, toolCallId: 'b2' }] }] }} connection={{ status: 'ok' }} strings={feedbackStrings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} onRetry={() => {}} chevronIcon={() => <span />} />,
+  );
+
+  it('stays on screen beside the steps around it, with the exact message it sent', () => {
+    const markup = draw('completed');
+    expect(markup).toContain('data-testid="feedback-sent"');
+    expect(markup).toContain(MESSAGE);
+    expect(markup).toContain('FEEDBACK-DONE');
+  });
+
+  it('says which state the send is in', () => {
+    expect(draw('in_progress')).toContain('FEEDBACK-RUNNING');
+    expect(draw('failed')).toContain('FEEDBACK-FAILED');
+    expect(draw('failed')).toContain(MESSAGE);
+  });
+});

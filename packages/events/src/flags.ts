@@ -108,6 +108,11 @@ export const FLAGS = {
     default: false,
     removeWhen: 'Following an outside agent across Project tabs has held up with the team (ONL-3429)',
   },
+  /** Onlook's own agent and agent apps on this computer get `send_feedback`, to send the Onlook team feedback once the person agrees in their chat; off, neither is offered it (ONL-3737). */
+  'agent-feedback': {
+    default: false,
+    removeWhen: 'Agents sending feedback after the person agrees has held up with the team and then with users (ONL-3737)',
+  },
   'local-mcp-server': {
     default: true,
     removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',
