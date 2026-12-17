@@ -20,7 +20,7 @@ export function createCanvasShare(deps: {
     if (!current()) return undefined;
     const doc = (await deps.snapshot(project)).doc;
     const node = doc?.nodes[nodeId];
-    if (!doc || !node || (node.kind !== 'browser' && node.kind !== 'artifact') || !current()) return undefined;
+    if (!doc || !node || (node.kind !== 'browser' && node.kind !== 'sample') || !current()) return undefined;
     const kind = node.kind === 'browser' ? 'frame' : 'sample';
     const expected = JSON.stringify(node.content);
     let phase: Phase = 'ready';

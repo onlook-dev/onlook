@@ -57,8 +57,8 @@ export interface CanvasToolbarProps {
   hasSectionTool?: boolean;
   /** Off while an import's setup runs: the Left Rail's foot says where it is (ONL-2961). */
   hasRunControl?: boolean;
-  /** Only the Onlook Agent fills an Artifact, so a Project shown in place has no Artifact tool (ONL-3462). */
-  hasArtifactTool?: boolean;
+  /** Only the Onlook Agent fills a Sample, so a Project shown in place has no Sample tool (ONL-3462). */
+  hasSampleTool?: boolean;
   /** A Project shown in place runs its own server, so a Start that can do nothing there shows no preview (ONL-3462). */
   isOwnServer?: boolean;
 }
@@ -191,7 +191,7 @@ export function CanvasToolbar({
   hasFrames = true,
   hasSectionTool = false,
   hasRunControl = true,
-  hasArtifactTool = true,
+  hasSampleTool = true,
   isOwnServer = false,
 }: CanvasToolbarProps): React.JSX.Element {
   // Derived once so the variant, the glyph and the label cannot come apart.
@@ -237,7 +237,7 @@ export function CanvasToolbar({
         onChange={(value) => {
           // The group reports a click on the active toggle as null. Only an object tool's untoggle disarms to select; pan and select re-clicks are no-ops.
           if (value === null) {
-            if (tool === 'frame' || tool === 'text' || tool === 'artifact' || tool === 'section') onToolChange?.('select');
+            if (tool === 'frame' || tool === 'text' || tool === 'sample' || tool === 'section') onToolChange?.('select');
             return;
           }
           if (
@@ -246,7 +246,7 @@ export function CanvasToolbar({
             value === 'frame' ||
             value === 'text' ||
             value === 'section' ||
-            value === 'artifact'
+            value === 'sample'
           ) {
             onToolChange?.(value);
           }
@@ -313,9 +313,9 @@ export function CanvasToolbar({
           </span>
           {/* Drawn to a size, so an armed mode like the Window tool rather than the image's
               click-to-place; left of Start, as the Designs section shows (ONL-2568). */}
-          {hasArtifactTool && <span data-preview="artifact" style={PREVIEW_SLOT}>
+          {hasSampleTool && <span data-preview="artifact" style={PREVIEW_SLOT}>
             <ToggleButton
-              value="artifact"
+              value="sample"
               label={t('canvas.tool.artifact')}
               isIconOnly
               icon={<GlyphArtifact size={GLYPH} color="inherit" />}

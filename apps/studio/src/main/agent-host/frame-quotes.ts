@@ -37,7 +37,7 @@ interface PlacedQuote {
 /** Only a frame or an artifact shows a quote; a section, a text or a picture has nothing to stand in for (ONL-2960). */
 export function quoteTargetOf(node: CanvasNode): QuoteTarget | undefined {
   if (node.kind === 'browser') return { id: node.id, kind: 'frame', homeUrl: node.content.homeUrl };
-  if (node.kind === 'artifact') return { id: node.id, kind: 'artifact', artifactId: node.content.artifactId };
+  if (node.kind === 'sample') return { id: node.id, kind: 'artifact', artifactId: node.content.sampleId };
   return undefined;
 }
 
@@ -46,7 +46,7 @@ const standsFor = (target: QuoteTarget): QuoteStandsFor =>
 
 function stillStands(quote: PlacedQuote, node: CanvasNode | undefined): boolean {
   if (quote.standsFor.kind === 'frame') return node?.kind === 'browser' && node.content.homeUrl === quote.standsFor.homeUrl;
-  return node?.kind === 'artifact' && node.content.artifactId === quote.standsFor.artifactId;
+  return node?.kind === 'sample' && node.content.sampleId === quote.standsFor.artifactId;
 }
 
 interface ProjectQuotes {

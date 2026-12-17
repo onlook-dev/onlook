@@ -96,9 +96,9 @@ import {
 } from '../chat/submitRegistry.js';
 import type { AttachmentDraft } from '../attachments.js';
 import { addInlineAttachment, openInlineAttachments } from './inlineAttachments.js';
-import { forgetArtifact, resolveArtifact } from './artifact/artifactCache.js';
-import { artifactPreviewDemand } from './artifact/previewDemand.js';
-import { artifactSnapshots } from './artifact/snapshots.js';
+import { forgetArtifact, resolveArtifact } from './sample/artifactCache.js';
+import { artifactPreviewDemand } from './sample/previewDemand.js';
+import { artifactSnapshots } from './sample/snapshots.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { assemblePrompt, type AssembledPrompt } from '../chat/submitPrompt.js';
 import { seedableSelectionsForFrame, selectionEvidence, type AddOutcome } from './selection.js';
@@ -2413,7 +2413,7 @@ describe('the frame tool', () => {
   function draw(
     from: { flow: { x: number; y: number }; screen: { x: number; y: number } },
     to?: { flow: { x: number; y: number }; screen: { x: number; y: number } },
-    tool: 'frame' | 'artifact' = 'frame',
+    tool: 'frame' | 'sample' = 'frame',
   ): void {
     useCanvasStore.getState().setTool(tool);
     useCanvasStore.getState().beginFrameDraw(from.flow, from.screen);
@@ -2433,7 +2433,7 @@ describe('the frame tool', () => {
     draw(
       { flow: { x: 50, y: 60 }, screen: { x: 200, y: 200 } },
       { flow: { x: 400, y: 500 }, screen: { x: 550, y: 640 } },
-      'artifact',
+      'sample',
     );
 
     expect(useCanvasStore.getState().endFrameDraw()).toBeNull();
@@ -3923,7 +3923,7 @@ describe('what the canvas tells main about its frames', () => {
   });
 
   it('reports an artifact canvas guest and forgets its address when unmounted', async () => {
-    const wire = await connect(docOf([{ id: 'art', kind: 'artifact', content: { artifactId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
+    const wire = await connect(docOf([{ id: 'art', kind: 'sample', content: { sampleId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
     noteGuestAttached('art', 19);
     jest.advanceTimersByTime(FRAME_FACTS_PUSH_MS);
     expect(wire.sentFrames.at(-1)?.frames.find((frame) => frame.id === 'art')).toMatchObject({
@@ -3956,7 +3956,7 @@ describe('what the canvas tells main about its frames', () => {
   });
 
   it('an artifact reports the health its attached guest synthesises, having no overlay to read', async () => {
-    const wire = await connect(docOf([{ id: 'art', kind: 'artifact', content: { artifactId: 'artifact-a', title: 'Launch card' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
+    const wire = await connect(docOf([{ id: 'art', kind: 'sample', content: { sampleId: 'artifact-a', title: 'Launch card' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
     jest.advanceTimersByTime(FRAME_FACTS_PUSH_MS);
     expect(wire.sentFrames.at(-1)?.frames.find((frame) => frame.id === 'art')?.health).toBe('loading');
     noteGuestAttached('art', 23);
@@ -6571,7 +6571,7 @@ describe('the camera places itself only for what it is owed (ONL-2486)', () => {
     seedFlags({ 'blank-first-moment': true });
     useCanvasStore.getState().seedCamera({ x: -400, y: 300, zoom: 0.4 }, undefined);
     await connect(docOf([], 1));
-    const artifact = { id: 'art', pageId: 'pg_main', kind: 'artifact', name: 'Launch card', order: 0, content: { artifactId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode & { provenance?: never };
+    const artifact = { id: 'art', pageId: 'pg_main', kind: 'sample', name: 'Launch card', order: 0, content: { sampleId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode & { provenance?: never };
     fakeUpdate(entryOf(2, { type: 'create', node: artifact }, 'agent'));
 
     expect(useCanvasStore.getState().fitRequest).toEqual({ seq: 1, animate: true });
@@ -7729,14 +7729,14 @@ describe('what the panel reports about its pages (ONL-2488)', () => {
       return {
         id,
         pageId,
-        kind: 'artifact',
+        kind: 'sample',
         name: id,
         x: 0,
         y: 0,
         width: 480,
         height: 640,
         order,
-        content: { artifactId, title: 'Pricing idea', pagePath: PAGE_PATH },
+        content: { sampleId: artifactId, title: 'Pricing idea', pagePath: PAGE_PATH },
       };
     }
 

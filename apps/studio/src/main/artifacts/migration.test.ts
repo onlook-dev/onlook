@@ -67,6 +67,19 @@ function plantIndex(id: string, title: string): string {
 }
 
 describe('Samples directory migration', () => {
+  it('keeps the legacy directory readable when its index belongs to a newer build', async () => {
+    plant(legacy, FIRST, 'Still readable');
+    const originalIndex = plantIndex(FIRST, 'Still readable');
+    const futureIndex = originalIndex.replace('"version":1', '"version":99');
+    writeFileSync(index, futureIndex);
+
+    const store = createArtifactStore();
+    expect(await store.list()).toMatchObject([{ id: FIRST, title: 'Still readable', readOnly: true }]);
+    expect(await store.readPage(FIRST, PAGE)).toBe('<h1>Still readable</h1>');
+    expect(readFileSync(index, 'utf8')).toBe(futureIndex);
+    expect(existsSync(canonical)).toBe(false);
+  });
+
   it('moves the legacy directory and migrates the index once without changing the stored page reference', async () => {
     plant(legacy, FIRST, 'Original');
     plant(legacy, SECOND, 'Recoverable');

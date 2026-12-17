@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, realpathSync, renameSync, statSync, type Stats } 
 import { join } from 'node:path';
 import { type ArtifactId, isArtifactId } from '@studio/events';
 import { stateRoot } from '../state/root.js';
+import { canWriteArtifactIndex } from './state.js';
 
 /** Under `stateRoot()`, never `workspaceRoot()`: project teardown erases that root (ONL-2568). */
 function sampleRoots(): { legacy: string; canonical: string } {
@@ -23,7 +24,7 @@ function statIfPresent(path: string): Stats | undefined {
 export function migrateSamplesDirectory(): void {
   const { legacy, canonical } = sampleRoots();
   try {
-    if (statIfPresent(legacy)?.isDirectory() && statIfPresent(canonical) === undefined) {
+    if (statIfPresent(legacy)?.isDirectory() && statIfPresent(canonical) === undefined && canWriteArtifactIndex()) {
       renameSync(legacy, canonical);
     }
   } catch { return; }

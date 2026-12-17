@@ -6,7 +6,7 @@ function fixture() {
   const doc: CanvasDoc = {
     schemaVersion: 1, docId: 'doc', revision: 1, pages: {}, nodes: {
       frame: { id: 'frame', pageId: 'page', kind: 'browser', name: 'Frame', x: 0, y: 0, width: 640, height: 400, order: 0, content: { homeUrl: 'http://localhost:3210/' } },
-      sample: { id: 'sample', pageId: 'page', kind: 'artifact', name: 'Sample', x: 0, y: 0, width: 640, height: 400, order: 1, content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Sample' } },
+      sample: { id: 'sample', pageId: 'page', kind: 'sample', name: 'Sample', x: 0, y: 0, width: 640, height: 400, order: 1, content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Sample' } },
     },
   };
   const invocations: unknown[] = [];

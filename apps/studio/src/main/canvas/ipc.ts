@@ -19,7 +19,7 @@ const prepareShare = createCanvasShare({ available: canvasSharing, snapshot: sna
 
 export function registerCanvasHandlers(): void {
   installFrameMirror();
-  onArtifactContentChanged((artifactId) => host.artifactChanged(artifactId));
+  onArtifactContentChanged((sampleId) => host.sampleChanged(sampleId));
   setCanvasSnapshotProvider(canvasPagedSnapshotFor);
   setProjectThumbnailProvider(projectThumbnailUrl);
   // One sweep at init: a write-only index answers absent for every project a returning user has (ONL-2471).

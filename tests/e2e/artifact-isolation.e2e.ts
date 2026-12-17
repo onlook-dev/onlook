@@ -205,7 +205,7 @@ async function armArtifactTool(window: Page): Promise<void> {
   await window.keyboard.press('a');
   await expect
     .poll(() => window.getByTestId(TESTID.canvasToolbar).getAttribute('data-tool'), { timeout: 15_000 })
-    .toBe('artifact');
+    .toBe('sample');
 }
 
 /** Window coordinates: `canvasRegion` spans the rails too, so a fraction of it presses the sidebar. */

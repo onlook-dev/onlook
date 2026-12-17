@@ -34,7 +34,7 @@ export {
   redoAgentCanvas,
   applyAgentFrameUrl,
   applyAgentCreateFrame,
-  applyAgentCreateArtifact,
+  applyAgentCreateSample,
   applyAgentMoveFrame,
   applyAgentCreateText,
   applyAgentSetText,

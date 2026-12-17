@@ -191,7 +191,7 @@ export function createFrameBindings(now = Date.now, policy?: {
     },
     guest(owner: Owner, docId: string, node: CanvasNode, artifactUrl?: string): Guest | undefined {
       const binding = bound.get(keyFor(owner, docId, node.id));
-      if (!binding || binding.state !== 'ready' || binding.claim.owner !== owner || binding.guest.isDestroyed() || latest.get(keyFor(owner, docId, node.id)) !== binding.claim || binding.claim.identity !== frameBindingIdentity(node) || (node.kind === 'artifact' && binding.claim.url !== artifactUrl)) return undefined;
+      if (!binding || binding.state !== 'ready' || binding.claim.owner !== owner || binding.guest.isDestroyed() || latest.get(keyFor(owner, docId, node.id)) !== binding.claim || binding.claim.identity !== frameBindingIdentity(node) || (node.kind === 'sample' && binding.claim.url !== artifactUrl)) return undefined;
       return binding.guest;
     },
     destroyed(guest: Guest): void {

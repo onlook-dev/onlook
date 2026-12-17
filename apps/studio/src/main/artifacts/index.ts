@@ -73,10 +73,10 @@ export function installArtifacts(): void {
     workspace: workspaceOf,
     snapshot: canvasSnapshotFor,
     browserUrl: (sender, docId, node) => frameBindings.browserUrl(sender, docId, node),
-    artifactUrl: async node => {
-      const read = await artifactStore().read(node.content.artifactId);
+    sampleUrl: async node => {
+      const read = await artifactStore().read(node.content.sampleId);
       const path = read.outcome === 'resolved' ? manifestPagePath(read.manifest, node.content.pagePath) : undefined;
-      return path === undefined ? undefined : samplePageUrl(node.content.artifactId, path);
+      return path === undefined ? undefined : samplePageUrl(node.content.sampleId, path);
     },
     issue: (sender, docId, node, url) => frameBindings.issue(sender, docId, node, url),
   });
@@ -88,8 +88,8 @@ export function installArtifacts(): void {
       workspace: workspaceOf,
       snapshot: canvasSnapshotFor,
       boundGuest: (sender, docId, node, pageUrl) => frameBindings.guest(sender, docId, node, pageUrl) as Electron.WebContents | undefined,
-      session: kind => kind === 'artifact' ? artifactsSession() : framesSession(),
-      artifact: async (id, pagePath) => {
+      session: kind => kind === 'sample' ? artifactsSession() : framesSession(),
+      sample: async (id, pagePath) => {
         const revision = previews.revision(id);
         const read = await artifactStore().read(id);
         const path = read.outcome === 'resolved' ? manifestPagePath(read.manifest, pagePath) : undefined;
@@ -147,8 +147,8 @@ export function installArtifacts(): void {
       const cwd = workspaceOf(senderId);
       if (cwd === undefined) return undefined;
       const node = (await canvasSnapshotFor(cwd)).doc?.nodes[nodeId];
-      if (!node || node.kind !== 'artifact') return undefined;
-      const read = await artifactStore().read(node.content.artifactId);
+      if (!node || node.kind !== 'sample') return undefined;
+      const read = await artifactStore().read(node.content.sampleId);
       if (read.outcome !== 'resolved') return undefined;
       const pagePath = manifestPagePath(read.manifest, node.content.pagePath);
       if (pagePath === undefined) return undefined;
@@ -175,8 +175,8 @@ export function installArtifacts(): void {
       const snapshot = await canvasSnapshotFor(cwd);
       if (workspaceOf(senderId) !== cwd) return undefined;
       const node = snapshot.doc?.nodes[nodeId];
-      if (!snapshot.doc || !node || node.kind !== 'artifact') return undefined;
-      const read = await artifactStore().read(node.content.artifactId);
+      if (!snapshot.doc || !node || node.kind !== 'sample') return undefined;
+      const read = await artifactStore().read(node.content.sampleId);
       if (workspaceOf(senderId) !== cwd || read.outcome !== 'resolved') return undefined;
       const pagePath = manifestPagePath(read.manifest, node.content.pagePath);
       return pagePath === undefined ? undefined : {node, docId: snapshot.doc.docId, updatedAt: read.manifest.updatedAt, pagePath};

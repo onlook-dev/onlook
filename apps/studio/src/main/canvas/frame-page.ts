@@ -87,6 +87,12 @@ const READ_PAGE = String.raw`(() => {
     return value.trim().replace(/^(['"])(.*)\1$/, '$2').toLowerCase();
   }
   function visible(computed) {
+    const clip = computed.getPropertyValue('clip');
+    const clipPath = computed.getPropertyValue('clip-path');
+    if ((clip && clip !== 'auto') || (clipPath && clipPath !== 'none')) {
+      omissions.add('unsupported-content');
+      return false;
+    }
     return computed.display !== 'none' && computed.visibility !== 'hidden' && computed.visibility !== 'collapse' &&
       computed.contentVisibility !== 'hidden' && computed.opacity !== '0';
   }

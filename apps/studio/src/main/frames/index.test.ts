@@ -297,7 +297,7 @@ describe('an artifact guest reports its loads, so a quote on it can lift (ONL-29
   });
 });
 
-for (const kind of ['browser', 'artifact'] as const) {
+for (const kind of ['browser', 'sample'] as const) {
   it(`lifts a ${kind} brief on destination load before any canvas facts, never on its birth load (ONL-3539)`, () => {
     const guest = kind === 'browser' ? fakeGuest(701) : fakeArtifactGuest();
     const owner = { id: 702 } as Electron.WebContents;
@@ -306,7 +306,7 @@ for (const kind of ['browser', 'artifact'] as const) {
       id: 'plans', pageId: 'unvisited', name: 'Plans', x: 0, y: 0, width: 800, height: 600, order: 0,
       ...(kind === 'browser'
         ? { kind, content: { homeUrl: url } }
-        : { kind, content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Plans', pagePath: 'plans.html' } }),
+        : { kind, content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Plans', pagePath: 'plans.html' } }),
     };
     Object.assign(guest.contents, { hostWebContents: owner });
     const triggers: string[] = [];

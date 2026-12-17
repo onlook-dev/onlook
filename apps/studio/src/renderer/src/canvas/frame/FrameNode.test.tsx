@@ -255,7 +255,7 @@ it('measures Artifacts above it, and ignores hidden nodes, Sections and Frames l
     await show([node, frame!], 0.5);
     expect(bar()).toBe('shown');
   }
-  await show([{ ...above!, type: 'artifact' }, frame!], 0.5);
+  await show([{ ...above!, type: 'sample' }, frame!], 0.5);
   expect(bar()).toBe('clear');
 });
 
@@ -1638,7 +1638,7 @@ it('keeps Enter opening chat on a selected Artifact without a Frame navigation',
   const doc = useCanvasStore.getState().doc!;
   const browser = doc.nodes[FRAME_ID]!;
   useCanvasStore.setState({
-    doc: { ...doc, nodes: { [FRAME_ID]: { ...browser, kind: 'artifact', content: { artifactId: 'artifact-study', title: 'Study', pagePath: 'pages/index.html' } } } },
+    doc: { ...doc, nodes: { [FRAME_ID]: { ...browser, kind: 'sample', content: { sampleId: 'artifact-study', title: 'Study', pagePath: 'pages/index.html' } } } },
     overlay: {},
     selectedNodeIds: [FRAME_ID],
   });

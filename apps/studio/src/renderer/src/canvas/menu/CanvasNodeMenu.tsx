@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { openExportPanel } from '../artifact/exportPanelState.js';
+import { openExportPanel } from '../sample/exportPanelState.js';
 import { requestComposerFocus, requestComposerText } from '../../chat/composerRequest.js';
 import { useIsInPlace, useWorkspaceStore } from '../../workspace/store.js';
 import { sendTelemetry } from '../telemetry.js';
@@ -73,20 +73,20 @@ function runVerb(
     case 'delete':
       store.removeFrame(target.id);
       return;
-    case 'delete-artifact':
+    case 'delete-sample':
       // Asks first, in the app, the way deleting a page asks: the dialog names what is destroyed.
-      store.askDeleteArtifact(target.id);
+      store.askDeleteSample(target.id);
       return;
-    case 'export-artifact': {
+    case 'export-sample': {
       // The right rail's export panel: a preview, the format, then the save sheet (ONL-2593).
       openExportPanel();
       return;
     }
-    case 'attach-artifact':
+    case 'attach-sample':
       useCanvasStore.setState({ selectedNodeIds: [target.id] });
       requestComposerFocus();
       return;
-    case 'handoff-artifact': {
+    case 'handoff-sample': {
       const workspace = useWorkspaceStore.getState().workspace;
       if (workspace === null) return;
       useCanvasStore.setState({ selectedNodeIds: [target.id] });
@@ -156,7 +156,7 @@ function CanvasNodeMenuItems({
   );
   if (items.length === 0) return null;
   const target = selection.targets.length === 1 ? selection.targets[0] : undefined;
-  const share = capable('account') && (target?.kind === 'browser' || target?.kind === 'artifact') ? target : undefined;
+  const share = capable('account') && (target?.kind === 'browser' || target?.kind === 'sample') ? target : undefined;
   return (
     <>
       {share && <ShareMenuItem nodeId={share.id} />}

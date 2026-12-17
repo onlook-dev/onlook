@@ -53,7 +53,7 @@ import {
 } from '@studio/events';
 import {
   applyAgentCreateFrame,
-  applyAgentCreateArtifact,
+  applyAgentCreateSample,
   canvasSnapshotFor,
   applyAgentCreateImage,
   applyAgentCreatePage,
@@ -1553,14 +1553,14 @@ export class AgentHost {
           const session = this.sessions.get(cwd);
           return [
             ...(session === undefined ? [] : artifactSessionGrants(cwd, artifactGrantSessionId(session, storedAppServerThread(cwd)))),
-            ...Object.values((await canvasSnapshotFor(cwd)).doc?.nodes ?? {}).flatMap((node) => node.kind === 'artifact' ? [node.content.artifactId] : []),
+            ...Object.values((await canvasSnapshotFor(cwd)).doc?.nodes ?? {}).flatMap((node) => node.kind === 'sample' ? [node.content.sampleId] : []),
             ...(this.sessions.get(cwd)?.events ?? restored).flatMap((event) => event.type === 'message.user' ? splitAttachments(event.attachments ?? []).artifacts.map((attachment) => attachment.artifactId) : []),
           ];
         },
-        place: async ({ quote, ...input }) => {
-          const outcome = await applyAgentCreateArtifact(cwd, input);
-          if (outcome.ok && quote !== undefined && flagOn('frame-covers') && outcome.node.kind === 'artifact') {
-            this.placeFrameQuote(cwd, { id: outcome.node.id, kind: 'artifact', artifactId: outcome.node.content.artifactId }, quote, 'agent');
+        place: async ({ quote, artifactId, ...input }) => {
+          const outcome = await applyAgentCreateSample(cwd, { ...input, sampleId: artifactId });
+          if (outcome.ok && quote !== undefined && flagOn('frame-covers') && outcome.node.kind === 'sample') {
+            this.placeFrameQuote(cwd, { id: outcome.node.id, kind: 'artifact', artifactId: outcome.node.content.sampleId }, quote, 'agent');
             markFrame(outcome.node.id);
           }
           return outcome;
@@ -1583,7 +1583,7 @@ export class AgentHost {
           // The nodes showing it count as worked on, so their titles shimmer like a frame's (ONL-2593).
           void canvasSnapshotFor(cwd).then((snapshot) => {
             for (const node of Object.values(snapshot.doc?.nodes ?? {})) {
-              if (node.kind === 'artifact' && node.content.artifactId === artifactId) markFrame(node.id);
+              if (node.kind === 'sample' && node.content.sampleId === artifactId) markFrame(node.id);
             }
           }, () => undefined);
         },
@@ -1716,12 +1716,12 @@ export class AgentHost {
         // An artifact shows one name, its own title; renaming its node renames the artifact (ONL-2593).
         try {
           const node = (await canvasSnapshotFor(cwd)).doc?.nodes[request.frameId];
-          if (node?.kind === 'artifact') {
-            const read = await artifactStore().read(node.content.artifactId);
+          if (node?.kind === 'sample') {
+            const read = await artifactStore().read(node.content.sampleId);
             const title = request.name.trim();
             if (read.outcome === 'resolved' && !read.readOnly && title !== '' && title !== read.manifest.title) {
-              const renamed = await artifactStore().rename(node.content.artifactId, title, read.manifest.updatedAt);
-              if ('ok' in renamed) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: node.content.artifactId });
+              const renamed = await artifactStore().rename(node.content.sampleId, title, read.manifest.updatedAt);
+              if ('ok' in renamed) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: node.content.sampleId });
               else logger.warn('agent artifact rename refused', { code: renamed.code });
             }
           }

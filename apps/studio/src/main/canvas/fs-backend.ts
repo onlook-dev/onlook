@@ -8,7 +8,7 @@ import type { CanvasDocumentStore } from './adapter.js';
 import { canvasDir, canvasDocPath, canvasLogPath } from './dir.js';
 import { CANVAS_SCHEMA_VERSION, emptyCanvasDoc } from './document.js';
 import { canWriteCanvasLog, createCanvasLog } from './log.js';
-import { decodeSampleNode, encodeSampleNode, mapStoredCanvasNodes } from './sample-storage.js';
+import { migrateStoredCanvasNodes } from './sample-storage.js';
 import { removeThumbnail } from './thumbnail/store.js';
 import { log } from '../log/index.js';
 
@@ -88,7 +88,7 @@ function existingCanvasDoc(saved: ReturnType<typeof readStateFile>, docId: Canva
 }
 
 function decodeCanvasDoc(stored: StoredCanvasDoc): CanvasDoc {
-  const nodes = mapStoredCanvasNodes(stored.nodes, decodeSampleNode);
+  const nodes = migrateStoredCanvasNodes(stored.nodes);
   return (nodes === stored.nodes ? stored : { ...stored, nodes }) as CanvasDoc;
 }
 
@@ -157,15 +157,12 @@ export function createFsDocumentStore(): CanvasDocumentStore {
       throw error;
     }
   }
-  async function writeDocument(doc: StoredCanvasDoc, signal?: AbortSignal): Promise<void> {
+  async function persist(doc: CanvasDoc, signal?: AbortSignal): Promise<void> {
     if (!await writable(doc.docId)) throw new Error('document belongs to a newer build; refusing to persist');
     signal?.throwIfAborted();
     const path = canvasDocPath(doc.docId);
     await writeAtomicFileAsync(path, encodeStateFile(CANVAS_SCHEMA_VERSION, doc), { signal });
     guards.set(path, { stamp: stampOf(await stat(path)), writable: true });
-  }
-  function persist(doc: CanvasDoc, signal?: AbortSignal): Promise<void> {
-    return writeDocument({ ...doc, nodes: mapStoredCanvasNodes(doc.nodes, encodeSampleNode) }, signal);
   }
   return {
     async load(docId) {
@@ -193,15 +190,15 @@ export function createFsDocumentStore(): CanvasDocumentStore {
 
       try {
         const stored = existingCanvasDoc(saved, docId);
-        const nodes = mapStoredCanvasNodes(stored.nodes, encodeSampleNode);
-        if (saved.version !== CANVAS_SCHEMA_VERSION || nodes !== stored.nodes) {
+        const doc = decodeCanvasDoc(stored);
+        if (saved.version !== CANVAS_SCHEMA_VERSION || doc !== stored) {
           try {
-            await writeDocument({ ...stored, nodes });
+            await persist(doc);
           } catch (err) {
             logger.error('migration could not be saved', { path, error: err });
           }
         }
-        return { outcome: 'existing', doc: decodeCanvasDoc(stored) };
+        return { outcome: 'existing', doc };
       } catch (err) {
         await quarantine(path, `could not be read (${String(err)})`);
         return { outcome: 'recovered', doc: emptyCanvasDoc(randomUUID()) };

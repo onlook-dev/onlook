@@ -16,7 +16,7 @@ type CaptureWindowOpener = (options: Electron.BrowserWindowConstructorOptions) =
 
 export function captureOffPageFrame(node: CanvasNode, worktreePath: string, signal: AbortSignal, openWindow: CaptureWindowOpener = options => new BrowserWindow(options)): Promise<FrameCapture> {
   const size = offPageCaptureDimensions(node);
-  const isFrame = node.kind === 'browser' || node.kind === 'artifact';
+  const isFrame = node.kind === 'browser' || node.kind === 'sample';
   if (!size || !isFrame) return Promise.resolve(frameRefusal(isFrame ? 'onlook_failed' : 'not_found', 'The Frame’s saved dimensions are too large or unavailable for a fresh screenshot.'));
   let url = '';
   if (node.kind === 'browser') {
@@ -33,7 +33,7 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
       show: false,
       focusable: false,
       webPreferences: {
-        session: node.kind === 'artifact' ? artifactsSession() : framesSession(),
+        session: node.kind === 'sample' ? artifactsSession() : framesSession(),
         offscreen: { deviceScaleFactor: 1 },
         sandbox: true,
         contextIsolation: true,
@@ -51,7 +51,7 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
     markAuxiliaryWindow(window);
     const contents = window.webContents;
     const release = node.kind === 'browser' ? registerFrameCapture(contents, { id, worktreePath, signal }) : () => {};
-    const allowed = (destination: string): boolean => node.kind === 'artifact' ? destination === url : frameCaptureAllows(contents, destination);
+    const allowed = (destination: string): boolean => node.kind === 'sample' ? destination === url : frameCaptureAllows(contents, destination);
     return {
       load: async () => {
         const pin = (): void => { if (!contents.isDestroyed()) contents.setZoomFactor(1); };
@@ -61,15 +61,15 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
         contents.setWindowOpenHandler(() => ({ action: 'deny' }));
         contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
         contents.on('will-navigate', (event, destination) => { if (!allowed(destination)) event.preventDefault(); });
-        const blocked = (destination: string, isMainFrame: boolean): boolean => isMainFrame ? !allowed(destination) : node.kind === 'artifact' && !isSampleUrl(destination);
+        const blocked = (destination: string, isMainFrame: boolean): boolean => isMainFrame ? !allowed(destination) : node.kind === 'sample' && !isSampleUrl(destination);
         contents.on('will-redirect', (event, destination, _inPlace, isMainFrame) => { if (blocked(destination, isMainFrame)) event.preventDefault(); });
         contents.on('will-frame-navigate', event => { if (blocked(event.url, event.isMainFrame)) event.preventDefault(); });
-        if (node.kind === 'artifact') {
-          const manifest = await artifactStore().readManifest(node.content.artifactId);
+        if (node.kind === 'sample') {
+          const manifest = await artifactStore().readManifest(node.content.sampleId);
           const pagePath = manifest === undefined ? undefined : manifestPagePath(manifest, node.content.pagePath);
-          if (!pagePath) throw new OffPageCaptureFailure('frame_not_loaded', 'The Artifact’s saved page is unavailable, so there was nothing to screenshot.');
-          if (signal.aborted || contents.isDestroyed()) throw new OffPageCaptureFailure('frame_not_loaded', 'The fresh screenshot stopped before the Artifact’s page loaded.');
-          url = new URL(samplePageUrl(node.content.artifactId, pagePath)).href;
+          if (!pagePath) throw new OffPageCaptureFailure('frame_not_loaded', 'The Sample’s saved page is unavailable, so there was nothing to screenshot.');
+          if (signal.aborted || contents.isDestroyed()) throw new OffPageCaptureFailure('frame_not_loaded', 'The fresh screenshot stopped before the Sample’s page loaded.');
+          url = new URL(samplePageUrl(node.content.sampleId, pagePath)).href;
         }
         if (!allowed(url)) throw new OffPageCaptureFailure('frame_not_loaded', 'Onlook would not load the Frame’s saved URL for a fresh screenshot: another project holds that port, or the address is not HTTP or HTTPS.');
         await contents.loadURL(url);

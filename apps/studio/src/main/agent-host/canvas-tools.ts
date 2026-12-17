@@ -310,7 +310,7 @@ export function listFramesTool(onListFrames: CanvasToolSinks['onListFrames']): L
   return tool(
     LIST_FRAMES_TOOL_NAME,
     'List every object on the Onlook canvas: its `kind` — "browser" for a frame, "text" for ' +
-      'words written on the canvas, "image" for a picture beside them, "artifact" for a Sample, ' +
+      'words written on the canvas, "image" for a picture beside them, "sample" for a Sample, ' +
       '"section" for a named area that groups the objects inside it — with id, name, position ' +
       'and size, the canvas page it is on, and its stack rank within that canvas page (0 is the ' +
       'back-most object on it; higher paints on top). A frame also reports the address it is ' +
@@ -747,7 +747,7 @@ export function clearFrameQuoteTool(onClearFrameQuote: CanvasToolSinks['onClearF
     'Take down the quote a frame or a Sample shows, when what it describes will not be built ' +
       `there after all. Onlook takes a quote down by itself ${quoteLiftWords(true, 'either')}. ` +
       'frame_id is the canvas id of either, as list_frames reports it: for a Sample, the `id` of ' +
-      'its placement, not its `artifactId`.',
+      'its placement, not its `sampleId`.',
     clearFrameQuoteSchema,
     async (args) => {
       const outcome = await onClearFrameQuote({ frameId: args.frame_id });

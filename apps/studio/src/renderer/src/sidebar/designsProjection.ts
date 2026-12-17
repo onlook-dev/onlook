@@ -42,8 +42,8 @@ function sameRowFields(first: ProjectionInput['nodes'][number], second: Projecti
       return second.type === 'frame' && first.data.currentUrl === second.data.currentUrl;
     case 'text':
       return second.type === 'text' && first.data.text === second.data.text;
-    case 'artifact':
-      return second.type === 'artifact' && first.data.title === second.data.title && first.data.artifactId === second.data.artifactId;
+    case 'sample':
+      return second.type === 'sample' && first.data.title === second.data.title && first.data.sampleId === second.data.sampleId;
     case 'image':
     case 'section':
       return true;

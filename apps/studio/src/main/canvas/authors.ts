@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_FRAME_SIZE,
   PLACEMENT_GAP,
-  CANVAS_ARTIFACT_DEFAULT_BOX,
+  CANVAS_SAMPLE_DEFAULT_BOX,
   CANVAS_SECTION_DEFAULT_BOX,
   isArtifactId,
   MAX_CANVAS_OPS_PER_REQUEST,
@@ -497,21 +497,21 @@ interface PlacementRequest {
   pageId?: CanvasPageId;
 }
 
-export interface CreateArtifactNodeRequest extends PlacementRequest {
-  artifactId: string;
+export interface CreateSampleNodeRequest extends PlacementRequest {
+  sampleId: string;
   title: string;
   pagePath: string;
   dimensions?: { width: number; height: number };
 }
 
-export function resolveCreateArtifactOps(doc: CanvasDoc, request: CreateArtifactNodeRequest): CanvasOp[] | { reason: string } {
-  if (!isArtifactId(request.artifactId)) return { reason: 'use a valid artifact id' };
-  const box = request.dimensions ?? CANVAS_ARTIFACT_DEFAULT_BOX;
+export function resolveCreateSampleOps(doc: CanvasDoc, request: CreateSampleNodeRequest): CanvasOp[] | { reason: string } {
+  if (!isArtifactId(request.sampleId)) return { reason: 'use a valid sample id' };
+  const box = request.dimensions ?? CANVAS_SAMPLE_DEFAULT_BOX;
   const landed = resolveLanding(doc, box, request);
   if ('reason' in landed) return landed;
   return [{ type: 'create', node: {
-    id: randomUUID(), kind: 'artifact', name: request.title, ...landed, ...box,
-    content: { artifactId: request.artifactId, title: request.title, pagePath: request.pagePath },
+    id: randomUUID(), kind: 'sample', name: request.title, ...landed, ...box,
+    content: { sampleId: request.sampleId, title: request.title, pagePath: request.pagePath },
   } }];
 }
 

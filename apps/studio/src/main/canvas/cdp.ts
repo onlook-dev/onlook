@@ -79,7 +79,7 @@ function resolveLiveGuest(
   webContentsId: number | undefined,
   frameId: string,
   lookup: GuestSource,
-  artifactId?: string,
+  sampleId?: string,
 ): GuestLookup {
   if (webContentsId === undefined) {
     return {
@@ -95,9 +95,9 @@ function resolveLiveGuest(
     return frameRefusal('frame_not_loaded', `frame ${frameId}'s page went away before the command ran`);
   }
   // Electron reuses retired ids; a holder that is not a Frame's <webview> is not the frame.
-  const identityMatches = artifactId === undefined
+  const identityMatches = sampleId === undefined
     ? guest.session === framesSession()
-    : guest.session === session.fromPartition(ARTIFACTS_PARTITION) && isArtifactPage(guest.getURL(), artifactId);
+    : guest.session === session.fromPartition(ARTIFACTS_PARTITION) && isSamplePage(guest.getURL(), sampleId);
   if (guest.getType() !== 'webview' || !identityMatches) {
     return frameRefusal('frame_not_loaded', `frame ${frameId}'s page went away before the command ran`);
   }
@@ -108,11 +108,11 @@ function resolveGuest(
   webContentsId: number | undefined,
   frameId: string,
   lookup: GuestSource,
-  artifactId?: string,
+  sampleId?: string,
   localOnly = false,
 ): GuestLookup {
-  const live = resolveLiveGuest(webContentsId, frameId, lookup, artifactId);
-  if (!live.ok || artifactId !== undefined) return live;
+  const live = resolveLiveGuest(webContentsId, frameId, lookup, sampleId);
+  if (!live.ok || sampleId !== undefined) return live;
   const url = live.guest.getURL();
   // The mirrored url is a debounce stale; re-judge the live one at attach time.
   if (!isWebPage(url)) return frameRefusal('frame_not_loaded', webOnlyRefusal(url));
@@ -130,13 +130,13 @@ export function isWebPage(url: string): boolean {
 }
 
 export function webOnlyRefusal(url: string): string {
-  return `refused: ${url} is not a web page. Scripts run in pages at http and https addresses, or in an Artifact on the Canvas.`;
+  return `refused: ${url} is not a web page. Scripts run in pages at http and https addresses, or in a Sample on the Canvas.`;
 }
 
-export function isArtifactPage(url: string, artifactId: string): boolean {
+export function isSamplePage(url: string, sampleId: string): boolean {
   try {
     const parsed = new URL(url);
-    return isSampleProtocol(parsed.protocol) && parsed.host === artifactId && parsed.username === '' && parsed.password === '';
+    return isSampleProtocol(parsed.protocol) && parsed.host === sampleId && parsed.username === '' && parsed.password === '';
   } catch { return false; }
 }
 
@@ -219,7 +219,7 @@ export async function setPageLifecycleState(contents: WebContents, state: 'froze
 export interface GuestCommandDeps {
   frameId: string;
   localOnly?: boolean;
-  artifactId?: string;
+  sampleId?: string;
   webContentsId: number | undefined;
   guests?: GuestSource;
   deadlineMs?: number;
@@ -235,7 +235,7 @@ export async function evaluateInGuest(
   deps: GuestCommandDeps,
   script: string,
 ): Promise<FrameEvaluation> {
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId, deps.localOnly);
   if (!found.ok) return found;
   try {
     return await withFrameAwake(found.guest, () => evaluateAwakeGuest(deps, script));
@@ -245,7 +245,7 @@ export async function evaluateInGuest(
 }
 
 async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promise<FrameEvaluation> {
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId, deps.localOnly);
   if (!found.ok) return found;
 
   try {
@@ -310,7 +310,7 @@ function untilLoaded(guest: WebContents, ms: number): Promise<boolean> {
 
 /** `capturePage`, not `Page.captureScreenshot`: a hidden view never answers the paint-dependent command (ONL-2304). */
 export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCapture> {
-  const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!found.ok) return found;
   try {
     const setupScript = deps.setupScript;
@@ -324,7 +324,7 @@ export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCapture
 
 async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps, setupScript: string): Promise<FrameCapture> {
   if (deps.signal?.aborted) return frameRefusal('frame_not_loaded', 'the capture was cancelled');
-  const admitted = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const admitted = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!admitted.ok) return admitted;
   const owner = crypto.randomUUID();
   const deadline = deps.withDeadline ?? withDeadline;
@@ -409,7 +409,7 @@ async function readGuestViewport(guest: WebContents): Promise<Viewport> {
 }
 
 async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true, captureView = withCaptureView): Promise<FrameCapture> {
-  const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!found.ok) return found;
   const guest = found.guest;
   const view = captureViewDeps();
@@ -513,7 +513,7 @@ export function captureBoundFramePage(guest: WebContents, current: () => boolean
 
 /** No `debugger.attach`: this runs on every `list_frames`, and an open DevTools refuses a second attachment (ONL-2297). */
 export async function readGuestPageError(deps: GuestCommandDeps): Promise<GuestReadOutcome> {
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!found.ok) return { read: false, why: 'unaddressable' };
   try {
     return await withFrameAwake(found.guest, () => readAwakeGuestPageError(deps));
@@ -524,7 +524,7 @@ export async function readGuestPageError(deps: GuestCommandDeps): Promise<GuestR
 
 async function readAwakeGuestPageError(deps: GuestCommandDeps): Promise<GuestReadOutcome> {
   // `resolveGuest`, as the sibling commands take it: the mirrored url is a debounce stale, so the origin is re-judged live.
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!found.ok) return { read: false, why: 'unaddressable' };
 
   // Chromium does not dispatch an isolated world's own error out, so a failed script answers `undefined` rather than throwing.
@@ -573,7 +573,7 @@ function capSource(image: NativeImage): NativeImage {
 
 /** Studio's own capture, for the project card: the caller's deadline, and the image itself rather than an encoding (ONL-2471). */
 export async function captureGuestForThumbnail(deps: ThumbnailGuestDeps): Promise<GuestImageResult> {
-  const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!found.ok) return { ok: false, reason: found.reason };
 
   try {
@@ -605,7 +605,7 @@ const CLIP_TIMEOUT_REASON = 'FRAME_CAPTURE_TIMEOUT: the frame did not render wit
 export async function clipGuest(deps: ClipGuestDeps): Promise<ClipGuestResult> {
   const readsPage = deps.targets.some((target) => 'selector' in target || 'ref' in target);
   const lookup = readsPage ? resolveGuest : resolveLiveGuest;
-  const found = lookup(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = lookup(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!found.ok) return { ok: false, reason: found.reason, retried: false };
   let result: ClipGuestResult;
   try {
@@ -637,7 +637,7 @@ export type FrameReadResult = { ok: true; read: FrameRead } | FrameRefusal;
 
 /** Studio's isolated world and no debugger, so a page with DevTools open still reads. */
 export async function readGuestFrame(deps: GuestCommandDeps): Promise<FrameReadResult> {
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.sampleId);
   if (!found.ok) return found;
   try {
     const value = await withFrameAwake(found.guest, () =>

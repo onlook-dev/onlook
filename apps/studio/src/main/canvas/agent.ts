@@ -44,8 +44,8 @@ import {
   moveFramePlacement,
   moveFramesPlacements,
   resolveCreateFrameOps,
-  resolveCreateArtifactOps,
-  type CreateArtifactNodeRequest,
+  resolveCreateSampleOps,
+  type CreateSampleNodeRequest,
   resolveCreateImageOps,
   resolveCreatePageOps,
   resolveCreateTextOps,
@@ -140,11 +140,11 @@ export async function applyAgentCreateFrame(
   return result;
 }
 
-export async function applyAgentCreateArtifact(worktreePath: string, request: CreateArtifactNodeRequest): Promise<AgentFrameOutcome> {
+export async function applyAgentCreateSample(worktreePath: string, request: CreateSampleNodeRequest): Promise<AgentFrameOutcome> {
   const landed = await withLandingPage(worktreePath, request);
   const result = await applyAgentFrameOp(worktreePath, async (doc) => {
-    const manifest = await artifactStore().readManifest(request.artifactId);
-    return resolveCreateArtifactOps(doc, { ...landed, dimensions: manifest?.dimensions });
+    const manifest = await artifactStore().readManifest(request.sampleId);
+    return resolveCreateSampleOps(doc, { ...landed, dimensions: manifest?.dimensions });
   });
   if (result.ok) {
     const workspaceProperties = resolveWorkspaceTelemetryProperties(worktreePath);
@@ -538,8 +538,8 @@ export interface AgentFrameReading {
   pageName: string;
   /** Browser nodes only, as are every live fact below it. */
   homeUrl?: string;
-  artifactId?: string;
-  artifactPagePath?: string;
+  sampleId?: string;
+  samplePagePath?: string;
   /** Text nodes. */
   text?: string;
   size?: CanvasTextSize;
@@ -642,8 +642,8 @@ export async function listAgentFrames(
       pageId: page.id,
       pageName: page.name,
       ...(node.kind === 'browser' ? { homeUrl: node.content.homeUrl } : {}),
-      ...(node.kind === 'artifact' ? { artifactId: node.content.artifactId,
-        ...(node.content.pagePath === undefined ? {} : { artifactPagePath: node.content.pagePath }) } : {}),
+      ...(node.kind === 'sample' ? { sampleId: node.content.sampleId,
+        ...(node.content.pagePath === undefined ? {} : { samplePagePath: node.content.pagePath }) } : {}),
       ...(node.kind === 'text' ? { text: node.content.text, size: node.content.size } : {}),
       ...(node.kind === 'image' && node.content.alt !== undefined ? { alt: node.content.alt } : {}),
       x: node.x,
@@ -691,7 +691,7 @@ const PROJECT_CLOSED = frameRefusal('project_not_open', "this session's project 
 
 /** An id the canvas has no Frame for has no live page either, so the page lookup cannot tell the two apart. */
 function namingFrame<R extends { ok: true } | FrameRefusal>(node: CanvasNode | undefined, result: R): R {
-  return result.ok || node?.kind === 'browser' || node?.kind === 'artifact' ? result : { ...result, failure: 'not_found' };
+  return result.ok || node?.kind === 'browser' || node?.kind === 'sample' ? result : { ...result, failure: 'not_found' };
 }
 
 export async function evaluateInAgentFrame(
@@ -708,7 +708,7 @@ export async function evaluateInAgentFrame(
     docId: doc.docId,
     frameId,
     script,
-    ...(node?.kind === 'artifact' ? { artifactId: node.content.artifactId } : {}),
+    ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
   }));
 }
@@ -748,7 +748,7 @@ async function captureAgentFrameResult(
         mirror: frameMirror(),
         docId: doc.docId,
         frameId,
-        ...(doc.nodes[frameId]?.kind === 'artifact' ? { artifactId: doc.nodes[frameId].content.artifactId } : {}),
+        ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
         revealed,
         ...(options?.setupScript === undefined ? {} : { setupScript: options.setupScript }),
@@ -794,7 +794,7 @@ export async function readAgentFrame(
     mirror: frameMirror(),
     docId: doc.docId,
     frameId,
-    ...(node?.kind === 'artifact' ? { artifactId: node.content.artifactId } : {}),
+    ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
   });
   if (!result.ok) return namingFrame(node, result);
@@ -825,7 +825,7 @@ export async function clipAgentFramePictures(
         docId: doc.docId,
         frameId,
         targets: targets.map((target) => clipTargetOf(doc.docId, frameId, target)),
-        ...(doc.nodes[frameId]?.kind === 'artifact' ? { artifactId: doc.nodes[frameId].content.artifactId } : {}),
+        ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
       })
     : { ok: false as const, reason: "this session's project is no longer open", retried: false };

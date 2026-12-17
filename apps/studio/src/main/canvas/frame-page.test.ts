@@ -115,6 +115,8 @@ describe('captureFramePage', () => {
       element('button', [text('Visible button')]),
       Object.assign(element('div', [text('seeded-editable-value')]), { isContentEditable: true }),
       element('div', [text('seeded-hidden-value')], { display: 'none' }),
+      element('div', [text('seeded-clipped-value')], { clip: 'rect(0px, 0px, 0px, 0px)' }),
+      element('div', [text('seeded-clip-path-value')], { 'clip-path': 'inset(50%)' }),
       element('script', [text('seeded-script-value')]),
       element('iframe', [text('seeded-frame-value')]),
       link,
@@ -132,7 +134,7 @@ describe('captureFramePage', () => {
     expect(result.html).toContain("default-src 'none'");
     expect(result.html).toContain("form-action 'none'");
     expect(result.html).not.toMatch(/seeded-|private-link|<(?:input|textarea|select|button|iframe|script|a)\b/);
-    expect(result.omissions).toEqual(['active-content', 'nested-document', 'editable-content', 'control-value']);
+    expect(result.omissions).toEqual(['active-content', 'nested-document', 'editable-content', 'control-value', 'unsupported-content']);
     expect(result.findings).toEqual([]);
   });
 

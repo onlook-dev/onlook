@@ -5,7 +5,7 @@ import { decodeStateFile } from '../state/file.js';
 import { createLatestWriter } from '../state/latest-writer.js';
 import { writeAtomicFileAsync } from '../fs-atomic.js';
 import { log } from '../log/index.js';
-import { decodeSampleNode, encodeSampleNode, mapStoredCanvasEntry } from './sample-storage.js';
+import { migrateStoredCanvasEntry } from './sample-storage.js';
 
 const logger = log('canvas');
 const stampOf = (info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string => `${String(info.ino)}:${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}`;
@@ -54,9 +54,7 @@ function linesOf(entries: CanvasOpEntry[]): string {
     if (entry.batchId !== undefined) {
       while (end < entries.length && entries[end]?.batchId === entry.batchId) end += 1;
     }
-    const record = entry.batchId === undefined
-      ? mapStoredCanvasEntry(entry, encodeSampleNode)
-      : entries.slice(start, end).map((item) => mapStoredCanvasEntry(item, encodeSampleNode));
+    const record = entry.batchId === undefined ? entry : entries.slice(start, end);
     lines.push(`${JSON.stringify(record)}\n`);
     start = end;
   }
@@ -71,8 +69,9 @@ function isLogRecord(value: unknown): value is CanvasOpEntry | CanvasOpEntry[] {
 function decodeEntries(version: number, stored: CanvasOpEntry[], rewrite: boolean): DecodedLog {
   let migrateSamples = false;
   const entries = stored.map((entry) => {
-    if (!migrateSamples) migrateSamples = mapStoredCanvasEntry(entry, encodeSampleNode) !== entry;
-    return mapStoredCanvasEntry(entry, decodeSampleNode) as CanvasOpEntry;
+    const migrated = migrateStoredCanvasEntry(entry);
+    if (migrated !== entry) migrateSamples = true;
+    return migrated;
   });
   const count = entries.length;
   const retained = migrateSamples ? [...entries] : entries;

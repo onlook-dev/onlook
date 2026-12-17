@@ -117,23 +117,23 @@ export interface ImageNode extends CanvasNodeBase {
 }
 
 /** The canvas toolbar's armed modes. Here rather than in the renderer because the diagnostics state carries it across the seam (ONL-2568). */
-export type CanvasTool = 'select' | 'pan' | 'frame' | 'text' | 'artifact' | 'section';
+export type CanvasTool = 'select' | 'pan' | 'frame' | 'text' | 'sample' | 'section';
 
-/** The box a drawn artifact falls back to, and the floor a drag is clamped up to (ONL-2568). */
-export const CANVAS_ARTIFACT_DEFAULT_BOX = { width: 480, height: 640 } as const;
+/** The box a drawn Sample falls back to, and the floor a drag is clamped up to (ONL-2568). */
+export const CANVAS_SAMPLE_DEFAULT_BOX = { width: 480, height: 640 } as const;
 export const CANVAS_SECTION_DEFAULT_BOX = { width: 960, height: 720 } as const;
 
-export interface ArtifactContent {
-  /** The artifact store's id: bytes never enter the document, and nor does a path (ONL-2568). */
-  artifactId: string;
+export interface SampleContent {
+  /** The Sample store's id: bytes never enter the document, and nor does a path (ONL-2568). */
+  sampleId: string;
   /** A display copy of the manifest's title, which stays authoritative. */
   title: string;
   pagePath?: string;
 }
 
-export interface ArtifactNode extends CanvasNodeBase {
-  kind: 'artifact';
-  content: ArtifactContent;
+export interface SampleNode extends CanvasNodeBase {
+  kind: 'sample';
+  content: SampleContent;
 }
 
 export interface SectionNode extends CanvasNodeBase {
@@ -141,11 +141,11 @@ export interface SectionNode extends CanvasNodeBase {
   content: Record<string, never>;
 }
 
-export type CanvasNode = BrowserNode | TextNode | ImageNode | ArtifactNode | SectionNode;
+export type CanvasNode = BrowserNode | TextNode | ImageNode | SampleNode | SectionNode;
 
 export const isBrowserNode = (node: CanvasNode): node is BrowserNode => node.kind === 'browser';
 
-export const isArtifactNode = (node: CanvasNode): node is ArtifactNode => node.kind === 'artifact';
+export const isSampleNode = (node: CanvasNode): node is SampleNode => node.kind === 'sample';
 
 /** Durable facts only; momentary state (current URL, health, selection, camera) lives outside the document (ONL-1993). */
 export interface CanvasDoc {
