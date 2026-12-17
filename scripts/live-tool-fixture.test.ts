@@ -5,12 +5,12 @@ import { recordingSinks, toolsPrompt } from '../tests/live/tool-fixture.js';
 import { checkScratch } from './check-scratch.js';
 
 const ARTIFACT_CASES: [Parameters<StudioToolSinks['onArtifact']>[0], string][] = [
-  ['create', 'create_artifact'],
-  ['read', 'read_artifact'],
-  ['set', 'set_artifact'],
-  ['import', 'import_artifact'],
-  ['place', 'place_artifact'],
-  ['fork', 'fork_artifact'],
+  ['create', 'create_sample'],
+  ['read', 'read_sample'],
+  ['set', 'set_sample'],
+  ['import', 'import_sample'],
+  ['place', 'place_sample'],
+  ['fork', 'fork_sample'],
 ];
 
 function argumentsFor(name: string): Record<string, unknown> {
@@ -63,10 +63,12 @@ describe('the live tool fixture without a live session', () => {
     const input = argumentsFor(name);
     const result = await appServerToolRunner(ledger.sinks)(name, input);
     expect(result.success).toBe(false);
-    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(input)})`]);
+    const { sampleId, ...rest } = input as typeof input & { sampleId?: string };
+    const normalized = sampleId === undefined ? rest : { ...rest, artifactId: sampleId };
+    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(normalized)})`]);
     ledger.calls.length = 0;
-    await ledger.sinks.onArtifact(verb, input);
-    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(input)})`]);
+    await ledger.sinks.onArtifact(verb, normalized);
+    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(normalized)})`]);
   });
 
   it('rejects unknown tools instead of silently supplying empty arguments', () => {

@@ -48,7 +48,13 @@ export const ARTIFACT_ID_SHAPE = UUID_SHAPE;
 export const isArtifactId = (value: unknown): value is ArtifactId =>
   typeof value === 'string' && ARTIFACT_ID_SHAPE.test(value);
 
-export const ARTIFACT_SCHEME = 'studio-artifact';
+export const SAMPLE_SCHEME = 'studio-sample';
+export const LEGACY_SAMPLE_SCHEME = 'studio-artifact';
+export const SAMPLE_SCHEMES = [SAMPLE_SCHEME, LEGACY_SAMPLE_SCHEME] as const;
+export const isSampleProtocol = (protocol: string): boolean =>
+  SAMPLE_SCHEMES.some((scheme) => protocol === `${scheme}:`);
+export const isSampleUrl = (url: string): boolean =>
+  SAMPLE_SCHEMES.some((scheme) => url.startsWith(`${scheme}://`));
 
 /** `persist:studio-frames` deliberately has no artifact handler (ONL-2471). */
 export const ARTIFACTS_PARTITION = 'persist:studio-artifacts';
@@ -61,9 +67,11 @@ export const ARTIFACT_ASSETS_DIR = 'assets';
 export const ARTIFACT_FIRST_PAGE_PATH = `${ARTIFACT_PAGES_DIR}/index.html`;
 
 /** The id sits in the host position, so each artifact is its own (scheme, host, port) authority. */
-export function artifactPageUrl(id: ArtifactId, pagePath: string): string {
-  return `${ARTIFACT_SCHEME}://${id}/${pagePath}`;
+export function samplePageUrl(id: ArtifactId, pagePath: string): string {
+  return `${SAMPLE_SCHEME}://${id}/${pagePath}`;
 }
+
+export const artifactPageUrl = samplePageUrl;
 
 export const ARTIFACT_MANIFEST_VERSION = 1;
 

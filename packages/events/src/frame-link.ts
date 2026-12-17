@@ -37,7 +37,7 @@ function escapeLinkText(name: string): string {
   return name.replace(/([\\[\]])/g, '\\$1');
 }
 
-/** Names a worktree, not a repo: every worktree of a repo shares its identity; `workspaceName` is drawn unique (ONL-2212). */
+/** Names a worktree, not a repo: every worktree of a repo shares its identity; `workspaceName` is unique only among the Projects Onlook made (ONL-2212, ONL-3670). */
 export interface TabLinkTarget {
   repoIdentity: string;
   workspaceName: string;

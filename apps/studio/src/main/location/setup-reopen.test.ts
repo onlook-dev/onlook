@@ -18,6 +18,7 @@ function fixture(saved = true) {
       run: async (cwd, action) => { calls.push(`${action.action}:${cwd}`); return { ok: true, snapshot }; },
     }),
     restartStarter: async (cwd) => { calls.push(`starter:${cwd}`); },
+    stopped: () => false,
   };
   return { deps, calls, snapshot };
 }
@@ -83,6 +84,22 @@ describe('project reopen startup', () => {
     expect(await restartProjectOnOpen('/project-a', deps)).toBe('saved');
     expect(snapshot.state).toBe('failed');
     expect(calls).toEqual(['start:/project-a']);
+  });
+});
+
+describe('reopening a Project the person stopped (ONL-3682)', () => {
+  it('starts no saved setup whose every server the person stopped', async () => {
+    const { deps, calls } = fixture();
+    deps.stopped = (cwd) => cwd === '/project-a';
+    expect(await restartProjectOnOpen('/project-a', deps)).toBe('stopped');
+    expect(calls).toEqual(['read:/project-a']);
+  });
+
+  it('starts no starter whose start the Stop refused', async () => {
+    const { deps } = fixture(false);
+    deps.isStarterProject = () => true;
+    deps.restartStarter = () => Promise.resolve('stopped');
+    expect(await restartProjectOnOpen('/project-a', deps)).toBe('stopped');
   });
 });
 

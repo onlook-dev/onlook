@@ -12,10 +12,12 @@ export interface FirstSignedInRead {
 }
 
 const ON_AT_FIRST_SIGN_IN = (Object.keys(FLAGS) as FlagKey[]).filter((key) => (FLAGS[key] as { onAtFirstSignIn?: true }).onAtFirstSignIn === true);
+const LAUNCH_ONLY: ReadonlySet<FlagKey> = new Set(['task-manager', 'machine-check', 'local-mcp-server']);
 
 let remote: Partial<Record<FlagKey, boolean>> | undefined;
 let unanswered: FlagKey[] = [];
-let waiting = new Map<FlagKey, (() => void)[]>();
+type Setup = { phase: 'waiting'; runs: (() => void)[] } | { phase: 'failed' };
+let setup = new Map<FlagKey, Setup>();
 
 export function primeFlags(resolver: FlagResolver | undefined): void {
   if (remote !== undefined) return;
@@ -40,7 +42,9 @@ export function whenFlagOn(key: FlagKey, run: () => void): void {
     return;
   }
   if (!ON_AT_FIRST_SIGN_IN.includes(key)) return;
-  waiting.set(key, [...(waiting.get(key) ?? []), run]);
+  const current = setup.get(key);
+  if (current?.phase === 'failed') return;
+  setup.set(key, { phase: 'waiting', runs: [...(current?.runs ?? []), run] });
 }
 
 /** A flag marked `onAtFirstSignIn` that had no answer at launch may turn on, never off, at the first signed-in read (ONL-3608). */
@@ -48,29 +52,44 @@ export function followFirstSignedInRead(provider: object, announce: (read: First
   const onRead: unknown = Reflect.get(provider, 'onFlagsRead');
   const resolver: unknown = Reflect.get(provider, 'flag');
   if (typeof onRead !== 'function' || typeof resolver !== 'function' || unanswered.length === 0) return;
-  let isDone = false;
-  let stop: unknown;
+  type Subscription = { phase: 'listening'; stop?: () => void } | { phase: 'finished' };
+  const subscription: { current: Subscription } = { current: { phase: 'listening' } };
   const hear = (scope: FlagReadScope): void => {
-    if (scope !== 'account' || isDone) return;
-    isDone = true;
-    if (typeof stop === 'function') stop();
+    const current = subscription.current;
+    if (scope !== 'account' || current.phase === 'finished') return;
+    subscription.current = { phase: 'finished' };
+    current.stop?.();
     const read = applySignedInRead(resolver as FlagResolver);
     if (read.turnedOn.length > 0 || read.failed.length > 0) announce(read);
   };
+  let stop: unknown;
   try {
     stop = (onRead as OnFlagsRead)(hear);
   } catch {
     return;
   }
-  if (isDone && typeof stop === 'function') stop();
+  if (typeof stop !== 'function') return;
+  if (subscription.current.phase === 'finished') stop();
+  else subscription.current.stop = stop as () => void;
 }
 
 function applySignedInRead(resolver: FlagResolver): FirstSignedInRead {
   const keys = unanswered;
   unanswered = [];
+  return applyEnables(keys, resolver);
+}
+
+export function applyRefreshedFlags(answers: Readonly<Partial<Record<FlagKey, boolean>>>): FirstSignedInRead {
+  const keys = (Object.keys(FLAGS) as FlagKey[]).filter((key) => !LAUNCH_ONLY.has(key) && !flagOn(key));
+  return applyEnables(keys, (key) => answers[key]);
+}
+
+function applyEnables(keys: readonly FlagKey[], resolver: FlagResolver): FirstSignedInRead {
   const turnedOn: FlagKey[] = [];
   const failed: { key: FlagKey; error: unknown }[] = [];
   for (const key of keys) {
+    const current = setup.get(key);
+    if (current?.phase === 'failed') continue;
     let value: boolean | undefined;
     try {
       value = resolver(key);
@@ -78,12 +97,12 @@ function applySignedInRead(resolver: FlagResolver): FirstSignedInRead {
       continue;
     }
     if (value !== true || remote === undefined) continue;
+    const previous = remote[key];
     remote[key] = true;
     if (!flagOn(key)) continue;
-    const runs = waiting.get(key) ?? [];
-    waiting.delete(key);
+    setup.delete(key);
     const errors: unknown[] = [];
-    for (const run of runs) {
+    for (const run of current?.runs ?? []) {
       try {
         run();
       } catch (error) {
@@ -94,7 +113,8 @@ function applySignedInRead(resolver: FlagResolver): FirstSignedInRead {
       turnedOn.push(key);
       continue;
     }
-    remote[key] = undefined;
+    remote[key] = previous;
+    setup.set(key, { phase: 'failed' });
     failed.push({ key, error: errors[0] });
   }
   return { flags: rendererFlags(), turnedOn, failed };
@@ -109,7 +129,7 @@ export function flagSnapshot(): Record<FlagKey, boolean> | undefined {
 export function resetFlagsForTesting(): void {
   remote = undefined;
   unanswered = [];
-  waiting = new Map();
+  setup = new Map();
 }
 
 // `STUDIO_FLAGS` forces flags at runtime, `key` on and `-key` off, off winning; builds can enable defaults with `STUDIO_FLAG_DEFAULTS`.

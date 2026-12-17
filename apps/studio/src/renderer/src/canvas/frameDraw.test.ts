@@ -21,7 +21,7 @@ describe('frame-draw lifecycle patches', () => {
 
     expect(beginFrameDrawPatch('frame', point(10, 20), point(30, 40))).toEqual(begun);
     // Drawn to a size like the Window tool, so it shares the gesture (ONL-2568).
-    expect(beginFrameDrawPatch('artifact', point(10, 20), point(30, 40))).toEqual(begun);
+    expect(beginFrameDrawPatch('sample', point(10, 20), point(30, 40))).toEqual(begun);
 
     // The tools that are not drawn to a size begin nothing.
     expect(beginFrameDrawPatch('select', point(10, 20), point(30, 40))).toBeNull();

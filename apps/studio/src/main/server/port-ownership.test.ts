@@ -2,7 +2,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'bun:test';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
-import type { BrowserNode } from '@studio/events';
+import { frameServerCover, type BrowserNode } from '@studio/events';
 import { createFrameBindings } from '../frames/bindings.js';
 import {
   capturePortMeasurement,
@@ -393,4 +393,91 @@ describe('server host port ownership reverification', () => {
       }
     });
   }
+});
+
+describe('a server reported for a part of the Project (ONL-3674)', () => {
+  const places = ['root', 'apps', 'web', 'sibling', 'worktree', 'outside'] as const;
+  function partWorld(name: string) {
+    const world = makeWorld(`reported-part-${name}`);
+    const web = join(world.projectA, 'apps', 'web');
+    const cwd: Record<(typeof places)[number], string> = {
+      root: world.projectA,
+      apps: join(world.projectA, 'apps'),
+      web,
+      sibling: join(world.projectA, 'apps', 'docs'),
+      worktree: join(world.projectA, '.claude', 'worktrees', 'feat'),
+      outside: join(world.root, 'unrelated'),
+    };
+    for (const folder of Object.values(cwd)) mkdirSync(folder, { recursive: true });
+    return { world, web, cwd };
+  }
+  const shows = (place: (typeof places)[number]): boolean => place === 'root' || place === 'apps' || place === 'web';
+
+  for (const place of places) {
+    it(`${shows(place) ? 'shows' : 'covers'} a reported server whose listener runs in ${place}`, async () => {
+      const { world, web, cwd } = partWorld(`report-${place}`);
+      const host = makeHost(world, async () => ({ pid: 30303, cwd: cwd[place] }));
+      try {
+        await host.openProject(world.projectA);
+        await host.report(world.projectA, web, 3000);
+        await waitFor(() => serverBookEntries(world.projectA)[0]?.ports[0]?.measured !== 'unverified', 'the reported port measured');
+        expect(frameServerCover(serverBookEntries(world.projectA), 'http://localhost:3000/')).toBe(shows(place) ? undefined : 'occupied');
+      } finally {
+        host.dispose();
+      }
+    });
+  }
+
+  for (const place of ['root', 'sibling'] as const) {
+    it(`${shows(place) ? 'shows' : 'covers'} a recorded server whose listener runs in ${place} when the Project reopens`, async () => {
+      const { world, web, cwd } = partWorld(`reopen-${place}`);
+      createServerEntry(world.projectA, { folder: web, port: 3000, ownership: 'users-own' });
+      const host = makeHost(world, async () => ({ pid: 30303, cwd: cwd[place] }), { probe: async () => true });
+      try {
+        await host.openProject(world.projectA);
+        expect(serverBookEntries(world.projectA)[0]?.ports[0]?.measured).toBe(shows(place) ? 'live' : 'stranger');
+      } finally {
+        host.dispose();
+      }
+    });
+
+    it(`${place === 'root' ? 'stops' : 'leaves alone'} a listener in ${place} when its server is stopped`, async () => {
+      const { world, web, cwd } = partWorld(`stop-${place}`);
+      const entry = createServerEntry(world.projectA, { folder: web, port: 3000, ownership: 'agent-started' });
+      const signals: number[] = [];
+      let identified = 0;
+      const host = makeHost(world, async () => { identified += 1; return { pid: 30303, cwd: cwd[place] }; }, {
+        signalProcess: (pid) => { signals.push(pid); },
+      });
+      try {
+        await host.openProject(world.projectA);
+        const before = identified;
+        host.press({ press: 'stop', entryId: entry.id }, world.projectA);
+        await waitFor(() => identified > before, 'the stop reading the listener');
+        await nextTurn();
+        expect(signals).toEqual(place === 'root' ? [30303] : []);
+      } finally {
+        host.dispose();
+      }
+    });
+  }
+
+  it('kills a listener at the Project root that outlives its stop signal', async () => {
+    const { world, web, cwd } = partWorld('stop-escalates');
+    const entry = createServerEntry(world.projectA, { folder: web, port: 3000, ownership: 'agent-started' });
+    const signals: string[] = [];
+    const parked = deferred<void>();
+    const host = makeHost(world, async () => ({ pid: 30303, cwd: cwd.root }), {
+      signalProcess: (_pid, signal) => { signals.push(signal); },
+      delay: (ms) => (ms === 2000 ? Promise.resolve() : parked.promise),
+    });
+    try {
+      await host.openProject(world.projectA);
+      host.press({ press: 'stop', entryId: entry.id }, world.projectA);
+      await waitFor(() => signals.length === 2, 'the stop escalating');
+      expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+    } finally {
+      host.dispose();
+    }
+  });
 });

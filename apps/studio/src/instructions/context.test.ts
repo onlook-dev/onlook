@@ -119,31 +119,31 @@ describe('the tools the instructions name', () => {
       const text = briefing(workspace, {harness});
       expect(text).toContain('not an in-chat visualization');
       expect(text).toContain('existing tokens, styles and components');
-      expect(text).toContain('create_artifact and place_artifact');
+      expect(text).toContain('create_sample and place_sample');
       expect(text).toContain('use list_frames to discover');
-      expect(text).toContain('One artifact is one HTML document');
+      expect(text).toContain('One Sample is one HTML document');
       expect(text).toContain('Multiple placements share edits');
-      expect(text).toContain('set_artifact changes every place it appears');
+      expect(text).toContain('set_sample changes every place it appears');
       expect(text).toContain('project HTML and local images/fonts without approval, leaving the source unchanged');
     }
   });
   it('forks on demand: for asked-for, implied or uncertain variants, and edits in place for clear iteration', () => {
     for (const harness of ['claude', 'codex'] as const) {
       const text = briefing(workspace, {harness});
-      expect(text).toContain('Fork first with fork_artifact, giving the copy its own title, then place the returned id beside the original');
+      expect(text).toContain('Fork first with fork_sample, giving the copy its own title, then place the returned id beside the original');
       expect(text).toContain('when the request implies one');
       expect(text).toContain('or when you are unsure whether they want to keep the original');
-      expect(text).toContain('Edit in place with set_artifact when they are clearly iterating on that same artifact');
+      expect(text).toContain('Edit in place with set_sample when they are clearly iterating on that same Sample');
       expect(text).toContain('Do not fork for every small edit');
     }
   });
   it('keeps project variants in project pages unless artifacts are requested, using one name on both harnesses', () => {
     for (const harness of ['claude', 'codex'] as const) {
       const text = briefing(workspace, {harness});
-      expect(text).toContain('Create variants as pages in the project unless the designer asks to use an artifact');
+      expect(text).toContain('Create variants as pages in the project unless the designer asks to use a Sample');
       expect(text).toContain('shared space separate from the live app');
-      expect(text).toContain('Call these objects artifacts in conversation and titles, not sketches');
-      expect(text).toContain('Within an artifact workflow');
+      expect(text).toContain('Call these objects Samples in conversation and titles, not sketches');
+      expect(text).toContain('Before changing an existing Sample');
       expect(text).not.toContain('saved sketch');
       expect(text).not.toContain('same sketch');
     }
@@ -241,6 +241,13 @@ describe('a Project shown in place (ONL-3462)', () => {
       }
     });
   }
+
+  it('says the folder was not on a branch, and what that means for a commit, only when it has no branch name (ONL-3671)', () => {
+    const detached = briefing({ ...inPlace, branchName: '' }, { placement: 'in-place' });
+    expect(detached).toContain('not on a branch');
+    expect(detached).not.toContain('on the branch they have checked out');
+    expect(briefing(inPlace, { placement: 'in-place' })).not.toContain('not on a branch');
+  });
 
   it('tells Claude that Onlook asks before those commands there, and Codex nothing it does not hold', () => {
     const asks = 'In this folder Onlook also asks the user before';

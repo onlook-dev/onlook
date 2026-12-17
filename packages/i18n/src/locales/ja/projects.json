@@ -20,7 +20,7 @@
   "projects.menu.rename": "名前を変更",
   "projects.menu.duplicate": "コピーを作成",
   "projects.copy.error.sourceUnavailable": "フォルダーが利用できるプロジェクトを選んでください。",
-  "projects.copy.error.snapshotUnavailable": "コピー用のスナップショットを利用できません。",
+  "projects.copy.error.snapshotUnavailable": "コピーに必要なプロジェクトのデータを読み込めませんでした。",
   "projects.copy.error.repositoryUnavailable": "元のプロジェクトのリポジトリは利用できなくなりました。",
   "projects.copy.error.folderExists": "コピー先のフォルダーはすでに存在します。",
   "projects.copy.error.branchExists": "コピー先のブランチはすでに存在します。",

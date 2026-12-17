@@ -1,7 +1,7 @@
 import {
-  artifactPageUrl,
+  samplePageUrl,
   type CanvasTool,
-  isArtifactNode,
+  isSampleNode,
   isBrowserNode,
   isDividerName,
   nextCurrentPage,
@@ -27,9 +27,9 @@ import { flagEnabled, onFlagsAnswered } from '../flags/store.js';
 import type { LeftPanelView } from '../rail/leftPanel.js';
 import { useSettingsStore } from '../settings/store.js';
 import { telemetryProjectFields } from '../workspace/store.js';
-import { peekArtifact, servesPage } from './artifact/artifactCache.js';
-import { artifactPreviewDemand, previewRequestFor } from './artifact/previewDemand.js';
-import { artifactSnapshots } from './artifact/snapshots.js';
+import { peekArtifact, servesPage } from './sample/artifactCache.js';
+import { artifactPreviewDemand, previewRequestFor } from './sample/previewDemand.js';
+import { artifactSnapshots } from './sample/snapshots.js';
 import { createClipboardActions, type ClipboardActions } from './clipboard/actions.js';
 import { composable, composition, currentCanvasPageId, recomposed, type Composable } from './compose.js';
 import {
@@ -91,19 +91,19 @@ import { stopFollowing } from './agentCursor/store.js';
 const CANVAS_ORIGIN: CanvasCamera = { x: 0, y: 0, zoom: 1 };
 
 /** Each layer behind the gate it is shown behind, and read at the switch, so what it counts is what the arriving page already holds, never what painted (ONL-2791). */
-function artifactPictures(pageNodes: readonly CanvasNode[]): { nodes: number; covers: number; snapshots: number } {
+function samplePictures(pageNodes: readonly CanvasNode[]): { nodes: number; covers: number; snapshots: number } {
   let nodes = 0;
   let covers = 0;
   let snapshots = 0;
   for (const node of pageNodes) {
-    if (!isArtifactNode(node)) continue;
+    if (!isSampleNode(node)) continue;
     nodes += 1;
-    const { artifactId, pagePath } = node.content;
-    const artifact = peekArtifact(artifactId);
+    const { sampleId, pagePath } = node.content;
+    const artifact = peekArtifact(sampleId);
     if (artifact === null || artifact === undefined) continue;
     if (!servesPage(artifact, pagePath)) continue;
-    if (artifactPreviewDemand.poster(previewRequestFor(artifactId, pagePath, artifact)) !== undefined) covers += 1;
-    const url = artifactPageUrl(artifactId, pagePath ?? artifact.pagePath);
+    if (artifactPreviewDemand.poster(previewRequestFor(sampleId, pagePath, artifact)) !== undefined) covers += 1;
+    const url = samplePageUrl(sampleId, pagePath ?? artifact.pagePath);
     if (artifactSnapshots.has(`${node.id}:${url}:${artifact.updatedAt}`)) snapshots += 1;
   }
   return { nodes, covers, snapshots };
@@ -135,7 +135,7 @@ function reportPageSwitched(
 export type { CanvasTool };
 
 /** The tools that add a node; `setTool` treats the two alike. */
-const OBJECT_TOOLS: readonly CanvasTool[] = ['frame', 'text', 'artifact', 'section'];
+const OBJECT_TOOLS: readonly CanvasTool[] = ['frame', 'text', 'sample', 'section'];
 
 export type CanvasMode = 'design' | 'interact';
 
@@ -300,8 +300,8 @@ export interface CanvasState
   flyTo: { id: string; seq: number; reveal?: boolean; panOnly?: true; source?: 'designs' } | null;
   /** A fit the canvas owes: what a document opens with, placed at once, and the first object onto an empty page, flown to. A label or a picture the user placed never raises it (ONL-2486). */
   fitRequest: { seq: number; animate?: true } | null;
-  /** The opening fit is spent by the first document, whether or not it had anything to fit, so a resync never re-places the camera (ONL-2486). */
-  mountFitDone: boolean;
+  /** The first document spends the opening fit. After that, only the page entered with a saved view can suppress its first-frame fit. */
+  pageArrival: { phase: 'opening' } | { phase: 'entered'; restoredPageId: CanvasPageId | null };
   /** The frame "Add inspiration" is flying in: renderer-only, never saved (ONL-2960). */
   inspiration: { frameId: CanvasNodeId } | null;
 
@@ -502,7 +502,7 @@ const initialCanvasFields = () => ({
   closedSectionIds: [],
   flyTo: null,
   fitRequest: null,
-  mountFitDone: false,
+  pageArrival: { phase: 'opening' } as const,
   inspiration: null,
   isSpacePanning: false,
   spacePanFrameId: null,
@@ -665,7 +665,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       );
       const camera = held ?? (hasNodes ? null : CANVAS_ORIGIN);
       const pageNodes = nodesOnPage(doc, pageId);
-      reportPageSwitched(method, pageNodes.length, artifactPictures(pageNodes));
+      reportPageSwitched(method, pageNodes.length, samplePictures(pageNodes));
       return {
         ...reconciled(
           composable(state, { currentPageId: pageId, overlay, selectedNodeIds: [], gesture: {} }),
@@ -675,7 +675,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
         hoveredNodeId: null,
         // A pending fit would land after the `setViewport` and discard it; a page that holds nodes and no camera is the one that earns one.
         fitRequest: camera === null ? { seq: (state.fitRequest?.seq ?? 0) + 1 } : null,
-        mountFitDone: true,
+        pageArrival: { phase: 'entered', restoredPageId: held === undefined ? null : pageId },
         viewportRequest:
           camera === null ? null : { camera, seq: (state.viewportRequest?.seq ?? 0) + 1 },
       };
@@ -715,7 +715,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
         state,
       );
       // A closed canvas is not a document opening, so it leaves the fit unspent for the one that follows.
-      if (state.mountFitDone || doc === null) return next;
+      if (state.pageArrival.phase === 'entered' || doc === null) return next;
       // The composed page, not the project: a fit raised against an off-page node is never consumed, and sits waiting to land on the next array (ONL-2488).
       const earns = documentEarnsFit({
         hasRestoredViewport: state.restoredViewport !== null,
@@ -723,7 +723,10 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       });
       return {
         ...next,
-        mountFitDone: true,
+        pageArrival: {
+          phase: 'entered',
+          restoredPageId: state.restoredViewport === null ? null : composedPageId(doc, pin ?? state.currentPageId),
+        },
         ...(earns ? { fitRequest: { seq: (state.fitRequest?.seq ?? 0) + 1 } } : {}),
       };
     });
@@ -756,12 +759,14 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       }
       const next = reconciled(composable(state, { doc, gesture }), state);
       // A frame the agent puts on a page the user is not looking at moves nothing (ONL-2488).
+      const pageId = op.type === 'create' ? composedPageId(doc, state.currentPageId) : null;
       const fit =
         op.type === 'create' &&
-        resolveNodePageId(doc, op.node) === composedPageId(doc, state.currentPageId) &&
+        resolveNodePageId(doc, op.node) === pageId &&
         op.node.id !== state.inspiration?.frameId
           ? arrivalFit({
-              hasRestoredViewport: state.restoredViewport !== null,
+              hasRestoredViewport:
+                pageId !== null && state.pageArrival.phase === 'entered' && state.pageArrival.restoredPageId === pageId,
               previousNodeCount: state.nodes.length,
               kind: op.node.kind,
               author: flagEnabled('blank-first-moment') ? entry.author : 'user',
@@ -769,7 +774,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
           : 'none';
       if (fit === 'none') return next;
       const seq = (state.fitRequest?.seq ?? 0) + 1;
-      return { ...next, fitRequest: fit === 'fly' ? { seq, animate: true } : { seq } };
+      return { ...next, viewportRequest: null, fitRequest: fit === 'fly' ? { seq, animate: true } : { seq } };
     });
   },
 
@@ -839,7 +844,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       pageCameras: {},
       viewportRequest: null,
       captureCameraHeld: false,
-      mountFitDone: false,
+      pageArrival: { phase: 'opening' },
       fitRequest: null,
       inspiration: null,
     }));

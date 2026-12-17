@@ -38,6 +38,7 @@ interface FrameToolbarProps {
   webviewRef: RefObject<WebviewTag | null>;
   isAddressOccluded: boolean;
   compact: boolean;
+  prefersFrameName?: boolean;
   below?: boolean;
   wrapsName?: boolean;
   /** The ring's own emphasis, so the URL takes the accent whenever the border does. */
@@ -86,6 +87,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   webviewRef,
   isAddressOccluded,
   compact,
+  prefersFrameName = compact,
   below,
   wrapsName: wrapsNameWhenHeld,
   isAccented,
@@ -111,8 +113,10 @@ export const FrameToolbar = memo(function FrameToolbar({
   // The bar unmounts under the Frame it would cover, which abandons an edit nobody ended.
   useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
   const fullLabel = restingLabel(data);
-  const restingText = compact || below ? restingLabel(data, true) : fullLabel;
+  const restingText = prefersFrameName || below ? restingLabel(data, true) : fullLabel;
   const wrapsName = wrapsNameWhenHeld ?? (compact && restingText !== '');
+  // A name needs no room held for a URL's front ellipsis, so a narrow Frame spends it on the name (ONL-3650).
+  const labelInset = prefersFrameName ? 'var(--spacing-1)' : URL_RESERVE;
   const isHovered = isPointerOver && !isEditing;
 
   function withWebview(fn: (view: WebviewTag) => void): boolean {
@@ -323,15 +327,16 @@ export const FrameToolbar = memo(function FrameToolbar({
               // Front ellipsis for a URL: `rtl` on the clipping box plus the LTR isolate inside, which keeps the URL's punctuation in order; `unicode-bidi: plaintext` reverts to LTR off the `l` of `localhost`. A title ellipsizes at its end.
               style={{
                 minWidth: 0,
-                ...(wrapsName ? { lineHeight: '16px', textAlign: 'center' as const } : {}),
+                // `maxLines` brings its own `break-word`, over the Japanese rule in `styles.css`: a name wider than the line is clipped, never broken (ONL-3650, ONL-3139).
+                ...(wrapsName ? { lineHeight: '16px', textAlign: 'center' as const, wordBreak: 'auto-phrase' as const, overflowWrap: 'normal' as const } : {}),
                 ...(isAccented ? { color: ACCENT_LABEL } : {}),
-                paddingLeft: compact ? 'var(--spacing-1)' : URL_RESERVE,
+                paddingLeft: labelInset,
                 // Physical, not logical: a URL's clipping box is `rtl`.
-                paddingRight: compact ? 'var(--spacing-1)' : centringRightInset(data),
+                paddingRight: compact ? labelInset : centringRightInset(data, labelInset),
                 ...(restingText === '' ? { direction: 'rtl' as const, textAlign: 'left' as const } : {}),
               }}
             >
-              <span title={fullLabel || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate', ...(wrapsName ? { overflowWrap: 'anywhere' } : {}) }}>
+              <span title={fullLabel || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
                 {restingText === '' ? labelAddress(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
@@ -483,7 +488,7 @@ const INPUT_STYLE: React.CSSProperties = {
 };
 
 // The address centres between unequal groups, so the name gives back the left's surplus to sit on the frame's centre.
-function centringRightInset(data: FrameNodeData): string {
+function centringRightInset(data: FrameNodeData, inset: string): string {
   const surplus = leadingControlSurplus(data);
-  return surplus === 0 ? URL_RESERVE : `calc(${URL_RESERVE} + ${String(surplus)} * ${NAV_CONTROL.width})`;
+  return surplus === 0 ? inset : `calc(${inset} + ${String(surplus)} * ${NAV_CONTROL.width})`;
 }

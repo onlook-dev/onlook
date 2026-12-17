@@ -24,7 +24,7 @@ import { primePanels } from './panels/store.js';
 import { ignoreRefusal } from './refusal.js';
 import { ProjectsScreen } from './projects/ProjectsScreen.js';
 import { primeProjects } from './projects/store.js';
-import { primeArtifactListing } from './canvas/artifact/listing.js';
+import { primeArtifactListing } from './canvas/sample/listing.js';
 import { ReportDialog } from './report/ReportDialog.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
 import { openSettings, useSettingsDialogStore } from './settings/settingsDialogStore.js';
@@ -56,7 +56,6 @@ import { primeGithub, watchGithub } from './github-import/store.js';
 import { chooseHelp } from './rail/helpMenuRows.js';
 import { studio } from './bridge.js';
 import { AgentAppsSubscription } from './agent/agentAppRows.js';
-import { useAgentSetupOn } from './agent/agentApps.js';
 import { useShortcut } from './shortcuts/index.js';
 
 /* Module scope: the session is the tab's, not a component's, and every screen below opens projects through it. */
@@ -66,7 +65,6 @@ const AccessBoundary = capable('account') ? lazy(() => import('./cloud/AccessBou
 
 export function Root(): React.JSX.Element {
   useTabNotices();
-  const isAgentSetupOn = useAgentSetupOn();
   const agentAppCompletion = useRef<Promise<void>>(Promise.resolve());
   useShortcut('ui.nav-back', () => studio().navBack());
   useShortcut('ui.nav-forward', () => studio().navForward());
@@ -382,7 +380,7 @@ export function Root(): React.JSX.Element {
       <ReportDialog />
       {/* Here, not in `App`: this returns the Projects Screen before `App` renders, so a mount there has no door on Projects. */}
       <SettingsDialog />
-      {isAgentSetupOn ? <AgentAppsSubscription /> : null}
+      <AgentAppsSubscription />
     </>
   );
 

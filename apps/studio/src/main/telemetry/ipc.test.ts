@@ -1664,6 +1664,21 @@ describe('the outside-agent setup steps (ONL-3472)', () => {
     expect(captured('outside_agent_setup_step')[0]!['client_kind']).toBeUndefined();
     expect(JSON.stringify(captured('outside_agent_setup_step'))).not.toContain('/private');
   });
+
+  it('the apps setup showed reach capture as closed values only, and one off the list drops the event', () => {
+    const shown = { entry_point: 'settings', has_local_server: true, claude_code: 'installed', codex: 'connected', claude_desktop: 'not_listed', antigravity: 'not_listed' } as const;
+    receiveRendererTelemetry({ event: 'outside_agent_setup_apps_shown', properties: { ...shown, path: '/private/.codex' } } as unknown as RendererTelemetryEvent);
+    receiveRendererTelemetry({ event: 'outside_agent_setup_apps_shown', properties: { ...shown, codex: '/private/.codex' } } as unknown as RendererTelemetryEvent);
+    receiveRendererTelemetry({ event: 'outside_agent_setup_apps_shown', properties: { ...shown, entry_point: 'menu' } } as unknown as RendererTelemetryEvent);
+
+    expect(captured('outside_agent_setup_apps_shown')).toEqual([expect.objectContaining(shown)]);
+    const { has_local_server: _unread, ...unread } = shown;
+    receiveRendererTelemetry({ event: 'outside_agent_setup_apps_shown', properties: unread } as unknown as RendererTelemetryEvent);
+    receiveRendererTelemetry({ event: 'outside_agent_setup_apps_shown', properties: { ...shown, has_local_server: 'yes' } } as unknown as RendererTelemetryEvent);
+    expect(captured('outside_agent_setup_apps_shown')).toHaveLength(2);
+    expect(captured('outside_agent_setup_apps_shown')[1]).not.toHaveProperty('has_local_server');
+    expect(JSON.stringify(captured('outside_agent_setup_apps_shown'))).not.toContain('/private');
+  });
 });
 
 describe('the perf events', () => {

@@ -22,12 +22,12 @@ export async function prepareArtifactPlacements(store: ArtifactStore, ops: reado
 > {
   const placed: CanvasOp[] = [];
   for (const op of ops) {
-    if ((op.type !== 'create' && op.type !== 'duplicate') || typeof op.node !== 'object' || op.node === null || op.node.kind !== 'artifact') {
+    if ((op.type !== 'create' && op.type !== 'duplicate') || typeof op.node !== 'object' || op.node === null || op.node.kind !== 'sample') {
       placed.push(op);
       continue;
     }
     const content = op.node.content;
-    const source = typeof content === 'object' && content !== null ? await store.read(content.artifactId) : {outcome: 'missing' as const};
+    const source = typeof content === 'object' && content !== null ? await store.read(content.sampleId) : {outcome: 'missing' as const};
     if (source.outcome !== 'resolved' || source.readOnly || manifestPagePath(source.manifest, content.pagePath) === undefined) {
       return {ok: false, reason: 'Choose a readable artifact document from the catalog. Nothing was placed.'};
     }

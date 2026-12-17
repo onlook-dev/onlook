@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { StudioEvent } from '@studio/events';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
@@ -69,6 +69,36 @@ function row(seq: number, ids: readonly string[] = []): StudioEvent {
 function plant(data: unknown, version = 1): void {
   writeFileSync(join(stateRoot, 'chat-history.json'), `${JSON.stringify({ version, data })}\n`);
 }
+
+it('migrates a legacy archived chat’s Sample attachments once and keeps the restored events unchanged', () => {
+  const key = harnessKey(a, 'claude');
+  const path = join(stateRoot, 'chat-history.json');
+  const legacy = readFileSync(new URL('./fixtures/legacy-sample-archive.json', import.meta.url), 'utf8')
+    .replace('"PROJECT_KEY"', () => JSON.stringify(key));
+  writeFileSync(path, legacy);
+  const original = (JSON.parse(legacy) as { data: { byWorkspace: Record<string, ReturnType<typeof readArchivedChats>> } }).data.byWorkspace[key]!;
+  expect(readArchivedChats(a, 'claude')).toEqual(original);
+
+  const migrated = readFileSync(path, 'utf8');
+  const expectedAttachments = [
+    { kind: 'sample', sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Cart study', pagePath: 'pages/cart.html' },
+    { kind: 'frame', name: 'Cart frame' },
+  ];
+  expect(JSON.parse(migrated)).toMatchObject({ version: 1, data: { byWorkspace: { [key]: [{ events: [{ attachments: expectedAttachments }] }] } } });
+  expect(migrated).not.toContain('"artifactId"');
+  const inode = statSync(path).ino;
+  resetChatHistoryCache();
+  expect(readArchivedChats(a, 'claude')).toEqual(original);
+  expect(statSync(path).ino).toBe(inode);
+
+  archiveChat(a, 'claude', { sessionId: 'new-archive', events: original[0]!.events });
+  const stored = readFileSync(path, 'utf8');
+  expect(stored).not.toContain('"artifactId"');
+  expect(JSON.parse(stored)).toMatchObject({ data: { byWorkspace: { [key]: [
+    { events: [{ attachments: expectedAttachments }] },
+    { sessionId: 'new-archive', events: [{ attachments: expectedAttachments }] },
+  ] } } });
+});
 
 function quarantined(): string[] {
   return readdirSync(stateRoot).filter((name) => name.startsWith('chat-history.json.corrupt-'));

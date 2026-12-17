@@ -5,6 +5,8 @@ export const READY_LINE_PATTERN = /^starter ready http:\/\/127\.0\.0\.1:(\d+)$/m
 
 export const STARTER_SERVER_FILE = 'server.mjs';
 
+export const STARTER_RELOADED_LINE = 'starter reloaded';
+
 // Interpolated into every adapter's `server.mjs`; no backticks below (template literals).
 export const STARTER_PORT_GUARD_JS = `const PORT = Number(process.env.PORT);
 if (!Number.isInteger(PORT) || PORT <= 0) {

@@ -371,6 +371,10 @@ export class EventLog {
     for (const [blockId, block] of this.streamedBlocks) this.push({ type: `${block.kind}.end`, blockId, text: block.text });
   }
 
+  endTextBlock(blockId: string, fallbackText: string): void {
+    this.push({ type: 'text.end', blockId, text: this.streamedBlocks.get(blockId)?.text || fallbackText });
+  }
+
   push(event: EventInput, options?: { liveQuota: true }): StudioEvent {
     if (event.type === 'session.ended') this.turnDiskChanges?.cancel();
     if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();

@@ -9,7 +9,7 @@ const asked = [{ question: 'Which fix?', header: 'Fix', options: [{ label: 'Skip
 const toolLines = Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: id, done: id }])) as ToolLineStrings;
 const strings = {
   toolVerbs: new Proxy({}, { get: () => ({ running: 'x', done: 'x' }) }),
-  toolRows: { stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', failedSuffix: ' — failed', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' }, commandsFailed: 'Ran {count} commands, {failed} failed' },
+  toolRows: { stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', failedSuffix: ' — failed', canceledSuffix: ' — stopped', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' }, commandsFailed: 'Ran {count} commands, {failed} failed' },
   toolLines,
   responseDuration: '{seconds}s',
   responseDurationLong: '{minutes}m {seconds}s',
@@ -73,9 +73,13 @@ describe('runs of steps condense into their own activity', () => {
     expect(markup).toContain('data-status="error"');
   });
 
-  it('says nothing failed on a single stopped step', () => {
-    const markup = draw([call('stopped', 'mcp__studio__create_frame', { status: 'canceled', displayStatus: 'canceled', input: { name: 'Home' } })]);
-    expect(markup).not.toContain(' — failed');
+  it.each([
+    ['a file write', 'Write', { file_path: 'CHANGELOG.md' }],
+    ['a canvas step', 'mcp__studio__create_frame', { name: 'Home' }],
+  ])('says a single stopped step stopped, without calling it a failure: %s', (_, name, input) => {
+    const markup = draw([call('stopped', name, { status: 'canceled', displayStatus: 'canceled', input })]);
+    expect(markup).toContain('data-testid="tool-row-canceled"');
+    expect(markup).not.toContain('data-testid="tool-row-failed"');
     expect(markup).toContain('data-status="completed"');
   });
 

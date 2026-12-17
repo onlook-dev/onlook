@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
+import { setupGuideUrl } from '@studio/events';
 import type { AgentAccessGrant, AgentAccessKind, AgentAppConnectPlan, AgentAppId, AgentAppRow, AgentSignIn, OutsideAgentSetupEntryPoint } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import type { AgentAppActionHover, AgentAppGroupLink, AgentAppPromptRowProps, AgentAppRowProps } from '@studio/onboarding-ui';
@@ -52,7 +53,8 @@ export function agentAppName(id: AgentAppId): string {
   return t(NAME[id]);
 }
 
-const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'no-server' | 'signed-out' | 'signing-in' | 'sign-in-failed'>, StringKey> = {
+const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'unchecked' | 'no-server' | 'signed-out' | 'signing-in' | 'sign-in-failed'>, StringKey> = {
+  checking: 'settings.readiness.checking',
   connected: 'onboarding.tile.connected',
   working: 'onboarding.agentApps.status.working',
   stale: 'onboarding.agentApps.status.stale',
@@ -187,6 +189,7 @@ function statusLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppVi
   if (view.status === 'no-server') return view.action === 'remove' ? t('onboarding.tile.outdated') : '';
   if (view.isCopied === true) return t('onboarding.agentApps.status.copied', { app: agentAppName(row.id) });
   const { status } = view;
+  if (status === 'unchecked') return '';
   const line = status === 'installed' ? IDLE[row.id] : status === 'signed-out' || status === 'signing-in' || status === 'sign-in-failed' ? signInLine(row, status) : STATUS[status];
   return t(line, { app: agentAppName(row.id) });
 }
@@ -265,6 +268,7 @@ export function useAgentAppRows(place: AgentAppPlace): AgentAppRowProps[] {
   const rows = useAgentAppsStore((state) => state.rows);
   const busy = useAgentAppsStore((state) => state.busy);
   const connecting = useAgentAppsStore((state) => state.connecting);
+  const checking = useAgentAppsStore((state) => state.checking);
   const pressed = useAgentAppsStore((state) => state.pressed);
   const failures = useAgentAppsStore((state) => state.failures);
   const reached = useAgentAppsStore((state) => state.reached);
@@ -275,7 +279,7 @@ export function useAgentAppRows(place: AgentAppPlace): AgentAppRowProps[] {
   const localUrl = useAgentAppsStore((state) => state.localUrl);
   const copied = useAgentAppsStore((state) => state.copied);
   const isCloudOn = useFlag('cloudMcp');
-  return agentAppList(rows, { busy, connecting, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, localUrl, copied, isCloudOn, place });
+  return agentAppList(rows, { busy, connecting, checking, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, localUrl, copied, isCloudOn, place });
 }
 
 /** The local section's link to the setup docs. */
@@ -352,9 +356,8 @@ export function useOtherAgentRows(): AgentAppRowProps[] {
   });
 }
 
-/** The plain local address, which the person approves in Onlook; an app that can't sign in or only starts a command reads the connection file instead. */
 export function otherAgentsPrompt(where: { localUrl: string; connectionFile: string | undefined }): string {
-  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json', guide: AGENT_APPS_HELP });
+  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json', guide: setupGuideUrl(where.localUrl), docs: AGENT_APPS_HELP, docsGuide: 'https://docs.onlook.com/agents/setup.md' });
 }
 
 export const COPIED_FOR_MS = 2_000;

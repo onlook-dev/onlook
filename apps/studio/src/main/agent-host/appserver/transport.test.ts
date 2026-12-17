@@ -115,6 +115,41 @@ describe('request/response correlation', () => {
 });
 
 describe('NDJSON framing', () => {
+  it('reads large split replies with roughly linear CPU cost', async () => {
+    const tail = 'é😀';
+    const transport = new AppServerTransport({
+      ...fakeServer(`
+        const part = 'x'.repeat(64 * 1024);
+        onLine = async ({ id, method, params }) => {
+          if (method === 'ping') return send({ id, result: 'pong' });
+          process.stdout.write('\\r\\n{"id":' + JSON.stringify(id) + ',"result":"');
+          for (let index = 0; index < params.parts; index++) {
+            if (!process.stdout.write(part)) await new Promise(resolve => process.stdout.once('drain', resolve));
+          }
+          process.stdout.write(${JSON.stringify(tail)} + '"}\\r\\n');
+        };
+      `),
+    });
+    async function read(parts: number): Promise<number> {
+      const start = process.cpuUsage();
+      const result = await transport.request('large', { parts }, 15_000) as string;
+      const { user, system } = process.cpuUsage(start);
+      expect(result.length).toBe(parts * 64 * 1024 + tail.length);
+      expect(result.startsWith('xxxx')).toBe(true);
+      expect(result.endsWith(tail)).toBe(true);
+      return (user + system) / 1000;
+    }
+    try {
+      expect(await transport.request('ping', {}, 5_000)).toBe('pong');
+      const small = await read(256);
+      const large = await read(1024);
+      expect(large).toBeLessThan(8 * small + 50);
+      expect(await transport.request('ping', {}, 5_000)).toBe('pong');
+    } finally {
+      await transport.close();
+    }
+  }, 25_000);
+
   it('reassembles a frame split across stdout chunks', async () => {
     const notifications: string[] = [];
     const transport = new AppServerTransport(

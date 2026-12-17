@@ -1,12 +1,12 @@
-import { isStarterServedProject, studioStarterEntry, type StarterControl } from '../server/index.js';
+import { isStarterServedProject, studioStarterEntry, type StarterControl, type StarterStart } from '../server/index.js';
 
 export interface StarterRestartDeps {
   starter: Pick<StarterControl, 'portFor' | 'isPresent'> | undefined;
-  start(worktreePath: string, port: number): Promise<void>;
+  start(worktreePath: string, port: number): Promise<StarterStart | void>;
   isBlankProject?: (worktreePath: string) => boolean;
 }
 
-export type StarterRestartOutcome = 'spawned' | 'already-running' | 'absent';
+export type StarterRestartOutcome = 'spawned' | 'already-running' | 'absent' | 'stopped';
 
 function previousStarterPort(worktreePath: string): number | undefined {
   return studioStarterEntry(worktreePath)?.ports.at(-1)?.port;
@@ -21,6 +21,5 @@ export async function restartStarterOnOpen(
   if (starter.portFor(worktreePath) !== undefined) return 'already-running';
   const previous = previousStarterPort(worktreePath);
   if (previous === undefined || !starter.isPresent(worktreePath)) return 'absent';
-  await deps.start(worktreePath, previous);
-  return 'spawned';
+  return (await deps.start(worktreePath, previous)) === 'stopped' ? 'stopped' : 'spawned';
 }

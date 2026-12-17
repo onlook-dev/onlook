@@ -9,7 +9,7 @@ import { submitChatPrompt } from '../../chat/submitRegistry.js';
 import { t } from '@studio/i18n';
 import { useCanvasStore } from '../store.js';
 import { useServerStore } from '../../server/store.js';
-import { closeExportPanel } from '../artifact/exportPanelState.js';
+import { closeExportPanel } from '../sample/exportPanelState.js';
 import { studio } from '../../bridge.js';
 import './frame.css';
 

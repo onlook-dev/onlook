@@ -46,6 +46,18 @@ const SPACING: Question = {
   ],
 };
 const FONT_LONG: Question = { ...FONT, question: 'Which font style should the headline use, given that the menu below it keeps its plain type and the prices stay lined up?' };
+const LONG_CHOICES: Question[] = [
+  { ...FONT, options: [
+    { label: 'Warm serif with the original type for prices', description: 'Use a warmer typeface for the headline and keep the prices in the original typeface. That way the numbers still line up in each column.' },
+    FONT.options[1]!,
+    { label: 'Keep the current fonts', description: '' },
+  ] },
+  { ...PARTS, options: [
+    { label: 'Weekly specials and the note under the menu', description: 'Give the weekly specials the same treatment as the headline. Carry it through to the note under the menu, but keep the opening hours unchanged.' },
+    PARTS.options[1]!,
+    { label: 'Opening hours', description: '' },
+  ] },
+];
 
 const PROMPT = 'Make the headline feel warmer.';
 const LEADS: Record<number, string> = { 1: 'One quick question before I change it.', 2: 'Two quick questions before I change it.', 4: 'Four quick questions before I change it.' };
@@ -178,5 +190,6 @@ export const QUESTION_SHEET_CATEGORY: Category = {
       render: () => <Panel state={answeredState([FONT], { [FONT.question]: 'Somewhere between the warm serif and the hand-lettered one: friendly, but still easy to read at small sizes on the menu. Nothing too curly, and keep the prices in the plain font so they line up.' })} />,
     },
     { id: 'question-sheet-live', title: 'live: ask, answer, dismiss', note: 'Ask brings the question into the stream; Send leaves the answers, the close leaves a dismissed line', render: () => <LiveStage questions={[FONT, PARTS]} /> },
+    { id: 'question-sheet-long-choices', title: 'long answer choices', render: () => <LiveStage questions={LONG_CHOICES} /> },
   ],
 };

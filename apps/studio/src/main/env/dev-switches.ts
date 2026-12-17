@@ -65,6 +65,7 @@ export const PROOF_SWITCHES = [
   'STUDIO_CLAUDE_PROOF',
   'STUDIO_REPORT_PROOF',
   'STUDIO_LAUNCH_SESSION_PROOF',
+  'STUDIO_SHARE_PROOF',
 ] as const;
 
 export type ProofSwitch = (typeof PROOF_SWITCHES)[number];

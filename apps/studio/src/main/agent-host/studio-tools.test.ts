@@ -161,6 +161,7 @@ describe('every registered tool', () => {
       UNDO_CANVAS_TOOL_NAME,
       REDO_CANVAS_TOOL_NAME,
       DELETE_PAGE_TOOL_NAME,
+      'share_canvas_item',
     ]);
     expect(STUDIO_AUTO_APPROVED_TOOLS).not.toContain(`mcp__${STUDIO_MCP_SERVER}__${GITHUB_PROJECT_TOOL_NAME}`);
   });

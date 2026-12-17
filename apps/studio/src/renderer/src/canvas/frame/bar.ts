@@ -1,10 +1,49 @@
-import { CHROME_GAP, chromeBarHeight, FRAME_CHROME_ABOVE, isChromeVisible } from './geometry.js';
+import { CHROME_GAP, chromeBarHeight, FRAME_CHROME_ABOVE, isChromeCompact, isChromeVisible } from './geometry.js';
 
 /** A hair over the bar's own height, so it never lands on the ring the Frame above wears. */
 const MARGIN = 2;
 
 /** Screen px of clear space a bar needs above its Frame's top edge. */
 export const BAR_CLEARANCE = FRAME_CHROME_ABOVE + MARGIN;
+
+export type FrameChromeLayout =
+  /** Wide enough for the controls and the page title beside the Frame's name. */
+  | 'full'
+  /** Narrow, but held, so the controls stay and the Frame's own name takes the line alone. */
+  | 'name-with-controls'
+  /** Narrower than the controls fit, with room above for the name to take a second line. */
+  | 'wrapped'
+  /** Narrower than the controls fit, on one line. */
+  | 'compact';
+
+/** One answer for the whole bar: asking the width twice is what let a held Frame keep the long label and break it mid-word (ONL-3650). */
+export function frameChromeLayout(chrome: {
+  /** Screen px. */
+  frameWidth: number;
+  isSelected: boolean;
+  hasName: boolean;
+  /** Screen px of clear space above the Frame. */
+  clearanceAbove: number;
+}): FrameChromeLayout {
+  if (!isChromeCompact(chrome.frameWidth)) return 'full';
+  if (!isChromeCompact(chrome.frameWidth, chrome.isSelected)) return 'name-with-controls';
+  const wrapGrowth = chromeBarHeight(true) - chromeBarHeight(false);
+  if (chrome.hasName && chrome.clearanceAbove >= BAR_CLEARANCE + wrapGrowth) return 'wrapped';
+  return 'compact';
+}
+
+/** What the layout asks of the bar itself, derived once so the three cannot drift apart. */
+export function frameChromeBar(layout: FrameChromeLayout): {
+  compact: boolean;
+  prefersFrameName: boolean;
+  wrapsName: boolean;
+} {
+  return {
+    compact: layout === 'compact' || layout === 'wrapped',
+    prefersFrameName: layout !== 'full',
+    wrapsName: layout === 'wrapped',
+  };
+}
 
 export type FrameBarPhase =
   /** Drawn in the gap above the Frame, where the design puts it. */
@@ -73,7 +112,7 @@ interface LayoutNode {
   measured?: { width?: number; height?: number };
 }
 
-const COVERABLE = new Set(['frame', 'artifact']);
+const COVERABLE = new Set(['frame', 'sample']);
 
 /** Where a node is drawn, when that is not where its wrapper sits: an ⌥-drag's source stays planted while React Flow moves it (ONL-2128). */
 export type PlantedPositions = ReadonlyMap<string, { x: number; y: number }> | null;

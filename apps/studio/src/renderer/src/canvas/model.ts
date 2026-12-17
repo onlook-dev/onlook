@@ -65,8 +65,8 @@ export const IMAGE_NODE_TYPE = 'image';
 
 export type ImageFlowNode = Node<ImageNodeData, typeof IMAGE_NODE_TYPE>;
 
-export interface ArtifactNodeData extends Record<string, unknown> {
-  artifactId: string;
+export interface SampleNodeData extends Record<string, unknown> {
+  sampleId: string;
   pagePath?: string;
   /** A display copy; the manifest's title is authoritative (ONL-2568). */
   title: string;
@@ -76,9 +76,9 @@ export interface ArtifactNodeData extends Record<string, unknown> {
   quoteTurnRunning?: boolean;
 }
 
-export const ARTIFACT_NODE_TYPE = 'artifact';
+export const SAMPLE_NODE_TYPE = 'sample';
 
-export type ArtifactFlowNode = Node<ArtifactNodeData, typeof ARTIFACT_NODE_TYPE>;
+export type SampleFlowNode = Node<SampleNodeData, typeof SAMPLE_NODE_TYPE>;
 
 export const SECTION_NODE_TYPE = 'section';
 
@@ -88,13 +88,13 @@ interface SectionNodeData extends Record<string, unknown> {
 
 export type SectionFlowNode = Node<SectionNodeData, typeof SECTION_NODE_TYPE>;
 
-export type CanvasFlowNode = FrameNode | TextFlowNode | ImageFlowNode | ArtifactFlowNode | SectionFlowNode;
+export type CanvasFlowNode = FrameNode | TextFlowNode | ImageFlowNode | SampleFlowNode | SectionFlowNode;
 
 export const isFrameFlowNode = (node: CanvasFlowNode): node is FrameNode =>
   node.type === FRAME_NODE_TYPE;
 
-export const isArtifactFlowNode = (node: CanvasFlowNode): node is ArtifactFlowNode =>
-  node.type === ARTIFACT_NODE_TYPE;
+export const isSampleFlowNode = (node: CanvasFlowNode): node is SampleFlowNode =>
+  node.type === SAMPLE_NODE_TYPE;
 
 /** The canvas holds other kinds (ONL-2486). */
 export const frameFlowNodes = (nodes: readonly CanvasFlowNode[]): FrameNode[] =>

@@ -1,11 +1,11 @@
-import { DEFAULT_DEV_PORT, type ProjectSetupAction, type ProjectSetupDefinition, type ProjectSetupResult } from '@studio/events';
+import { DEFAULT_DEV_PORT, localPort, normalizeDevUrl, type ProjectSetupAction, type ProjectSetupDefinition, type ProjectSetupResult } from '@studio/events';
 import { PROJECT_SETUP_RUN_ACTION, SERVER_STOPPED, stopRefusal } from '../agent-host/project-setup-tools.js';
 import type { ProjectSetupService } from '../project-setup/runner.js';
 import { projectSetupService } from '../project-setup/service.js';
 import { resolveReportedFolder } from '../server/owner.js';
 import type { RunningReport } from '../server/report-running.js';
 import { serverWasStopped } from '../server/user-stop.js';
-import { text, type ToolResult } from './blank-projects.js';
+import { refusal, text, type Opened, type ToolResult } from './blank-projects.js';
 import type { ClientKind, Via } from './clients.js';
 import type { LocalRunToolName } from './offered.js';
 
@@ -17,6 +17,28 @@ export const RUN_IN_PLACE: ReadonlySet<LocalRunToolName> = new Set(['server_runn
 
 export const NOT_IN_PLACE =
   "Onlook keeps no setup for a folder shown in place. Run the folder's dev server yourself, tell Onlook its port with server_running so it tracks it, and show it with create_frame by its url.";
+
+const FRAME_URL_TOOLS: ReadonlySet<string> = new Set(['create_frame', 'set_frame_url']);
+
+export interface FrameHintFacts {
+  runTools: boolean;
+  starterServed: boolean;
+  tracked: ReadonlySet<number>;
+}
+
+/** Onlook's own server in a Project it serves is retired by server_running, so the hint stays out of those. */
+export function withUntrackedServerHint<Result extends { isError?: boolean; content: unknown[] }>(tool: string, result: Result, url: unknown, facts: FrameHintFacts): Result {
+  if (!facts.runTools || !FRAME_URL_TOOLS.has(tool) || result.isError === true || facts.starterServed) return result;
+  const hint = untrackedServerHint(url, facts.tracked);
+  return hint === undefined ? result : ({ ...result, content: [...result.content, { type: 'text', text: hint }] } as Result);
+}
+
+export function untrackedServerHint(url: unknown, tracked: ReadonlySet<number>): string | undefined {
+  const address = typeof url === 'string' ? normalizeDevUrl(url) : null;
+  const port = address === null ? null : localPort(address);
+  if (port === null || tracked.has(port)) return undefined;
+  return `Onlook doesn't track the server on port ${String(port)}. If you started it, call server_running with port ${String(port)} so Onlook tracks it.`;
+}
 
 /** Inside the 60 seconds Codex gives a tool call by default, opening the tab included. */
 const CALL_BUDGET_MS = 40_000;
@@ -52,8 +74,6 @@ function within<T>(promise: Promise<T>, limitMs: number): Promise<T | typeof TIM
   return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
 }
 
-type Opened = { ok: true; opened: boolean } | { ok: false; reason: string };
-
 export interface RunToolPorts {
   service?: () => Pick<ProjectSetupService, 'read' | 'save' | 'run'>;
   open(cwd: string): Promise<Opened>;
@@ -65,7 +85,8 @@ export interface RunToolPorts {
 export type RunToolHandler = (cwd: string, args: Record<string, unknown>) => Promise<ToolResult>;
 
 function setupResult(result: ProjectSetupResult, lead = ''): ToolResult {
-  return text(`${lead === '' ? '' : `${lead}\n`}${JSON.stringify(result)}`, !result.ok);
+  const reply = `${lead === '' ? '' : `${lead}\n`}${JSON.stringify(result)}`;
+  return result.ok ? text(reply) : refusal(reply, 'setup_failed');
 }
 
 function afterOpening(result: ToolResult, opened: boolean): ToolResult {
@@ -89,7 +110,7 @@ export function createRunTools(ports: RunToolPorts): Record<LocalRunToolName, Ru
 
     save_project_setup: async (cwd, args) => {
       const opened = await ports.open(cwd);
-      if (!opened.ok) return text(opened.reason, true);
+      if (!opened.ok) return refusal(opened.reason, opened.errorReason);
       const result = service().save(cwd, args['definition'] as ProjectSetupDefinition, args['expectedRevision'] as string | null);
       return afterOpening(setupResult(result), opened.opened);
     },
@@ -98,10 +119,10 @@ export function createRunTools(ports: RunToolPorts): Record<LocalRunToolName, Ru
       const deadline = now() + budget;
       const action = PROJECT_SETUP_RUN_ACTION.parse(args);
       const opened = await ports.open(cwd);
-      if (!opened.ok) return text(opened.reason, true);
+      if (!opened.ok) return refusal(opened.reason, opened.errorReason);
       const setup = service();
       const stopped = stopRefusal(cwd, action, setup.read(cwd));
-      if (stopped !== undefined) return afterOpening(setupResult(stopped), opened.opened);
+      if (stopped !== undefined) return afterOpening(refusal(JSON.stringify(stopped), 'server_stopped'), opened.opened);
       const result = await within(setup.run(cwd, action), deadline - now());
       if (result === TIMED_OUT) return afterOpening(text(stillRunning(action.action)), opened.opened);
       return afterOpening(setupResult(result, runningLine(result)), opened.opened);
@@ -111,9 +132,9 @@ export function createRunTools(ports: RunToolPorts): Record<LocalRunToolName, Ru
       const deadline = now() + budget;
       const port = typeof args['port'] === 'number' ? args['port'] : undefined;
       const reportedCwd = typeof args['cwd'] === 'string' ? args['cwd'] : undefined;
-      if (serverWasStopped(cwd, [{ folder: resolveReportedFolder(cwd, reportedCwd), port: port ?? DEFAULT_DEV_PORT }])) return text(SERVER_STOPPED, true);
+      if (serverWasStopped(cwd, [{ folder: resolveReportedFolder(cwd, reportedCwd), port: port ?? DEFAULT_DEV_PORT }])) return refusal(SERVER_STOPPED, 'server_stopped');
       const opened = await ports.open(cwd);
-      if (!opened.ok) return text(opened.reason, true);
+      if (!opened.ok) return refusal(opened.reason, opened.errorReason);
       return afterOpening(await ports.reportServer(cwd, { port, cwd: reportedCwd }, deadline - now()), opened.opened);
     },
   };
@@ -162,7 +183,7 @@ export function createServerReport(deps: {
   return async (cwd, report, waitMs) => {
     const deadline = now() + waitMs;
     const record = deps.project(cwd);
-    if (record === undefined) return text('Onlook has no Project at that path. list_projects lists the Projects it has.', true);
+    if (record === undefined) return refusal('Onlook has no Project at that path. list_projects lists the Projects it has.', 'unknown_project');
     const { seated, starterPortAtReport } = deps.report(cwd, record.repoIdentity, report.port, report.cwd);
     const port = report.port ?? DEFAULT_DEV_PORT;
     const retiring = starterPortAtReport !== undefined && starterPortAtReport !== report.port ? { retiringStarterPort: starterPortAtReport } : {};

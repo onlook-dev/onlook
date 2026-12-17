@@ -128,6 +128,7 @@ import type { CaptureViewAnswer, CaptureViewRequest } from './capture-view.js';
 import type { OutsideAgentFollowChange, OutsideAgentGestureEvent, OutsideAgentPresenceEvent, OutsideAgentViewAnswer, OutsideAgentViewRequest } from './outside-agent.js';
 import type { CodexSetupState } from './codex.js';
 import type { ClaudeSetupState, ClaudeStatusRequest, SetupEntryPoint } from './claude-setup.js';
+import type { LaunchCheckQueue } from './models.js';
 import type { UpdateState } from './update.js';
 import type {
   BlankCreateResult,
@@ -205,6 +206,8 @@ export const CHANNELS = {
     artifactTextSave: { name: 'artifact:text-save', from: TAB, scope: 'project', request: one<import('./artifacts.js').ArtifactTextSaveRequest>(), response: of<import('./artifacts.js').ArtifactTextSaveResult>(), tab: 'artifactTextSave' },
     artifactExport: { name: 'artifact:export', from: TAB, scope: 'project', request: one<import('./artifacts.js').ArtifactExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'artifactExport' },
     canvasExportImage: { name: 'canvas:export-image', from: TAB, scope: 'project', request: one<import('./artifacts.js').CanvasImageExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'canvasExportImage' },
+    canvasShare: { name: 'canvas:share', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<boolean>(), tab: 'canvasShare' },
+    canvasCapturePage: { name: 'canvas:capture-page', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<import('./canvas.js').CapturedFramePage | null>(), tab: 'canvasCapturePage' },
     canvasFrameAttach: { name: 'canvas:frame-attach', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<{ url: string } | null>(), tab: 'canvasFrameAttach' },
     canvasFrameReady: { name: 'canvas:frame-ready', from: TAB, scope: 'project', request: one<{ nodeId: string; webContentsId: number }>(), response: of<FrameDestinationReadiness>(), tab: 'canvasFrameReady' },
     /** Resolves on acceptance; effects arrive as events. Answers a view with no Project too: `session.start` is how a view enters one. */
@@ -249,6 +252,7 @@ export const CHANNELS = {
     codexInstall: { name: 'codex:install', from: TAB, request: none, response: of<{ accepted: boolean }>(), tab: 'codexInstall' },
     codexSignIn: { name: 'codex:signIn', from: TAB, request: optionalOrNull<{ entryPoint?: SetupEntryPoint; browserId?: string }>(), response: of<{ accepted: boolean }>(), tab: 'codexSignIn' },
     codexSignInCancel: { name: 'codex:signInCancel', from: TAB, request: none, response: of<void>(), tab: 'codexSignInCancel' },
+    launchChecksStatus: { name: 'launchChecks:status', from: TAB, request: none, response: of<LaunchCheckQueue>(), tab: 'launchChecksStatus' },
     claudeStatus: { name: 'claude:status', from: TAB, request: optional<ClaudeStatusRequest>(), response: of<ClaudeSetupState>(), tab: 'claudeStatus' },
     claudeSignIn: { name: 'claude:signIn', from: TAB, request: one<{ entryPoint: SetupEntryPoint; browserId?: string }>(), response: of<{ accepted: boolean }>(), tab: 'claudeSignIn' },
     claudeOpenPageAgain: { name: 'claude:openPageAgain', from: TAB, request: none, response: of<{ accepted: boolean }>(), tab: 'claudeOpenPageAgain' },
@@ -464,6 +468,7 @@ export const CHANNELS = {
     updateState: { name: 'update:state', payload: of<UpdateState>(), tab: 'onUpdateState', chrome: 'onUpdateState' },
     codexState: { name: 'codex:state', payload: of<CodexSetupState>(), tab: 'onCodexState' },
     claudeState: { name: 'claude:state', payload: of<ClaudeSetupState>(), tab: 'onClaudeState' },
+    launchChecksState: { name: 'launchChecks:state', payload: of<LaunchCheckQueue>(), tab: 'onLaunchChecksState' },
     authChanged: { name: 'auth:changed', payload: of<StudioIdentity>(), tab: 'onAuthChanged' },
     /** A clone stopped under the account that replaced the one which pressed Clone: nothing the picker asked for carries that answer (ONL-3389). */
     githubImportNotice: { name: 'github:import-notice', payload: of<import('./github-import.js').GithubImportNotice>(), tab: 'onGithubImportNotice' },

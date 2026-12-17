@@ -27,8 +27,8 @@ beforeEach(() => {
   resetArtifactIndexCache();
 });
 
-const indexPath = (): string => join(stateRoot, 'artifacts-index.json');
-const dirOf = (id: string): string => join(stateRoot, 'artifacts', id);
+const indexPath = (): string => join(stateRoot, 'samples-index.json');
+const dirOf = (id: string): string => join(stateRoot, 'samples', id);
 
 function plantIndex(data: unknown, version = 1): void {
   writeFileSync(indexPath(), `${JSON.stringify({ version, data })}\n`);
@@ -99,11 +99,11 @@ describe('revision guarded bundle writes', () => {
     if ('code' in bundle) throw new Error(bundle.reason);
     const manifest = readFileSync(join(dirOf(A), 'manifest.json'));
     const index = readFileSync(indexPath());
-    const directories = readdirSync(join(stateRoot, 'artifacts')).sort();
+    const directories = readdirSync(join(stateRoot, 'samples')).sort();
     expect(await store.writeFiles(A, bundle, 'outdated')).toMatchObject({code: 'stale'});
     expect(readFileSync(join(dirOf(A), 'manifest.json'))).toEqual(manifest);
     expect(readFileSync(indexPath())).toEqual(index);
-    expect(readdirSync(join(stateRoot, 'artifacts')).sort()).toEqual(directories);
+    expect(readdirSync(join(stateRoot, 'samples')).sort()).toEqual(directories);
   });
 
   it('checks a guarded revision before manifest repair or previous-directory recovery', async () => {
@@ -408,7 +408,7 @@ describe('an index this build does not recognise', () => {
     // The migration's return is written back in the same tick, so the re-read is the real test.
     resetArtifactIndexCache();
     expect((await store.list()).map((a) => a.id)).toEqual([A]);
-    expect(readdirSync(stateRoot).some((name) => name.startsWith('artifacts-index.json.corrupt-'))).toBe(
+    expect(readdirSync(stateRoot).some((name) => name.startsWith('samples-index.json.corrupt-'))).toBe(
       false,
     );
   });
@@ -523,7 +523,7 @@ describe('a lost index costs no artifacts', () => {
 
     writeFileSync(indexPath(), 'not json at all');
     resetArtifactIndexCache();
-    mkdirSync(join(stateRoot, 'artifacts', `${B}.corrupt-2026-01-01T00-00-00-000Z`), { recursive: true });
+    mkdirSync(join(stateRoot, 'samples', `${B}.corrupt-2026-01-01T00-00-00-000Z`), { recursive: true });
 
     expect((await createArtifactStore().list()).map((a) => a.id)).toEqual([A]);
   });
@@ -647,7 +647,7 @@ describe('one unreadable artifact', () => {
     expect(await store.read(A)).toEqual({ outcome: 'missing' });
     expect(seen).toEqual([{ event: 'quarantined', count: 1 }]);
     expect(existsSync(dirOf(A))).toBe(false);
-    expect(readdirSync(join(stateRoot, 'artifacts')).some((n) => n.includes('.corrupt-'))).toBe(true);
+    expect(readdirSync(join(stateRoot, 'samples')).some((n) => n.includes('.corrupt-'))).toBe(true);
   });
 
   it('leaves a manifest it could not read exactly as it found it', async () => {

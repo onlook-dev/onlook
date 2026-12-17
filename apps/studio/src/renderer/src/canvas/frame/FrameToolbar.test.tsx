@@ -31,9 +31,10 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount({ data = DATA, compact = false, below = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+async function mount({ data = DATA, compact = false, prefersFrameName = compact, below = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
   data?: FrameNodeData;
   compact?: boolean;
+  prefersFrameName?: boolean;
   below?: boolean;
   hasControls?: boolean;
   needsRecovery?: boolean;
@@ -50,6 +51,7 @@ async function mount({ data = DATA, compact = false, below = false, hasControls 
         webviewRef={{ current: null }}
         isAddressOccluded={false}
         compact={compact}
+        prefersFrameName={prefersFrameName}
         below={below}
         isAccented={false}
         hasControls={hasControls}
@@ -83,6 +85,10 @@ it('lets the name wrap in a narrow Frame without changing its address field', as
   const name = pill.querySelector('span[title="Pricing · Home"]');
   expect(name?.textContent).toBe('Pricing · Home');
   expect(name?.parentElement?.style.lineHeight).toBe('16px');
+  // Breaking anywhere split the name mid-word; `auto-phrase` is what keeps Japanese off a word's middle too (ONL-3650, ONL-3139).
+  expect((name as HTMLElement).style.overflowWrap).not.toBe('anywhere');
+  expect(name?.parentElement?.style.wordBreak).toBe('auto-phrase');
+  expect(name?.parentElement?.style.overflowWrap).toBe('normal');
   await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
   expect(field()?.value).toBe(`${URL}pricing`);
 });
@@ -92,7 +98,19 @@ it('shows the page on screen without losing the saved Frame name', async () => {
   expect(pill.textContent?.trim()).toBe('Pricing · Home');
 });
 
-it.each(['compact', 'below'] as const)('prioritizes the saved home-page name when the toolbar is %s', async (placement) => {
+it('spends the URL reserve on the name once a narrow Frame keeps its controls', async () => {
+  const pill = await mount({ prefersFrameName: true, data: { ...DATA, title: 'Welcome' } });
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
+  expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-1)');
+});
+
+it('holds the reserve open while the toolbar still shows the whole label', async () => {
+  const pill = await mount({ data: { ...DATA, title: 'Welcome' } });
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
+  expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-5)');
+});
+
+it.each(['compact', 'prefersFrameName', 'below'] as const)('prioritizes the saved home-page name with %s', async (placement) => {
   const pill = await mount({ [placement]: true, data: { ...DATA, title: 'Welcome' } });
   expect(pill.querySelector('span[title="Welcome · Home"]')?.textContent).toBe('Home');
 });

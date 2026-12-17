@@ -1,11 +1,11 @@
-import { isArtifactId, isHarnessId, joinParagraphs, type ArtifactAttachment, type ComposerDraft, type ImageMediaType } from '@studio/events';
+import { decodeSampleAttachment, encodeSampleAttachment, isArtifactId, isHarnessId, joinParagraphs, type ArtifactAttachment, type ComposerDraft, type ImageMediaType } from '@studio/events';
 import { workspaceHash, workspaceHashes } from '../lib/canonical-path.js';
 import type { ChatFileRef, SkillAttachment } from '@studio/events';
 import { harnessFor } from '../agent-host/harness.js';
 import { defineDomain } from '../state/store.js';
 
 interface DraftsState {
-  byWorkspace: Record<string, ComposerDraft>;
+  byWorkspace: Record<string, unknown>;
 }
 
 const domain = defineDomain<DraftsState>({
@@ -56,6 +56,17 @@ function sanitizeRef(value: unknown): ChatFileRef | undefined {
   };
 }
 
+function encodeDraft(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value;
+  const { artifacts, samples, ...draft } = value as Record<string, unknown>;
+  if (samples !== undefined && !Array.isArray(samples)) return value;
+  if (artifacts !== undefined && !Array.isArray(artifacts)) return value;
+  const stored = [...(artifacts ?? []), ...(samples ?? [])];
+  const encoded = stored.map(encodeSampleAttachment);
+  if (artifacts === undefined && encoded.every((attachment, index) => attachment === stored[index])) return value;
+  return { ...draft, samples: encoded };
+}
+
 // Drop, never repair: half a stored entry restores text the user never typed.
 function sanitize(value: unknown): ComposerDraft | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
@@ -69,8 +80,14 @@ function sanitize(value: unknown): ComposerDraft | undefined {
     if (ref !== undefined) refs.push(ref);
   }
   const artifacts: ArtifactAttachment[] = [];
-  for (const raw of Array.isArray(v['artifacts']) ? v['artifacts'] : []) {
-    if (typeof raw !== 'object' || raw === null) continue;
+  const stored = [
+    ...(Array.isArray(v['artifacts']) ? v['artifacts'] : []),
+    ...(Array.isArray(v['samples']) ? v['samples'] : []),
+  ];
+  for (const attachment of stored) {
+    const decoded = decodeSampleAttachment(attachment);
+    if (typeof decoded !== 'object' || decoded === null) continue;
+    const raw = decoded as Partial<ArtifactAttachment>;
     if (raw.kind !== 'artifact' || !isArtifactId(raw.artifactId) || typeof raw.title !== 'string') continue;
     if (raw.pagePath !== undefined && (typeof raw.pagePath !== 'string' || !raw.pagePath.startsWith('pages/') || raw.pagePath.includes('..'))) continue;
     artifacts.push({ kind: 'artifact', artifactId: raw.artifactId, title: raw.title, ...(raw.pagePath === undefined ? {} : { pagePath: raw.pagePath }) });
@@ -101,7 +118,16 @@ export function readComposerDraft(cwd: string): ComposerDraft {
   if (cwd === '') return { text: '', images: [] };
   const key = workspaceHash(cwd);
   if (removedProjects.has(key)) return { text: '', images: [] };
-  return sanitize(domain.read().byWorkspace[key]) ?? { text: '', images: [] };
+  const state = domain.read();
+  const stored = state.byWorkspace[key];
+  const draft = sanitize(stored);
+  if (draft === undefined) return { text: '', images: [] };
+  const encoded = encodeDraft(stored);
+  if (encoded !== stored) {
+    domain.write({ ...state, byWorkspace: { ...state.byWorkspace, [key]: encoded } });
+    void domain.flush();
+  }
+  return draft;
 }
 
 export function writeComposerDraft(cwd: string, draft: ComposerDraft): void {
@@ -113,7 +139,7 @@ export function writeComposerDraft(cwd: string, draft: ComposerDraft): void {
     forget(key);
     return;
   }
-  domain.update((state) => ({ byWorkspace: { ...state.byWorkspace, [key]: next } }));
+  domain.update((state) => ({ ...state, byWorkspace: { ...state.byWorkspace, [key]: encodeDraft(next) } }));
 }
 
 export function forgetComposerDraft(cwd: string): void {

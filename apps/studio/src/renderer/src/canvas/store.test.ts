@@ -96,9 +96,9 @@ import {
 } from '../chat/submitRegistry.js';
 import type { AttachmentDraft } from '../attachments.js';
 import { addInlineAttachment, openInlineAttachments } from './inlineAttachments.js';
-import { forgetArtifact, resolveArtifact } from './artifact/artifactCache.js';
-import { artifactPreviewDemand } from './artifact/previewDemand.js';
-import { artifactSnapshots } from './artifact/snapshots.js';
+import { forgetArtifact, resolveArtifact } from './sample/artifactCache.js';
+import { artifactPreviewDemand } from './sample/previewDemand.js';
+import { artifactSnapshots } from './sample/snapshots.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { assemblePrompt, type AssembledPrompt } from '../chat/submitPrompt.js';
 import { seedableSelectionsForFrame, selectionEvidence, type AddOutcome } from './selection.js';
@@ -2413,7 +2413,7 @@ describe('the frame tool', () => {
   function draw(
     from: { flow: { x: number; y: number }; screen: { x: number; y: number } },
     to?: { flow: { x: number; y: number }; screen: { x: number; y: number } },
-    tool: 'frame' | 'artifact' = 'frame',
+    tool: 'frame' | 'sample' = 'frame',
   ): void {
     useCanvasStore.getState().setTool(tool);
     useCanvasStore.getState().beginFrameDraw(from.flow, from.screen);
@@ -2433,7 +2433,7 @@ describe('the frame tool', () => {
     draw(
       { flow: { x: 50, y: 60 }, screen: { x: 200, y: 200 } },
       { flow: { x: 400, y: 500 }, screen: { x: 550, y: 640 } },
-      'artifact',
+      'sample',
     );
 
     expect(useCanvasStore.getState().endFrameDraw()).toBeNull();
@@ -3923,11 +3923,11 @@ describe('what the canvas tells main about its frames', () => {
   });
 
   it('reports an artifact canvas guest and forgets its address when unmounted', async () => {
-    const wire = await connect(docOf([{ id: 'art', kind: 'artifact', content: { artifactId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
+    const wire = await connect(docOf([{ id: 'art', kind: 'sample', content: { sampleId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
     noteGuestAttached('art', 19);
     jest.advanceTimersByTime(FRAME_FACTS_PUSH_MS);
     expect(wire.sentFrames.at(-1)?.frames.find((frame) => frame.id === 'art')).toMatchObject({
-      currentUrl: 'studio-artifact://artifact-a/pages/index.html', webContentsId: 19,
+      currentUrl: 'studio-sample://artifact-a/pages/index.html', webContentsId: 19,
     });
     noteGuestGone('art');
     jest.advanceTimersByTime(FRAME_FACTS_PUSH_MS);
@@ -3956,7 +3956,7 @@ describe('what the canvas tells main about its frames', () => {
   });
 
   it('an artifact reports the health its attached guest synthesises, having no overlay to read', async () => {
-    const wire = await connect(docOf([{ id: 'art', kind: 'artifact', content: { artifactId: 'artifact-a', title: 'Launch card' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
+    const wire = await connect(docOf([{ id: 'art', kind: 'sample', content: { sampleId: 'artifact-a', title: 'Launch card' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode]));
     jest.advanceTimersByTime(FRAME_FACTS_PUSH_MS);
     expect(wire.sentFrames.at(-1)?.frames.find((frame) => frame.id === 'art')?.health).toBe('loading');
     noteGuestAttached('art', 23);
@@ -6571,7 +6571,7 @@ describe('the camera places itself only for what it is owed (ONL-2486)', () => {
     seedFlags({ 'blank-first-moment': true });
     useCanvasStore.getState().seedCamera({ x: -400, y: 300, zoom: 0.4 }, undefined);
     await connect(docOf([], 1));
-    const artifact = { id: 'art', pageId: 'pg_main', kind: 'artifact', name: 'Launch card', order: 0, content: { artifactId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode & { provenance?: never };
+    const artifact = { id: 'art', pageId: 'pg_main', kind: 'sample', name: 'Launch card', order: 0, content: { sampleId: 'artifact-a', title: 'Launch card', pagePath: 'pages/index.html' }, x: 0, y: 0, width: 1200, height: 630 } as CanvasNode & { provenance?: never };
     fakeUpdate(entryOf(2, { type: 'create', node: artifact }, 'agent'));
 
     expect(useCanvasStore.getState().fitRequest).toEqual({ seq: 1, animate: true });
@@ -6629,6 +6629,11 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
   }
 
   const pageOf = (): string | null => currentCanvasPageId(useCanvasStore.getState());
+
+  function addFirstAgentFrameToSecondPage(): void {
+    const node = { ...browserNode('poster', { pageId: 'pg_b' }), provenance: undefined };
+    fakeUpdate(entryOf(2, { type: 'create', node }, 'agent'));
+  }
 
   async function pushed(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, FRAME_FACTS_PUSH_MS + 30));
@@ -6758,7 +6763,6 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
     expect(useCanvasStore.getState().viewportRequest?.camera).toEqual({ x: -400, y: 120, zoom: 0.6 });
     expect(useCanvasStore.getState().fitRequest).toBeNull();
-    expect(useCanvasStore.getState().mountFitDone).toBe(true);
   });
 
   it('records the settled camera against the page it belongs to', async () => {
@@ -6792,6 +6796,43 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
     expect(useCanvasStore.getState().viewportRequest?.camera).toEqual({ x: 0, y: 0, zoom: 1 });
     expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it('fits the first agent frame on a fresh page after reopening on a saved page', async () => {
+    const saved = { x: -300, y: 180, zoom: 0.5 };
+    useCanvasStore.getState().seedCamera(saved, 'pg_a');
+    await connect(pagedDoc([browserNode('start', { pageId: 'pg_a' })]));
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
+    expect(useCanvasStore.getState().viewportRequest).toBeNull();
+    useCanvasStore.getState().setCurrentPage('pg_a', 'click');
+    expect(useCanvasStore.getState().viewportRequest?.camera).toEqual(saved);
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it('keeps the destination page’s own restored camera when its first frame arrives', async () => {
+    const saved = { x: 40, y: 60, zoom: 0.8 };
+    await connect(pagedDoc([]), { pg_b: saved });
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+    expect(useCanvasStore.getState().viewportRequest?.camera).toEqual(saved);
+  });
+
+  it('fits the first frame after the fresh page’s default view has settled', async () => {
+    useCanvasStore.getState().seedCamera({ x: -300, y: 180, zoom: 0.5 }, 'pg_a');
+    await connect(pagedDoc([]));
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    useCanvasStore.getState().noteViewportSet();
+    useCanvasStore.getState().noteCameraSettled({ x: 0, y: 0, zoom: 1 });
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
   });
 
   it('takes one fit on a page that holds nodes and has no camera', async () => {
@@ -7688,14 +7729,14 @@ describe('what the panel reports about its pages (ONL-2488)', () => {
       return {
         id,
         pageId,
-        kind: 'artifact',
+        kind: 'sample',
         name: id,
         x: 0,
         y: 0,
         width: 480,
         height: 640,
         order,
-        content: { artifactId, title: 'Pricing idea', pagePath: PAGE_PATH },
+        content: { sampleId: artifactId, title: 'Pricing idea', pagePath: PAGE_PATH },
       };
     }
 
@@ -7817,7 +7858,7 @@ describe('what the panel reports about its pages (ONL-2488)', () => {
     it('counts a session snapshot as its own layer, never as a durable cover', async () => {
       await seedRecord(BARE);
       await artifactSnapshots.capture(
-        `artS:studio-artifact://${BARE}/${PAGE_PATH}:${UPDATED_AT}`,
+        `artS:studio-sample://${BARE}/${PAGE_PATH}:${UPDATED_AT}`,
         () => true,
         async () => ({ image: PICTURE, width: 480, height: 640 }),
       );

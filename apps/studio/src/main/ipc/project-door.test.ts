@@ -100,7 +100,9 @@ test('the chrome view and a guest are refused on every Project channel before th
   expect(invokeNames).toContain(IPC_INVOKE.githubProject);
   expect(invokeNames).toContain(IPC_INVOKE.cancelGithubProject);
   expect(invokeNames).toContain(IPC_INVOKE.previewOpen);
-  expect(invokeNames.length + sendNames.length).toBe(43);
+  expect(invokeNames).toContain(IPC_INVOKE.canvasShare);
+  expect(invokeNames).toContain(IPC_INVOKE.canvasCapturePage);
+  expect(invokeNames.length + sendNames.length).toBe(45);
   let reached = 0;
   for (const channel of invokeNames) {
     (handle as unknown as (channel: string, handler: () => void, declined: () => void) => void)(channel, () => { reached += 1; }, () => { reached += 1; });

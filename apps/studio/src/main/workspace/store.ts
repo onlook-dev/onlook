@@ -8,6 +8,7 @@ import {
   type HarnessId,
   type HeldOrigin,
   type ProjectSummary,
+  type TabLinkTarget,
   type WorkspaceCreated,
   type WorkspaceOrigin,
   type WorkspaceSummary,
@@ -300,9 +301,19 @@ export function servesPlainFolder(path: string): boolean {
   return project !== undefined && isInPlaceWorkspace(project) && !existsSync(join(path, 'package.json')) && !existsSync(join(path, STARTER_SERVER_FILE));
 }
 
+/** Made with no repository: blank with no git, a folder shown in place that had none, or a copy of either. Git may have been started there since. */
+export function madeWithoutHistory(record: ProjectRecord): boolean {
+  return record.history === 'none' && (workspaceHeldOrigin(record) === 'blank' || isInPlaceWorkspace(record) || workspaceOrigin(record) === 'duplicate');
+}
+
+/** A copy Onlook made of a folder with no repository: its own folder in the projects folder, with no repository Onlook holds behind it. */
+export function isCopyWithoutHistory(record: ProjectRecord): boolean {
+  return record.history === 'none' && !isInPlaceWorkspace(record) && workspaceHeldOrigin(record) === undefined;
+}
+
 export function projectHasNoHistory(path: string): boolean {
   const project = knownProject(path);
-  return project?.history === 'none' && workspaceHeldOrigin(project) === 'blank' && !existsSync(join(path, '.git'));
+  return project !== undefined && madeWithoutHistory(project) && !existsSync(join(path, '.git'));
 }
 
 // `canonicalPath` falls back to a lexical resolve once the directory is gone, which on macOS is a second key for one project; the stored path is the fallback (ONL-2315).
@@ -328,6 +339,13 @@ export function registeredProject(workspacePath: string): ProjectRecord | undefi
 
 export function registeredProjectKey(workspacePath: string): string | undefined {
   return locate(domain.read().workspaces, workspacePath)?.key;
+}
+
+/** Each Project's path as the registry keys it, resolved when it was saved, so reading it never waits on a disk (ONL-3670). */
+export function projectRoots(): { root: string; workspacePath: string }[] {
+  return Object.entries(domain.read().workspaces)
+    .filter(([, record]) => record.internal !== 'artifacts')
+    .map(([root, { workspacePath }]) => ({ root, workspacePath }));
 }
 
 export function projectCount(): number {
@@ -586,6 +604,15 @@ export function projectAt(
   return { ok: true, workspace: record };
 }
 
+/** The agent links only Projects Onlook made, so one at its own made path comes before a folder elsewhere with the same name (ONL-3670). */
+export function projectForLink(target: TabLinkTarget): string | undefined {
+  const named = byRecency(forRepo(target.repoIdentity)).filter((record) =>
+    record.workspaceName === target.workspaceName && record.internal !== 'artifacts');
+  const made = named.find((record) =>
+    normalizePath(record.workspacePath) === normalizePath(workspacePathFor(record.repoIdentity, record.workspaceName, record.sourcePath)));
+  return (made ?? named[0])?.workspacePath;
+}
+
 // Legacy resolution for locations stored before projects were addressable by path; `projectAt` is the current one.
 export function resolveProject(
   repoIdentity: string,
@@ -613,13 +640,16 @@ export function setProjectArchived(workspacePath: string, archived: boolean): vo
 }
 
 // Presentation only: `workspaceName` keeps the folder, briefing and telemetry jobs, and no git is written.
-export function renameProject(workspacePath: string, name: string, source: DisplayNameSource): void {
+/** False when no record took the name: a blank name, or no record under this path's key. */
+export function renameProject(workspacePath: string, name: string, source: DisplayNameSource): boolean {
   const trimmed = name.trim();
-  if (trimmed === '') return;
+  if (trimmed === '') return false;
   const key = normalizePath(workspacePath);
+  let renamed = false;
   domain.update((state) => {
     const existing = state.workspaces[key];
     if (!existing) return state;
+    renamed = true;
     return {
       ...state,
       workspaces: {
@@ -628,6 +658,7 @@ export function renameProject(workspacePath: string, name: string, source: Displ
       },
     };
   });
+  return renamed;
 }
 
 // The record follows git; nothing here touches git (ONL-2181).

@@ -140,6 +140,11 @@ export class TabHost {
     return this.pieces.book.contentsFor(id);
   }
 
+  /** Its page is frozen to save memory, so its renderer runs nothing until it is woken. */
+  isFrozen(id: string): boolean {
+    return this.pieces.book.tabById(id)?.idle?.isFrozen() ?? false;
+  }
+
   activeContents(): WebContents | undefined {
     return this.pieces.book.activeContents();
   }
@@ -249,8 +254,12 @@ export class TabHost {
     return this.pieces.opener.openBackground(createFrom, method);
   }
 
-  revealWorkspace(target: TabLinkTarget): boolean {
-    return this.pieces.opener.revealWorkspace(target);
+  revealWorkspace(workspacePath: string): boolean {
+    return this.pieces.opener.revealWorkspace(workspacePath);
+  }
+
+  revealLink(target: TabLinkTarget): boolean {
+    return this.pieces.opener.revealLink(target);
   }
 
   /** The person's own press is still waking a Tab, so an agent's reveal would be dropped. */

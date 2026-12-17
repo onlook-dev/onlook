@@ -23,7 +23,6 @@ import { useGitStatusStore } from '../git-status/store.js';
 import { ignoreRefusal } from '../refusal.js';
 import { agentSetupCardVisible, projectsFootCard } from './agentSetupCta.js';
 import { discoverCardVisible } from './discoverCta.js';
-import { useAgentSetupOn } from '../agent/agentApps.js';
 import { gitCardPropsFor } from './gitCardProps.js';
 import { discoveredMetaFor, type DiscoveredWorktreeItem } from './DiscoveredWorktrees.js';
 import { ImportRefusalDialog } from './ImportRefusalBody.js';
@@ -36,7 +35,7 @@ import { relativeTime } from './relativeTime.js';
 import { refreshProjects, useProjectsStore } from './store.js';
 import { useSettingsStore } from '../settings/store.js';
 import { useAppInfoStore } from '../app/store.js';
-import { useArtifactListing } from '../canvas/artifact/listing.js';
+import { useArtifactListing } from '../canvas/sample/listing.js';
 import { ArtifactsPage } from './ArtifactsPage.js';
 import { useFillWindowBar } from '../topbar/slots.js';
 import { openProject } from '../workspace/session.js';
@@ -109,7 +108,6 @@ export function ProjectsScreen({
   const isSettingsPrimed = useSettingsStore((state) => state.isPrimed);
   const isDiscoverResolved = useSettingsStore((state) => state.discoverCtaResolved);
   const isDiscoverResolvedInSession = useSettingsStore((state) => state.isDiscoverResolvedInSession);
-  const isAgentSetupEnabled = useAgentSetupOn();
   const isAgentSetupResolved = useSettingsStore((state) => state.agentSetupCardResolved);
   const isAgentSetupResolvedInSession = useSettingsStore((state) => state.isAgentSetupResolvedInSession);
   const [renaming, setRenaming] = useState<Renaming | undefined>(undefined);
@@ -147,7 +145,7 @@ export function ProjectsScreen({
 
   const footCard = projectsFootCard({
     agentSetup: agentSetupCardVisible({
-      isEnabled: isAgentSetupEnabled && onOpenAgentSetup !== undefined,
+      isEnabled: onOpenAgentSetup !== undefined,
       isPrimed: isSettingsPrimed,
       isResolved: isAgentSetupResolved,
       isResolvedInSession: isAgentSetupResolvedInSession,

@@ -110,9 +110,14 @@ export function isContainedIn(child: string, parent: string): boolean {
 export function verifiesFor(
   identity: ListenerIdentity | undefined,
   entryFolder: string,
+  projectRoot?: string,
 ): ServerOwnership {
   if (identity?.cwd === undefined) return 'unknown';
-  return isContainedIn(canonicalPath(identity.cwd), canonicalPath(entryFolder)) ? 'ours' : 'foreign';
+  const where = canonicalPath(identity.cwd);
+  const folder = canonicalPath(entryFolder);
+  if (isContainedIn(where, folder)) return 'ours';
+  const onPathToFolder = projectRoot !== undefined && isContainedIn(where, canonicalPath(projectRoot)) && isContainedIn(folder, where);
+  return onPathToFolder ? 'ours' : 'foreign';
 }
 
 export interface AttributionRoots {

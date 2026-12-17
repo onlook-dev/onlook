@@ -9,7 +9,7 @@ import { Center } from '@astryxdesign/core/Center';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 
-import { CANVAS_ARTIFACT_DEFAULT_BOX, CANVAS_TEXT_SIZES, DEFAULT_FRAME_SIZE, type CanvasTextSize } from '@studio/events';
+import { CANVAS_SAMPLE_DEFAULT_BOX, CANVAS_TEXT_SIZES, DEFAULT_FRAME_SIZE, type CanvasTextSize } from '@studio/events';
 
 import { App } from '../../App.js';
 import { FrameLoadFailedCover, FrameLoadingLabel, FrameNode } from '../../canvas/frame/FrameNode.js';
@@ -17,9 +17,9 @@ import { useFrameZoomStyle } from '../../canvas/frame/useFrameZoomStyle.js';
 import { FrameIdleThumbnail } from '../../canvas/frame/FrameIdleThumbnail.js';
 import { frameRingScale } from '../../canvas/frame/geometry.js';
 import {
-  ArtifactNodeSurface,
-  type ArtifactNodeSurfaceProps,
-} from '../../canvas/artifact/ArtifactNode.js';
+  SampleNodeSurface as ArtifactNodeSurface,
+  type SampleNodeSurfaceProps as ArtifactNodeSurfaceProps,
+} from '../../canvas/sample/SampleNode.js';
 import {
   ImageNodeSurface,
   type ImageNodeSurfaceProps,
@@ -43,7 +43,7 @@ import { FRAME_SCROLLBAR } from './frameScrollbar.js';
 import { FRAME_COVERS } from './frameCovers.js';
 import { EDITOR_POLISH_CATEGORY } from './editorPolish.js';
 import { READY_CANVAS } from './readyCanvas.js';
-import { SelectPreview, PanPreview, FrameToolPreview, SectionToolPreview, ArtifactToolPreview, TextToolPreview, ImageToolPreview, RunPreview } from '../../canvas/toolPreview/illustrations.js';
+import { SelectPreview, PanPreview, FrameToolPreview, SectionToolPreview, SampleToolPreview, TextToolPreview, ImageToolPreview, RunPreview } from '../../canvas/toolPreview/illustrations.js';
 
 /** The design's own editor framing, so the band and toolbar sit at real size. */
 const SCREEN = {
@@ -156,7 +156,7 @@ const TOOL_PREVIEWS: Category = {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 200px)', gap: 16 }}>
         {[
           ['Select', <SelectPreview />], ['Pan', <PanPreview />],
-          ['Frame', <FrameToolPreview />], ['Artifact', <ArtifactToolPreview />],
+          ['Frame', <FrameToolPreview />], ['Artifact', <SampleToolPreview />],
           ['Section', <SectionToolPreview />],
           ['Text', <TextToolPreview />], ['Image', <ImageToolPreview />],
           ['Run', <RunPreview running={false} />], ['Stop', <RunPreview running />],
@@ -198,17 +198,17 @@ const QUOTE_WIDTHS = [
 const FULL_ZOOM = 0.5;
 const QUOTE_FITS = [
   { id: 'full-1512', label: '1512 × 982, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: DEFAULT_FRAME_SIZE },
-  { id: 'full-artifact', label: '480 × 640, the artifact default, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: CANVAS_ARTIFACT_DEFAULT_BOX },
+  { id: 'full-artifact', label: '480 × 640, the artifact default, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: CANVAS_SAMPLE_DEFAULT_BOX },
   { id: 'full-390', label: '390 × 844, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: { width: 390, height: 844 } },
   { id: 'full-wide', label: '1512 × 400, a full brief', quote: FULL_QUOTE, zoom: FULL_ZOOM, isBuilding: false, size: { width: 1512, height: 400 } },
 ] as const;
 
 const QUOTE_GROUNDS = [
   { id: 'desktop', label: '1512 × 982 frame, canvas zoom 0.5', quote: LONG_QUOTE, size: DEFAULT_FRAME_SIZE, zoom: 0.5 },
-  { id: 'artifact', label: '480 × 640 artifact, a full brief, canvas zoom 0.8', quote: FULL_QUOTE, size: CANVAS_ARTIFACT_DEFAULT_BOX, zoom: 0.8 },
+  { id: 'artifact', label: '480 × 640 artifact, a full brief, canvas zoom 0.8', quote: FULL_QUOTE, size: CANVAS_SAMPLE_DEFAULT_BOX, zoom: 0.8 },
   { id: 'phone', label: '390 × 844 frame, a full brief, canvas zoom 0.8', quote: FULL_QUOTE, size: { width: 390, height: 844 }, zoom: 0.8 },
   { id: 'wide', label: '1512 × 400 frame, a full brief, canvas zoom 0.5', quote: FULL_QUOTE, size: { width: 1512, height: 400 }, zoom: 0.5 },
-  { id: 'gone', label: '480 × 640 artifact, canvas zoom 0.4: too small to read', quote: FULL_QUOTE, size: CANVAS_ARTIFACT_DEFAULT_BOX, zoom: 0.4 },
+  { id: 'gone', label: '480 × 640 artifact, canvas zoom 0.4: too small to read', quote: FULL_QUOTE, size: CANVAS_SAMPLE_DEFAULT_BOX, zoom: 0.4 },
 ] as const;
 
 function QuoteOnGround({ id, label, quote, size, zoom }: (typeof QUOTE_GROUNDS)[number]): React.JSX.Element {
@@ -289,6 +289,52 @@ const TITLE_CENTRE_FRAMES = [
   { id: 'title-narrow', title: 'Design lab — the quarterly planning board', url: 'about:blank', width: 320, canGoBack: true, canGoForward: true },
 ] as const;
 
+const NAME_WIDTH_BANDS = [
+  { id: 'wide', label: '390 wide at 0.9 zoom: the page title beside the Frame’s name', zoom: 0.9, name: 'Home mobile', isWorking: false },
+  { id: 'narrow', label: '390 wide at 0.5 zoom: selection keeps the controls, so the name takes the line alone', zoom: 0.5, name: 'Home mobile', isWorking: false },
+  { id: 'compact', label: '390 wide at 0.3 zoom: the name alone, wrapping between words', zoom: 0.3, name: 'Home mobile', isWorking: false },
+  { id: 'one-word', label: '390 wide at 0.19 zoom: a one-word name wider than the line is clipped, not broken', zoom: 0.19, name: 'Onboarding', isWorking: false },
+] as const;
+
+const NAME_WORKING_BANDS = [
+  { id: 'one-word-working', label: '390 wide at 0.19 zoom while the Frame works: the shimmering label keeps the word whole too', zoom: 0.19, name: 'Onboarding', isWorking: true },
+] as const;
+
+const NAME_WIDTH_TITLE = 'Garden centre opening hours';
+
+type NameWidthBand = (typeof NAME_WIDTH_BANDS)[number] | (typeof NAME_WORKING_BANDS)[number];
+
+function NameWidthBands({ bands }: { bands: readonly NameWidthBand[] }): React.JSX.Element {
+  return (
+    <VStack gap={6}>
+      {bands.map((band) => (
+        <VStack key={band.id} gap={2}>
+          <Text size="sm" color="secondary">{band.label}</Text>
+          <HStack gap={4}>
+            {[false, true].map((isSelected) => {
+              const frameId = `name-width-${band.id}-${isSelected ? 'selected' : 'resting'}`;
+              return (
+                <div key={frameId} data-testid={frameId} style={{ width: 380, height: 150 }}>
+                  <ReactFlowProvider>
+                    <ReactFlow
+                      nodes={[{ id: frameId, type: 'frame', position: { x: 0, y: 0 }, selected: isSelected, style: { width: 390, height: 844 }, data: { name: band.name, homeUrl: 'about:blank', currentUrl: 'about:blank', health: 'live', title: NAME_WIDTH_TITLE, canGoBack: false, canGoForward: false, working: band.isWorking } }]}
+                      nodeTypes={{ frame: FrameNode }}
+                      defaultViewport={{ x: 14, y: 56, zoom: band.zoom }}
+                      minZoom={0.1}
+                      maxZoom={4}
+                      proOptions={{ hideAttribution: true }}
+                    ><FrameZoomStyle frameId={frameId} /></ReactFlow>
+                  </ReactFlowProvider>
+                </div>
+              );
+            })}
+          </HStack>
+        </VStack>
+      ))}
+    </VStack>
+  );
+}
+
 const FRAME: Category = {
   id: 'frame',
   title: 'Frame',
@@ -335,6 +381,22 @@ const FRAME: Category = {
             </div>
           ))}
         </VStack>
+      ),
+    },
+    {
+      id: 'canvas-frame-name-widths',
+      title: 'A frame’s name as the frame narrows on screen, at rest and selected (ONL-3650)',
+      note: 'one layout decides the whole bar: a selected frame too narrow for the page title shows its saved name on one line beside the controls, and a compact label breaks between words, never inside one',
+      render: () => (
+        <div data-testid="canvas-frame-name-widths"><NameWidthBands bands={NAME_WIDTH_BANDS} /></div>
+      ),
+    },
+    {
+      id: 'canvas-frame-name-working',
+      title: 'A frame’s name while the frame works, at the width that used to break it (ONL-3650)',
+      note: 'a shimmering label is drawn in two layers of its own, so it carries the break rule only if the layers are given it: the one-word name is clipped here too, never split',
+      render: () => (
+        <div data-testid="canvas-frame-name-working"><NameWidthBands bands={NAME_WORKING_BANDS} /></div>
       ),
     },
     {
@@ -758,7 +820,7 @@ const QUOTE_ZOOMS = [
 ] as const;
 
 function QuotedArtifact({ quote, zoom, isWorking = false }: { quote: string; zoom: number; isWorking?: boolean }): React.JSX.Element {
-  const { width, height } = CANVAS_ARTIFACT_DEFAULT_BOX;
+  const { width, height } = CANVAS_SAMPLE_DEFAULT_BOX;
   return (
     <div data-testid="quoted-artifact" style={{ position: 'relative', width: width * zoom, height: height * zoom, flex: '0 0 auto' }}>
       <div style={{ position: 'absolute', left: 0, top: 0, width, height, transform: `scale(${String(zoom)})`, transformOrigin: '0 0' }}>

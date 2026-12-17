@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { canvasSinksFrom } from '../canvas-tools.js';
 import { studioToolDefinitions, type StudioToolSinks } from '../studio-tools.js';
-import { STUDIO_TOOL_NAMES, STUDIO_TOOLS } from '../tool-names.js';
+import { ARTIFACT_TOOL_NAMES, STUDIO_TOOL_NAMES, STUDIO_TOOLS } from '../tool-names.js';
 
 /** The exact inverse of `STUDIO_AUTO_APPROVED_TOOLS`. Membership is not the whole answer: `onHostTool` also runs the two setup tools unasked while a project has no verified setup (ONL-2499). */
 export const APPSERVER_APPROVAL_TOOLS: readonly string[] = STUDIO_TOOL_NAMES.filter(
@@ -99,7 +99,8 @@ export function appServerToolRunner(
 ): (tool: string, args: unknown) => Promise<DynamicToolResult> {
   const byName = new Map(definitions(sinks).map((definition) => [definition.name, definition]));
   return async (tool, args) => {
-    const definition = byName.get(tool);
+    const legacy = Object.values(ARTIFACT_TOOL_NAMES).find((name) => name.replace(/_sample$/, '_artifact') === tool);
+    const definition = byName.get(legacy ?? tool);
     if (definition === undefined) {
       return {
         success: false,

@@ -63,14 +63,14 @@ function sketch(id: string, order = 0): CanvasNode {
   return {
     id,
     pageId: 'pg_main',
-    kind: 'artifact',
+    kind: 'sample',
     name: '',
     x: 0,
     y: 0,
     width: 480,
     height: 640,
     order,
-    content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing' },
+    content: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing' },
   };
 }
 
@@ -115,9 +115,9 @@ const ACTING_VERBS: CanvasMenuVerb[] = ['duplicate', 'bring-to-front', 'send-to-
 
 describe('the canvas node menu', () => {
   it('offers Export for browser frames and Artifact/browser selections, not text', () => {
-    expect(verbsFor(docOf([browser('a')]), ['a'], 'a')).toContain('export-artifact');
-    expect(verbsFor(docOf([browser('a'), sketch('b')]), ['a', 'b'], 'a')).toContain('export-artifact');
-    expect(verbsFor(docOf([label('a')]), ['a'], 'a')).not.toContain('export-artifact');
+    expect(verbsFor(docOf([browser('a')]), ['a'], 'a')).toContain('export-sample');
+    expect(verbsFor(docOf([browser('a'), sketch('b')]), ['a', 'b'], 'a')).toContain('export-sample');
+    expect(verbsFor(docOf([label('a')]), ['a'], 'a')).not.toContain('export-sample');
   });
   it('offers Section actions without ineffective stacking commands', () => {
     const section: CanvasNode = { id: 'section', pageId: 'pg_main', kind: 'section', name: 'Explorations', x: 0, y: 0, width: 1600, height: 1200, order: 0, content: {} };
@@ -148,11 +148,11 @@ describe('the canvas node menu', () => {
 
   it('offers destroying the artifact on an artifact and on nothing else', () => {
     expect(verbsFor(docOf([sketch('n'), browser('other', 1)]), ['n'], 'n')).toContain(
-      'delete-artifact',
+      'delete-sample',
     );
     for (const node of [browser('n'), label('n'), picture('n')]) {
       expect(verbsFor(docOf([node, browser('other', 1)]), ['n'], 'n'), node.kind).not.toContain(
-        'delete-artifact',
+        'delete-sample',
       );
     }
   });
@@ -161,8 +161,8 @@ describe('the canvas node menu', () => {
     expect(verbsFor(docOf([sketch('n'), browser('other', 1)]), ['n'], 'n')).toContain(
       'duplicate',
     );
-    expect(verbsFor(docOf([sketch('n')]), ['n'], 'n')).toContain('attach-artifact');
-    expect(verbsFor(docOf([sketch('n')]), ['n'], 'n')).toContain('export-artifact');
+    expect(verbsFor(docOf([sketch('n')]), ['n'], 'n')).toContain('attach-sample');
+    expect(verbsFor(docOf([sketch('n')]), ['n'], 'n')).toContain('export-sample');
   });
 
   it('copies a mixed selection as one all-or-nothing batch', () => {
@@ -327,8 +327,8 @@ describe('a Project shown in place (ONL-3462)', () => {
     const doc = docOf([sketch('n')]);
     const verbs = canvasMenuItems(menuSelectionFor({ doc, selectedNodeIds: ['n'] }, 'n'), null, false).map((item) => item.verb);
 
-    expect(verbs).not.toContain('attach-artifact');
-    expect(verbs).not.toContain('handoff-artifact');
-    expect(verbs).toContain('delete-artifact');
+    expect(verbs).not.toContain('attach-sample');
+    expect(verbs).not.toContain('handoff-sample');
+    expect(verbs).toContain('delete-sample');
   });
 });

@@ -414,6 +414,17 @@ export interface RendererTelemetryEventMap {
     client_kind?: OutsideAgentClientKind;
     error_class?: OutsideAgentSetupError;
   };
+
+  /** Once per opening of setup: each app's row as the person first had it (ONL-3612). */
+  outside_agent_setup_apps_shown: {
+    entry_point: OutsideAgentSetupEntryPoint;
+    /** With no local server there is nothing to connect an app on this computer to, and no prompt to copy. Absent when the list was never read. */
+    has_local_server?: boolean;
+    claude_code: OutsideAgentAppShown;
+    codex: OutsideAgentAppShown;
+    claude_desktop: OutsideAgentAppShown;
+    antigravity: OutsideAgentAppShown;
+  };
 }
 
 export const PREVIEW_RECOVERY_ACTIONS = ['ask-agent', 'restart', 'start', 'try-again', 'back'] as const;
@@ -528,6 +539,10 @@ export type OutsideAgentSetupStep = (typeof OUTSIDE_AGENT_SETUP_STEPS)[number];
 
 export const OUTSIDE_AGENT_SETUP_ENTRY_POINTS = ['onboarding', 'projects', 'settings'] as const;
 export type OutsideAgentSetupEntryPoint = (typeof OUTSIDE_AGENT_SETUP_ENTRY_POINTS)[number];
+
+/** `installed` offered Connect; `needs_attention` is a row set up wrong or left over; `unknown` is one Onlook had not finished checking, or could not. */
+export const OUTSIDE_AGENT_APPS_SHOWN = ['not_listed', 'not_installed', 'installed', 'no_server', 'needs_sign_in', 'connected', 'needs_attention', 'unknown'] as const;
+export type OutsideAgentAppShown = (typeof OUTSIDE_AGENT_APPS_SHOWN)[number];
 
 /** `sign_in_exited` and `sign_in_timed_out` tell a sign-in whose CLI quit from one Onlook stopped after waiting. */
 export const OUTSIDE_AGENT_SETUP_ERRORS = ['permission', 'not_installed', 'unreadable_config', 'sign_in_exited', 'sign_in_timed_out', 'other'] as const;

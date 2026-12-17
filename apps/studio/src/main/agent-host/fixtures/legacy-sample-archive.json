@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "data": {
+    "byWorkspace": {
+      "PROJECT_KEY": [{
+        "sessionId": "session-archive",
+        "archivedAt": "2026-12-15T10:01:00Z",
+        "events": [{
+          "type": "message.user", "sessionId": "session-archive", "eventId": "archived-prompt", "seq": 1, "ts": 1765450800000, "turnId": "turn-1",
+          "text": "Keep this studio-artifact://aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/pages/cart.html URL as typed.",
+          "attachments": [
+            {"kind": "artifact", "artifactId": "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa", "title": "Cart study", "pagePath": "pages/cart.html"},
+            {"kind": "frame", "name": "Cart frame"}
+          ]
+        }]
+      }]
+    }
+  }
+}

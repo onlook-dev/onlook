@@ -19,10 +19,10 @@ export type CanvasMenuVerb =
   | 'bring-to-front'
   | 'send-to-back'
   | 'delete'
-  | 'delete-artifact'
-  | 'export-artifact'
-  | 'attach-artifact'
-  | 'handoff-artifact';
+  | 'delete-sample'
+  | 'export-sample'
+  | 'attach-sample'
+  | 'handoff-sample';
 
 interface CanvasMenuItemBase {
   labelKey: StringKey;
@@ -83,9 +83,9 @@ interface Entry {
 /** The order the canvas node and the Designs row both draw, so the two cannot drift (ONL-2486). */
 const ENTRIES: readonly Entry[] = [
   { verb: 'duplicate', labelKey: 'canvas.node.menu.duplicate' },
-  { verb: 'attach-artifact', labelKey: 'artifact.chat.attach', kinds: ['artifact'], needsOneNode: true, needsChat: true },
-  { verb: 'handoff-artifact', labelKey: 'artifact.chat.handoff', kinds: ['artifact'], needsOneNode: true, needsChat: true },
-  { verb: 'export-artifact', labelKey: 'artifact.export.open', kinds: ['artifact', 'browser'] },
+  { verb: 'attach-sample', labelKey: 'artifact.chat.attach', kinds: ['sample'], needsOneNode: true, needsChat: true },
+  { verb: 'handoff-sample', labelKey: 'artifact.chat.handoff', kinds: ['sample'], needsOneNode: true, needsChat: true },
+  { verb: 'export-sample', labelKey: 'artifact.export.open', kinds: ['sample', 'browser'] },
   {
     verb: 'restore-aspect-ratio',
     labelKey: 'canvas.node.menu.restoreAspectRatio',
@@ -95,11 +95,11 @@ const ENTRIES: readonly Entry[] = [
   {
     verb: 'bring-to-front',
     labelKey: 'canvas.node.menu.bringToFront',
-    kinds: ['browser', 'text', 'image', 'artifact'],
+    kinds: ['browser', 'text', 'image', 'sample'],
     needsOneNode: true,
     opensGroup: true,
   },
-  { verb: 'send-to-back', labelKey: 'canvas.node.menu.sendToBack', kinds: ['browser', 'text', 'image', 'artifact'], needsOneNode: true },
+  { verb: 'send-to-back', labelKey: 'canvas.node.menu.sendToBack', kinds: ['browser', 'text', 'image', 'sample'], needsOneNode: true },
   {
     verb: 'move-to-page',
     labelKey: 'canvas.node.menu.moveToPage',
@@ -110,9 +110,9 @@ const ENTRIES: readonly Entry[] = [
   // A different act from `delete`, which removes the node: this destroys the artifact
   // everywhere it appears, so it is its own row and asks first (ONL-2568).
   {
-    verb: 'delete-artifact',
+    verb: 'delete-sample',
     labelKey: 'canvas.artifact.delete',
-    kinds: ['artifact'],
+    kinds: ['sample'],
     needsOneNode: true,
   },
 ];

@@ -22,44 +22,13 @@ import { QUESTION_TOOL } from '../reduce.js';
 import { TurnNotifications } from '../turn-notifications.js';
 import { AppServerSession, type AppServerSessionOptions, type SessionTransport } from './session.js';
 import { inertToolSinks } from './tools.js';
+import { ONLOOK_ENTRY_OFF } from './onlook-entry.js';
 import type { TransportHandlers } from './transport.js';
 import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../../project-setup/state.js';
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
 import { deleteProjectFiles } from '../delete-project-file.js';
-
-function interceptConnectorPolls() {
-  const scheduled: (() => void)[] = [];
-  const nativeTimeout = globalThis.setTimeout;
-  const schedule = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-    const timer = nativeTimeout(callback, delay, ...args);
-    if (delay === 5000) {
-      const unref = timer.unref.bind(timer);
-      let captured = false;
-      timer.unref = () => {
-        if (!captured) {
-          captured = true;
-          clearTimeout(timer);
-          scheduled.push(() => callback(...args));
-        }
-        return unref();
-      };
-    }
-    return timer;
-  }) as typeof setTimeout);
-  return {
-    async next(): Promise<() => void> {
-      for (let attempt = 0; attempt < 50 && scheduled.length === 0; attempt += 1) {
-        await new Promise<void>((resolve) => nativeTimeout(resolve, 0));
-      }
-      const poll = scheduled.shift();
-      if (poll === undefined) throw new Error('Connector inventory did not schedule its next poll');
-      return poll;
-    },
-    restore(): void { schedule.mockRestore(); },
-  };
-}
 
 const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 const savedFlags = process.env['STUDIO_FLAGS'];
@@ -262,7 +231,6 @@ describe("where ChatGPT saves this chat (ONL-2903)", () => {
 describe('warm connector inventory', () => {
   it.each(['figma', 'mobbin'] as const)('sends current %s status on start and steer after external sign-in and an authentication failure', async (provider) => {
     const label = provider === 'figma' ? 'Figma' : 'Mobbin';
-    const polls = interceptConnectorPolls();
     let activeSession: AppServerSession | undefined;
     try {
       let connected = false;
@@ -274,7 +242,6 @@ describe('warm connector inventory', () => {
       });
       activeSession = session;
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'needs-sign-in');
-      const refresh = await polls.next();
       expect(inventoryReads).toBe(1);
       expect(session.prompt(`Use ${label} for the header`)).toBe(true);
       await until(() => startsSent(wire) === 1);
@@ -283,9 +250,8 @@ describe('warm connector inventory', () => {
       wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
 
       connected = true;
-      refresh();
+      session.refreshConnectors();
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
-      await polls.next();
       expect(inventoryReads).toBe(2);
       expect(session.prompt(`Try ${label} again`)).toBe(true);
       await until(() => wire.sent.some((item) => item.method === 'turn/steer'));
@@ -307,7 +273,6 @@ describe('warm connector inventory', () => {
       expect(startsSent(wire)).toBe(1);
       expect(wire.sent.some((entry) => entry.method === 'mcpServer/oauth/login' || entry.method === 'config/batchWrite')).toBe(false);
     } finally {
-      polls.restore();
       await activeSession?.close();
     }
   });
@@ -348,6 +313,57 @@ describe('warm connector inventory', () => {
     expect(wire.sent.some((item) => item.method === 'config/batchWrite' || item.method === 'mcpServer/oauth/login')).toBe(false);
     expect(wire.sent.filter((item) => item.method === 'thread/start')).toHaveLength(1);
   });
+  it('reads one server by name when its own thread reports its startup, and ignores other threads', async () => {
+    const cwd = mkdtempSync(join(scratch, 'startup-cwd-'));
+    let starting = true;
+    const wire = fakeWire((method, params) => {
+      if (method !== 'mcpServerStatus/list') return HANDSHAKE(method);
+      const named = (params as { serverName?: string }).serverName;
+      const design = { name: 'design', authStatus: 'oAuth', runtimeStatus: starting ? 'starting' : 'connected', httpOrigin: 'https://mcp.figma.com' };
+      return named === undefined ? { data: [design, { name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : { data: named === 'design' ? [design] : [] };
+    });
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'startup-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'starting');
+    starting = false;
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'another-thread', name: 'design', status: 'ready' } });
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'thread-1', name: 'design', status: 'ready' } });
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
+    const reads = wire.sent.filter((item) => item.method === 'mcpServerStatus/list').map((item) => item.params);
+    expect(reads).toEqual([{ threadId: 'thread-1', detail: 'toolsAndAuthOnly' }, { threadId: 'thread-1', detail: 'toolsAndAuthOnly', serverName: 'design' }]);
+    expect(foldSessionState(emitted).connectors?.servers.map((server) => [server.id, server.state])).toEqual([['design', 'connected'], ['search', 'connected']]);
+  });
+
+  it('reads the whole inventory once when the thread starts and again only when asked', async () => {
+    const cwd = mkdtempSync(join(scratch, 'asked-cwd-'));
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'asked-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    const fullReads = () => wire.sent.filter((item) => item.method === 'mcpServerStatus/list').length;
+    const settle = async (): Promise<void> => { for (let i = 0; i < 40; i += 1) await new Promise<void>((resolve) => setImmediate(resolve)); };
+    jest.useFakeTimers();
+    try {
+      session.open();
+      for (let i = 0; i < 20 && foldSessionState(emitted).connectors === undefined; i += 1) await settle();
+      expect(foldSessionState(emitted).connectors?.servers).toHaveLength(1);
+      jest.advanceTimersByTime(10 * 60_000);
+      await settle();
+      expect(fullReads()).toBe(1);
+      session.refreshConnectors();
+      await settle();
+      expect(fullReads()).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+    await session.close();
+    session.refreshConnectors();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(fullReads()).toBe(2);
+  });
+
   it('rejects repeated pagination cursors without publishing a partial inventory', async () => {
     const cwd = mkdtempSync(join(scratch, 'cursor-cwd-'));
     let reads = 0;
@@ -1045,8 +1061,10 @@ async function runningTurn(steerAnswer: (params: unknown) => unknown, connection
 }
 
 describe('the posture the codex thread opens with (ONL-2190)', () => {
-  it('security marks the Codex project untrusted before the server starts', async () => {
-    resetUserEnvForTests(async () => ({}));
+  it('security marks the Codex project untrusted and turns off Onlook’s own entry before the server starts', async () => {
+    const codexHome = mkdtempSync(join(scratch, 'codex-home-'));
+    writeFileSync(join(codexHome, 'config.toml'), '[mcp_servers.onlook]\nurl = "http://127.0.0.1:52000/mcp"\n');
+    resetUserEnvForTests(async () => ({ CODEX_HOME: codexHome }));
     cleanups.push(async () => resetUserEnvForTests());
     const wire = fakeWire(HANDSHAKE);
     const cwd = mkdtempSync(join(scratch, 'untrusted-project-'));
@@ -1063,6 +1081,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     session.open();
     await until(() => wire.sent.some((entry) => entry.method === 'thread/start'));
     expect(config?.[`projects.${JSON.stringify(cwd)}.trust_level`]).toBe('"untrusted"');
+    expect(config?.['mcp_servers.onlook']).toBe(ONLOOK_ENTRY_OFF);
   });
   it('gives captures Project ownership so cleanup finds them without a legacy thread id', async () => {
     const wire = fakeWire(HANDSHAKE);
@@ -1081,7 +1100,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     wire.frame({ method: 'account/updated', params: {} });
     expect(readCaptureFile(capturePath(captureRoot, 'thread-1')!).header).toBeUndefined();
   });
-  it('declares all artifact tools and the single-document schema on a fresh conversation', async () => {
+  it('declares all Sample tools and the single-document schema on a fresh conversation', async () => {
     const wire = fakeWire(HANDSHAKE);
     const session = new AppServerSession({
       cwd: mkdtempSync(join(scratch, 'fresh-artifact-tools-')),
@@ -1096,8 +1115,8 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     await until(() => wire.sent.some((request) => request.method === 'thread/start'));
     const params = wire.sent.find((request) => request.method === 'thread/start')?.params as {dynamicTools: {name: string; inputSchema: {properties: {pages?: {minItems: number; maxItems: number}}}}[]};
     const names = params.dynamicTools.map((tool) => tool.name);
-    for (const name of ['create_artifact', 'read_artifact', 'set_artifact', 'import_artifact', 'place_artifact', 'fork_artifact']) expect(names).toContain(name);
-    for (const name of ['create_artifact', 'set_artifact']) {
+    for (const name of ['create_sample', 'read_sample', 'set_sample', 'import_sample', 'place_sample', 'fork_sample']) expect(names).toContain(name);
+    for (const name of ['create_sample', 'set_sample']) {
       expect(params.dynamicTools.find((tool) => tool.name === name)?.inputSchema.properties.pages).toMatchObject({minItems: 1, maxItems: 1});
     }
   });
@@ -1109,6 +1128,21 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     expect(params?.approvalsReviewer).toBe('user');
     // `never` would make codex refuse every host tool with no request at all.
     expect(params?.approvalPolicy).toBe('on-request');
+  });
+
+  it('resumes a saved thread without returning its turns', async () => {
+    const cwd = mkdtempSync(join(scratch, 'resume-cwd-'));
+    rememberAppServerThread(cwd, 'saved-thread');
+    const wire = fakeWire((method) => {
+      if (method === 'thread/resume') return { thread: { id: 'saved-thread', turns: [] } };
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'resume-without-turns', { cwd });
+    await started.ready;
+    expect(wire.sent.filter((request) => request.method === 'thread/resume')).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ threadId: 'saved-thread', excludeTurns: true }) }),
+    ]);
+    expect(wire.sent.some((request) => request.method === 'thread/start')).toBe(false);
   });
 
   it('offers approve and deny only, with no always-allow to remember', async () => {
@@ -1946,6 +1980,45 @@ describe('the live-turn fact the codex session publishes (ONL-2294)', () => {
     wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'interrupted' } } });
     expect(session.isStreaming).toBe(false);
     expect(session.isTurnLive).toBe(false);
+  });
+
+  it('keeps the main turn live when other threads complete first', async () => {
+    const { wire, session, emitted, states } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+
+    for (const threadId of ['worker-a', 'worker-b']) {
+      wire.frame({ method: 'turn/completed', params: { threadId, turn: { id: `turn-${threadId}`, status: 'completed' } } });
+      expect(session.isTurnLive).toBe(true);
+      expect(session.isStreaming).toBe(true);
+      expect(states.at(-1)?.isTurnLive).toBe(true);
+      expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+    }
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
+  });
+
+  it('interrupts the main turn even after another thread starts', async () => {
+    const { wire, session, emitted } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+    wire.frame({ method: 'turn/started', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a' } } });
+    expect(ofType(emitted, 'turn.started')).toHaveLength(1);
+
+    await session.interrupt();
+    expect(wire.sent.find((frame) => frame.method === 'turn/interrupt')?.params).toEqual({ threadId: 'thread-1', turnId: 'turn-1' });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a', status: 'interrupted' } } });
+    expect(session.isTurnLive).toBe(true);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'interrupted' } } });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-b', turn: { id: 'turn-worker-b', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
   });
 
   it('rises on the accept, before codex has named the turn, and falls at turn/completed', async () => {

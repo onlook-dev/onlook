@@ -8,8 +8,9 @@ import { installSetupProofHook } from '../workspace/setup-proof.js';
 import { installUpdateProof } from '../updater/proof.js';
 import { UpdateMachine } from '../updater/machine.js';
 import { registerClaudeHost } from '../claude/index.js';
+import { shareFixture } from '../cloud/share-proof.js';
 
-const SWITCHES = ['STUDIO_LANDING_PROOF', 'STUDIO_SETUP_PROOF', 'STUDIO_COOLING_PROOF', 'STUDIO_FRAME_HEALTH_PROOF', 'STUDIO_UPDATE_PROOF', 'STUDIO_CLAUDE_PROOF'] as const;
+const SWITCHES = ['STUDIO_LANDING_PROOF', 'STUDIO_SETUP_PROOF', 'STUDIO_COOLING_PROOF', 'STUDIO_FRAME_HEALTH_PROOF', 'STUDIO_UPDATE_PROOF', 'STUDIO_CLAUDE_PROOF', 'STUDIO_SHARE_PROOF'] as const;
 const savedSwitches = SWITCHES.map((name) => [name, process.env[name]] as const);
 
 function launch({ packaged }: { packaged: boolean }): void {
@@ -24,6 +25,7 @@ function installEveryProofHook(): { coolingSeams: object } {
   installFrameHealthProofHook(() => undefined);
   installUpdateProof(new UpdateMachine({ emit: () => {} }));
   registerClaudeHost({ browsers: () => [] });
+  shareFixture();
   return { coolingSeams: installCoolingProof(1_000) };
 }
 
@@ -59,6 +61,7 @@ describe('proof hooks', () => {
       '__studioFrameHealthProof',
       '__studioLandingProof',
       '__studioSetupProof',
+      '__studioShareProof',
       '__studioTabsProof',
       '__studioUpdateProof',
     ]);

@@ -7,6 +7,8 @@
 /** Raised on a change a provider has to follow: a name removed or renamed, or a signature it calls changed. */
 export const PROVIDER_API_VERSION = 1;
 
+export type { FlagAnswers, RefreshFlags } from '../flags/refresh.js';
+
 // The contract a provider implements: the client main owns, the options main passes, the identity lifecycle.
 export type { CloudIdentity, OnlookClient, OnlookClientOptions } from './client.js';
 

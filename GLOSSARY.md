@@ -16,10 +16,10 @@ Onlook's core nouns. Each means one thing in issues, docs, code and the Onlook A
 - Code: `ProjectSummary`. `WorkspaceCreated`, `workspacePath` and `workspaceName` also mean a Project; they keep their names because they are saved on disk. The module `main/workspace/` keeps its name and holds both Workspaces and Projects.
 - Not to be confused with: the user's own folder, which Onlook copies from and never writes to (`source*` in code, `PickedFolder` from the picker), unless an outside agent opens it, when it is the Project itself.
 
-**Canvas.** The board inside a Project. It has Pages and holds Frames, Artifacts, text and images.
+**Canvas.** The board inside a Project. It has Pages and holds Frames, Samples, text and images.
 - Code: `CanvasDoc`. Each item on it is a `CanvasNode`.
 
-**Object.** Anything on a Canvas: a Frame, an Artifact, a text or an image. The Onlook Agent's canvas tools use this word.
+**Object.** Anything on a Canvas: a Frame, a Sample, a text or an image. The Onlook Agent's canvas tools use this word.
 - Code: `CanvasNode`.
 
 **Page.** One page of a Canvas.
@@ -31,10 +31,10 @@ Onlook's core nouns. Each means one thing in issues, docs, code and the Onlook A
 - On screen: also "browser".
 - A Frame is an embedded webview, never an iframe.
 
-**Artifact.** A sketch the designer makes inside a Project and keeps: its own minted id, a manifest, and a page, stored outside every git checkout so it outlives the Project it was drawn in. It renders on the Canvas in its own isolated origin, with no storage and no network.
-- Code: `ArtifactNode`, stored as `kind: 'artifact'`; the record is an `ArtifactSummary` over a manifest under `stateRoot()/artifacts/<artifactId>/`. The renderer's node type is `'artifact'`, and the accent value is `artifact`.
+**Sample.** A sketch or mockup a designer keeps. It has its own ID, manifest and page. It lives outside the Project's Git checkout, so deleting the Project does not delete the Sample. It renders on the Canvas in an isolated origin, without storage or network access.
+- On screen: **Samples** is the library. In Japanese, use サンプル; in Simplified Chinese, use 样稿.
 - Not to be confused with: a Frame, which shows the user's running app over http.
-- Removing the node that shows one is not deleting it; only an explicit delete destroys an artifact.
+- Removing a Sample from the Canvas removes only that placement. Deleting the Sample removes it everywhere.
 
 **Onlook Agent.** The AI the user works with in a Project, through Project Chat.
 - Not to be confused with: a coding agent working on this repository. Context usually tells them apart. A document that mentions both names each one.
@@ -61,6 +61,6 @@ Onlook's core nouns. Each means one thing in issues, docs, code and the Onlook A
 
 **Tab.** One open Project, or the Projects Screen, in the window. In Electron each Tab is a `WebContentsView`, and `main/tabs/compose.ts` composes them. Not "a view".
 
-**Embedded webview.** The Electron `<webview>` element inside a Frame that loads the user's app, or inside an Artifact that loads its page. Not the same as a `WebContentsView`.
+**Embedded webview.** The Electron `<webview>` element inside a Frame that loads the user's app, or inside a Sample that loads its page. Not the same as a `WebContentsView`.
 
-**Node.** React Flow's word for anything on the Canvas. Use it in code only. In prose, say Frame, Artifact, text or image, or Object for any of them.
+**Node.** React Flow's word for anything on the Canvas. Use it in code only. In prose, say Frame, Sample, text or image, or Object for any of them.
