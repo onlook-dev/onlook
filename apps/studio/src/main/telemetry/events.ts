@@ -1262,6 +1262,26 @@ export interface TelemetryEventMap {
     via: 'cloud' | 'local';
   } & OutsideAgentCallEnd;
 
+  /** One local agent session's calls on one Project, from its first call naming the Project until it ended. */
+  outside_agent_visit_ended: {
+    client_kind: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
+    via: 'local';
+    mcp_session_id?: string;
+    project_id: string;
+    duration_ms: number;
+    tool_calls: number;
+    canvas_edits: number;
+    onlook_file_edits: number;
+    /** Absent when Onlook could not see the Project's files: no git repository of its own, no commit, a snapshot that failed, or a visit ended by quit. */
+    files_changed?: number;
+    lines_added?: number;
+    lines_removed?: number;
+    /** Absent when no canvas edit was made and the files were not seen. */
+    had_visible_edit?: boolean;
+    ended_by: 'idle' | 'session_end' | 'quit';
+  };
+
   /** The person cut an agent app off from their Onlook account in Settings; `error` left it signed in (ONL-3564). */
   outside_agent_access_revoked: {
     client_kind: OutsideAgentClientKind;

@@ -94,6 +94,7 @@ import { registerTelemetryHandlers } from './telemetry/ipc.js';
 import { broadcastToRenderers } from './tabs/broadcast.js';
 import { createTabHost, tabHost, type TabHost } from './tabs/host.js';
 import { startOutsideAgentServer } from './mcp/index.js';
+import { endAllAgentVisits } from './mcp/visit-telemetry.js';
 import { registerAgentAppHandlers } from './mcp/agent-app-host.js';
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
@@ -594,7 +595,7 @@ const quitTeardown = createQuitTeardown({
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
   persistence: [flushCanvas, async () => { await flushComposerDrafts(); await flushAllDomains(); }],
-  drainChain: [() => Promise.all([disposeOnlook(), disposeAgentHost()]), flushTranscripts, disposeProjectSetup, flushAllDomains, () => Promise.all([shutdownTelemetry(), flushLog()])],
+  drainChain: [() => Promise.all([disposeOnlook(), disposeAgentHost(), endAllAgentVisits()]), flushTranscripts, disposeProjectSetup, flushAllDomains, () => Promise.all([shutdownTelemetry(), flushLog()])],
   capMs: 800,
   beforeExit: () => Promise.all([flushAllDomains(), shutdownTranscripts().catch((error: unknown) => {
       log('transcripts').error('transcript quit drain failed', {
