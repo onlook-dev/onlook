@@ -394,3 +394,24 @@ it('per-turn tool and attention telemetry declare counts, observed facts and joi
     'resolution', 'waited_ms', 'window_focused_at_end', 'project_tab_active_at_end', 'system_idle_ms_at_end', 'screen_locked_at_end', 'shown_by', 'system_idle_ms_at_shown',
   ]);
 });
+
+it("an outside agent's visit declares counts, enumerations and join ids, never a path or file name (ONL-3612)", () => {
+  expect(declaredProperties(MAIN_MAP, 'outside_agent_visit_ended')).toEqual([
+    'client_kind',
+    'client_app',
+    'via',
+    'mcp_session_id',
+    'project_id',
+    'duration_ms',
+    'tool_calls',
+    'canvas_edits',
+    'onlook_file_edits',
+    'files_changed',
+    'lines_added',
+    'lines_removed',
+    'had_visible_edit',
+    'ended_by',
+  ]);
+  const types = declaredPropertyTypes(MAIN_MAP, 'TelemetryEventMap').filter((row) => row.event === 'outside_agent_visit_ended');
+  expect(types.filter((row) => row.type.includes('string')).map((row) => row.property)).toEqual(['mcp_session_id', 'project_id']);
+});

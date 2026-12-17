@@ -19,6 +19,7 @@ import { bridgeSource } from './bridge-source.js';
 import { publishStdioBridge } from './stdio.js';
 import { endAgentSession, hearFollowChanges } from './cursor-tools.js';
 import { registerTools, revealProject } from './tools.js';
+import { endAgentVisits } from './visit-telemetry.js';
 import { hostedExecutor } from './hosted.js';
 import { offerAgentRelay } from '../cloud/index.js';
 import { dialogParent } from '../window/host.js';
@@ -160,6 +161,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     onSessionEnd: (sessionId) => {
       firstReplies?.ended(sessionId);
       endAgentSession(sessionId);
+      void endAgentVisits(sessionId);
     },
     onConnect: (client, sessionId, authorization) => {
       const approval = localAuth.approvalFor(authorization);

@@ -77,6 +77,7 @@ import {
 } from './run-tools.js';
 import { elsewhere, filesLine, placeOf, NO_BRANCH } from './where.js';
 import { readPersonView, screenNow, tabPlaceOf, tabWakeOf } from './view.js';
+import { visitCall } from './visit-telemetry.js';
 
 const logger = log('mcp');
 
@@ -327,15 +328,30 @@ function requestIdOf(extra: unknown): string | number | undefined {
   return typeof id === 'string' || typeof id === 'number' ? id : undefined;
 }
 
+type Visited = (tool: OfferedToolName, ok: boolean) => void;
+
+/** Telemetry never fails an agent's call. */
+function visitOf(hooks: ToolHooks, project: () => string | undefined): Visited | undefined {
+  try {
+    const cwd = project();
+    return cwd === undefined ? undefined : visitCall(hooks.seat, cwd, hooks.by);
+  } catch (error) {
+    logger.warn('mcp visit not started', { error: error instanceof Error ? error.message : 'unknown' });
+    return undefined;
+  }
+}
+
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): WireHandler {
   return async (args, extra) => {
     let end: OutsideAgentCallEnd = { outcome: 'error', error_reason: 'threw' };
     const startedAt = performance.now();
     let ended: (() => void) | undefined;
+    let visited: Visited | undefined;
+    const asked = args['project'] ?? args['folder'];
     try {
-      const asked = args['project'] ?? args['folder'];
       const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
       ended = noteAgentCall(hooks.seat, named);
+      visited = visitOf(hooks, () => named);
       const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
       const answer = await handler(args, extra);
       await fronted();
@@ -345,6 +361,8 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Wir
       return first === undefined ? result : { ...result, content: [{ type: 'text', text: first }, ...result.content] };
     } finally {
       ended?.();
+      visited ??= name === 'open_folder' && end.outcome === 'ok' ? visitOf(hooks, () => (typeof asked === 'string' ? resolveProject(asked) : undefined)) : undefined;
+      visited?.(name, end.outcome === 'ok');
       logger.info('mcp tool called', { tool: name, ...end });
       hooks.called(name, end, Math.round(performance.now() - startedAt), requestIdOf(extra ?? args));
     }
