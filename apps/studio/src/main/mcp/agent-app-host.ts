@@ -437,10 +437,14 @@ interface LocalServer {
 type LocalStartup = { phase: 'disabled' } | { phase: 'listening'; server: LocalServer } | { phase: 'failed'; failure: LocalAgentServerFailure };
 
 let localStartup: LocalStartup | { phase: 'starting'; result: Promise<LocalStartup> } = { phase: 'disabled' };
+let localSignInsChanged: () => void = () => undefined;
 
 export function offerLocalStartup(startup: Promise<LocalStartup>): Promise<LocalStartup> {
   const result = startup.then((settled) => {
-    if (localStartup.phase === 'starting' && localStartup.result === result) localStartup = settled;
+    if (localStartup.phase === 'starting' && localStartup.result === result) {
+      localStartup = settled;
+      if (settled.phase === 'listening') localSignInsChanged();
+    }
     return settled;
   });
   localStartup = { phase: 'starting', result };
@@ -449,6 +453,14 @@ export function offerLocalStartup(startup: Promise<LocalStartup>): Promise<Local
 
 function localServerNow(): LocalServer | undefined {
   return localStartup.phase === 'listening' ? localStartup.server : undefined;
+}
+
+export function hasLocalSignIns(): boolean {
+  return (localServerNow()?.auth.approvals().length ?? 0) > 0;
+}
+
+export function onLocalSignInsChanged(listener: () => void): void {
+  localSignInsChanged = listener;
 }
 
 const LOCAL_CLIENTS: Record<LocalAppId, string> = { 'claude-code': CLAUDE_CODE_CLIENT, codex: CODEX_CLIENT };
@@ -474,6 +486,7 @@ export function agentSignIns(auth: Pick<LocalAuth, 'approvals'> | undefined): Ag
 
 export function noteLocalSignIns(): void {
   broadcastToRenderers(IPC_EMIT.agentSignInsChanged, undefined as void);
+  localSignInsChanged();
 }
 
 /** A sign-in the CLI prints is answered once, through the server that printed it: at the CLI's callback, or typed at its prompt when the callback doesn't answer. */
@@ -521,7 +534,7 @@ export function hasAgentApp(bundle: 'Antigravity.app', folders: readonly string[
 async function agentAppHost(): Promise<AgentAppHost & { localServerFailure?: LocalAgentServerFailure }> {
   const isScratch = scratchHome() !== undefined;
   const { env, installs } = await hostEnvironment(hostPlatform(), isScratch);
-  if (localStartup.phase === 'starting') await localStartup.result;
+  while (localStartup.phase === 'starting') await localStartup.result;
   const startup = localStartup;
   const localServer = localServerNow();
   const places = placesFor(env);

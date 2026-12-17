@@ -551,6 +551,16 @@ export interface TelemetryEventMap {
     outcome: 'sent' | 'busy' | 'not-applicable' | 'unavailable' | 'no-project';
   };
 
+  /** A new project landed ready instead of failing: its start turn showed the agent signed out or unable to launch (ONL-3732). */
+  project_setup_held: {
+    project_id?: string;
+    harness: 'claude' | 'codex';
+    reason: 'signed-out' | 'not-installed';
+    has_local_agent_app: boolean;
+    stage: 'starting';
+    duration_ms: number;
+  };
+
   /** The approval card a project with no verified setup never saw; the only record that Studio ran a setup script unasked (ONL-2499). */
   project_setup_approval_withheld: {
     project_id?: string;

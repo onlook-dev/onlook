@@ -161,7 +161,7 @@ export function publishRateLimits(log: EventLog, account: CurrentQuota): void {
   }
 }
 
-/** codex sends a 401 it has no recovery left for as `other`, so only its message says so (ONL-2114). */
+/** codex wraps a 401 it has no recovery left for in a different variant from one release to the next, so only its message says so (ONL-2114, ONL-3732). */
 const REFUSED_STATUS = /^unexpected status 401\b/;
 
 /** Exhaustive over the snapshot's `CodexErrorInfo` strings; `null` falls through. The protocol ships as JSON, so `codex:drift` guards this, not the typechecker (ONL-2463). */
@@ -216,7 +216,7 @@ function turnErrorCode(error: unknown): {
   const record = obj(error);
   const info = str(record?.['codexErrorInfo']);
   const object = codexObjectError(record);
-  if (info === 'other' && REFUSED_STATUS.test(str(record?.['message']) ?? '')) {
+  if (REFUSED_STATUS.test(str(record?.['message']) ?? '')) {
     return { code: 'unauthenticated', apiErrorStatus: object.apiErrorStatus };
   }
   const mapped = info === undefined ? object.code : CODE_BY_CODEX_ERROR[info];

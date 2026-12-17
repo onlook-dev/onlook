@@ -95,10 +95,10 @@ describe('what a row says and offers', () => {
     const line = (over: Partial<AgentAppRow>, signIn: 'signed-out' | 'pending', failures = {}): string => props({ id: 'claude-code', isInstalled: true, entry: 'current', ...over }, { signIns: { [over.id ?? 'claude-code']: signIn }, failures }).status;
     expect(line({}, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.claude-code'));
     expect(line({ canSignIn: false }, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.claude-code'));
-    expect(line({}, 'pending')).toBe(t('onboarding.agentApps.status.waiting.claude-code'));
+    expect(line({}, 'pending')).toBe(t('onboarding.tile.signingIn'));
     expect(line({}, 'signed-out', { 'claude-code': 'sign-in' })).toBe(t('onboarding.agentApps.status.signInFailed.claude-code'));
     expect(line({ id: 'codex' }, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.browser', { app: t('onboarding.agentApps.name.codex') }));
-    expect(line({ id: 'codex' }, 'pending')).toBe(t('onboarding.agentApps.status.waiting.browser'));
+    expect(line({ id: 'codex' }, 'pending')).toBe(t('onboarding.tile.signingIn'));
     expect(line({ id: 'codex' }, 'signed-out', { codex: 'sign-in' })).toBe(t('onboarding.agentApps.status.signInFailed.browser'));
   });
 

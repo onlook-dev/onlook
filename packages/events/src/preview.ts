@@ -1,4 +1,5 @@
 import { parseHttpUrl } from './canvas-url.js';
+import type { StartHold } from './start-hold.js';
 
 export const PREVIEW_TOOLBAR_HEIGHT = 44;
 export const PREVIEW_TAB_HEIGHT = 36;
@@ -24,6 +25,8 @@ export interface PreviewState {
   canGoBack: boolean;
   canGoForward: boolean;
   recovery?: PreviewRecovery;
+  /** Set when main refused this tab's Start: the Project's agent can't start it (ONL-3732). */
+  startHold?: StartHold;
 }
 
 export function previewUrl(value: unknown): string | undefined {

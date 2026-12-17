@@ -344,7 +344,7 @@ export function noteAccountGrants(access: Pick<AgentAccessState, 'phase' | 'gran
 }
 
 /** A list read before a connect or remove settled keeps that row as the change left it. False when the read failed or a later read answered first. */
-async function listAgentApps(): Promise<boolean> {
+export async function listAgentApps(): Promise<boolean> {
   const startedAt = ++changes;
   try {
     const snapshot = await studio().agentAppsList();
@@ -385,6 +385,11 @@ export async function removeLocalSignIn(clientId: string): Promise<void> {
     useAgentAppsStore.setState((state) => ({ removingSignIns: state.removingSignIns.filter((item) => item !== clientId) }));
     await loadLocalSignIns();
   }
+}
+
+/** The list alone, once: enough for Onlook MCP's address in the Manual setup prompt, without checking each app. */
+export function primeAgentApps(): void {
+  if (!useAgentAppsStore.getState().isPrimed) void listAgentApps();
 }
 
 export async function refreshAgentApps(): Promise<void> {
@@ -642,7 +647,7 @@ export async function noteSignInEnded(end: AgentAppSignInEnd): Promise<void> {
     if (isSignedIn) {
       if (failures[id] === 'sign-in') delete failures[id];
     } else failures[id] = 'sign-in';
-    return { failures, connecting: without(state.connecting, id) };
+    return { failures };
   });
   if (!end.isSignedIn) {
     signInFailedAt.set(id, ++changes);
@@ -650,6 +655,7 @@ export async function noteSignInEnded(end: AgentAppSignInEnd): Promise<void> {
     void (signInsStarting.get(id) ?? Promise.resolve()).then(() => reportSetupStep('sign_in_failed', { id, failure: 'sign-in', error }));
   }
   await checkAgentApp(id);
+  useAgentAppsStore.setState((state) => ({ connecting: without(state.connecting, id) }));
 }
 
 function onFocus(): void {
