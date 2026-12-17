@@ -241,6 +241,7 @@
   "onboarding.agentApps.noServerNote": "This copy of Onlook doesn’t include Onlook MCP. You can continue without it.",
   "onboarding.agentApps.approve.message": "{app} ({process}) wants to connect to Onlook",
   "onboarding.agentApps.approve.messageSelfNamed": "An app calling itself “{app}” ({process}) wants to connect to Onlook",
+  "onboarding.agentApps.approve.messageWsl": "An app calling itself “{app}” ({process}) in Linux (WSL) wants to connect to Onlook",
   "onboarding.agentApps.approve.detail": "It will be able to see your Projects, open folders in Onlook, make new Projects and edit their files, and work on the canvas and its Frames.",
   "onboarding.agentApps.approve.approve": "Allow",
   "onboarding.agentApps.approve.deny": "Don’t allow",
