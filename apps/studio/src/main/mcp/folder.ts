@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import type { ProjectImportRefusalReason } from '@studio/events';
 import { canonicalPath, MAC_ALIAS_PREFIXES } from '../lib/canonical-path.js';
+import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
 import { isContainedIn } from '../server/owner.js';
 import { STUDIO_SYSTEM_AUTHOR, systemAuthorArgs } from '../starter/retire.js';
 import { stateRoot } from '../state/root.js';
@@ -336,7 +337,7 @@ export interface Served {
   made: boolean;
 }
 
-export type ServingFacts = { kind: 'in-place'; isPlain: boolean; part?: { asked: string; project: string }; served?: Served; chat?: boolean; runTools?: boolean } | { kind: 'onlook'; isStarter: boolean; runTools?: boolean };
+export type ServingFacts = { kind: 'in-place'; isPlain: boolean; part?: { asked: string; project: string }; served?: Served | 'stopped'; chat?: boolean; runTools?: boolean } | { kind: 'onlook'; isStarter: boolean; runTools?: boolean };
 
 export function servingWords(facts: ServingFacts): string[] {
   if (facts.kind === 'onlook') {
@@ -349,7 +350,9 @@ export function servingWords(facts: ServingFacts): string[] {
   }
   const track = facts.runTools === true ? 'tell Onlook its port with server_running, so it tracks it, and ' : '';
   const serving =
-    facts.served !== undefined
+    facts.served === 'stopped'
+      ? `The folder has no package.json, so Onlook serves its files from outside the folder. ${SERVER_STOPPED}`
+      : facts.served !== undefined
       ? `The folder has no package.json, so Onlook serves its files at ${facts.served.url} from outside the folder, and Frame ${facts.served.frameId} shows it` +
         `${facts.served.made ? '' : ' (it was already on the canvas)'}. The Frame shows a waiting page until index.html exists, then reloads on every save.`
       : facts.part !== undefined
