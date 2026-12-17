@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { isOutsideAgentName, outsideAgentNameOf, type OutsideAgentName } from '@studio/events';
 import type { OutsideAgentClientApp, OutsideAgentClientKind, OutsideAgentGuideReader } from '../telemetry/events.js';
 
@@ -101,6 +101,15 @@ function lastPartOf(sessionId: string | undefined): { app?: OutsideAgentClientAp
 export const appOfSession = (sessionId: string | undefined): OutsideAgentClientApp | undefined => lastPartOf(sessionId)?.app;
 
 export const telemetrySessionId = (sessionId: string | undefined): string | undefined => lastPartOf(sessionId)?.random;
+
+const CALL_ID_KEY = randomBytes(32);
+
+/** Keyed by a secret made each launch and never sent: a JSON-RPC id is whatever text the agent's app chose, and the session id goes out beside it. */
+export function telemetryCallId(sessionId: string | undefined, requestId: string | number | undefined): string | undefined {
+  const session = telemetrySessionId(sessionId);
+  if (session === undefined || requestId === undefined) return undefined;
+  return createHmac('sha256', CALL_ID_KEY).update(`${session}\0${typeof requestId}:${String(requestId)}`).digest('hex').slice(0, 16);
+}
 
 function middleOf(sessionId: string | undefined): string[] {
   return sessionId?.split('.').slice(1, -1) ?? [];

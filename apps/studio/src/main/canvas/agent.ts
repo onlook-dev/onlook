@@ -29,6 +29,7 @@ import {
 import { registerImage, settlePending } from '../images/store.js';
 import { serverBookEntries } from '../server/book.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
+import type { OutsideAgentMade } from '../telemetry/events.js';
 import type { RevealFacts } from './capture-view.js';
 import { frameRefusal, type FrameCapture, type FrameEvaluation, type FrameRefusal } from './frame-failure.js';
 import { captureOffPageFrame } from './off-page.js';
@@ -126,6 +127,7 @@ async function applyAgentFrameOp(
 export async function applyAgentCreateFrame(
   worktreePath: string,
   request: CreateFrameRequest,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFrameOutcome> {
   const landed = await withLandingPage(worktreePath, request);
   const result = await applyAgentFrameOp(
@@ -135,7 +137,7 @@ export async function applyAgentCreateFrame(
   );
   if (result.ok && request.kind === 'section') {
     const workspaceProperties = resolveWorkspaceTelemetryProperties(worktreePath);
-    capture('section_created', { ...workspaceProperties, method: 'agent', count: 1 });
+    capture('section_created', { ...workspaceProperties, method: 'agent', count: 1, ...made });
   }
   return result;
 }
@@ -165,17 +167,18 @@ export function applyAgentMoveFrame(
 }
 
 /** One event per kind, stamped `agent` whichever tool wrote it (ONL-2486). */
-function reportAgentCreated(worktreePath: string, nodes: readonly CanvasNode[]): void {
+function reportAgentCreated(worktreePath: string, nodes: readonly CanvasNode[], made: OutsideAgentMade): void {
   const held = resolveWorkspaceTelemetryProperties(worktreePath) ?? {};
   const labels = nodes.filter((node) => node.kind === 'text').length;
   const pictures = nodes.filter((node) => node.kind === 'image').length;
-  if (labels > 0) capture('text_node_created', { ...held, method: 'agent', count: labels });
-  if (pictures > 0) capture('image_node_created', { ...held, method: 'agent', count: pictures });
+  if (labels > 0) capture('text_node_created', { ...held, method: 'agent', count: labels, ...made });
+  if (pictures > 0) capture('image_node_created', { ...held, method: 'agent', count: pictures, ...made });
 }
 
 export async function applyAgentCreateText(
   worktreePath: string,
   request: CreateTextRequest,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFrameOutcome> {
   const landed = await withLandingPage(worktreePath, request);
   const written = await applyAgentFrameOp(
@@ -183,7 +186,7 @@ export async function applyAgentCreateText(
     (doc) => resolveCreateTextOps(doc, landed),
     (doc, node) => createFramePlacement(doc, node, landed, undefined),
   );
-  if (written.ok) reportAgentCreated(worktreePath, [written.node]);
+  if (written.ok) reportAgentCreated(worktreePath, [written.node], made);
   return written;
 }
 
@@ -251,6 +254,7 @@ export async function applyAgentCreateImage(
   worktreePath: string,
   request: CreateImageFromPathRequest,
   ingest: AgentImageIngest = AGENT_IMAGE_INGEST,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFrameOutcome> {
   const path = isAbsolute(request.path) ? request.path : resolvePath(worktreePath, request.path);
   let bytes: Uint8Array;
@@ -288,7 +292,7 @@ export async function applyAgentCreateImage(
   // The hold hands over to the document; a refused write keeps it until the session releases (ONL-2486).
   if (created.ok) {
     ingest.settle(worktreePath, [registered.image.id]);
-    reportAgentCreated(worktreePath, [created.node]);
+    reportAgentCreated(worktreePath, [created.node], made);
   }
   return created;
 }
@@ -360,13 +364,14 @@ export function applyAgentMoveFrames(
 export async function applyAgentDuplicateFrames(
   worktreePath: string,
   request: DuplicateFramesRequest,
+  made: OutsideAgentMade = {},
 ): Promise<AgentFramesOutcome> {
   const copied = await applyAgentFrameGroup(
     worktreePath,
     (doc) => resolveDuplicateFramesOps(doc, request),
     (doc, nodes) => duplicateFramesPlacements(doc, nodes, request, undefined),
   );
-  if (copied.ok) reportAgentCreated(worktreePath, copied.nodes);
+  if (copied.ok) reportAgentCreated(worktreePath, copied.nodes, made);
   return copied;
 }
 
