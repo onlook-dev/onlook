@@ -149,12 +149,45 @@ it('preserves transcript arrays and placement when only session metadata changes
   const projection = createSessionProjection();
   const events = recording();
   const first = projection.append(events.slice(0, 56));
-  const next = projection.append([{ type: 'session.settings', model: 'model', sessionId: 'session', eventId: 'settings', seq: 57, ts: 1000 }]);
+  const next = projection.append([{ type: 'session.settings', modelSelection: { kind: 'picked', model: 'model' }, sessionId: 'session', eventId: 'settings', seq: 57, ts: 1000 }]);
   expect(next.items).toBe(first.items);
   expect(transcriptStructureOf(next.items)).toBe(transcriptStructureOf(first.items));
   expect(next.awaitingApproval).toBe(first.awaitingApproval);
   const beforeRows = createSessionProjection();
-  const settings = beforeRows.append([{ type: 'session.settings', model: 'model', sessionId: 'session', eventId: 'settings', seq: 1, ts: 1000 }]);
+  const settings = beforeRows.append([{ type: 'session.settings', modelSelection: { kind: 'picked', model: 'model' }, sessionId: 'session', eventId: 'settings', seq: 1, ts: 1000 }]);
   beforeRows.append(events.slice(0, 3));
   expect(settings.items).toEqual([]);
+});
+
+it('publishes a successful tool-only turn without invalidating transcript placement', () => {
+  const projection = createSessionProjection();
+  const base = { sessionId: 'session', ts: 1000 };
+  const before = projection.append([
+    { ...base, seq: 1, eventId: 'start-turn', type: 'turn.started', turnId: 'turn' },
+    { ...base, seq: 2, eventId: 'start-tool', type: 'tool.start', toolCallId: 'command', name: 'Bash', kind: 'other', title: 'Run command', status: 'in_progress' },
+    { ...base, seq: 3, eventId: 'end-tool', type: 'tool.end', toolCallId: 'command', status: 'failed', result: 'Failed' },
+  ]);
+  const after = projection.append([{ ...base, seq: 4, eventId: 'end-turn', type: 'turn.ended', turnId: 'turn', stopReason: 'completed' }]);
+  expect(before.items[0]).not.toHaveProperty('turnSucceeded');
+  expect(after.items[0]).toMatchObject({ kind: 'tools', turnSucceeded: true });
+  expect(transcriptStructureOf(after.items)).toBe(transcriptStructureOf(before.items));
+});
+
+it('publishes the suggestion outcome and tool group success together for their turn', () => {
+  const projection = createSessionProjection();
+  const base = { sessionId: 'session', ts: 1000 };
+  const before = projection.append([
+    { ...base, seq: 1, eventId: 'start-turn', type: 'turn.started', turnId: 'turn' },
+    { ...base, seq: 2, eventId: 'prompt', type: 'message.user', messageId: 'prompt', turnId: 'turn', origin: 'suggestion', text: 'Add a contact form' },
+    { ...base, seq: 3, eventId: 'start-tool', type: 'tool.start', toolCallId: 'edit', name: 'Edit', kind: 'edit', title: 'Edit a file', status: 'in_progress' },
+    { ...base, seq: 4, eventId: 'end-tool', type: 'tool.end', toolCallId: 'edit', status: 'completed' },
+  ]);
+  const stale = projection.append([{ ...base, seq: 5, eventId: 'stale-end', type: 'turn.ended', turnId: 'other', stopReason: 'completed' }]);
+  const after = projection.append([{ ...base, seq: 6, eventId: 'end-turn', type: 'turn.ended', turnId: 'turn', stopReason: 'completed' }]);
+  expect(stale.items).toBe(before.items);
+  expect(after.items).toMatchObject([
+    { kind: 'user', text: 'Add a contact form', suggestionOutcome: 'succeeded' },
+    { kind: 'tools', turnSucceeded: true },
+  ]);
+  expect(transcriptStructureOf(after.items)).not.toBe(transcriptStructureOf(before.items));
 });

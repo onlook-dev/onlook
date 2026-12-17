@@ -23,13 +23,14 @@ export type TabCaptureResult = 'empty' | 'painted' | 'rejected';
 
 export interface TabPaintGateDeps {
   contents: TabPaintSource;
+  completion?: 'capture' | 'renderer';
   painted: () => void;
   failed: () => void;
   timeoutMs?: number | null;
   captured?: (result: TabCaptureResult) => void;
 }
 
-export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_PAINT_TIMEOUT_MS, captured }: TabPaintGateDeps): TabPaintGate {
+export function createTabPaintGate({ contents, completion = 'capture', painted, failed, timeoutMs = TAB_PAINT_TIMEOUT_MS, captured }: TabPaintGateDeps): TabPaintGate {
   let phase: 'idle' | 'pending' | 'overdue' | 'overdue-pending' | 'cancelled' = 'idle';
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -106,7 +107,7 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
       const empty = image.isEmpty();
       report(empty ? 'empty' : 'painted');
       if (empty) retryCapture();
-      else presented();
+      else if (completion === 'capture') presented();
     }, () => {
       if (phase === 'cancelled' || requested !== generation || contents.isDestroyed()) return;
       phase = phase === 'overdue-pending' ? 'overdue' : 'idle';

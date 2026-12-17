@@ -72,6 +72,7 @@ const pushSlots = (next: ChromeSlotsPush['slots']): void => {
 let created = 0;
 
 const bridge: StudioChromeBridge = {
+  previewMenu: () => undefined,
   windowControls: LAB_WINDOW_CONTROLS,
   tabsState: async () => state,
   onTabsChanged: (listener) => {

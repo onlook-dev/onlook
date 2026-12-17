@@ -15,6 +15,45 @@ const resolvers: Record<string, ResolvedFrame> = {
 const resolve = (id: string): ResolvedFrame | undefined => resolvers[id];
 
 describe('workingRowReducer', () => {
+  it.each(['idle', 'done', 'stopped'] as const)('%s ignores late endings, Stop and frame updates until a new turn', (phase) => {
+    const terminal: WorkingRowState = { phase, frameIds: phase === 'done' ? ['fr_1'] : [] };
+    expect(workingRowReducer(terminal, { type: 'stop' })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'streaming', isStreaming: false })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'streaming', isStreaming: false, interrupted: true })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'frames', frameIds: ['fr_2'] })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'reset' })).toEqual(INITIAL_WORKING_ROW_STATE);
+    expect(workingRowReducer(terminal, { type: 'streaming', isStreaming: true })).toEqual({ phase: 'working', frameIds: [] });
+  });
+
+  it('an interrupted turn never claims the marked frame is done', () => {
+    const working: WorkingRowState = { phase: 'working', frameIds: ['fr_1'] };
+    const stopped = workingRowReducer(working, { type: 'streaming', isStreaming: false, interrupted: true });
+    expect(stopped).toEqual({ phase: 'stopped', frameIds: [] });
+    expect(workingRowCopy(stopped, resolve)).toBeUndefined();
+  });
+
+  it('Stop wins over a late successful ending and frame update', () => {
+    const stopped = workingRowReducer({ phase: 'working', frameIds: ['fr_1'] }, { type: 'stop' });
+    const lateFrames = workingRowReducer(stopped, { type: 'frames', frameIds: ['fr_2'] });
+    const lateEnd = workingRowReducer(lateFrames, { type: 'streaming', isStreaming: false });
+    expect(lateEnd).toEqual({ phase: 'stopped', frameIds: [] });
+    expect(workingRowCopy(lateEnd, resolve)).toBeUndefined();
+  });
+
+  it('the turn after Stop can finish normally with only its own frames', () => {
+    const stopped = workingRowReducer({ phase: 'working', frameIds: ['fr_1'] }, { type: 'stop' });
+    const next = workingRowReducer(stopped, { type: 'streaming', isStreaming: true });
+    const marked = workingRowReducer(next, { type: 'frames', frameIds: ['fr_2'] });
+    const done = workingRowReducer(marked, { type: 'streaming', isStreaming: false });
+    expect(done).toEqual({ phase: 'done', frameIds: ['fr_2'] });
+    expect(workingRowCopy(done, resolve)?.text).toContain('Checkout');
+  });
+
+  it('a completed turn ignores late nonempty frame updates', () => {
+    const done: WorkingRowState = { phase: 'done', frameIds: ['fr_1'] };
+    expect(workingRowReducer(done, { type: 'frames', frameIds: ['fr_2'] })).toBe(done);
+  });
+
   it('an idle session ignores a turn ending — no stray row (the inverse criterion)', () => {
     const state = workingRowReducer(INITIAL_WORKING_ROW_STATE, { type: 'streaming', isStreaming: false });
     expect(state).toEqual(INITIAL_WORKING_ROW_STATE);

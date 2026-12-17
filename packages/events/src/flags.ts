@@ -3,9 +3,16 @@ interface FlagDef {
   removeWhen: string;
   /** `true` answers the renderer under the flag's own key; a name answers under that name, and only while the flag is on. Absent, the flag stays in main. */
   renderer?: true | string;
+  /** Left unanswered at launch, it may turn on at the first signed-in read; main must read it live or wait on `whenFlagOn` (ONL-3608). */
+  onAtFirstSignIn?: true;
 }
 
 export const FLAGS = {
+  'preview-window': {
+    default: false,
+    removeWhen: 'Preview tabs and windows are available to everyone (ONL-2595)',
+    renderer: true,
+  },
   'web-attribution-link': {
     default: false,
     removeWhen: 'Website attribution links are available to everyone (ONL-3080)',
@@ -36,6 +43,10 @@ export const FLAGS = {
     default: true,
     removeWhen: 'Sections are available to everyone (ONL-2661)',
     renderer: true,
+  },
+  'background-toasts': {
+    default: false,
+    removeWhen: 'Background agent activity has a permanent notification surface (ONL-3640)',
   },
   /** The notification invite is a tip at the Left Rail foot, never in Project Chat; off draws it in Project Chat after a finished turn. Either way it waits for a returning person (ONL-2995). */
   'invite-tip': {
@@ -97,11 +108,12 @@ export const FLAGS = {
     default: true,
     removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',
   },
-  /** Setting up the person's own coding agent, from onboarding and from a card on the Projects screen (ONL-3466, ONL-3480). */
-  'outside-agent-setup': {
+  /** Agents signed in to Onlook's hosted MCP server reach this app's tools through the cloud; off, the relay is never offered (ONL-2765). */
+  'cloud-mcp': {
     default: false,
-    removeWhen: 'Setting up your own coding agent from onboarding and the Projects screen has held up with users (ONL-3466)',
-    renderer: 'outsideAgentSetup',
+    removeWhen: 'Agents connected through Onlook’s hosted MCP server have held up with users (ONL-2765)',
+    renderer: 'cloudMcp',
+    onAtFirstSignIn: true,
   },
   'wsl-projects': {
     default: false,
@@ -110,7 +122,7 @@ export const FLAGS = {
 } as const satisfies Record<string, FlagDef>;
 
 /** Keys a release configuration may still bake while it catches up; a retired key decides nothing and is not a build error (ONL-2950). */
-export const RETIRED_FLAGS: readonly string[] = ['workos-login', 'system-language', 'frame-scroll', 'question-sheet'];
+export const RETIRED_FLAGS: readonly string[] = ['workos-login', 'system-language', 'frame-scroll', 'question-sheet', 'outside-agent-setup'];
 
 export type FlagKey = keyof typeof FLAGS;
 

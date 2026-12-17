@@ -1,4 +1,4 @@
-import { isServiceFailure, type ToolCallView, type TranscriptItem } from '@studio/events';
+import { deleteProjectFilePaths, isServiceFailure, type ToolCallView, type TranscriptItem } from '@studio/events';
 import { fill } from './fill.js';
 import { failureRow, type ErrorItem, type FailAction, type FailureContext, type FailureRowView } from './failureRow.js';
 import type { ChatStrings } from './strings.js';
@@ -40,9 +40,10 @@ export function failedTurnFacts(items: readonly TranscriptItem[], errorIndex: nu
   while (start > 0 && items[start - 1]?.kind !== 'user') start -= 1;
   const calls = items.slice(start, errorIndex).flatMap((item) => (item.kind === 'tools' ? item.calls : []));
   const landed = [...calls].reverse().find((call) => CHANGES.includes(call.kind) && call.status === 'completed');
+  const batch = landed?.kind === 'delete' && (deleteProjectFilePaths(landed.input).paths?.length ?? 0) > 1;
   const isLatest = !items.slice(errorIndex + 1).some((item) => item.kind === 'user' || item.kind === 'tools' || item.kind === 'assistant-text' || item.kind === 'error');
   return {
-    ...(landed === undefined ? {} : { landed: landed.target ? { file: baseName(landed.target) } : {} }),
+    ...(landed === undefined ? {} : { landed: landed.target && !batch ? { file: baseName(landed.target) } : {} }),
     isLatest,
   };
 }

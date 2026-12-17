@@ -123,7 +123,7 @@ export interface ChatSession {
   recalled: (prompt: RetryPrompt, isDraft: boolean) => RecallSnapshot | undefined;
   /** Text placed with no revision: a send in flight still clears it. */
   put: (value: string) => void;
-  send: (text: string, surfaces: SendSurfaces) => Promise<void>;
+  send: (text: string, surfaces: SendSurfaces, onSubmitting?: () => void) => Promise<void>;
   /** One prompt at a time, and none while the agent is being switched. */
   submit: (run: (inFlight: { current: boolean }) => Promise<PromptSubmitResult>) => Promise<PromptSubmitResult>;
   /** Asks main for the other agent; a second ask, or one while the chat is busy, is dropped. An agent that is not ready opens its setup. */
@@ -245,9 +245,10 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
       return saved;
     },
     put: (value) => set({ composerValue: value }),
-    send: async (text, { unsupportedPdf, skill, attachments, recall, submit, canvas }) => {
+    send: async (text, { unsupportedPdf, skill, attachments, recall, submit, canvas }, onSubmitting) => {
       if (unsupportedPdf !== undefined) return;
       if (skill.standing === 'gone') { set({ sendRejected: true }); return; }
+      if (switching === undefined && state.send === 'idle') onSubmitting?.();
       skill.onSendSettled();
       const submittedRevision = revision;
       set({ sendRejected: false });

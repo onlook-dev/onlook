@@ -9,9 +9,9 @@ import type { Category } from './Showroom.js';
 
 function ReasoningMenu({ state }: { state: string }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null);
-  const [model, setModel] = useState(state === 'selected' ? 'opus' : 'sonnet');
+  const [model, setModel] = useState<string | undefined>(state === 'unreported' ? undefined : state === 'selected' ? 'opus' : 'sonnet');
   const [effort, setEffort] = useState<EffortLevel | undefined>('medium');
-  const controls = composerControls({ harness: 'claude', models: FIXTURE_MODELS, model, effort, setModel, setEffort: (level) => setEffort(level ?? undefined) });
+  const controls = composerControls({ harness: 'claude', models: state === 'unreported' ? [] : FIXTURE_MODELS, model, effort, setModel, setEffort: (level) => setEffort(level ?? undefined) });
   useLayoutEffect(() => {
     const trigger = root.current?.querySelector<HTMLButtonElement>('button');
     if (state === 'default' || state === 'left' || state === 'right') return;
@@ -33,13 +33,13 @@ function ReasoningMenu({ state }: { state: string }): React.JSX.Element {
   }, [state]);
   return <div ref={root} data-testid="reasoning-menu-stage" style={{ position: 'fixed', bottom: 80, ...(state === 'right' ? { left: 400 } : { right: 24 }) }}>
     <style>{'[data-reasoning-hover="true"] { background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover)); }'}</style>
-    <ModelEffortMenu icon={modelMarkIcon('claude')} label={controls.combinedLabel} size={18} testId="chat-model-effort" modelRows={controls.modelRows} isDisabled={false} buttonStyle={COMPOSER_TRIGGER_STYLE} />
+    <ModelEffortMenu icon={modelMarkIcon('claude')} label={controls.combinedLabel} size={18} testId="chat-model-effort" modelRows={controls.modelRows} isDisabled={controls.isDisabled} buttonStyle={COMPOSER_TRIGGER_STYLE} />
   </div>;
 }
 
 export const REASONING_MENU_CATEGORY: Category = {
   id: 'reasoning-menu', title: 'Model reasoning — diagonal pointer travel',
-  stories: ['default', 'hover', 'focus', 'open', 'selected', 'left', 'right'].map((state) => ({
+  stories: ['default', 'unreported', 'hover', 'focus', 'open', 'selected', 'left', 'right'].map((state) => ({
     id: `reasoning-menu-${state}`, title: state, render: () => <ReasoningMenu state={state} />,
   })),
 };

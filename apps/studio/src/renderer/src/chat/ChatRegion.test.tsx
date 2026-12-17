@@ -4,10 +4,11 @@ import { act, useState, type ReactElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as chatUi from '@studio/chat-ui';
 import * as toastUi from '@astryxdesign/core/Toast';
-import { CLAUDE_LOGIN_COMMAND, emptyState, type AttachmentBytes, type CanvasDoc, type ChatFileRef, type ComposerDraft, type ElementEvidence, type SkillAttachment, type TranscriptItem } from '@studio/events';
+import { CLAUDE_LOGIN_COMMAND, emptyState, type AgentCommandAcceptance, type AttachmentBytes, type CanvasDoc, type ChatFileRef, type ComposerDraft, type ElementEvidence, type SkillAttachment, type TranscriptItem } from '@studio/events';
 import type { AgentSessionHandle } from './useAgentSession.js';
+import type { ComposerModelRow } from './composerControls.js';
 import { NO_LIVE_ERRORS } from './limitCopy.js';
-import { deferred, installBridge } from '../testing/bridge.js';
+import { deferred, installBridge, type Deferred } from '../testing/bridge.js';
 import { seedFlags } from '../flags/store.js';
 import { useSettingsStore } from '../settings/store.js';
 import { useProjectsStore } from '../projects/store.js';
@@ -157,6 +158,296 @@ async function mountSwitchDraft() {
     unmount,
   };
 }
+
+async function mountModelChoices() {
+  const { ChatRegion } = await import('./ChatRegion.js');
+  const { useWorkspaceStore } = await import('../workspace/store.js');
+  const beforeWorkspace = useWorkspaceStore.getState();
+  const beforeBridge = window.studio;
+  const requests: Deferred<AgentCommandAcceptance>[] = [];
+  const setModel = mock<AgentSessionHandle['setModel']>(() => {
+    const request = deferred<AgentCommandAcceptance>();
+    requests.push(request);
+    return request.promise;
+  });
+  let handle: AgentSessionHandle = {
+    ...session,
+    setModel,
+    state: {
+      ...session.state,
+      harnessId: 'claude',
+      modelSelection: { kind: 'default', resolved: 'sonnet' },
+      models: ['sonnet', 'opus', 'fable'].map((value) => ({ value, displayName: value })),
+    },
+  };
+  installBridge({
+    onDraftFlushRequested: listen, onAgentWorkingFrames: listen, onChatFocus: listen,
+    draftState: pending, draftSave: () => {}, telemetryEvent: () => {},
+  });
+  useWorkspaceStore.setState({ workspace: { workspacePath: '/project' } as never, session: { kind: 'none' } });
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const unmount = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    useWorkspaceStore.setState(beforeWorkspace);
+    window.studio = beforeBridge;
+  };
+  try {
+    await act(async () => root.render(<ChatRegion />));
+    await act(async () => updateSession(handle));
+  } catch (error) {
+    await unmount();
+    throw error;
+  }
+  const rows = (): ComposerModelRow[] => {
+    const footer = panel?.composerSlots?.footer as ReactElement<{
+      children: ReactElement<{ modelRows: ComposerModelRow[] }>;
+    }>;
+    return footer.props.children.props.modelRows;
+  };
+  return {
+    requests,
+    setModel,
+    selected: () => rows().find((row) => row.isSelected)?.value,
+    choose: async (value: string) => {
+      const row = rows().find((candidate) => candidate.value === value);
+      expect(row).toBeDefined();
+      await act(async () => row?.onClick());
+    },
+    publish: async (patch: Partial<AgentSessionHandle['state']>) => {
+      handle = { ...handle, state: { ...handle.state, ...patch } };
+      await act(async () => updateSession(handle));
+    },
+    switchSession: async (workspacePath: string, announcedSessionId?: string) => {
+      handle = {
+        ...handle, sessionCwd: workspacePath, announcedSessionId,
+        state: { ...handle.state, modelSelection: { kind: 'picked', model: 'fable' } },
+      };
+      await act(async () => {
+        useWorkspaceStore.setState({ workspace: { workspacePath } as never });
+        updateSession(handle);
+      });
+    },
+    unmount,
+  };
+}
+
+describe('ChatRegion optimistic model', () => {
+  for (const scope of ['workspace', 'session'] as const) {
+    it.each(['accepted', 'refused', 'rejected'] as const)(`resets a requesting choice on ${scope} change and ignores its late %s completion`, async (outcome) => {
+      const fixture = await mountModelChoices();
+      try {
+        await fixture.choose('opus');
+        if (scope === 'workspace') await fixture.switchSession('/other-project');
+        else await fixture.switchSession('/project', 'next-session');
+        expect(fixture.selected()).toBe('fable');
+        await fixture.choose('opus');
+        const toasts = showToast.mock.calls.length;
+        await act(async () => {
+          if (outcome === 'rejected') fixture.requests[0]?.refuse(new Error('Synthetic old-session rejection'));
+          else fixture.requests[0]?.settle({ accepted: outcome === 'accepted' });
+        });
+        expect(showToast.mock.calls.length).toBe(toasts);
+        expect(fixture.selected()).toBe('opus');
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+        expect(fixture.selected()).toBe('opus');
+        await act(async () => fixture.requests[1]?.settle({ accepted: true }));
+        expect(fixture.selected()).toBe('opus');
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+        expect(fixture.selected()).toBe('fable');
+      } finally {
+        await fixture.unmount();
+      }
+    });
+
+    it(`resets a confirming choice on ${scope} change and preserves a new same-model request`, async () => {
+      const fixture = await mountModelChoices();
+      try {
+        await fixture.choose('opus');
+        await act(async () => fixture.requests[0]?.settle({ accepted: true }));
+        expect(fixture.selected()).toBe('opus');
+        if (scope === 'workspace') await fixture.switchSession('/other-project');
+        else await fixture.switchSession('/project', 'next-session');
+        expect(fixture.selected()).toBe('fable');
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'sonnet' } });
+        expect(fixture.selected()).toBe('sonnet');
+        await fixture.choose('opus');
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+        expect(fixture.selected()).toBe('opus');
+        await act(async () => fixture.requests[1]?.settle({ accepted: true }));
+        expect(fixture.selected()).toBe('opus');
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+        expect(fixture.selected()).toBe('fable');
+      } finally {
+        await fixture.unmount();
+      }
+    });
+  }
+
+  it.each(['refused', 'rejected'] as const)('ignores an old-session %s toast after switching away and back', async (outcome) => {
+    const fixture = await mountModelChoices();
+    try {
+      await fixture.choose('opus');
+      await fixture.switchSession('/other-project', 'other-session');
+      await fixture.switchSession('/project');
+      await fixture.choose('opus');
+      const toasts = showToast.mock.calls.length;
+      await act(async () => {
+        if (outcome === 'rejected') fixture.requests[0]?.refuse(new Error('Synthetic previous-session rejection'));
+        else fixture.requests[0]?.settle({ accepted: false });
+      });
+      expect(showToast.mock.calls.length).toBe(toasts);
+      expect(fixture.selected()).toBe('opus');
+      await act(async () => fixture.requests[1]?.settle({ accepted: false }));
+      expect(fixture.selected()).toBe('fable');
+    } finally {
+      await fixture.unmount();
+    }
+  });
+
+  it('keeps the optimistic row when acceptance precedes event admission', async () => {
+    const fixture = await mountModelChoices();
+    try {
+      expect(fixture.selected()).toBe('sonnet');
+      await fixture.choose('opus');
+      expect(fixture.setModel).toHaveBeenCalledWith('opus');
+      expect(fixture.selected()).toBe('opus');
+      await act(async () => fixture.requests[0]?.settle({ accepted: true }));
+      expect(fixture.selected()).toBe('opus');
+      expect(panel?.state.modelSelection).toEqual({ kind: 'default', resolved: 'sonnet' });
+      await fixture.publish({ models: [...(panel?.state.models ?? [])], modelSelection: { kind: 'default', resolved: 'sonnet' } });
+      expect(fixture.selected()).toBe('opus');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+      expect(fixture.selected()).toBe('opus');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+      expect(fixture.selected()).toBe('fable');
+    } finally {
+      await fixture.unmount();
+    }
+  });
+
+  it('cannot settle from a matching catalog projection while its request is unresolved', async () => {
+    const fixture = await mountModelChoices();
+    try {
+      await fixture.choose('opus');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+      expect(fixture.selected()).toBe('opus');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+      expect(fixture.selected()).toBe('opus');
+      await act(async () => fixture.requests[0]?.settle({ accepted: true }));
+      expect(fixture.selected()).toBe('opus');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+      expect(fixture.selected()).toBe('fable');
+    } finally {
+      await fixture.unmount();
+    }
+  });
+
+  it('settles at acceptance when the intended pick is already projected', async () => {
+    const fixture = await mountModelChoices();
+    try {
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+      await fixture.choose('opus');
+      await act(async () => fixture.requests[0]?.settle({ accepted: true }));
+      expect(fixture.selected()).toBe('opus');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'fable' } });
+      expect(fixture.selected()).toBe('fable');
+    } finally {
+      await fixture.unmount();
+    }
+  });
+
+  it('waits for the picked discriminant when automatic resolves to the same model', async () => {
+    const fixture = await mountModelChoices();
+    try {
+      await fixture.choose('sonnet');
+      await act(async () => fixture.requests[0]?.settle({ accepted: true }));
+      await fixture.publish({ modelSelection: { kind: 'default', resolved: 'fable' } });
+      expect(fixture.selected()).toBe('sonnet');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'sonnet' } });
+      expect(panel?.state.modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+      expect(fixture.selected()).toBe('sonnet');
+      await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
+      expect(fixture.selected()).toBe('opus');
+    } finally {
+      await fixture.unmount();
+    }
+  });
+
+  it.each(['refused', 'rejected'] as const)('rolls back the current request when %s', async (outcome) => {
+    const fixture = await mountModelChoices();
+    try {
+      await fixture.choose('opus');
+      expect(fixture.selected()).toBe('opus');
+      const toasts = showToast.mock.calls.length;
+      await act(async () => {
+        if (outcome === 'rejected') fixture.requests[0]?.refuse(new Error('Synthetic bridge rejection'));
+        else fixture.requests[0]?.settle({ accepted: false });
+      });
+      expect(fixture.selected()).toBe('sonnet');
+      expect(showToast.mock.calls.length).toBe(toasts + 1);
+    } finally {
+      await fixture.unmount();
+    }
+  });
+
+  for (const latest of ['fable', 'opus']) {
+    it.each(['accepted', 'refused', 'rejected'] as const)(`ignores a stale %s request after a newer ${latest} pick`, async (outcome) => {
+      const fixture = await mountModelChoices();
+      try {
+        await fixture.choose('opus');
+        await fixture.choose(latest);
+        const toasts = showToast.mock.calls.length;
+        await act(async () => {
+          if (outcome === 'rejected') fixture.requests[0]?.refuse(new Error('Synthetic stale bridge rejection'));
+          else fixture.requests[0]?.settle({ accepted: outcome === 'accepted' });
+        });
+        expect(fixture.selected()).toBe(latest);
+        expect(showToast.mock.calls.length).toBe(toasts);
+        await fixture.publish({ modelSelection: { kind: 'picked', model: latest } });
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'sonnet' } });
+        expect(fixture.selected()).toBe(latest);
+        await act(async () => fixture.requests[1]?.settle({ accepted: true }));
+        expect(fixture.selected()).toBe(latest);
+        await fixture.publish({ modelSelection: { kind: 'picked', model: latest } });
+        expect(fixture.selected()).toBe(latest);
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'sonnet' } });
+        expect(fixture.selected()).toBe('sonnet');
+      } finally {
+        await fixture.unmount();
+      }
+    });
+
+    it.each(['refused', 'rejected'] as const)(`ignores a stale %s notification after the newer ${latest} pick is accepted and admitted`, async (outcome) => {
+      const fixture = await mountModelChoices();
+      try {
+        await fixture.choose('opus');
+        await fixture.choose(latest);
+        await act(async () => fixture.requests[1]?.settle({ accepted: true }));
+        await fixture.publish({ modelSelection: { kind: 'picked', model: latest } });
+        expect(fixture.selected()).toBe(latest);
+        const toasts = showToast.mock.calls.length;
+        await act(async () => {
+          if (outcome === 'rejected') fixture.requests[0]?.refuse(new Error('Synthetic obsolete bridge rejection'));
+          else fixture.requests[0]?.settle({ accepted: false });
+        });
+        expect(showToast.mock.calls.length).toBe(toasts);
+        expect(fixture.selected()).toBe(latest);
+        await fixture.publish({ modelSelection: { kind: 'picked', model: 'sonnet' } });
+        expect(fixture.selected()).toBe('sonnet');
+      } finally {
+        await fixture.unmount();
+      }
+    });
+  }
+});
 
 describe('ChatRegion', () => {
   it.each(['command-first', 'announcement-first'] as const)('keeps the latest manual draft unsent across a switch: %s', async (order) => {
@@ -359,7 +650,7 @@ describe('ChatRegion', () => {
     useSettingsStore.setState({ isPrimed: true, connectorsNoticeDismissed: false });
     try {
       await act(async () => { root.render(<ChatRegion />); });
-      await act(async () => { updateSession({ ...session, setPermissionMode: setMode, state: { ...session.state, harnessId: 'claude', permissionMode: 'default', permissionModes: ['default', 'acceptEdits', 'auto', 'plan'], connectors: { servers: [] }, models: [{ value: 'opus', displayName: 'Claude Opus' }], model: 'opus' } }); });
+      await act(async () => { updateSession({ ...session, setPermissionMode: setMode, state: { ...session.state, harnessId: 'claude', permissionMode: 'default', permissionModes: ['default', 'acceptEdits', 'auto', 'plan'], connectors: { servers: [] }, models: [{ value: 'opus', displayName: 'Claude Opus' }], modelSelection: { kind: 'picked', model: 'opus' } } }); });
       expect(container.querySelectorAll('[data-testid="chat-connectors"]')).toHaveLength(0);
       expect(container.querySelectorAll('[data-testid="chat-connectors-notice"]')).toHaveLength(0);
       expect(container.querySelectorAll('[data-testid="chat-permission-mode-slot"]')).toHaveLength(1);

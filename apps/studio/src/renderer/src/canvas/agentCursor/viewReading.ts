@@ -11,6 +11,7 @@ export interface ViewFacts {
   landedMove: number | null;
   tip: Point | null;
   windowShown: boolean;
+  selected: OutsideAgentViewAnswer['selected'];
 }
 
 export function readView(requestId: number, facts: ViewFacts): OutsideAgentViewAnswer {
@@ -38,7 +39,7 @@ export function readView(requestId: number, facts: ViewFacts): OutsideAgentViewA
           arrived: facts.landedMove === presence.move,
           onScreen: tip !== null && tip.x >= view.left && tip.x <= view.left + view.width && tip.y >= 0 && tip.y <= view.height,
         };
-  return { requestId, pageId: facts.pageId ?? null, zoom: camera.zoom, visible, inView, cursor, windowShown: facts.windowShown };
+  return { requestId, pageId: facts.pageId ?? null, zoom: camera.zoom, visible, inView, cursor, windowShown: facts.windowShown, selected: facts.selected };
 }
 
 const SETTLE_LIMIT_MS = 2_500;

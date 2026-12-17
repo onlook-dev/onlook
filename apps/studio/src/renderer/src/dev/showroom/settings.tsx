@@ -13,6 +13,7 @@ import {
   IDLE_CLAUDE_SETUP_STATE,
   DEFAULT_NOTIFICATIONS,
   IDLE_CODEX_SETUP_STATE,
+  NO_LAUNCH_CHECK_QUEUED,
   type EffortLevel,
   type HarnessId,
   type ModelChoice,
@@ -20,6 +21,7 @@ import {
 } from '@studio/events';
 import type { SetupDialogFacts } from '../../agent-setup/dialog.js';
 import { SetupDialogView, setupStrings } from '../../agent-setup/SetupDialogHost.js';
+import { useAgentSetupStore } from '../../agent-setup/store.js';
 import { useProjectSetupStore } from '../../project-setup/store.js';
 import { SETTINGS_DIALOG_TESTIDS, SettingsDialogView } from '../../settings/SettingsDialog.js';
 import type { SettingsArea } from '../../settings/settingsDialogStore.js';
@@ -219,6 +221,7 @@ function ModalStill({ id, initial, hasProject = true, snapshot, sheet = false }:
   const [area, setArea] = useState(initial);
   const [isSheetOpen] = useState(() => {
     if (snapshot !== undefined) useProjectSetupStore.setState({ read: { kind: 'ready', snapshot }, ask: 'idle' });
+    useAgentSetupStore.setState({ launchQueue: NO_LAUNCH_CHECK_QUEUED, launchQueueHeard: true });
     return sheet && window.location.hash.includes(id);
   });
   useLayoutEffect(() => {

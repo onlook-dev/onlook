@@ -43,8 +43,48 @@ export class ReportSubmissionError extends Error {
   }
 }
 
+export interface AgentRelayCall {
+  seat: string;
+  kind: 'claude-code' | 'codex' | 'claude-desktop' | 'gemini' | 'other';
+  agentName: string;
+  tool: string;
+  args: Record<string, unknown>;
+}
+
+export interface AgentRelayExecutor {
+  call(call: AgentRelayCall): Promise<unknown>;
+}
+
+export interface AgentRelayDevice {
+  appVersion: string;
+}
+
+export type AgentRelayLink = 'off' | 'down' | 'connected';
+
+export type AgentRelayClientKind = 'claude-code' | 'claude-ai' | 'codex' | 'chatgpt' | 'antigravity' | 'opencode' | 'other';
+
+export interface AgentRelayClient {
+  kind: AgentRelayClientKind;
+  clientId: string;
+  name: string;
+  grantedScopes: string[];
+  /** Milliseconds since the epoch (ONL-3564). */
+  lastUsedAt: number | null;
+}
+
+export interface AgentRelay {
+  attach(executor: AgentRelayExecutor, device: AgentRelayDevice): () => void;
+  link(): AgentRelayLink;
+  onLink(listener: (link: AgentRelayLink) => void): () => void;
+  /** Known before the relay registers (ONL-2765). */
+  serverUrl(): string | undefined;
+  clients(): Promise<AgentRelayClient[]>;
+  revoke(clientId: string): Promise<void>;
+}
+
 export interface OnlookClient {
   github?: import('../github-import/backend.js').GithubBackend;
+  agentRelay?: AgentRelay;
   submitReport?(request: ReportProviderRequest): Promise<ReportFiled>;
   start(): void;
   setSession(signedIn: boolean): void;

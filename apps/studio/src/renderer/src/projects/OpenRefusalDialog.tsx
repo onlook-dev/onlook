@@ -32,7 +32,7 @@ export function OpenRefusalDialog({ reason, onDismiss, isInline }: {
       data-testid="project-open-dialog"
     >
       {reason !== null && <FailureDialogBody
-        title={t('projects.open.title')}
+        title={t(reason === 'at-limit' ? 'tabs.newAtLimitTitle' : 'projects.open.title')}
         body={t(BODY[reason], { max: MAX_PROJECT_TABS })}
         titleId={titleId}
         descriptionId={descriptionId}

@@ -102,6 +102,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
     canceledSuffix: ' — stopped',
     commandCount: '{count} commands', stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed',
     commandsVerb: { running: 'Running {target}', done: 'Ran {target}' },
+    commandsFailed: 'Ran {count} commands, {failed} failed',
     overflow: '+{count} more',
     lineCount: '{count} lines',
   },
@@ -137,6 +138,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
   errorRetryAction: 'Retry',
   noticeStopAndResend: 'Stop and send again',
   delivery: {
+    steering: 'Queued',
     waiting: 'Waiting on the question above',
     refused: 'Refused',
     discarded: 'Not sent, stopped',
@@ -159,6 +161,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
   responseDuration: '{seconds}s',
   responseDurationLong: '{minutes}m {seconds}s',
   turnWaiting: 'Waiting on you',
+  turnCompacting: 'Claude is preparing this conversation…',
   turnWaitingSkip: 'Waiting on you ({skip})',
   turnSkip: 'skip',
   responseTokens: '{count} tokens',
@@ -561,6 +564,7 @@ const state = (
   items,
   touchedFiles: [],
   awaitingApproval: [],
+  modelSelection: { kind: 'default' },
   // No SDK behind this fixture, so nothing can answer `supportedModels()`.
   // Empty is the honest value and renders the pickers disabled.
   models: [],

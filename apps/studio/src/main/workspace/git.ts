@@ -1,15 +1,17 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { pathSpellings } from '../lib/canonical-path.js';
 import type { CliResult } from '../env/cli.js';
 import { runGit, USER_GIT_CONFIG, worktreeGitConfig } from '../env/git.js';
+import { isWindows } from '../env/platform.js';
 import { t } from '@studio/i18n';
 import { wslHostPath, wslProject } from '../env/wsl.js';
 import { projectHasNoHistory } from './store.js';
 import type { CommitReadFailure } from '../telemetry/events.js';
+import { createPrivateIndex } from './private-index.js';
 
 const GIT_TIMEOUT_MS = 20_000;
+const WINDOWS_SOURCE_SETUP_TIMEOUT_MS = 60_000;
 
 export const WORKTREE_TIMEOUT_MS = 120_000;
 
@@ -46,31 +48,14 @@ export interface DiskSnapshot {
 export async function captureDiskSnapshot(sourcePath: string): Promise<DiskSnapshot> {
   const head = await worktreeHead(sourcePath);
   if (head === undefined) throw new Error(t('projects.copy.error.noHead'));
-  const directory = mkdtempSync(join(wslProject(sourcePath) === undefined ? tmpdir() : dirname(sourcePath), 'studio-copy-index-'));
-  const indexPath = join(directory, 'index');
-  const env = { GIT_INDEX_FILE: indexPath };
+  const index = await createPrivateIndex(sourcePath, git, false);
   try {
-    const sourceIndex = await git(sourcePath, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
-    if (!sourceIndex.ok) throw new Error(sourceIndex.err);
-    if (existsSync(sourceIndex.out)) copyFileSync(sourceIndex.out, indexPath);
-    else {
-      const seeded = await git(sourcePath, ['read-tree', head], { env });
-      if (!seeded.ok) throw new Error(seeded.err);
-    }
-    const added = await git(sourcePath, ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'], { env });
-    if (!added.ok) throw new Error(added.err);
-    const refreshed = await git(sourcePath, ['add', '--renormalize', '--', '.', ':(exclude,glob)**/node_modules/**'], { env });
-    if (!refreshed.ok) throw new Error(refreshed.err);
-    const dependencies = await git(sourcePath, ['rm', '-r', '--cached', '--ignore-unmatch', '--', ':(glob)**/node_modules/**'], { env });
-    if (!dependencies.ok) throw new Error(dependencies.err);
-    const tree = await git(sourcePath, ['write-tree'], { env });
-    if (!tree.ok) throw new Error(tree.err);
-    const modes = await git(sourcePath, ['ls-tree', '-r', '--format=%(objectmode)', tree.out]);
-    if (!modes.ok) throw new Error(modes.err);
-    if (modes.out.split('\n').includes('160000')) throw new Error(t('projects.copy.error.submodules'));
-    return { head, tree: tree.out };
+    const tree = await index.capture(true);
+    const modes = await index.run(['ls-tree', '-r', '--format=%(objectmode)', tree]);
+    if (modes.split('\n').includes('160000')) throw new Error(t('projects.copy.error.submodules'));
+    return { head, tree };
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    await index.close();
   }
 }
 
@@ -84,18 +69,24 @@ export async function materializeDiskSnapshot(destination: string, snapshot: Dis
 export async function git(
   cwd: string,
   args: string[],
-  options: { timeoutMs?: number; env?: Record<string, string> } = {},
+  options: { timeoutMs?: number; env?: Record<string, string>; sourceSetup?: true; signal?: AbortSignal } = {},
 ): Promise<GitResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   if (projectHasNoHistory(cwd)) {
     return { ok: false, out: '', err: 'This project has no Git history yet.', timedOut: false, missing: true, exitCode: null };
   }
   const safety = worktreeGitConfig(cwd);
-  const env = { GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', ...(wslProject(cwd) === undefined ? {} : { LC_ALL: 'C' }), ...options.env };
+  const wsl = wslProject(cwd);
+  const defaultTimeoutMs = options.sourceSetup && isWindows() && wsl === undefined ? WINDOWS_SOURCE_SETUP_TIMEOUT_MS : GIT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
+  const env = { GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', ...(wsl === undefined ? {} : { LC_ALL: 'C' }), ...options.env };
   const filters = await runGit(cwd, ['config', '--null', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$'], {
     config: safety,
-    // A caller may only tighten this read: a worktree's own 120s is for the work, not for reading config (ONL-3111).
-    timeoutMs: Math.min(options.timeoutMs ?? GIT_TIMEOUT_MS, GIT_TIMEOUT_MS), env,
+    // The read has its own ceiling: a worktree or large add can take longer than reading config.
+    timeoutMs: Math.min(timeoutMs, defaultTimeoutMs), env, signal,
   });
+  signal?.throwIfAborted();
   if (!filters.ok && filters.exitCode !== 1) return filters;
   const drivers = new Set(filters.out.split('\0').map((entry) => entry.split('\n')[0]?.replace(/\.(clean|smudge|process|required)$/, '')).filter((key): key is string => !!key));
   for (const driver of drivers) {
@@ -115,11 +106,15 @@ export async function git(
     }
   }
   const command = args[0] === 'fetch' ? ['fetch', '--no-auto-maintenance', '--upload-pack=git-upload-pack', ...args.slice(1)] : args;
-  return runGit(cwd, command, {
+  const result = runGit(cwd, command, {
     config: safety,
-    timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
+    timeoutMs, signal,
     env,
     unset: ['GIT_SSH', 'GIT_PROXY_COMMAND', ...(options.env?.['GIT_SSH_COMMAND'] === undefined ? ['GIT_SSH_COMMAND'] : [])],
+  });
+  return signal === undefined ? result : result.then((output) => {
+    signal.throwIfAborted();
+    return output;
   });
 }
 
@@ -370,6 +365,11 @@ export async function renameBranch(worktreePath: string, target: string): Promis
     lastError = moved.err;
   }
   return { ok: false, detail: lastError || `every name from ${target} to ${target}-${String(RENAME_SUFFIX_BOUND)} is taken` };
+}
+
+/** Apart from `currentBranch`, whose undefined is also a read that failed. */
+export async function isOnNoBranch(path: string): Promise<boolean> {
+  return (await git(path, ['symbolic-ref', '--quiet', 'HEAD'])).exitCode === 1;
 }
 
 /** The newest commit's subject that is the branch's own; none when it has nothing past its base, so a row never shows the base's work (ONL-2593). */

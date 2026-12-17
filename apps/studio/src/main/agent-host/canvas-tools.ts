@@ -152,7 +152,7 @@ export interface CanvasToolSinks {
   onRemoveFrame: (request: { frameId: string }) => Promise<RemoveOutcome>;
   onRemoveFrames: (request: { frameIds: string[] }) => Promise<RemoveFramesOutcome>;
   onEvaluateInFrame: (request: { frameId: string; script: string }) => Promise<EvaluateResult>;
-  onCaptureFrame: (request: { frameId: string; mode?: 'live-only'; signal?: AbortSignal }) => Promise<FrameCaptureResult>;
+  onCaptureFrame: (request: { frameId: string; mode?: 'live-only'; setupScript?: string; signal?: AbortSignal }) => Promise<FrameCaptureResult>;
   onReadFrame: (request: { frameId: string; scope: 'view' | 'page' }) => Promise<{ ok: true; text: string } | { ok: false; reason: string }>;
   onUndoCanvas: () => Promise<CanvasHistoryOutcome>;
   onRedoCanvas: () => Promise<CanvasHistoryOutcome>;
@@ -267,8 +267,9 @@ const landingPageArg = (anchors?: 'beside' | 'beside or copy_of') => z
       'on the page the user is currently looking at' +
       (anchors === undefined
         ? '. An id naming no page, or a divider, is refused rather than placed somewhere else.'
-        : `, or — with ${anchors} — on the page ` +
-          'that object lives on. An id naming no page, a divider, or a page other than the anchor’s ' +
+        : `${anchors === 'beside or copy_of' ? ', except copy_of without beside stays on its source page' : ''}. ` +
+          'A beside anchor must be on the destination page. To place on another page, name it explicitly. ' +
+          'An id naming no page, a divider, or a page other than the anchor’s ' +
           'is refused rather than placed somewhere else.'),
   );
 
@@ -679,8 +680,10 @@ export type CreateFrameTool = SdkMcpToolDefinition<typeof fullCreateFrameSchema>
 
 const CREATE_FRAME_DESCRIPTION =
   'Add a frame to the Onlook canvas, so the user can see another page beside the ' +
-  'ones already there. Give a url, or copy_of to duplicate an existing frame. Prefer ' +
-  'beside to place it next to a specific frame; give x/y only when the arrangement ' +
+  'ones already there. Give a url, or copy_of to duplicate an existing frame. Call list_pages ' +
+  'to find the current canvas page, including when it is empty. Keep new work there unless the user ' +
+  'asks for another canvas page. Use beside only with an anchor on the destination page; ' +
+  'omit beside on an empty page. Give x/y only when the arrangement ' +
   'itself is the point. The result reports whether the new frame overlaps another on the ' +
   'same page and, when Onlook can tell, whether it is currently visible';
 
@@ -1398,7 +1401,6 @@ function freshWords(outcome: Extract<FrameCaptureResult, { ok: true }>): string 
 
 export function captureFrameTool(
   onCaptureFrame: CanvasToolSinks['onCaptureFrame'],
-  onEvaluateInFrame: CanvasToolSinks['onEvaluateInFrame'],
   covers = true,
   inProjectChat = true,
 ): CaptureFrameTool {
@@ -1424,19 +1426,16 @@ export function captureFrameTool(
           'works only on the Page the user is looking at.'),
     (inProjectChat ? captureFrameSchema : { frame_id: frameIdArg }) as typeof captureFrameSchema,
     async (args, extra) => {
-      const setup =
-        args.setup_script === undefined
-          ? undefined
-          : await onEvaluateInFrame({ frameId: args.frame_id, script: args.setup_script });
-      if (setup !== undefined && !setup.ok) {
-        return failure(`Onlook did not capture: the setup script could not run: ${setup.reason}`);
-      }
       const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
       const outcome = await onCaptureFrame({
         frameId: args.frame_id,
-        ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const }),
+        ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const, setupScript: args.setup_script }),
         ...(signal === undefined ? {} : { signal }),
       });
+      const setup = outcome.setup;
+      if (setup !== undefined && !setup.ok) {
+        return failure(`Onlook did not capture: the setup script could not run: ${setup.reason}`);
+      }
       const shown = frameShownWords(outcome.shown, inProjectChat ? CLEAR_FRAME_QUOTE_TOOL_NAME : undefined, covers);
       const withShown = (text: string): string => (shown === undefined ? text : `${text} ${shown}`);
       const setupWords = setup === undefined

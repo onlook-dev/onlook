@@ -15,7 +15,11 @@ import {
   type TabStatus,
   type TabsState,
   type WorkspaceCreated,
+  type PreviewAction,
+  type PreviewOpenRequest,
+  type PreviewState,
 } from '@studio/events';
+import { openPreview } from './preview.js';
 import { seatTabFreezer, type TabFreeze } from '../canvas/capture-view.js';
 import { seatTabDrawing } from '../canvas/not-drawing.js';
 import { hiddenViewsDraw } from '../env/headless.js';
@@ -136,6 +140,11 @@ export class TabHost {
     return this.pieces.book.contentsFor(id);
   }
 
+  /** Its page is frozen to save memory, so its renderer runs nothing until it is woken. */
+  isFrozen(id: string): boolean {
+    return this.pieces.book.tabById(id)?.idle?.isFrozen() ?? false;
+  }
+
   activeContents(): WebContents | undefined {
     return this.pieces.book.activeContents();
   }
@@ -153,7 +162,21 @@ export class TabHost {
   }
 
   reload(id: string): void {
+    if (this.pieces.book.previews.has(id)) { this.actOnPreview(id, { kind: 'reload' }); return; }
     this.pieces.views.reload(id);
+  }
+
+  openPreview(sender: WebContents, request: PreviewOpenRequest): boolean { return openPreview(this.pieces.book, this.pieces.activation, sender, request); }
+  isAttachedPreview(id: string): boolean { return this.pieces.book.previews.get(id)?.surface.placement === 'attached'; }
+  actOnPreview(id: string, action: PreviewAction): void { this.pieces.activation.actOnPreview(id, action); }
+  previewState(senderId: number): PreviewState | null { return [...this.pieces.book.previews.values()].find(record => record.surface.senderId === senderId)?.surface.state() ?? null; }
+  previewAction(senderId: number, action: PreviewAction): void {
+    const record = [...this.pieces.book.previews.values()].find(candidate => candidate.surface.senderId === senderId);
+    if (record !== undefined) this.actOnPreview(record.id, action);
+  }
+
+  refreshPreviewRecovery(worktreePath: string): void {
+    for (const record of this.pieces.book.previews.values()) record.surface.refreshRecovery(worktreePath);
   }
 
   /** Armed once the window is up, and with it the warming of the Tabs a relaunch restored cold. */
@@ -163,6 +186,7 @@ export class TabHost {
   }
 
   beginQuit(): void {
+    this.pieces.activation.disposePreviews();
     this.pieces.presentation.cancelRestoration();
     this.pieces.window.beginQuit();
     this.pieces.presentation.clearPresentDeadline();
@@ -230,8 +254,12 @@ export class TabHost {
     return this.pieces.opener.openBackground(createFrom, method);
   }
 
-  revealWorkspace(target: TabLinkTarget): boolean {
-    return this.pieces.opener.revealWorkspace(target);
+  revealWorkspace(workspacePath: string): boolean {
+    return this.pieces.opener.revealWorkspace(workspacePath);
+  }
+
+  revealLink(target: TabLinkTarget): boolean {
+    return this.pieces.opener.revealLink(target);
   }
 
   /** The person's own press is still waking a Tab, so an agent's reveal would be dropped. */
@@ -248,10 +276,13 @@ export class TabHost {
   }
 
   closeActive(): void {
+    const selected = this.pieces.activation.selection;
+    if (selected?.kind === 'preview') { this.pieces.activation.closePreview(selected.id); return; }
     this.pieces.closer.closeActive();
   }
 
   requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
+    if (this.pieces.activation.closePreview(id)) return Promise.resolve(true);
     return this.pieces.closer.requestClose(id, method);
   }
 
@@ -331,7 +362,7 @@ export class TabHost {
     if (!this.window.isFocused()) return false;
     if ('windowId' in source) {
       if (source.windowId !== this.window.id) return false;
-    } else if (source.viewId !== this.chromeContents.id && source.viewId !== this.activeContents()?.id) {
+    } else if (source.viewId !== this.chromeContents.id && source.viewId !== this.activeContents()?.id && ![...this.pieces.book.previews.values()].some(record => record.surface.senderId === source.viewId || record.surface.pageId === source.viewId)) {
       return false;
     }
     if (command.kind === 'new') {
@@ -340,8 +371,10 @@ export class TabHost {
     } else if (command.kind === 'reopen') {
       this.reopenClosed();
     } else {
-      const id = tabTarget(this.state().tabs, this.pieces.book.selectedId, command);
-      if (id === undefined || id === this.pieces.book.selectedId) return true;
+      const activeId = this.state().activeId;
+      const state = this.state();
+      const id = tabTarget(state.tabs, activeId, command, state.previews);
+      if (id === undefined || id === activeId) return true;
       this.activate(id, command.kind === 'jump' ? 'hotkey_jump' : 'hotkey_cycle');
       this.pieces.chordHint.noteSwap();
     }

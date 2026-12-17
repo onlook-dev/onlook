@@ -1,13 +1,16 @@
 import { realpathSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
+import { createServer } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, spyOn } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { createWorkActivity } from '../background-work/activity.js';
+import { runChildOutput } from '../env/child.js';
 import { StarterFailure } from './failure.js';
-import { isPortHeld } from './port.js';
+import { isPortHeld, starterPortCandidates } from './port.js';
 import { createStarterRunner, type StarterChildLike, type StarterRunnerDeps } from './runner.js';
 import { writeScaffold } from './scaffold.js';
+import { occupiedWslStarterPorts } from './wsl.js';
 
 afterEach(cleanupTempFixtures);
 
@@ -19,6 +22,127 @@ function deadChild(onKill: () => void): EventEmitter & StarterChildLike {
   });
   return child;
 }
+
+it.each([
+  ['starts a WSL draft on another port when only WSL detects an address conflict', 'conflict'],
+  ['starts a WSL draft when every probe bind fails without an address conflict', 'bind-error'],
+  ['starts a WSL draft when the port probe cannot launch', 'ENOENT'],
+  ['starts a WSL draft when the port probe times out', 'timeout'],
+  ['starts a WSL draft when the port probe exits unsuccessfully', 'non-zero'],
+  ['starts a WSL draft when the port probe returns empty output', 'empty'],
+  ['starts a WSL draft when the port probe returns malformed output', 'malformed'],
+  ['starts a WSL draft when the port probe returns an invalid port list', 'invalid-ports'],
+] as const)('%s', async (_name, outcome) => {
+  const root = makeStateRoot({ name: 'starter-wsl-port' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const listener = createServer();
+  await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
+  listener.unref();
+  const address = listener.address();
+  if (!address || typeof address === 'string') throw new Error('expected a TCP address');
+  await new Promise<void>((resolve) => listener.close(() => resolve()));
+
+  const child = deadChild(() => child.emit('exit', 0));
+  let probeOutput: string | undefined;
+  const runner = createStarterRunner({
+    occupiedRuntimePorts: (cwd, preferred, signal) => occupiedWslStarterPorts(cwd, preferred, signal, async (bin, args, options) => {
+      expect(options.timeout).toBe(3_000);
+      expect(options.signal).toBe(signal);
+      switch (outcome) {
+        case 'conflict': return { stdout: JSON.stringify([address.port]), stderr: '' };
+        case 'empty': return { stdout: '', stderr: '' };
+        case 'malformed': return { stdout: 'not JSON', stderr: '' };
+        case 'invalid-ports': return { stdout: JSON.stringify([...starterPortCandidates(preferred), '4700']), stderr: '' };
+        case 'ENOENT': throw Object.assign(new Error('launch failed'), { code: 'ENOENT' });
+        case 'timeout': throw Object.assign(new Error('timed out'), { killed: true, signal: 'SIGKILL' });
+        case 'non-zero': throw Object.assign(new Error('tool unavailable'), { code: 127, stdout: JSON.stringify([...starterPortCandidates(preferred)]) });
+        case 'bind-error': {
+          const preload = `import { Server } from 'node:net';
+            Server.prototype.listen = function () {
+              queueMicrotask(() => this.emit('error', Object.assign(new Error('permission denied'), { code: 'EACCES' })));
+              return this;
+            };`;
+          const result = await runChildOutput(bin, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, ...args], { ...options, env: { ...process.env } });
+          probeOutput = result.stdout;
+          return result;
+        }
+      }
+    }),
+    env: async () => ({}),
+    fork: (_modulePath, { env }) => {
+      queueMicrotask(() => child.stdout!.emit('data', `starter ready http://127.0.0.1:${env['PORT']}\n`));
+      return child;
+    },
+  });
+  try {
+    const port = await runner.spawn(root, address.port);
+    if (outcome === 'conflict') expect(port).not.toBe(address.port);
+    else expect(port).toBe(address.port);
+    if (outcome === 'bind-error') expect(probeOutput).toBe('[]');
+    expect(runner.portFor(root)).toBe(port);
+  } finally {
+    await runner.stop(root);
+    runner.dispose();
+  }
+});
+
+it('stopping during a WSL port check cannot launch or clear a newer start', async () => {
+  const root = makeStateRoot({ name: 'starter-wsl-stop' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const stale = Promise.withResolvers<ReadonlySet<number>>();
+  const current = Promise.withResolvers<ReadonlySet<number>>();
+  const signals: AbortSignal[] = [];
+  const child = deadChild(() => child.emit('exit', 0));
+  const ports: string[] = [];
+  const runner = createStarterRunner({
+    occupiedRuntimePorts: (_cwd, _preferred, signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? stale.promise : current.promise;
+    },
+    pickPort: async (preferred) => preferred!,
+    env: async () => ({}),
+    fork: (_modulePath, { env }) => {
+      ports.push(env['PORT']!);
+      queueMicrotask(() => child.stdout!.emit('data', `starter ready http://127.0.0.1:${env['PORT']}\n`));
+      return child;
+    },
+  });
+  try {
+    const first = runner.spawn(root, 4717).catch((error: unknown) => error);
+    expect(runner.running()).toEqual([realpathSync(root)]);
+    await runner.stop(root);
+    expect(runner.running()).toEqual([]);
+    const second = runner.spawn(root, 4718);
+    stale.resolve(new Set());
+    expect(await first).toMatchObject({ name: 'AbortError' });
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, false]);
+    expect(runner.spawn(root)).toBe(second);
+    current.resolve(new Set());
+    expect(await second).toBe(4718);
+    expect(ports).toEqual(['4718']);
+    expect(isPortHeld(4717)).toBe(false);
+  } finally {
+    await runner.stop(root);
+    runner.dispose();
+  }
+});
+
+it('reports no free port without launching when WSL refuses the whole starter range', async () => {
+  const root = makeStateRoot({ name: 'starter-wsl-occupied' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const runner = createStarterRunner({
+    occupiedRuntimePorts: async () => new Set(starterPortCandidates()),
+    env: async () => ({}),
+    fork: () => { throw new Error('unexpected starter launch'); },
+  });
+  try {
+    const result = await runner.spawn(root).catch((error: unknown) => error);
+    expect(result).toMatchObject({ failureCause: 'no_free_port' });
+    expect(runner.running()).toEqual([]);
+  } finally {
+    runner.dispose();
+  }
+});
 
 it('a starter that exits before its ready line says so with its exit code', async () => {
   const root = makeStateRoot({ name: 'starter-exit' });

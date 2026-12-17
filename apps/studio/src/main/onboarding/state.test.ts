@@ -114,6 +114,16 @@ it('recovers from a local crash without an analytics identity and clears the sam
   afterQuit?.clear();
 });
 
+it('resumes at the agent apps step after a restart', () => {
+  useOwnStateRoot('onboarding-agent-apps');
+  saveOnboardingProgress({ resumeAt: 'agent-apps' });
+  resetOnboardingCache();
+  prepareOnboardingRecovery(true);
+  expect(readOnboardingState()).toEqual({ hasOnboarded: false, resumeAt: 'agent-apps' });
+  completeOnboarding({});
+  resetOnboardingCache();
+});
+
 it('rejects malformed and late onboarding checkpoints and respects forced runs', () => {
   const root = useOwnStateRoot('onboarding-progress-validation');
   saveOnboardingProgress({ resumeAt: 'private text', harness: 'private text' } as never);

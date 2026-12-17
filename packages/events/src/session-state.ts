@@ -33,12 +33,41 @@ export const emptyState: SessionState = {
   items: [],
   touchedFiles: [],
   awaitingApproval: [],
+  modelSelection: { kind: 'default' },
   models: [],
   permissionModes: [],
   lastSeq: 0,
 };
 
 type UserRow = Extract<TranscriptItem, { kind: 'user' }>;
+
+function advanceTurnProgress(progress: SessionState['turnProgress'], event: StudioEvent): SessionState['turnProgress'] {
+  if (event.type === 'turn.started') return { turnId: event.turnId, phase: 'pending' };
+  if (progress === undefined) return undefined;
+  switch (event.type) {
+    case 'turn.status': {
+      if (event.turnId !== progress.turnId || progress.phase === 'responding') return progress;
+      const phase = event.status === 'compacting' ? 'compacting' : 'pending';
+      return phase === progress.phase ? progress : { turnId: progress.turnId, phase };
+    }
+    case 'turn.ended':
+      return event.turnId === progress.turnId ? undefined : progress;
+    case 'session.ended':
+    case 'session.error':
+      return undefined;
+    case 'text.delta':
+    case 'thinking.delta':
+      return event.delta.length > 0 && progress.phase !== 'responding' ? { ...progress, phase: 'responding' } : progress;
+    case 'text.end':
+    case 'thinking.end':
+      return event.text.length > 0 && progress.phase !== 'responding' ? { ...progress, phase: 'responding' } : progress;
+    case 'tool.start':
+    case 'permission.requested':
+      return progress.phase === 'responding' ? progress : { ...progress, phase: 'responding' };
+    default:
+      return progress;
+  }
+}
 
 const structures = new WeakMap<readonly TranscriptItem[], readonly TranscriptItem[]>();
 
@@ -104,6 +133,7 @@ export function createSessionProjection(): SessionProjection {
     streamingIndices.add(items.length);
   };
   let openToolGroup: number | null = null;
+  let activeToolTurn: { id: string; groups: number[] } | undefined;
   /** Keyed per stream: sub-agent blocks interleave with the root's, and one shared index left two parallel `Task` thoughts settling each other. */
   const openThinking = new Map<string, number>();
   const streamKey = (parentToolUseId?: string): string => parentToolUseId ?? 'root';
@@ -112,9 +142,11 @@ export function createSessionProjection(): SessionProjection {
   let turnHasPrompt = false;
   let turnPromptId: string | undefined;
   let turnHasErrorRow = false;
+  let pendingSuggestion: { turnId: string; rowIndex: number } | undefined;
   /** Kept past `turn.ended`: a failed result's `session.error` follows the end (ONL-2187). */
   let currentTurnId: string | undefined;
   let lastUserTurnId: string | undefined;
+  let usageErrorId: string | undefined;
   /** A dismissal interrupts its turn to end it, which is not a stop to resume (ONL-2901). */
   let dismissedSinceUser = false;
   const userRows = new Map<string, number>();
@@ -169,6 +201,7 @@ export function createSessionProjection(): SessionProjection {
   state = { ...state };
   for (const e of events) {
     state.lastSeq = e.seq;
+    state.turnProgress = advanceTurnProgress(state.turnProgress, e);
     if (AGENT_ACTIVITY.has(e.type)) {
       state.retrying = undefined;
       state.retryingSince = undefined;
@@ -176,9 +209,10 @@ export function createSessionProjection(): SessionProjection {
     }
     switch (e.type) {
       case 'session.started':
+        usageErrorId = undefined;
         state.sessionId = e.sessionId;
         state.cwd = e.cwd;
-        state.model = e.model;
+        if (e.modelSelection !== undefined) state.modelSelection = e.modelSelection;
         // Guarded: a re-announced session that omits these must not blank a value a prior event set.
         if (e.harnessId !== undefined) state.harnessId = e.harnessId;
         if (e.permissionMode !== undefined) state.permissionMode = e.permissionMode;
@@ -195,7 +229,7 @@ export function createSessionProjection(): SessionProjection {
         if (e.skills !== undefined) state.skills = e.skills;
         if (e.skillsUnavailable !== undefined) state.skillsUnavailable = e.skillsUnavailable;
         if (e.models !== undefined) state.models = e.models;
-        if (e.model !== undefined) state.model = e.model;
+        if (e.modelSelection !== undefined) state.modelSelection = e.modelSelection;
         // `effort: null` clears the level; `undefined` leaves it.
         if (e.effort !== undefined) state.effort = e.effort ?? undefined;
         if (e.permissionMode !== undefined) state.permissionMode = e.permissionMode;
@@ -203,6 +237,8 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.ended':
+        pendingSuggestion = undefined;
+        activeToolTurn = undefined;
         if (e.reason === 'interrupted') state.interrupted = !dismissedSinceUser;
         else if (e.reason === 'error') state.interrupted = false;
         else state.interrupted ??= false;
@@ -212,6 +248,8 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.boundary':
+        pendingSuggestion = undefined;
+        activeToolTurn = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         appendItem({ kind: 'boundary', id: e.eventId, message: e.message });
@@ -225,10 +263,12 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.error':
+        pendingSuggestion = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         // The sign-in card, or codex's banner, renders a failure a sign-in can fix (ONL-2187, ONL-2114, ONL-2491); one Claude death raises two errors, one card.
         if (!isSignInFixable(e.code) && !(turnHasPrompt && turnHasErrorRow)) {
+          usageErrorId = e.eventId;
           appendItem({
             kind: 'error',
             id: e.eventId,
@@ -245,7 +285,15 @@ export function createSessionProjection(): SessionProjection {
         if (currentTurnId !== undefined) state.failedTurn = { turnId: currentTurnId, code: e.code };
         break;
 
+      case 'turn.status':
+      case 'turn.files':
+        break;
+
       case 'turn.started':
+        if (pendingSuggestion?.turnId !== e.turnId) pendingSuggestion = undefined;
+        if (activeToolTurn?.id !== e.turnId) {
+          activeToolTurn = { id: e.turnId, groups: [] };
+        }
         state.interrupted = false;
         dismissedSinceUser = false;
         state.error = undefined;
@@ -290,6 +338,9 @@ export function createSessionProjection(): SessionProjection {
           closeToolGroup();
           settleThinking(undefined, true);
           if (e.messageId !== undefined) userRows.set(e.messageId, items.length);
+          if (row.origin === 'suggestion' && !joinsTurn && !row.hidden && row.delivery === undefined) {
+            pendingSuggestion = { turnId: e.turnId, rowIndex: items.length };
+          }
           appendItem(row);
         }
         turnPrompt = resendOf(row);
@@ -397,6 +448,7 @@ export function createSessionProjection(): SessionProjection {
           kind: e.kind,
           title: e.title,
           target: e.target,
+          ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
           status: e.status,
           displayStatus: e.status,
           input: e.input,
@@ -409,6 +461,7 @@ export function createSessionProjection(): SessionProjection {
             kind: e.kind,
             title: e.title,
             target: e.target,
+            ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
           });
           break;
         }
@@ -418,6 +471,7 @@ export function createSessionProjection(): SessionProjection {
         if (openToolGroup == null) {
           settleThinking(e.parentToolUseId);
           openToolGroup = items.length;
+          activeToolTurn?.groups.push(openToolGroup);
           appendItem({ kind: 'tools', id: e.eventId, calls: [view] });
         } else {
           const g = items[openToolGroup];
@@ -438,6 +492,7 @@ export function createSessionProjection(): SessionProjection {
           ...(e.input !== undefined ? { input: e.input } : {}),
           ...(e.title ? { title: e.title } : {}),
           ...(e.target ? { target: e.target } : {}),
+          ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
         });
         break;
       }
@@ -469,6 +524,7 @@ export function createSessionProjection(): SessionProjection {
           title: e.title,
           description: e.description,
           decisionReason: e.decisionReason,
+          deletePaths: e.deletePaths,
           options: e.options,
           questions: e.questions,
           destructiveClass: e.destructiveClass,
@@ -489,7 +545,26 @@ export function createSessionProjection(): SessionProjection {
       }
 
       case 'turn.ended': {
-        state.interrupted = e.stopReason === 'interrupted' && !dismissedSinceUser;
+        const turnSucceeded = e.isError !== true && (e.stopReason === 'completed' || e.stopReason === 'success' || e.stopReason === 'end_turn');
+        if (pendingSuggestion?.turnId === e.turnId) {
+          const { rowIndex } = pendingSuggestion;
+          pendingSuggestion = undefined;
+          const row = items[rowIndex];
+          if (row?.kind === 'user' && row.delivery === undefined && turnSucceeded) {
+            replaceItem(rowIndex, { ...row, suggestionOutcome: 'succeeded' });
+          }
+        }
+        if (activeToolTurn?.id === e.turnId) {
+          if (turnSucceeded) {
+            for (const index of activeToolTurn.groups) {
+              const group = items[index];
+              if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true }, false);
+              if (openToolGroup === index) closeToolGroup();
+            }
+          }
+          activeToolTurn = undefined;
+        }
+        state.interrupted = (e.stopReason === 'interrupted' || e.stopReason === 'aborted') && !dismissedSinceUser;
         // No cumulative cost is projected: the SDK's `total_cost_usd` restarts on a resumed session.
         state.isStreaming = false;
         state.turnStartedAt = undefined;
@@ -526,11 +601,27 @@ export function createSessionProjection(): SessionProjection {
         turnTextIndices = [];
         break;
       }
+      case 'usage.account':
+        if (state.usageAccount === e.account) break;
+        if (state.usageAccount !== undefined || e.account === null) usageErrorId = undefined;
+        state.usageAccount = e.account;
+        state.limits = [];
+        delete state.limitsAvailability;
+        for (const [index, item] of items.entries()) {
+          if (item.kind === 'error' && item.limit?.resetsAt !== undefined) {
+            replaceItem(index, { ...item, limit: { window: item.limit.window } });
+          }
+        }
+        break;
       case 'usage.limits':
-        state.limits = [...new Map([...(state.limits ?? []), ...e.windows].map((window) => [window.kind, window])).values()];
+        if (state.usageAccount !== e.account) break;
+        state.limits = e.availability === undefined
+          ? [...new Map([...(state.limits ?? []), ...e.windows].map((window) => [window.kind, window])).values()]
+          : e.windows;
+        state.limitsAvailability = e.availability ?? 'available';
         {
           const last = items[items.length - 1];
-          if (last?.kind === 'error' && isLimitShaped(last.code, last.apiErrorStatus) && last.limit?.window === 'unknown') {
+          if (last?.kind === 'error' && last.id === usageErrorId && isLimitShaped(last.code, last.apiErrorStatus) && last.limit?.window === 'unknown') {
             replaceItem(items.length - 1, { ...last, limit: rateLimitHit(state.limits, e.ts / 1000) });
           }
         }

@@ -24,7 +24,7 @@ export const restingInsets = (rest: { view: LeftPanelView; panels: PanelsState }
   left: leftOverlayWidth(rest.view, rest.panels) + FIT_MARGIN,
   right: rest.panels.end + FIT_MARGIN,
   top: REGION.topBar + REGION.modeBand + FIT_MARGIN,
-  bottom: FIT_MARGIN,
+  bottom: REGION.canvasToolbar + FIT_MARGIN,
 });
 
 export const restingFitOptions = (rest: { view: LeftPanelView; panels: PanelsState }) => {
@@ -73,7 +73,7 @@ export function cameraRevealingNode(
     x: camera.x + shift(camera.x + node.x * camera.zoom, node.width * camera.zoom,
       cover.start + FIT_MARGIN, pane.width - cover.end - FIT_MARGIN),
     y: camera.y + shift(camera.y + node.y * camera.zoom, node.height * camera.zoom,
-      REGION.topBar + REGION.modeBand + FIT_MARGIN, pane.height - FIT_MARGIN),
+      REGION.topBar + REGION.modeBand + FIT_MARGIN, pane.height - REGION.canvasToolbar - FIT_MARGIN),
   };
 }
 

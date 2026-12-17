@@ -2303,6 +2303,27 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
     }
   });
 
+  it('keeps setup exception contents in the tool response and out of capture logs', async () => {
+    const root = useOwnWorkspaceRoot('capture-setup-log');
+    const worktree = join(root, 'repo', 'a');
+    const detail = 'synthetic page-only exception';
+    const capture = spyOn(captureGate, 'captureFrame').mockResolvedValue({
+      ok: false, failure: 'script_error', reason: 'the setup script could not run', setup: { ok: false, reason: detail },
+    });
+    try {
+      await openCanvasForProject(worktree);
+      const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
+      if (!made.ok) throw new Error(made.reason);
+      const result = await captureAgentFrame(worktree, made.node.id, undefined, { setupScript: 'throw new Error()' });
+      expect(result.setup).toEqual({ ok: false, reason: detail });
+      expect(JSON.stringify(peekLinesForTesting())).not.toContain(detail);
+      expect(peekLinesForTesting().some((line) => line.msg === 'capture_frame failed')).toBe(true);
+    } finally {
+      capture.mockRestore();
+      await flushCanvas();
+    }
+  });
+
   it('records a fresh off-page screenshot without logging the Frame or its contents', async () => {
     const root = useOwnWorkspaceRoot('capture-log-off-page');
     const worktree = join(root, 'repo', 'a');
@@ -2372,7 +2393,7 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   }
 
   it('gets a fresh screenshot of its saved URL, and the result says why', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('minimized') });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'onlook_failed', reason: notDrawingReason('minimized') });
     const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-fresh');
@@ -2391,7 +2412,7 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   });
 
   it('is refused with a setup script, which only the live Frame can run, and names the fresh load as what is left', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('background-tab') });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'onlook_failed', reason: notDrawingReason('background-tab') });
     const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-live-only');
@@ -2408,8 +2429,8 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   });
 
   it('gives both reasons when the fresh load fails too', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('off-screen') });
-    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: false, reason: 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading.' });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'onlook_failed', reason: notDrawingReason('off-screen') });
+    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: false, failure: 'page_not_responding', reason: 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading.' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-both-fail');
       const revealed: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null, stalledStep: 'capture' };
@@ -2426,7 +2447,7 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   });
 
   it('is never stood in for when the live capture fails for any other reason', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: 'FRAME_VIEW_BUSY: the person is moving the canvas' });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'person_busy', reason: 'FRAME_VIEW_BUSY: the person is moving the canvas' });
     const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-other');
@@ -3798,6 +3819,47 @@ describe('the agent reaches every page (ONL-2488)', () => {
     if (refused.ok) throw new Error('expected a refusal');
     expect(refused.reason).toContain('pg_gone');
     expect(nodeIds((await canvasSnapshotFor(worktree)).doc)).toEqual([]);
+  });
+
+  it('never lets a beside anchor move new work off the current canvas page', async () => {
+    const { worktree, docId, first } = await project('current-page-beside');
+    const anchor = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000', name: 'Overview' });
+    if (!anchor.ok) throw new Error(anchor.reason);
+    const page = await applyAgentCreatePage(worktree, { name: 'Plans' });
+    if (!page.ok) throw new Error(page.reason);
+    await setCanvasCurrentPage(docId, page.page.id);
+    const before = nodeIds((await canvasSnapshotFor(worktree)).doc);
+
+    const misplaced = await applyAgentCreateFrame(worktree, {
+      url: 'http://localhost:3000/plans', beside: anchor.node.id,
+    });
+    expect(misplaced.ok).toBe(false);
+    expect(nodeIds((await canvasSnapshotFor(worktree)).doc)).toEqual(before);
+
+    const placed = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000/plans' });
+    if (!placed.ok) throw new Error(placed.reason);
+    expect(placed.node.pageId).toBe(page.page.id);
+
+    const samePage = await applyAgentCreateFrame(worktree, {
+      url: 'http://localhost:3000/details', beside: placed.node.id,
+    });
+    if (!samePage.ok) throw new Error(samePage.reason);
+    expect(samePage.node.pageId).toBe(page.page.id);
+
+    const explicit = await applyAgentCreateFrame(worktree, {
+      url: 'http://localhost:3000/overview', beside: anchor.node.id, pageId: first,
+    });
+    if (!explicit.ok) throw new Error(explicit.reason);
+    expect(explicit.node.pageId).toBe(first);
+    const copied = await applyAgentCreateFrame(worktree, { fromFrameId: anchor.node.id });
+    if (!copied.ok) throw new Error(copied.reason);
+    expect(copied.node.pageId).toBe(first);
+    const moved = await applyAgentMoveNodesToPage(worktree, { nodeIds: [copied.node.id], pageId: page.page.id });
+    if (!moved.ok) throw new Error(moved.reason);
+    const afterCopy = (await canvasSnapshotFor(worktree)).doc;
+    expect(afterCopy?.nodes[copied.node.id]?.pageId).toBe(page.page.id);
+    expect(afterCopy?.nodes[anchor.node.id]?.pageId).toBe(first);
+    expect((await canvasPagedSnapshotFor(worktree)).currentPageId).toBe(page.page.id);
   });
 
   it('reads every page, with a stack dense inside each and no overlap from another', async () => {

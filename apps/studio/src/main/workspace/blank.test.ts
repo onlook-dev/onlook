@@ -124,6 +124,40 @@ function importedOnDisk(name: string): WorkspaceCreated {
 
 
 describe('claim + init + cut — the happy path up to registration', () => {
+  it.each(['blank', 'copied'] as const)('refuses a successful silent cut when the project folder is missing and commit reads are empty (%s)', async (origin) => {
+    useOwnWorkspaceRoot('silent-cut');
+    const claimed = claimBlankBucket();
+    if (!claimed.ok) throw new Error(claimed.reason);
+    const plan = { ...constructBlankPlan(claimed.claim), origin };
+    const silent: GitResult = { ok: true, out: '', err: '', timedOut: false, missing: false, exitCode: 0 };
+    const add = spyOn(workspaceGit, 'addWorktree').mockResolvedValue(silent);
+    const read = spyOn(workspaceGit, 'readCommit').mockResolvedValue({ kind: 'failed', reason: 'command-failed' });
+    const remove = spyOn(workspaceGit, 'removeWorktree').mockResolvedValue(silent);
+    const removeBranch = spyOn(workspaceGit, 'deleteBranch').mockResolvedValue(silent);
+    const reported: GitResult[] = [];
+    try {
+      const created = await createWorkspaceFromPlan(plan, (result) => reported.push(result));
+
+      expect(created).toMatchObject({ ok: false, reason: 'create-failed' });
+      if (created.ok) throw new Error('a missing project folder was accepted');
+      expect(created.detail).toContain('Git');
+      expect(created.detail).toContain('try again');
+      expect(reported).toHaveLength(1);
+      expect(reported[0]).toMatchObject({ ok: false, exitCode: 0, timedOut: false, missing: false });
+      if (origin === 'copied') expect(created).toHaveProperty('copyFailure', { step: 'worktree_cut', cause: 'git_failed' });
+      else expect(created).not.toHaveProperty('copyFailure');
+      expect(remove).toHaveBeenCalledWith(plan.sourceRepoRoot, plan.workspacePath);
+      expect(removeBranch).toHaveBeenCalledWith(plan.sourceRepoRoot, plan.branchName);
+      expect(existsSync(plan.workspacePath)).toBe(false);
+      expect(knownProject(plan.workspacePath)).toBeUndefined();
+    } finally {
+      add.mockRestore();
+      read.mockRestore();
+      remove.mockRestore();
+      removeBranch.mockRestore();
+    }
+  });
+
   it('reports a cut git refused, with the result git gave', async () => {
     useOwnWorkspaceRoot('cut-refused');
     const claimed = claimBlankBucket();

@@ -21,7 +21,7 @@ afterEach(async () => {
 
 it('keeps the parked panels through a new or cold project’s first account-boundary load', async () => {
   let acknowledgements = 0;
-  installBridge({ uiReady: () => { acknowledgements += 1; }, onPanelsChanged: () => () => {} });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => { acknowledgements += 1; }, onPanelsChanged: () => () => {} });
   usePanelsStore.setState({ sidebar: 333, end: 411 });
   let release!: (module: { default: () => React.JSX.Element }) => void;
   const Boundary = lazy(() => new Promise<{ default: () => React.JSX.Element }>(resolve => { release = resolve; }));

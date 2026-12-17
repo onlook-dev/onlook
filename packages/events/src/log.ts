@@ -1,7 +1,7 @@
 export const LOG_LEVELS = ['debug', 'info', 'warn', 'error'] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
-export type LogProcess = 'tab' | 'chrome' | 'task-manager';
+export type LogProcess = 'tab' | 'chrome' | 'task-manager' | 'preview';
 
 export interface RendererLogLine {
   process: LogProcess;

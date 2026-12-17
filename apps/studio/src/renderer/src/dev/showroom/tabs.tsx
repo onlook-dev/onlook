@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { GIT_PILL_SHIPPED_DEFAULTS, IDLE_UPDATE_STATE, MAX_PROJECT_TABS, PANEL_DEFAULTS, type UpdateState } from '@studio/events';
 import { MEASUREMENT_FIXTURES, row } from '@studio/git-ui/measurement-fixtures';
 
@@ -10,11 +10,23 @@ import { TAB_HEIGHT } from '../../chrome/tabs/geometry.js';
 import { TabStrip, type TabStripProps } from '../../chrome/tabs/TabStrip.js';
 import { TabPreviewCard } from '../../chrome/tabs/TabPreviewCard.js';
 import type { StudioTab } from '../../chrome/tabs/Tab.js';
+import { Preview } from '../../chrome/preview/Preview.js';
+import type { PreviewState } from '@studio/events';
+import { FrameToolbar } from '../../canvas/frame/FrameToolbar.js';
+import { seedFlags } from '../../flags/store.js';
 import { Focused, noop, type Category, type Gallery } from './Showroom.js';
 
 const ACTIVE_NAME = 'Website refresh 2026 – making';
 const WORKING_NAME = 'ONL-1543 - Expand the chat to';
 const REST_NAME = 'ONL-4043 - Revamp the guard';
+
+function PreviewFrameEntry({ state }: { state: 'default' | 'hover' | 'focus' }): React.JSX.Element {
+  useEffect(() => { seedFlags({ 'preview-window': true }); return () => seedFlags(); }, []);
+  const toolbar = <div style={{ width: 760, height: 60, paddingTop: 12 }}><FrameToolbar frameId="preview-frame"
+    data={{ name: 'Home', title: 'Home', homeUrl: 'http://localhost:3000/', currentUrl: 'http://localhost:3000/', health: 'live', canGoBack: false, canGoForward: false }}
+    webviewRef={{ current: null }} isAddressOccluded={false} compact={false} isAccented={false} hasControls needsRecovery={false} onRefresh={noop} onAddressEditChange={noop} refreshNonce={0} /></div>;
+  return state === 'default' ? toolbar : <Focused selector="[data-testid='frame-preview']" hover={state === 'hover'}>{toolbar}</Focused>;
+}
 
 function tab(id: string, name: string, isWorking = false): StudioTab {
   return isWorking ? { id, name, isWorking } : { id, name };
@@ -113,6 +125,17 @@ function MenuSwapStrip(): React.JSX.Element {
 }
 
 const CATEGORIES: Category[] = [
+  {
+    id: 'preview', title: 'Preview', stories: [
+      ...(['default', 'hover', 'focus'] as const).map(state => ({ id: `preview-entry-${state}`, title: `Frame · ${state}`, wide: true, render: () => <PreviewFrameEntry state={state} /> })),
+      ...(['ready', 'loading', 'failed'] as const).flatMap(phase => (['attached', 'detached'] as const).map(placement => ({
+        id: `preview-${placement}-${phase}`, title: `${placement} · ${phase}`, wide: true,
+        render: () => <div style={{ width: 1000, height: 500, overflow: 'hidden' }}><Preview state={{ id: 'preview-1', name: 'Home', url: 'http://localhost:3000/', phase, placement, revision: 1, canGoBack: phase === 'ready', canGoForward: false, ...(phase === 'failed' ? { recovery: 'both' } : {}) } satisfies PreviewState} onAction={noop} /></div>,
+      }))),
+      { id: 'preview-focus', title: 'Address · keyboard focus', wide: true, render: () => <Focused selector="input"><div style={{ width: 1000, height: 160, overflow: 'hidden' }}><Preview state={{ id: 'preview-1', name: 'Home', url: 'http://localhost:3000/', phase: 'ready', placement: 'attached', revision: 1, canGoBack: false, canGoForward: false }} onAction={noop} /></div></Focused> },
+      { id: 'preview-chip', title: 'Preview tab · selected and hover', wide: true, render: () => <TabStrip tabs={[{ id: 'project', name: 'Website' }, { id: 'preview', name: 'Home', isPreview: true }]} activeTabId="preview" hoveredTabId="preview" canCreate onSelect={noop} onClose={noop} onNew={noop} onRename={noop} /> },
+    ],
+  },
   {
     id: 'recovery',
     title: 'A tab that could not start',

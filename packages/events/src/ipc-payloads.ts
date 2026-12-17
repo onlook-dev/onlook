@@ -71,6 +71,7 @@ export type EvaluateResult =
   | { ok: false; reason: string };
 
 /** Base64: a file would put a picture of the user's app on disk with no owner. */
-export type FrameCaptureResult =
+export type FrameCaptureResult = (
   | { ok: true; pngBase64: string; source?: 'fresh-page'; freshBecause?: string; shown?: FrameShown }
-  | { ok: false; reason: string; shown?: FrameShown };
+  | { ok: false; reason: string; shown?: FrameShown }
+) & { setup?: EvaluateResult };

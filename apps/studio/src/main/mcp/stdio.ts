@@ -36,6 +36,7 @@ export async function publishStdioBridge(options: {
   connection: McpConnectionFile;
   bridgeSource: string;
   env: () => Promise<Env>;
+  recoveredEnv?: () => Promise<Env>;
   realBinary?: (node: string) => Promise<string | undefined>;
 }): Promise<void> {
   const bridge = join(dirname(options.connectionFile), BRIDGE_FILE);
@@ -45,12 +46,19 @@ export async function publishStdioBridge(options: {
     logger.warn('mcp bridge not written', { error: error instanceof Error ? error.message : 'unknown' });
     return;
   }
+  const publish = async (env: Env): Promise<void> => {
+    const found = pathExecutable('node', env);
+    const node = found === undefined ? undefined : await lastingNodePath(found, options.realBinary ?? realNodeBinary(env));
+    if (node === undefined) {
+      logger.info('mcp bridge has no lasting node to name', { found: found !== undefined });
+      return;
+    }
+    writeConnectionFile(options.connectionFile, { ...options.connection, stdio: { command: node, args: [bridge] } });
+  };
   const env = await options.env();
-  const found = pathExecutable('node', env);
-  const node = found === undefined ? undefined : await lastingNodePath(found, options.realBinary ?? realNodeBinary(env));
-  if (node === undefined) {
-    logger.info('mcp bridge has no lasting node to name', { found: found !== undefined });
-    return;
+  await publish(env);
+  if (options.recoveredEnv) {
+    const recovered = await options.recoveredEnv();
+    if (recovered !== env) await publish(recovered);
   }
-  writeConnectionFile(options.connectionFile, { ...options.connection, stdio: { command: node, args: [bridge] } });
 }

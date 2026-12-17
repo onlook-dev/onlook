@@ -1,5 +1,12 @@
 import { WINDOW_BAR_HEIGHT } from '@studio/events';
 
+export const CANVAS_TOOLBAR = {
+  controlHeight: 32,
+  padding: 4,
+  borderWidth: 0.5,
+  bottom: 16,
+} as const;
+
 /**
  * ⚠️ THESE ARE OVERLAY INSETS, NOT COLUMN BUDGETS (ONL-1889): they say how much
  * canvas a panel covers and subtract nothing from it. Sizing the canvas by them
@@ -21,6 +28,7 @@ export const REGION = {
   code: 440,
   // Height only; the band's parent already spans the visible canvas (ONL-2563).
   modeBand: 56,
+  canvasToolbar: CANVAS_TOOLBAR.controlHeight + 2 * (CANVAS_TOOLBAR.padding + Math.ceil(CANVAS_TOOLBAR.borderWidth)) + CANVAS_TOOLBAR.bottom,
   /** What the switch RESERVES at the centre of the band; it is content-sized, so
    * labels longer than "Design" / "Interact" outgrow this — re-derive when
    * translations land. */

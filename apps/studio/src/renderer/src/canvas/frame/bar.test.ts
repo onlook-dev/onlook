@@ -5,9 +5,11 @@ import {
   clearanceAbove,
   clearancesAbove,
   frameBarPhase,
+  frameChromeBar,
+  frameChromeLayout,
   plantedPositions,
 } from './bar.js';
-import { CHROME_MIN_ZOOM } from './geometry.js';
+import { chromeBarHeight, CHROME_MIN_ZOOM } from './geometry.js';
 
 const STACKED = [
   { id: 'above', x: 0, y: 0, width: 480, height: 360 },
@@ -144,5 +146,47 @@ describe('an ⌥-drag source', () => {
   it('hands every Frame in one drag the same map', () => {
     const drag = { members: new Set(['above']), isCancelled: false };
     expect(plantedPositions(drag, doc)).toBe(plantedPositions(drag, doc));
+  });
+});
+
+describe("the chrome layout a Frame's width leaves room for", () => {
+  const held = { hasName: true, clearanceAbove: Infinity };
+
+  it('keeps the page title beside the name while the Frame is wide', () => {
+    expect(frameChromeLayout({ ...held, frameWidth: 320, isSelected: false })).toBe('full');
+    expect(frameChromeLayout({ ...held, frameWidth: 320, isSelected: true })).toBe('full');
+  });
+
+  // The width the ticket's phone Frame sits at from roughly 41% to 77% zoom (ONL-3650).
+  it('gives a held narrow Frame its own name beside the controls', () => {
+    expect(frameChromeLayout({ ...held, frameWidth: 200, isSelected: true })).toBe('name-with-controls');
+    expect(frameChromeLayout({ ...held, frameWidth: 200, isSelected: false })).toBe('wrapped');
+  });
+
+  it('drops the controls once even a held Frame is too narrow for them', () => {
+    expect(frameChromeLayout({ ...held, frameWidth: 150, isSelected: true })).toBe('wrapped');
+  });
+
+  it('changes layout at the width each threshold names, not a pixel to either side', () => {
+    expect(frameChromeLayout({ ...held, frameWidth: 300, isSelected: false })).toBe('full');
+    expect(frameChromeLayout({ ...held, frameWidth: 299, isSelected: false })).toBe('wrapped');
+    expect(frameChromeLayout({ ...held, frameWidth: 299, isSelected: true })).toBe('name-with-controls');
+    expect(frameChromeLayout({ ...held, frameWidth: 160, isSelected: true })).toBe('name-with-controls');
+    expect(frameChromeLayout({ ...held, frameWidth: 159, isSelected: true })).toBe('wrapped');
+  });
+
+  it('wraps the name only where the gap above fits a taller bar, and only with a name to show', () => {
+    const fits = BAR_CLEARANCE + chromeBarHeight(true) - chromeBarHeight(false);
+    expect(frameChromeLayout({ hasName: true, clearanceAbove: fits, frameWidth: 150, isSelected: false })).toBe('wrapped');
+    expect(frameChromeLayout({ hasName: true, clearanceAbove: fits - 1, frameWidth: 150, isSelected: false })).toBe('compact');
+    expect(frameChromeLayout({ hasName: true, clearanceAbove: fits - 1, frameWidth: 150, isSelected: true })).toBe('compact');
+    expect(frameChromeLayout({ hasName: false, clearanceAbove: Infinity, frameWidth: 150, isSelected: false })).toBe('compact');
+  });
+
+  it('asks the bar for the saved name wherever the page title no longer fits', () => {
+    expect(frameChromeBar('full')).toEqual({ compact: false, prefersFrameName: false, wrapsName: false });
+    expect(frameChromeBar('name-with-controls')).toEqual({ compact: false, prefersFrameName: true, wrapsName: false });
+    expect(frameChromeBar('wrapped')).toEqual({ compact: true, prefersFrameName: true, wrapsName: true });
+    expect(frameChromeBar('compact')).toEqual({ compact: true, prefersFrameName: true, wrapsName: false });
   });
 });

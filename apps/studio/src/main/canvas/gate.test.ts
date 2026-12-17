@@ -40,6 +40,25 @@ const mirrorWith = (currentUrl: string, webContentsId?: number): FrameMirrorRead
 
 const emptyMirror: FrameMirrorReader = { read: () => [], peek: () => undefined };
 
+it('admits setup scripts through the script gate and forwards setup and cancellation together', async () => {
+  const turn = new AbortController();
+  let calls = 0;
+  const runCapture = async (request: { setupScript?: string; signal?: AbortSignal }) => {
+    calls += 1;
+    expect(request.setupScript).toBe('scrollTo(0, 800)');
+    expect(request.signal).toBe(turn.signal);
+    return { ok: true as const, pngBase64: 'QUJD' };
+  };
+  for (const currentUrl of ['file:///page.html', 'studio-artifact://another/page.html']) {
+    const result = await captureFrame({ mirror: mirrorWith(currentUrl, 7), docId: 'doc', frameId: 'frame', setupScript: 'scrollTo(0, 800)', run: runCapture });
+    expect(result.ok).toBe(false);
+  }
+  expect(calls).toBe(0);
+  const result = await captureFrame({ mirror: mirrorWith('http://localhost:3000', 7), docId: 'doc', frameId: 'frame', setupScript: 'scrollTo(0, 800)', signal: turn.signal, run: runCapture });
+  expect(result.ok).toBe(true);
+  expect(calls).toBe(1);
+});
+
 const noRead = (mirror: FrameMirrorReader): FrameMirrorReader => ({
   peek: mirror.peek,
   read: () => {

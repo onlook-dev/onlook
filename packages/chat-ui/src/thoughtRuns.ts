@@ -76,7 +76,7 @@ export function prepareTranscriptRows(
   return {
     rows,
     current(row, latest) {
-      if (row.kind === 'assistant-text') return latest[indexes.get(row.id)!] ?? row;
+      if (row.kind === 'assistant-text' || row.kind === 'tools') return latest[indexes.get(row.id)!] ?? row;
       if (row.kind !== 'assistant-thinking') return row;
       const sources = thoughts.get(row.id)!;
       const blocks = sources.map(index => latest[index]).filter((item): item is Thinking => item?.kind === 'assistant-thinking');

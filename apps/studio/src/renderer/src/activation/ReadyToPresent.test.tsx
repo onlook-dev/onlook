@@ -48,9 +48,12 @@ function renderFrame(): void {
 
 it('does not acknowledge or report interactive content while its account boundary is still suspended', async () => {
   const paintedWidths: string[] = [];
+  const presentedWidths: string[] = [];
   let interactive = 0;
   installBridge({
     uiReady: () => { paintedWidths.push(container!.querySelector<HTMLElement>('aside')?.style.width ?? 'missing'); },
+    onTabFrameOwner: listener => { listener(0); return () => {}; },
+    tabPresented: () => { presentedWidths.push(container!.querySelector<HTMLElement>('aside')?.style.width ?? 'missing'); },
     uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; },
   });
   let release: ((module: { default: () => React.JSX.Element }) => void) | undefined;
@@ -63,17 +66,21 @@ it('does not acknowledge or report interactive content while its account boundar
   });
   expect(paintedWidths).toEqual([]);
   expect(frames.size).toBe(0);
+  expect(presentedWidths).toEqual([]);
   await act(async () => { release!({ default: () => <aside style={{ width: 380 }} /> }); });
   expect(paintedWidths).toEqual(['380px']);
   expect(interactive).toBe(0);
   renderFrame();
   expect(interactive).toBe(1);
+  expect(presentedWidths).toEqual([]);
+  renderFrame();
+  expect(presentedWidths).toEqual(['380px']);
 });
 
 it('acknowledges parked and committed screens but never the pending frame', async () => {
   let acknowledgements = 0;
   const phases: string[] = [];
-  installBridge({ uiReady: () => { acknowledgements += 1; }, uiInteractive: (phase) => { phases.push(phase); } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => { acknowledgements += 1; }, uiInteractive: (phase) => { phases.push(phase); } });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -87,12 +94,31 @@ it('acknowledges parked and committed screens but never the pending frame', asyn
   expect(phases).toEqual(['loading']);
 });
 
+it('never presents a parked spare and reports only after its editor panels are committed', async () => {
+  const reports: string[] = [];
+  installBridge({
+    uiReady: () => { reports.push('ready'); },
+    onTabFrameOwner: listener => { listener(3); return () => {}; },
+    tabPresented: () => { reports.push(container!.querySelector('aside')?.textContent ?? 'bare'); },
+  });
+  await renderScreen('parked');
+  renderFrame();
+  renderFrame();
+  expect(reports).toEqual(['ready']);
+  await act(async () => { root!.render(<><aside>Panels</aside><ReadyToPresent screen="editor" /></>); });
+  expect(reports).toEqual(['ready', 'ready']);
+  renderFrame();
+  expect(reports).toEqual(['ready', 'ready']);
+  renderFrame();
+  expect(reports).toEqual(['ready', 'ready', 'Panels']);
+});
+
 it('never reports pending, parked or editor screens as interactive', async () => {
   let interactive = 0;
-  installBridge({ uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   for (const screen of ['pending', 'parked', 'editor'] as const) {
     await renderScreen(screen);
-    expect(frames.size).toBe(0);
+    expect(frames.size).toBe(screen === 'editor' ? 1 : 0);
     renderFrame();
   }
   expect(interactive).toBe(0);
@@ -101,23 +127,23 @@ it('never reports pending, parked or editor screens as interactive', async () =>
 for (const screen of ['projects', 'onboarding'] as const) {
   it(`reports committed ${screen} after a rendering opportunity without resending unchanged renders`, async () => {
     const reports: string[] = [];
-    installBridge({ uiReady: () => { reports.push('ready'); }, uiInteractive: (phase) => { if (phase === 'ready') reports.push('interactive'); } });
+    installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, uiReady: () => { reports.push('ready'); }, uiInteractive: (phase) => { if (phase === 'ready') reports.push('interactive'); }, tabPresented: () => { reports.push('presented'); } });
     await renderScreen(screen);
     expect(reports).toEqual(['ready']);
-    expect(frames.size).toBe(1);
+    expect(frames.size).toBe(2);
     await renderScreen(screen);
-    expect(frames.size).toBe(1);
+    expect(frames.size).toBe(2);
     renderFrame();
     expect(reports).toEqual(['ready', 'interactive']);
     await renderScreen(screen);
     renderFrame();
-    expect(reports).toEqual(['ready', 'interactive']);
+    expect(reports).toEqual(['ready', 'interactive', 'presented']);
   });
 }
 
 it('cancels interactive reporting when the committed screen changes', async () => {
   let interactive = 0;
-  installBridge({ uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   await renderScreen('projects');
   const staleFrame = [...frames.values()][0]!;
   await renderScreen('parked');
@@ -128,7 +154,7 @@ it('cancels interactive reporting when the committed screen changes', async () =
 
 it('cancels interactive reporting on unmount even if the old frame callback runs', async () => {
   let interactive = 0;
-  installBridge({ uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   await renderScreen('onboarding');
   const staleFrame = [...frames.values()][0]!;
   await act(async () => { root!.unmount(); });

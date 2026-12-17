@@ -14,6 +14,7 @@ import { installCoolingProof } from './cooling-proof.js';
 import { COOL_SWEEP_MS, createCooling, type Cooling } from './cooling.js';
 import { setTabFramesDiscarded } from './frames.js';
 import { frameFor } from './view-frame.js';
+import { observeFrameOwner } from './frame-owner.js';
 import type { TabHealth } from './health.js';
 import { createTabIdle } from './idle.js';
 import { birthFacts, loadTab } from './load.js';
@@ -129,6 +130,7 @@ export class TabViewPool {
     // Sized before it loads whether or not it is attached, or it paints at 0×0 and reflows when it joins.
     view.setBounds(this.window.body);
     frameFor(view);
+    observeFrameOwner(view.webContents);
     if (attach) this.window.attach(view, 0);
     return view;
   }

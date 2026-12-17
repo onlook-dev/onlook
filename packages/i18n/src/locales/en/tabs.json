@@ -2,6 +2,7 @@
   "tabs.list": "Open tabs",
   "tabs.new": "New Project",
   "tabs.newAtLimit": "Close a project to open another. {max} is the limit.",
+  "tabs.newAtLimitTitle": "Project tab limit reached",
   "tabs.close": "Close {name}",
   "tabs.rename": "Rename tab",
   "tabs.reload": "Reload tab",

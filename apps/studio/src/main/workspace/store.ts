@@ -8,6 +8,7 @@ import {
   type HarnessId,
   type HeldOrigin,
   type ProjectSummary,
+  type TabLinkTarget,
   type WorkspaceCreated,
   type WorkspaceOrigin,
   type WorkspaceSummary,
@@ -103,6 +104,7 @@ interface RegistryState {
   workspaces: Record<string, ProjectRecord>;
   archivedRepos: Record<string, string>;
   workspaceNames: Record<string, string>;
+  explicitWorkspaceNames?: Record<string, true>;
   workspaceOrder: string[];
   /** Optional so the file version did not move (ONL-2182). */
   appChoices?: Record<string, string>;
@@ -299,9 +301,19 @@ export function servesPlainFolder(path: string): boolean {
   return project !== undefined && isInPlaceWorkspace(project) && !existsSync(join(path, 'package.json')) && !existsSync(join(path, STARTER_SERVER_FILE));
 }
 
+/** Made with no repository: blank with no git, a folder shown in place that had none, or a copy of either. Git may have been started there since. */
+export function madeWithoutHistory(record: ProjectRecord): boolean {
+  return record.history === 'none' && (workspaceHeldOrigin(record) === 'blank' || isInPlaceWorkspace(record) || workspaceOrigin(record) === 'duplicate');
+}
+
+/** A copy Onlook made of a folder with no repository: its own folder in the projects folder, with no repository Onlook holds behind it. */
+export function isCopyWithoutHistory(record: ProjectRecord): boolean {
+  return record.history === 'none' && !isInPlaceWorkspace(record) && workspaceHeldOrigin(record) === undefined;
+}
+
 export function projectHasNoHistory(path: string): boolean {
   const project = knownProject(path);
-  return project?.history === 'none' && workspaceHeldOrigin(project) === 'blank' && !existsSync(join(path, '.git'));
+  return project !== undefined && madeWithoutHistory(project) && !existsSync(join(path, '.git'));
 }
 
 // `canonicalPath` falls back to a lexical resolve once the directory is gone, which on macOS is a second key for one project; the stored path is the fallback (ONL-2315).
@@ -329,6 +341,13 @@ export function registeredProjectKey(workspacePath: string): string | undefined 
   return locate(domain.read().workspaces, workspacePath)?.key;
 }
 
+/** Each Project's path as the registry keys it, resolved when it was saved, so reading it never waits on a disk (ONL-3670). */
+export function projectRoots(): { root: string; workspacePath: string }[] {
+  return Object.entries(domain.read().workspaces)
+    .filter(([, record]) => record.internal !== 'artifacts')
+    .map(([root, { workspacePath }]) => ({ root, workspacePath }));
+}
+
 export function projectCount(): number {
   return Object.values(domain.read().workspaces).filter((record) => record.internal !== 'artifacts').length;
 }
@@ -350,9 +369,11 @@ export function forgetProject(workspacePath: string): void {
     }
     const archivedRepos = { ...state.archivedRepos };
     const workspaceNames = { ...state.workspaceNames };
+    const explicitWorkspaceNames = { ...state.explicitWorkspaceNames };
     const appChoices = { ...state.appChoices };
     delete archivedRepos[repoIdentity];
     delete workspaceNames[repoIdentity];
+    delete explicitWorkspaceNames[repoIdentity];
     // The app chosen for a group that no longer exists would pre-fill the question on a re-import of the same repository (ONL-2523).
     delete appChoices[repoIdentity];
     return {
@@ -360,6 +381,7 @@ export function forgetProject(workspacePath: string): void {
       workspaces,
       archivedRepos,
       workspaceNames,
+      explicitWorkspaceNames,
       appChoices,
       workspaceOrder: state.workspaceOrder.filter((id) => id !== repoIdentity),
     };
@@ -485,6 +507,7 @@ function toProjectSummary(record: ProjectRecord, groupName: string): ProjectSumm
     workspacePath: record.workspacePath,
     name: record.displayName ?? derived,
     editableName: record.displayName ?? record.workspaceName,
+    ...(record.displayName === undefined ? {} : { displayName: record.displayName }),
     branchName: record.branchName,
     repoIdentity: record.repoIdentity,
     lastOpenedAt: record.lastOpenedAt,
@@ -507,6 +530,8 @@ export function listWorkspaces(): WorkspaceSummary[] {
   }
 
   const summaries: (WorkspaceSummary & { addedAt: string })[] = [];
+  const defaultDrafts: { record: ProjectRecord; summary: WorkspaceSummary; named: boolean }[] = [];
+  const occupied = new Set<string>();
   for (const [repoIdentity, records] of byRepo) {
     const newestFirst = byRecency(records);
     const newest = newestFirst[0];
@@ -514,20 +539,45 @@ export function listWorkspaces(): WorkspaceSummary[] {
     // The founding project answers, so opening or archiving a sibling cannot move where the next one is cut from (ONL-2480).
     // The oldest whose source is still reachable, because nothing ever removes a record and a gone folder would answer forever.
     const ordered = [...records].sort(byFounding);
+    const first = ordered[0] ?? newest;
     const founding = ordered.find((record) => cachedExists(sourceFor(record))) ?? newest;
     // From the folder, not `sourceRepoName`, which can predate the local-origin repair.
-    const name =
-      state.workspaceNames[repoIdentity] ??
+    const savedName = state.workspaceNames[repoIdentity];
+    const draftDefault = (first.origin === 'blank' || first.heldOrigin === 'blank') &&
+      savedName === first.sourceRepoName && state.explicitWorkspaceNames?.[repoIdentity] !== true;
+    const projectName = draftDefault && records.length === 1 && newest.origin === 'blank' ? newest.displayName : undefined;
+    const name = projectName ?? savedName ??
       (newest.sourceRepoRoot ? basename(newest.sourceRepoRoot) : newest.sourceRepoName);
-    summaries.push({
+    const summary = {
       repoIdentity,
       name,
       sourcePath: sourceFor(founding),
       lastOpenedAt: newest.lastOpenedAt,
       archived: state.archivedRepos[repoIdentity] !== undefined,
-      addedAt: ordered[0]?.createdAt ?? newest.createdAt,
+      addedAt: first.createdAt,
       projects: newestFirst.map((r) => toProjectSummary(r, name)),
-    });
+    };
+    summaries.push(summary);
+    if (draftDefault) defaultDrafts.push({ record: first, summary, named: projectName !== undefined });
+    else occupied.add(name);
+  }
+
+  const nextOrdinal = new Map<string, number>();
+  defaultDrafts.sort((left, right) => Number(right.named) - Number(left.named) || byFounding(left.record, right.record));
+  const collisions = defaultDrafts.filter(({ summary }) => {
+    if (occupied.has(summary.name)) return true;
+    occupied.add(summary.name);
+    return false;
+  });
+  for (const { summary } of collisions) {
+    const base = summary.name;
+    let ordinal = nextOrdinal.get(base) ?? 2;
+    while (occupied.has(summary.name)) {
+      summary.name = `${base} ${String(ordinal)}`;
+      ordinal += 1;
+    }
+    nextOrdinal.set(base, ordinal);
+    occupied.add(summary.name);
   }
 
   // Added order under the user's drag order, not recency.
@@ -552,6 +602,15 @@ export function projectAt(
   if (!record || record.internal === 'artifacts') return { ok: false, reason: 'unknown-project' };
   if (!existsSync(record.workspacePath)) return { ok: false, reason: 'workspace-missing' };
   return { ok: true, workspace: record };
+}
+
+/** The agent links only Projects Onlook made, so one at its own made path comes before a folder elsewhere with the same name (ONL-3670). */
+export function projectForLink(target: TabLinkTarget): string | undefined {
+  const named = byRecency(forRepo(target.repoIdentity)).filter((record) =>
+    record.workspaceName === target.workspaceName && record.internal !== 'artifacts');
+  const made = named.find((record) =>
+    normalizePath(record.workspacePath) === normalizePath(workspacePathFor(record.repoIdentity, record.workspaceName, record.sourcePath)));
+  return (made ?? named[0])?.workspacePath;
 }
 
 // Legacy resolution for locations stored before projects were addressable by path; `projectAt` is the current one.
@@ -614,6 +673,7 @@ export function renameWorkspace(repoIdentity: string, name: string): void {
   domain.update((state) => ({
     ...state,
     workspaceNames: { ...state.workspaceNames, [repoIdentity]: trimmed },
+    explicitWorkspaceNames: { ...state.explicitWorkspaceNames, [repoIdentity]: true },
   }));
 }
 

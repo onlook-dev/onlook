@@ -1,4 +1,5 @@
 {
+  "workspace.create.missingFolder": "未能创建项目文件夹。\n请确认 Git 能正常运行后再试一次。\n在 Windows 上，也请检查 PowerShell 是否能正常运行。",
   "workspace.refused.alreadyCopied.title": "这个文件夹已作为 {projectName} 添加到 Onlook",
   "workspace.refused.alreadyCopied.body": "打开 {projectName}，或选择其他文件夹。",
   "workspace.refused.noBaseRef.title": "Onlook 无法确定哪个是主分支",

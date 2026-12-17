@@ -21,15 +21,16 @@ function loaded(promise: Promise<void>, what: string): void {
   promise.catch((error: unknown) => logger.warn('load rejected', { what, error }));
 }
 
-export function loadChrome(contents: WebContents): void {
-  const caps = encodeCapabilities(capabilities());
+export function loadAuxiliaryPage(contents: WebContents, page: 'chrome' | 'preview' | 'task-manager', query?: Record<string, string>): void {
   const devServerUrl = rendererDevServerUrl();
   if (is.dev && devServerUrl) {
-    loaded(contents.loadURL(`${devServerUrl}/chrome.html?${new URLSearchParams({ caps }).toString()}`), 'chrome');
+    loaded(contents.loadURL(`${devServerUrl}/${page}.html${query === undefined ? '' : `?${new URLSearchParams(query).toString()}`}`), page);
     return;
   }
-  loaded(contents.loadFile(join(import.meta.dirname, '../renderer/chrome.html'), { query: { caps } }), 'chrome');
+  loaded(contents.loadFile(join(import.meta.dirname, `../renderer/${page}.html`), query === undefined ? {} : { query }), page);
 }
+
+export function loadChrome(contents: WebContents): void { loadAuxiliaryPage(contents, 'chrome', { caps: encodeCapabilities(capabilities()) }); }
 
 function diagnosticsHash(): string {
   return diagnosticsGateOpen() ? DIAGNOSTICS_HASH : '';

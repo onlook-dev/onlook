@@ -1,9 +1,10 @@
 import {
   DEFAULT_EFFORT,
-  DEFAULT_MODEL,
   findModelChoice,
   modelDisplayName,
   modelLabel,
+  offeredModels,
+  resolveDefaultModel,
   type EffortLevel,
   type HarnessId,
   type KnownEffortLevel,
@@ -63,18 +64,16 @@ export function composerControls(input: {
   setModel: (value: string) => void;
   setEffort: (level: EffortLevel | null) => void;
 }): ComposerControls {
-  // Resolved here, not only in the label: a session that has not reported still finds its row's effort levels.
-  // The defaults are Claude's; a ChatGPT session names only what it has reported (ONL-2920).
   const isClaude = input.harness === 'claude';
-  const model = input.model ?? (isClaude ? DEFAULT_MODEL : undefined);
+  const model = input.model ?? resolveDefaultModel(input.harness, undefined)?.model;
   const effort = input.effort ?? (isClaude ? DEFAULT_EFFORT : undefined);
 
-  const selectedModel = model === undefined ? undefined : findModelChoice(input.models, model);
+  const selectedModel = model === undefined ? undefined : findModelChoice(offeredModels(input.models), model);
 
   const modelName = selectedModel
     ? modelDisplayName(selectedModel).replace(/^Claude\s+/i, '')
     : model === undefined
-      ? t('agent.name.codex')
+      ? t(isClaude ? 'agent.name.claude' : 'agent.name.codex')
       : modelLabel(model);
 
   const effortName = effort === undefined ? '' : effortLabel(effort);
@@ -200,6 +199,7 @@ export function permissionModeControls(input: {
 export function usageMeter(input: {
   items: readonly TranscriptItem[];
   limits?: UsageLimit[];
+  account?: string | null;
 }): UsageMeterProps {
   let tokens: TurnTokens | undefined;
   for (let i = input.items.length - 1; i >= 0; i -= 1) {
@@ -220,21 +220,11 @@ export function usageMeter(input: {
 
   return {
     percent: shown,
+    ...(input.account === undefined ? {} : { account: input.account }),
     label: t('chat.usage.label'),
     tooltipTitle: t(TITLE_KEYS[severity]),
     tooltipDetail: hasReading
       ? t('chat.usage.tooltipDetail', {
-          percent,
-          used: formatTokens(used),
-          total: formatTokens(total),
-        })
-      : t('chat.usage.contextEmpty'),
-    ...(hasReading && severity !== 'calm'
-      ? { tooltipConsequence: t(CONSEQUENCE_KEYS[severity]) }
-      : {}),
-    contextTitle: t('chat.usage.contextTitle'),
-    contextDetail: hasReading
-      ? t('chat.usage.contextDetail', {
           percent,
           used: formatTokens(used),
           total: formatTokens(total),
@@ -249,11 +239,6 @@ const TITLE_KEYS = {
   calm: 'chat.usage.title.calm',
   warn: 'chat.usage.title.warn',
   critical: 'chat.usage.title.critical',
-} as const satisfies Record<string, StringKey>;
-
-const CONSEQUENCE_KEYS = {
-  warn: 'chat.usage.consequence.warn',
-  critical: 'chat.usage.consequence.critical',
 } as const satisfies Record<string, StringKey>;
 
 export function formatTokens(count: number): string {

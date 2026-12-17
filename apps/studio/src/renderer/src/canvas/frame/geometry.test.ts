@@ -183,6 +183,11 @@ describe('the address pill under the mode switch', () => {
     expect(isAddressUnderModeSwitch({ ...collided, frameLeft: 100 })).toBe(false);
     expect(isAddressUnderModeSwitch({ ...collided, frameLeft: 1200 })).toBe(false);
   });
+
+  it('tests the relocated address at the bottom of the Frame, not the top', () => {
+    expect(isAddressUnderModeSwitch({ ...collided, belowFrameHeight: 20 })).toBe(false);
+    expect(isAddressUnderModeSwitch({ ...collided, frameTop: -30, belowFrameHeight: 40 })).toBe(true);
+  });
 });
 
 describe('the pointer -> guest conversion (ONL-1989)', () => {

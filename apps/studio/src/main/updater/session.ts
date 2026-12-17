@@ -1,10 +1,9 @@
 import type { AppUpdater } from 'electron-updater';
 import { CancellationToken } from 'builder-util-runtime';
-import { isDiskFull } from '@studio/events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gt } from 'semver';
 import { log } from '../log/index.js';
-import { reportUpdateFailure, updateAuthorizationDenied, updateHttpStatus, updateSocketFailure, type UpdateFailureStage } from './check.js';
+import { reportUpdateFailure, updateAuthorizationDenied, updateDiskFull, updateHttpStatus, updateSocketFailure, type UpdateFailureStage } from './check.js';
 import type { UpdateMachine } from './machine.js';
 import { capture } from '../telemetry/index.js';
 import { isWindows } from '../env/platform.js';
@@ -27,7 +26,7 @@ function disconnected(error: unknown): boolean {
 }
 
 function retryable(error: unknown): boolean {
-  if (isDiskFull(error) || updateAuthorizationDenied(error)) return false;
+  if (updateDiskFull(error) || updateAuthorizationDenied(error)) return false;
   const status = updateHttpStatus(error);
   if (status !== undefined) return status >= 500 && status <= 599;
   if (updateSocketFailure(error)) return true;
@@ -77,7 +76,7 @@ export function createUpdateSession(
     }
     logger.warn('update failed', { stage: failedStage, error });
     if (!denied || !alreadyPaused) report(failedStage, error);
-    machine.failed(denied ? 'UPDATE_AUTHORIZATION_DENIED' : isDiskFull(error) ? 'ENOSPC' : error.message.split('\n')[0] ?? error.message, denied ? 'install' : failedStage);
+    machine.failed(denied ? 'UPDATE_AUTHORIZATION_DENIED' : updateDiskFull(error) ? 'ENOSPC' : error.message.split('\n')[0] ?? error.message, denied ? 'install' : failedStage);
   };
   const onError = (error: Error): void => {
     if (state.phase === 'backoff-offline') return;

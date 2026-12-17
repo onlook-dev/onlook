@@ -8,6 +8,7 @@ import type {
   ToolStatus,
 } from './events.js';
 import { isElementEvidence } from './elements.js';
+import type { ModelSelection } from './models.js';
 import { createSessionProjection, foldSessionState as replaySessionState, resendOfLastPrompt } from './session-state.js';
 import { retriesAsSetupAsk, SETUP_REPAIR_CONTEXT_OPENING } from './project-setup.js';
 import { rateLimitHit } from './events.js';
@@ -20,6 +21,106 @@ function foldSessionState(events: readonly StudioEvent[]): SessionState {
   expect(incremental).toEqual(expected);
   return expected;
 }
+
+it('keeps a tool group spanning bare turn markers without inferring success for mixed steps', () => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'first' },
+    { type: 'tool.start', toolCallId: 'one', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'turn.ended', turnId: 'first', stopReason: 'failed' },
+    { type: 'turn.started', turnId: 'second' },
+    { type: 'tool.start', toolCallId: 'two', kind: 'other', name: 'Bash', title: 'Bash', status: 'completed' },
+    { type: 'turn.ended', turnId: 'second', stopReason: 'completed' },
+  ));
+  expect(state.items).toHaveLength(1);
+  expect(state.items[0]).toMatchObject({ kind: 'tools', calls: [{ toolCallId: 'one' }, { toolCallId: 'two' }] });
+  expect(state.items[0]).not.toHaveProperty('turnSucceeded');
+});
+
+it('tracks pending progress from turn acceptance, survives empty blocks, and keeps the current owner', () => {
+  const events = log(
+    { type: 'turn.started', turnId: 'first' },
+    { type: 'message.user', turnId: 'first', text: 'Start the app', origin: 'studio' },
+    { type: 'text.start', blockId: 'empty' },
+  );
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'first', phase: 'pending' });
+  events.push(...log({ type: 'turn.status', turnId: 'first', status: 'compacting' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'first', phase: 'compacting' });
+  events.push(...log({ type: 'turn.started', turnId: 'second' }, { type: 'turn.status', turnId: 'first', status: 'compacting' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'second', phase: 'pending' });
+  events.push(...log({ type: 'text.delta', blockId: 'new', delta: 'Ready' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'second', phase: 'responding' });
+  events.push(...log({ type: 'turn.ended', turnId: 'second', stopReason: 'interrupted' }, { type: 'turn.status', turnId: 'second', status: 'requesting' }));
+  expect(foldSessionState(events).turnProgress).toBeUndefined();
+});
+
+it('keeps progress identity until its phase changes', () => {
+  const projection = createSessionProjection();
+  const events = log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'requesting' },
+    { type: 'text.start', blockId: 'answer' },
+    { type: 'text.delta', blockId: 'answer', delta: 'Ready' },
+    { type: 'text.delta', blockId: 'answer', delta: ' now' },
+    { type: 'text.end', blockId: 'answer', text: 'Ready now' },
+  );
+  const waiting = projection.append(events.slice(0, 1)).turnProgress;
+  expect(projection.append(events.slice(1, 3)).turnProgress).toBe(waiting);
+  const responding = projection.append(events.slice(3, 4)).turnProgress;
+  expect(responding).not.toBe(waiting);
+  expect(projection.append(events.slice(4)).turnProgress).toBe(responding);
+});
+
+it.each(['requesting', 'compacting', null] as const)('does not return to %s after the turn starts responding', (status) => {
+  const projection = createSessionProjection();
+  const state = projection.append(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'text.start', blockId: 'answer' },
+    { type: 'text.delta', blockId: 'answer', delta: 'Ready' },
+  ));
+  expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'responding' });
+  expect(projection.append(log({ type: 'turn.status', turnId: 'current', status })).turnProgress).toBe(state.turnProgress);
+});
+
+it.each(['requesting', null] as const)('clears compaction to invisible pending progress on %s', (status) => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    { type: 'turn.status', turnId: 'current', status },
+  ));
+  expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'pending' });
+});
+
+it('turn status is not activity for a silence notice or a standing retry', () => {
+  const events = log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'session.retrying', attempt: 1, status: 529 },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    { type: 'turn.status', turnId: 'current', status: 'requesting' },
+    { type: 'turn.status', turnId: 'current', status: null },
+  );
+  const state = foldSessionState(events);
+  expect(state.silentSince).toBe(events[0]?.ts);
+  expect(state.retryingSince).toBe(events[1]?.ts);
+  expect(state.retrying).toMatchObject({ attempt: 1, status: 529 });
+});
+
+it.each([
+  { name: 'tool-first response', events: [{ type: 'tool.start', toolCallId: 'read', name: 'Read', title: 'Read the page', kind: 'read', status: 'in_progress' }], phase: 'responding' },
+  { name: 'permission-first response', events: [{ type: 'permission.requested', requestId: 'permission', toolCallId: 'read', toolName: 'Read', options: [] }], phase: 'responding' },
+  { name: 'completed text', events: [{ type: 'text.start', blockId: 'answer' }, { type: 'text.end', blockId: 'answer', text: 'Ready' }], phase: 'responding' },
+  { name: 'completed thinking', events: [{ type: 'thinking.start', blockId: 'thought' }, { type: 'thinking.end', blockId: 'thought', text: 'Checking the layout' }], phase: 'responding' },
+  { name: 'empty completed text', events: [{ type: 'text.start', blockId: 'answer' }, { type: 'text.end', blockId: 'answer', text: '' }], phase: 'compacting' },
+  { name: 'session failure', events: [{ type: 'session.error', message: 'The request failed' }], phase: undefined },
+  { name: 'session end', events: [{ type: 'session.ended', reason: 'completed' }], phase: undefined },
+  { name: 'another turn ending', events: [{ type: 'turn.ended', turnId: 'earlier' }], phase: 'compacting' },
+] satisfies { name: string; events: Input[]; phase: NonNullable<SessionState['turnProgress']>['phase'] | undefined }[])('tracks progress for $name', ({ events, phase }) => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    ...events,
+  ));
+  expect(state.turnProgress).toEqual(phase === undefined ? undefined : { turnId: 'current', phase });
+});
 
 /** Distributive on purpose: a plain `Omit<StudioEvent, …>` collapses the union and lets a fixture omit `toolCallId`. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -137,8 +238,19 @@ describe('stopped-turn resume state', () => {
     expect(foldSessionState(log({ type: 'session.ended', reason: 'interrupted' }, { type: 'message.user', turnId: 'next', text: 'continue', origin: 'studio' })).interrupted).toBe(false);
   });
 
+  it.each(['interrupted', 'aborted'])('clears a prior %s ending when the next turn starts', (stopReason) => {
+    const state = foldSessionState(log(
+      { type: 'turn.ended', turnId: 'previous', stopReason },
+      { type: 'message.user', turnId: 'current', text: 'Describe the layout', origin: 'user' },
+      { type: 'turn.started', turnId: 'current' },
+    ));
+    expect(state.interrupted).toBe(false);
+    expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'pending' });
+  });
+
   it('recognizes interrupted turn results on both Harnesses and does not lose them on orderly shutdown', () => {
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'interrupted' }, { type: 'session.ended', reason: 'completed' })).interrupted).toBe(true);
+    expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'aborted' }, { type: 'session.ended', reason: 'completed' })).interrupted).toBe(true);
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'completed' })).interrupted).toBe(false);
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'failed' })).interrupted).toBe(false);
   });
@@ -177,11 +289,11 @@ describe('dismissed question transcript (ONL-2901)', () => {
     expect(questionCall(state)?.permission).toBeUndefined();
   });
 
-  it('leaves the turn a dismissal interrupted with nothing to resume', () => {
+  it.each(['interrupted', 'aborted'])('leaves a dismissed %s turn with nothing to resume', (stopReason) => {
     const events = log(
       ...asked,
       { type: 'permission.resolved', requestId: 'r1', toolCallId: 'q1', outcome: 'canceled', dismissed: true },
-      { type: 'turn.ended', turnId: 't1', stopReason: 'interrupted' },
+      { type: 'turn.ended', turnId: 't1', stopReason },
       { type: 'session.ended', reason: 'interrupted' },
     );
     expect(foldSessionState(events).interrupted).toBe(false);
@@ -267,7 +379,7 @@ describe('plan windows survive the fold and belong to the failed turn', () => {
       { type: 'usage.limits', windows },
       { type: 'message.user', turnId: 't1', text: 'Build the page' },
       { type: 'session.error', code: 'rate_limited', message: 'provider limit' },
-      { type: 'usage.limits', windows: [{ kind: 'seven_day', usedPercent: 25 }] },
+      { type: 'usage.limits', windows: [...windows, { kind: 'seven_day', usedPercent: 25 }] },
     ));
     const row = state.items.find((item) => item.kind === 'error');
     expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'session', resetsAt: 2_000_000_000 });
@@ -579,25 +691,92 @@ describe('session.settings', () => {
       { value: 'sonnet', displayName: 'Sonnet' },
     ];
     const events = log(
-      { type: 'session.settings', models, model: 'opus', effort: 'high' },
-      { type: 'session.settings', model: 'sonnet' },
+      { type: 'session.settings', models, modelSelection: { kind: 'picked', model: 'opus' }, effort: 'high' },
+      { type: 'session.settings', modelSelection: { kind: 'picked', model: 'sonnet' } },
       { type: 'session.settings', effort: null },
     );
 
     const first = foldSessionState(events.slice(0, 1));
-    expect(first.model).toBe('opus');
+    expect(first.modelSelection).toEqual({ kind: 'picked', model: 'opus' });
     expect(first.effort).toBe('high');
     expect(first.models).toHaveLength(2);
 
     const modelChanged = foldSessionState(events.slice(0, 2));
-    expect(modelChanged.model).toBe('sonnet');
+    expect(modelChanged.modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
     expect(modelChanged.effort).toBe('high');
     expect(modelChanged.models).toHaveLength(2);
 
     const effortCleared = foldSessionState(events);
     expect(effortCleared.effort).toBeUndefined();
-    expect(effortCleared.model).toBe('sonnet');
+    expect(effortCleared.modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
     expect(effortCleared.models).toHaveLength(2);
+  });
+});
+
+describe('model selection', () => {
+  const selections: ModelSelection[] = [
+    { kind: 'picked', model: 'model-a' },
+    { kind: 'default' },
+    { kind: 'default', resolved: 'model-b' },
+  ];
+
+  it('starts with an explicit unresolved provider default before any catalog arrives', () => {
+    expect(foldSessionState([]).modelSelection).toEqual({ kind: 'default' });
+    const state = foldSessionState(log({ type: 'session.settings', models: [{ value: 'model-a', displayName: 'Model A' }] }));
+    expect(state.modelSelection).toEqual({ kind: 'default' });
+  });
+
+  for (const type of ['session.settings', 'session.started'] as const) {
+    it(`${type} applies explicit selections, including unresolved and resolved resets`, () => {
+      for (const modelSelection of selections) {
+        const events = log(
+          { type: 'session.settings', modelSelection: { kind: 'picked', model: 'model-before' } },
+          { type, cwd: '/workspace', modelSelection },
+        );
+        expect(foldSessionState(events).modelSelection).toEqual(modelSelection);
+      }
+    });
+
+    it(`${type} without a selection preserves picked and default states`, () => {
+      for (const modelSelection of selections) {
+        const events = log(
+          { type: 'session.settings', modelSelection },
+          { type, cwd: '/workspace' },
+        );
+        expect(foldSessionState(events).modelSelection).toEqual(modelSelection);
+      }
+    });
+  }
+
+  it('does not infer or clear a selection from catalog success, missing defaults, or empty catalogs', () => {
+    const catalogs: ModelChoice[][] = [
+      [{ value: 'default', resolvedModel: 'catalog-model', displayName: 'Default' }],
+      [{ value: 'model-a', displayName: 'Model A' }],
+      [],
+    ];
+    for (const modelSelection of selections) {
+      for (const models of catalogs) {
+        const events = log(
+          { type: 'session.settings', modelSelection },
+          { type: 'session.settings', models },
+        );
+        const state = foldSessionState(events);
+        expect(state.modelSelection).toEqual(modelSelection);
+        expect(state.models).toEqual(models);
+      }
+    }
+  });
+
+  it('replays a reset and later resolution without an unrelated start blanking them', () => {
+    const events = log(
+      { type: 'session.settings', modelSelection: { kind: 'picked', model: 'model-a' } },
+      { type: 'session.settings', modelSelection: { kind: 'default' } },
+      { type: 'session.started', cwd: '/workspace' },
+      { type: 'session.settings', modelSelection: { kind: 'default', resolved: 'model-b' } },
+      { type: 'session.started', cwd: '/workspace' },
+    );
+    expect(foldSessionState(events.slice(0, 3)).modelSelection).toEqual({ kind: 'default' });
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'default', resolved: 'model-b' });
   });
 });
 
@@ -1054,6 +1233,92 @@ describe('an event type this fold does not know (ONL-2353)', () => {
 });
 
 describe('a usage.limits event is known, not drift (ONL-2197)', () => {
+  it('clears saved plan usage when the signed-in account changes and ignores late readings', () => {
+    const projection = createSessionProjection();
+    const events = log(
+      { type: 'usage.account', account: 'a' },
+      { type: 'usage.limits', account: 'a', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 32 }] },
+      { type: 'usage.account', account: 'b' },
+      { type: 'usage.limits', account: 'a', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 64 }] },
+      { type: 'usage.limits', account: 'b', availability: 'available', windows: [{ kind: 'seven_day', usedPercent: 7 }] },
+      { type: 'usage.account', account: null },
+      { type: 'usage.limits', account: 'b', availability: 'available', windows: [{ kind: 'seven_day', usedPercent: 9 }] },
+    );
+    expect(projection.append(events.slice(0, 2)).limits).toEqual([{ kind: 'five_hour', usedPercent: 32 }]);
+    expect(projection.append(events.slice(2, 4)).limits).toEqual([]);
+    expect(projection.append(events.slice(4, 5)).limits).toEqual([{ kind: 'seven_day', usedPercent: 7 }]);
+    expect(projection.append(events.slice(5)).limits).toEqual([]);
+  });
+
+  it('updates a limit error only with readings from its own account', () => {
+    const events = log(
+      { type: 'usage.account', account: 'a' },
+      { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' },
+      { type: 'usage.account', account: 'b' },
+      { type: 'usage.limits', account: 'b', availability: 'available', windows: [{ kind: 'seven_day', status: 'rejected' }] },
+    );
+    expect(foldSessionState(events).items.at(-1)).toMatchObject({ limit: { window: 'unknown' } });
+    expect(foldSessionState([events[0]!, events[1]!, { ...events[3]!, account: 'a' } as StudioEvent]).items.at(-1))
+      .toMatchObject({ limit: { window: 'weekly' } });
+  });
+
+  it('enriches a first live refusal without applying a new account reading to a restored refusal', () => {
+    const started = { type: 'session.started', cwd: '/project', harnessId: 'codex' } as const;
+    const refusal = { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' } as const;
+    const account = { type: 'usage.account', account: 'current' } as const;
+    const quota: Input = { type: 'usage.limits', account: 'current', availability: 'available', windows: [
+      { kind: 'secondary', windowDurationMins: 10080, usedPercent: 100, resetsAt: 2_000_000_000 },
+    ] };
+    expect(foldSessionState(log(started, refusal, account, quota)).items.at(-1)).toMatchObject({
+      limit: { window: 'weekly', resetsAt: 2_000_000_000 },
+    });
+    expect(foldSessionState(log(refusal, started, account, quota)).items.at(-1)).toMatchObject({ limit: { window: 'unknown' } });
+    expect(foldSessionState(log(started, refusal, { type: 'usage.account', account: null }, account, quota)).items.at(-1))
+      .toMatchObject({ limit: { window: 'unknown' } });
+  });
+
+  it('removes earlier account reset times from existing error cards', () => {
+    const events = log(
+      { type: 'usage.account', account: 'a' },
+      { type: 'usage.limits', account: 'a', availability: 'available', windows: [{ kind: 'seven_day', status: 'rejected', resetsAt: 2_000_000_000 }] },
+      { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' },
+      { type: 'usage.account', account: 'b' },
+    );
+    expect(foldSessionState(events.slice(0, 3)).items.at(-1)).toMatchObject({ limit: { window: 'weekly', resetsAt: 2_000_000_000 } });
+    const row = foldSessionState(events).items.at(-1);
+    expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'weekly' });
+  });
+
+  it('projects complete host-owned window sets without merging a second time', () => {
+    const first: Input = { type: 'usage.limits', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 32 }, { kind: 'seven_day', usedPercent: 7 }] };
+    expect(foldSessionState(log(first, { type: 'usage.limits', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 40 }] })).limits).toEqual([
+      { kind: 'five_hour', usedPercent: 40 },
+    ]);
+    expect(foldSessionState(log(first, { type: 'usage.limits', availability: 'available', windows: [] })).limits).toEqual([]);
+  });
+
+  it('replays historical sparse deltas before a limit-shaped error', () => {
+    const state = foldSessionState(log(
+      { type: 'usage.limits', windows: [{ kind: 'seven_day', status: 'rejected', resetsAt: 2_000_000_000 }] },
+      { type: 'usage.limits', windows: [{ kind: 'five_hour', usedPercent: 40 }] },
+      { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' },
+    ));
+    expect(state.limits).toEqual([{ kind: 'seven_day', status: 'rejected', resetsAt: 2_000_000_000 }, { kind: 'five_hour', usedPercent: 40 }]);
+    const row = state.items.find((item) => item.kind === 'error');
+    expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'weekly', resetsAt: 2_000_000_000 });
+  });
+
+  it('projects explicit availability and defaults other providers to available', () => {
+    for (const availability of ['available', 'unsupported', 'read_failed', 'account_unavailable'] as const) {
+      expect(foldSessionState(log({ type: 'usage.limits', windows: [], availability })).limitsAvailability).toBe(availability);
+      for (const kind of ['five_hour', 'primary']) {
+        const prior: Input = { type: 'usage.limits', availability: 'available', windows: [{ kind, usedPercent: 32 }] };
+        expect(foldSessionState(log(prior, { type: 'usage.limits', windows: [], availability })).limits).toEqual([]);
+      }
+    }
+    expect(foldSessionState(log({ type: 'usage.limits', windows: [] })).limitsAvailability).toBe('available');
+  });
+
   it('folds without landing in the unknown-type counter that reports SDK drift', () => {
     const state = foldSessionState([
       {
@@ -1179,7 +1444,7 @@ describe('the anchor a turn that has heard nothing leaves (ONL-2491)', () => {
     const events = log(
       { type: 'turn.started', turnId: 't1' },
       { type: 'message.user', turnId: 't1', text: 'make the header blue' },
-      { type: 'session.settings', model: 'claude-opus-5' },
+      { type: 'session.settings', modelSelection: { kind: 'picked', model: 'claude-opus-5' } },
       { type: 'session.started', cwd: '/w' },
     );
 

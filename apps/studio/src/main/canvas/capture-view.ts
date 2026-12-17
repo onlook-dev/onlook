@@ -90,7 +90,8 @@ const tails = new Map<number, Promise<void>>();
 let nextRequestId = 0;
 
 /** FIFO per tab: no capture runs under another's moved camera. */
-async function enter(id: number): Promise<() => void> {
+export async function withCaptureQueue<T>(id: number | undefined, run: () => Promise<T>): Promise<T> {
+  if (id === undefined) return run();
   const ahead = tails.get(id) ?? Promise.resolve();
   let release = (): void => {};
   const mine = new Promise<void>((resolve) => { release = resolve; });
@@ -98,10 +99,25 @@ async function enter(id: number): Promise<() => void> {
   tails.set(id, tail);
   void tail.then(() => { if (tails.get(id) === tail) tails.delete(id); });
   await ahead;
-  return release;
+  try {
+    return await run();
+  } finally {
+    release();
+  }
 }
 
 export async function withCaptureView<T>(
+  port: CaptureViewPort | undefined,
+  frameId: string,
+  shoot: () => Promise<T>,
+  judge: (value: T) => Judged,
+  deps: CaptureViewDeps,
+  facts?: RevealFacts,
+): Promise<CaptureViewOutcome<T>> {
+  return withCaptureQueue(port?.id, () => captureQueuedView(port, frameId, shoot, judge, deps, facts));
+}
+
+export async function captureQueuedView<T>(
   port: CaptureViewPort | undefined,
   frameId: string,
   shoot: () => Promise<T>,
@@ -118,7 +134,6 @@ export async function withCaptureView<T>(
     }
   };
   if (port === undefined) return { value: await timed() };
-  const release = await enter(port.id);
   const began = deps.now();
   const capturedBefore = facts?.captureMs ?? 0;
   nextRequestId += 1;
@@ -226,7 +241,6 @@ export async function withCaptureView<T>(
     unfreeze?.();
     if (facts) facts.freezeMs = (facts.freezeMs ?? 0) + (unfreeze === undefined ? 0 : Math.round(deps.now() - frozeAt));
     if (facts) facts.revealMs += Math.round(deps.now() - began - ((facts.captureMs ?? 0) - capturedBefore));
-    release();
   }
 }
 

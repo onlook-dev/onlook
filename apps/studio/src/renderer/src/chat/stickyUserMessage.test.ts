@@ -243,3 +243,139 @@ it('ignores its own pin styles but invalidates a containing layout style change'
   scroll(290);
   expect(reads[1]).toBe(1);
 });
+
+function withReply() {
+  const view = fixture();
+  const reply = document.createElement('div');
+  reply.setAttribute('data-role', 'assistant');
+  view.rows[1]!.after(reply);
+  let gap = 8;
+  let replyReads = 0;
+  Object.defineProperties(reply, {
+    offsetParent: { get: () => view.scroller },
+    offsetTop: { get: () => { replyReads++; return view.tops[1]! + 32 + gap; } },
+  });
+  mutate([{ type: 'childList', target: view.inner }] as unknown as MutationRecord[], {} as MutationObserver);
+  return { ...view, reply, replyReads: () => replyReads, setGap: (next: number) => { gap = next; } };
+}
+
+it('releases a prompt when its reply opening enters view and restores it farther down the reply', () => {
+  const { rows, scroll } = withReply();
+  scroll(220);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+  expect(rows[0]!.hasAttribute('data-stuck')).toBe(false);
+  scroll(300);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+  scroll(220);
+  expect(rows[1]!.style.position).toBe('');
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+  scroll(300);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+});
+
+it('mirrors entrance position and scrim on reverse scroll without remeasuring the cached layout', () => {
+  const { rows, reads, scroll, replyReads } = withReply();
+  scroll(232);
+  const measured = replyReads();
+  reads.fill(0);
+  const snapshots = [];
+  for (const top of [232, 233, 242, 252, 272, 300, 272, 252, 242, 233, 232]) {
+    scroll(top);
+    const row = rows[1]!;
+    const progress = Math.min(1, Math.max(0, (top - 232) / 40));
+    expect(row.hasAttribute('data-stuck')).toBe(progress > 0);
+    expect(Number(row.style.getPropertyValue('--stuck'))).toBe(progress);
+    if (progress > 0 && progress < 1) {
+      expect(row.style.position).toBe('relative');
+      expect(200 - top + Number.parseFloat(row.style.top)).toBe(8 - 40 * (1 - progress));
+    }
+    snapshots.push(row.getAttribute('style'));
+  }
+  expect(snapshots.slice(0, 5)).toEqual(snapshots.slice(6).reverse());
+  expect(reads[1]).toBe(0);
+  expect(replyReads()).toBe(measured);
+});
+
+it('measures only one extra reply before writes and none when no prompt is in range', () => {
+  const { rows, scroll, replyReads, beforeRead, reply } = withReply();
+  scroll(-20);
+  const measured = replyReads();
+  scroll(-10);
+  expect(replyReads()).toBe(measured);
+  scroll(220);
+  expect(replyReads()).toBe(measured + 1);
+  const styles = rows.map(row => row.getAttribute('style'));
+  beforeRead(() => { expect(rows.map(row => row.getAttribute('style'))).toEqual(styles); });
+  resize([{ target: reply }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(replyReads()).toBe(measured + 2);
+});
+
+it('keeps suggestion prompts and prompts without a reply on their original pin path', () => {
+  const { rows, scroll, replyReads, inner } = withReply();
+  rows[1]!.setAttribute('data-origin', 'suggestion');
+  mutate([{ type: 'childList', target: inner }] as unknown as MutationRecord[], {} as MutationObserver);
+  const measured = replyReads();
+  scroll(220);
+  expect(rows[1]!.style.position).toBe('sticky');
+  expect(rows[1]!.style.top).toBe('8px');
+  expect(replyReads()).toBe(measured);
+  scroll(440);
+  expect(rows[2]!.style.position).toBe('sticky');
+  expect(rows[2]!.style.top).toBe('8px');
+});
+
+it('rechecks the opening when the reply moves without scrolling', () => {
+  const { rows, scroll, reply, setGap } = withReply();
+  scroll(300);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+  setGap(100);
+  resize([{ target: reply }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+});
+
+it('cancels a pending scroll measurement when the hook unmounts', () => {
+  const { scroller, rows } = withReply();
+  scroller.dispatchEvent(new Event('scroll'));
+  expect(frames.size).toBe(1);
+  cleanup?.();
+  cleanup = undefined;
+  expect(frames.size).toBe(0);
+  expect(rows.every(row => !row.hasAttribute('data-stuck'))).toBe(true);
+  scroller.dispatchEvent(new Event('scroll'));
+  expect(frames.size).toBe(0);
+});
+
+it('consumes the pending scroll frame before measuring a resize', () => {
+  const { scroller, rows } = withReply();
+  scroller.scrollTop = 300;
+  scroller.dispatchEvent(new Event('scroll'));
+  expect(frames.size).toBe(1);
+  resize([{ target: scroller, contentRect: { width: 300 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(frames.size).toBe(0);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+});
+
+it('ignores a canceled callback after a resize has scheduled a newer pass', () => {
+  const { scroller, reads } = withReply();
+  scroller.dispatchEvent(new Event('scroll'));
+  const stale = [...frames.values()][0]!;
+  resize([{ target: scroller, contentRect: { width: 300 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  scroller.dispatchEvent(new Event('scroll'));
+  const current = [...frames.keys()][0]!;
+  reads.fill(0);
+  stale(0);
+  expect(reads).toEqual([0, 0, 0]);
+  expect(frames.has(current)).toBe(true);
+});
+
+it('ignores a queued callback after its effect owner is disposed', () => {
+  const { scroller, rows, reads } = withReply();
+  scroller.dispatchEvent(new Event('scroll'));
+  const stale = [...frames.values()][0]!;
+  cleanup?.();
+  cleanup = undefined;
+  reads.fill(0);
+  stale(0);
+  expect(reads).toEqual([0, 0, 0]);
+  expect(rows.every(row => !row.hasAttribute('data-stuck'))).toBe(true);
+});

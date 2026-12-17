@@ -134,4 +134,50 @@ describe('saved setup port conflicts', () => {
       expect(signals).not.toHaveBeenCalled();
     } finally { await service.dispose(); signals.mockRestore(); }
   });
+
+  for (const listener of ['root', 'sibling'] as const) {
+    it(`${listener === 'root' ? 'reconnects to' : 'names the occupied port for'} a listener in the Project's ${listener} folder when the server is in apps/web (ONL-3674)`, async () => {
+      const project = makeDirWithFiles({ files: { 'apps/web/.keep': '', 'apps/docs/.keep': '' } });
+      const root = makeDirWithFiles({});
+      const signals = spyOn(process, 'kill');
+      const reports: number[] = [];
+      const service = createProjectSetupService({
+        state: createSetupState(() => root), env: async () => process.env,
+        probe: async () => true, identify: async () => ({ pid: 12345, cwd: listener === 'root' ? project : join(project, 'apps', 'docs') }),
+        report: async (_cwd, _folder, port) => { reports.push(port); },
+      });
+      try {
+        const saved = service.save(project, { ...definition, servers: [{ ...definition.servers[0]!, cwd: 'apps/web' }] }, null).snapshot.saved;
+        const result = await service.run(project, { action: 'start' });
+        if (listener === 'root') {
+          expect(result.snapshot).toEqual({ saved, verified: saved, failure: null, state: 'running' });
+          expect(reports).toEqual([48001]);
+        } else {
+          expect(result.snapshot.failure?.reason).toBe(t('projectSetup.failure.occupiedPort', { port: 48001 }));
+          expect(reports).toEqual([]);
+        }
+        expect(signals).not.toHaveBeenCalled();
+      } finally { await service.dispose(); signals.mockRestore(); }
+    });
+  }
+
+  it('reconnects to a listener at the Project root instead of moving a {{port}} server in apps/web (ONL-3674)', async () => {
+    const project = makeDirWithFiles({ files: { 'apps/web/.keep': '' } });
+    const root = makeDirWithFiles({});
+    const moves: number[][] = [];
+    const reports: number[] = [];
+    const service = createProjectSetupService({
+      state: createSetupState(() => root), env: async () => process.env,
+      probe: async (port) => port === 48001, identify: async () => ({ pid: 12345, cwd: project }),
+      report: async (_cwd, _folder, port) => { reports.push(port); },
+      movePort: async (_cwd, from, to) => { moves.push([from, to]); return async () => undefined; },
+    });
+    try {
+      const saved = service.save(project, { ...definition, servers: [{ ...definition.servers[0]!, cwd: 'apps/web', start: 'sleep 10 # {{port}}' }] }, null).snapshot.saved;
+      const result = await service.run(project, { action: 'start' });
+      expect(moves).toEqual([]);
+      expect(result.snapshot).toEqual({ saved, verified: saved, failure: null, state: 'running' });
+      expect(reports).toEqual([48001]);
+    } finally { await service.dispose(); }
+  });
 });

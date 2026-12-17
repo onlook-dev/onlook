@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 
 import { RegionErrorBoundary } from '../RegionErrorBoundary.js';
 import { useWorkspaceStore } from '../workspace/store.js';
-import { useProjectName } from '../projects/useProjectName.js';
+import { useProjectTitle } from '../projects/useProjectName.js';
 import { fileName } from './breadcrumb.js';
 import { ImagePreview } from './ImagePreview.js';
 import { CodePanel } from './CodePanel.js';
@@ -52,7 +52,7 @@ function useSaveBarPhase(dirty: boolean, savedToken: number): SaveBarPhase | nul
 
 /** The code view as the app mounts it. The error boundary's retry re-mounts this subtree, which the buffer survives because it lives in the store, not the editor. */
 export function CodePanelSurface(): React.JSX.Element {
-  const projectName = useProjectName();
+  const projectName = useProjectTitle();
   const repositoryName = useWorkspaceStore((state) => state.workspace?.sourceRepoName);
   const tabs = useCodeStore((state) => state.tabs);
   const activePath = useCodeStore((state) => state.activePath);

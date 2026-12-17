@@ -139,7 +139,7 @@ function AccountMark({ initials, picture, isOffline, onPictureRefused, size = AV
 export function AccountMenu({
   variant, state, onSignIn, onSignOut, onSettings, onHelp, onAccountSettings, onTeams, onSwitchWorkspace, busy = false, error,
 }: AccountMenuProps): React.JSX.Element | null {
-  const offline = state.session === 'signed-in' && state.connection !== 'connected';
+  const offline = state.session === 'signed-in' && state.connection === 'offline';
   const statusText = offline ? t('account.offline') : undefined;
   const profile = state.profile;
   const email = state.me?.user?.email ?? profile?.email ?? undefined;

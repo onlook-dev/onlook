@@ -138,7 +138,7 @@ const MAX_BYTES = 16 * 1024 * 1024;
 
 export async function fetchTextFromFrame(url: string): Promise<string | null> {
   try {
-    const answer = await fetch(url);
+    const answer = await fetch(url, { redirect: 'error' });
     if (!answer.ok) return null;
     const length = Number(answer.headers.get('content-length') ?? '0');
     if (length > MAX_BYTES) return null;

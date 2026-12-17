@@ -815,12 +815,11 @@ export function opNodeId(op: CanvasOp | undefined): CanvasNodeId | undefined {
   return 'id' in op ? op.id : undefined;
 }
 
-/** The host's in-memory hint, never the camera domain. `beside` and `copy_of` already name a page through the object they point at, so only a create naming neither takes it (ONL-2488). */
 export async function withLandingPage<
   T extends { pageId?: CanvasPageId; beside?: CanvasNodeId; fromFrameId?: CanvasNodeId },
 >(worktreePath: string, request: T): Promise<T> {
-  if (request.pageId !== undefined || request.beside !== undefined) return request;
-  if (request.fromFrameId !== undefined) return request;
+  if (request.pageId !== undefined) return request;
+  if (request.fromFrameId !== undefined && request.beside === undefined) return request;
   const current = (await host.paged(worktreePath)).currentPageId;
   return current === undefined ? request : { ...request, pageId: current };
 }

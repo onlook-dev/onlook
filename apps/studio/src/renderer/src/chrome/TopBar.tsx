@@ -97,6 +97,7 @@ export interface TopBarProps {
   onReorderTab?: (id: string, toIndex: number) => void;
   onReloadTab: (id: string) => void;
   onPreviewTab?: (id: string) => Promise<TabPreview>;
+  onPreviewMenu?: (id: string) => void;
   canCreate: boolean;
   isHome: boolean;
   isWindowFocused?: boolean;
@@ -310,7 +311,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 }
 
 export function TopBarView({
-  tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab,
+  tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab, onPreviewMenu,
   onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
   appMenu = null,
 }: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
@@ -387,6 +388,7 @@ export function TopBarView({
             onDragActive={setIsTabDragging}
             onReload={onReloadTab}
             {...(onPreviewTab ? { onPreview: onPreviewTab } : {})}
+            {...(onPreviewMenu ? { onPreviewMenu } : {})}
             onTabTooltipOpenChange={onTabTooltipOpenChange}
           />
         </Stack>}

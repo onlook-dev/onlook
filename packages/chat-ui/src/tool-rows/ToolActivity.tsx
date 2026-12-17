@@ -8,7 +8,7 @@ export interface ToolActivityProps {
   label: ReactNode;
   labelKey: string;
   isRunning: boolean;
-  status: 'running' | 'completed' | 'error';
+  status: 'running' | 'completed' | 'error' | 'denied';
   chevronIcon: IconType;
   children: ReactNode;
 }
@@ -17,27 +17,27 @@ export interface ToolActivityProps {
 export function ToolActivity({ label, labelKey, isRunning, status, chevronIcon, children }: ToolActivityProps): React.JSX.Element {
   const [phase, setPhase] = useState<'collapsed' | 'expanded'>('collapsed');
   const isOpen = phase === 'expanded';
+  const hasDetails = children != null;
   const toggle = (): void => setPhase((current) => current === 'collapsed' ? 'expanded' : 'collapsed');
   return (
     <VStack gap={2} width="100%" data-testid="tool-activity" data-running={isRunning}>
       <ToolRowStyles />
       <HStack
-        as="button"
+        as={hasDetails ? 'button' : 'div'}
         gap={1}
         vAlign="center"
         width="100%"
         className={ROW_CLASS}
-        data-expandable="true"
+        data-expandable={hasDetails}
         data-status={status}
-        aria-expanded={isOpen}
-        onClick={toggle}
+        {...(hasDetails ? { 'aria-expanded': isOpen, onClick: toggle } : {})}
       >
         <ShimmerText key={labelKey} isActive={isRunning} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>
           {label}
         </ShimmerText>
-        <RowChevron icon={chevronIcon} isOpen={isOpen} />
+        {hasDetails && <RowChevron icon={chevronIcon} isOpen={isOpen} />}
       </HStack>
-      {isOpen && (
+      {hasDetails && isOpen && (
         <VStack
           gap={2}
           width="100%"

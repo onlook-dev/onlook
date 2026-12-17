@@ -32,8 +32,15 @@ describe('Windows update signatures', () => {
   }
 
   const path = 'C:\\Profiles\\Test Profile\\AppData\\Local\\onlook-updater\\pending\\update.exe';
+  const diagnostic = "'chcp' is not recognized as an internal or external command.";
+  const verifyOutput = (stdout: string, stderr: string, publishers = [publisher]) =>
+    createWindowsSignatureVerifier(async () => ({ stdout, stderr }), () => '10.0')(publishers, path);
   const verifyResult = (data: unknown, publishers = [publisher]) =>
-    createWindowsSignatureVerifier(async () => ({ stdout: JSON.stringify(data), stderr: '' }))(publishers, path);
+    verifyOutput(JSON.stringify(data), '', publishers);
+
+  it('accepts a valid Windows update signature alongside stderr', async () => {
+    expect(await verifyOutput(JSON.stringify(validSignature(path)), diagnostic)).toBeNull();
+  });
 
   it('removes inherited module paths regardless of environment key casing', async () => {
     const previous = process.env['PSMODULEPATH'];
@@ -81,15 +88,32 @@ describe('Windows update signatures', () => {
     await expect(verifyResult({ ...validSignature(path), SignerCertificate: {} })).rejects.toThrow();
   });
 
-  it('rejects command errors, stderr and malformed responses', async () => {
+  it('rejects command errors when PowerShell is available', async () => {
     const failed = createWindowsSignatureVerifier(async (_executable, args) => {
       if (!args.at(-1)?.endsWith('ConvertTo-Json test"')) throw new Error('PowerShell failed');
       return { stdout: '"test"', stderr: '' };
-    });
+    }, () => '10.0');
     await expect(failed([publisher], path)).rejects.toThrow('PowerShell failed');
-    const withStderr = createWindowsSignatureVerifier(async () => ({ stdout: JSON.stringify(validSignature(path)), stderr: 'failed' }));
-    await expect(withStderr([publisher], path)).rejects.toThrow();
-    const malformed = createWindowsSignatureVerifier(async () => ({ stdout: 'not JSON', stderr: '' }));
-    await expect(malformed([publisher], path)).rejects.toThrow();
+  });
+
+  it('rejects empty and malformed signature output with or without stderr', async () => {
+    for (const stderr of ['', diagnostic]) {
+      for (const stdout of ['', 'not JSON']) {
+        await expect(verifyOutput(stdout, stderr)).rejects.toThrow();
+      }
+    }
+  });
+
+  it('still checks signature status, file path and publisher alongside stderr', async () => {
+    const signature = validSignature(path);
+    const invalidResults = [
+      { ...signature, Status: 2 },
+      validSignature('C:\\Other\\update.exe'),
+      { ...signature, SignerCertificate: { Subject: 'CN=Example Other Publisher' } },
+    ];
+    for (const result of invalidResults) {
+      await expect(verifyOutput(JSON.stringify(result), diagnostic))
+        .rejects.toThrow('Cannot read the Windows update signature.');
+    }
   });
 });

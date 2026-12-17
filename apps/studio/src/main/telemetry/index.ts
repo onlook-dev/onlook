@@ -30,6 +30,7 @@ import type {
   DeadEndErrorClass,
   DeadEndState,
   LastSurface,
+  OutsideAgentMade,
   TelemetryEventName,
   TelemetryProperties,
   TelemetrySuperProperties,
@@ -784,10 +785,10 @@ export function captureException(exception: ScrubbedException, extra: Record<str
   });
 }
 
-export function recordProjectRenamed(workspacePath: string, by: TelemetryProperties<'project_renamed'>['by']): void {
+export function recordProjectRenamed(workspacePath: string, by: TelemetryProperties<'project_renamed'>['by'], made: OutsideAgentMade = {}): void {
   const workspace = resolveWorkspaceTelemetryProperties(workspacePath);
   if (workspace === undefined) return;
-  capture('project_renamed', { ...workspace, by });
+  capture('project_renamed', { ...workspace, by, ...made });
 }
 
 export function recordAgentCost(properties: TelemetryProperties<'agent_cost_recorded'>): void {

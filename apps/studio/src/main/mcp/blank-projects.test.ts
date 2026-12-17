@@ -34,7 +34,8 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
     },
     ensureOpen: async () => ({ ok: true, opened: false }),
     fileToolsReach: () => true,
-    reachedProduct: () => true,
+    servedAsPlainPage: () => true,
+    setup: () => 'ready',
     atProjectLimit: () => false,
     tabCapText: () => '',
     create: async (_request, files) => {
@@ -48,13 +49,14 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
       return Promise.resolve(true);
     },
     firstPaintLimitMs: 0,
+    sessionLimitMs: 0,
     turnLimitMs: 20,
     ...overrides,
   };
   return { tools: blankProjects(deps), calls, frames, stop: () => { port = undefined; } };
 }
 
-const saved = { ok: true, text: 'Wrote index.html.' };
+const saved = { ok: true as const, text: 'Wrote index.html.' };
 
 describe("an agent's saves in a blank Project", () => {
   it('start one server and add one Frame however many saves arrive at once', async () => {
@@ -72,7 +74,7 @@ describe("an agent's saves in a blank Project", () => {
   });
 
   it('start nothing in a Project Onlook no longer serves as a plain page, such as one whose starter it retired', async () => {
-    const { tools, calls } = fakeApp({ fileToolsReach: () => false });
+    const { tools, calls } = fakeApp({ servedAsPlainPage: () => false });
     await tools.afterSave(cwd, saved);
     expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
@@ -85,9 +87,16 @@ describe("an agent's saves in a blank Project", () => {
     expect(later).toBe('shown');
   });
 
+  it("open no tab, start no server and add no Frame for a save in a Project Onlook doesn't serve, such as a copy of the person's work", async () => {
+    let opens = 0;
+    const { tools, calls } = fakeApp({ servedAsPlainPage: () => false, ensureOpen: () => { opens += 1; return Promise.resolve({ ok: true, opened: true }); } });
+    expect(await tools.afterSave(cwd, saved)).toEqual({ content: [{ type: 'text', text: 'Wrote index.html.' }] });
+    expect({ ...calls, opens }).toMatchObject({ starts: 0, frames: 0, opens: 0 });
+  });
+
   it('show nothing for a save that was refused', async () => {
     const { tools, calls } = fakeApp();
-    expect(await tools.afterSave(cwd, { ok: false, text: 'refused' })).toMatchObject({ isError: true });
+    expect(await tools.afterSave(cwd, { ok: false, text: 'refused', errorReason: 'not_found' })).toMatchObject({ isError: true });
     expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
 });
@@ -100,14 +109,14 @@ describe('opening a Project', () => {
   });
 
   it("starts nothing in a Project Onlook does not serve as a plain page: a copy of the person's work, or a blank one whose starter it retired", async () => {
-    const { tools, calls } = fakeApp({ fileToolsReach: () => false });
+    const { tools, calls } = fakeApp({ servedAsPlainPage: () => false });
     await tools.onOpen(cwd);
     expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
 });
 
 describe('opening a folder shown in place that Onlook serves', () => {
-  const inPlace = { fileToolsReach: () => false, servesPlainFolder: () => true };
+  const inPlace = { servedAsPlainPage: () => false, servesPlainFolder: () => true, previousPort: () => 4100 };
 
   it('puts its page up when the canvas holds only a text note', async () => {
     const { tools, calls, frames } = fakeApp(inPlace);
@@ -116,6 +125,25 @@ describe('opening a folder shown in place that Onlook serves', () => {
     expect(calls).toMatchObject({ starts: 1, frames: 1 });
     expect(reply).toContain('frame-1');
     expect(reply).not.toContain('run its dev server');
+  });
+
+  it('tries again for a folder asked for as a plain site whose server never started (ONL-3671)', async () => {
+    let port: number | undefined;
+    let starts = 0;
+    const { tools } = fakeApp({
+      ...inPlace,
+      previousPort: () => undefined,
+      starter: () => ({ portFor: () => port }),
+      startServer: () => { starts += 1; if (starts > 1) port = 4100; return Promise.resolve(); },
+    });
+    expect(await tools.servePlainFolder(cwd)).toBeUndefined();
+    expect(await tools.onOpen(cwd)).toContain('http://localhost:4100');
+  });
+
+  it('starts no server for a folder it has never served, such as a repository whose app is further in (ONL-3671)', async () => {
+    const { tools, calls } = fakeApp({ ...inPlace, previousPort: () => undefined });
+    expect(await tools.onOpen(cwd)).toContain('run its dev server');
+    expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
 
   it('starts its server again when it stopped beside the Frame that showed it', async () => {
@@ -156,14 +184,14 @@ describe("which Projects the file tools refuse", () => {
     const refused = await fakeApp({ fileToolsReach: () => false }).tools.withFiles(cwd, 'claude-code', () => {
       ran += 1;
       return Promise.resolve({ content: [{ type: 'text' as const, text: 'Wrote index.html.' }] });
-    });
+    }, 'local');
     expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('plain page') }] });
     expect(ran).toBe(0);
   });
 
   it('name the one reason a write is refused, and send the agent to its own tools', async () => {
     const said = async (why: FileToolsRefusal): Promise<string> => {
-      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => why }).tools.withFiles(cwd, 'claude-code', () => Promise.reject(new Error('ran')));
+      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => why }).tools.withFiles(cwd, 'claude-code', () => Promise.reject(new Error('ran')), 'local');
       return refused.content[0]?.text ?? '';
     };
     const inPlace = await said('in-place');
@@ -179,7 +207,7 @@ describe("which Projects the file tools refuse", () => {
 
   it("send Claude Desktop in a chat to the person instead, since its own tools can't reach this Mac (ONL-3464)", async () => {
     const said = async (kind: ClientKind): Promise<string> => {
-      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => 'in-place' }).tools.withFiles(cwd, kind, () => Promise.reject(new Error('ran')));
+      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => 'in-place' }).tools.withFiles(cwd, kind, () => Promise.reject(new Error('ran')), 'local');
       return refused.content[0]?.text ?? '';
     };
     const chat = await said('claude-desktop');
@@ -188,10 +216,17 @@ describe("which Projects the file tools refuse", () => {
     expect(await said('claude-desktop-folder')).toContain('with your own tools');
   });
 
+  it('tell an agent relayed through Onlook Cloud nothing about what its own tools reach (ONL-3607)', async () => {
+    const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => 'in-place' }).tools.withFiles(cwd, 'claude-desktop', () => Promise.reject(new Error('ran')), 'cloud');
+    const said = refused.content[0]?.text ?? '';
+    expect(said).toContain('If your own tools reach');
+    expect(said).not.toContain("can't reach this Mac");
+  });
+
   it('refuse a write once the Project stops being a plain page mid-session, and start nothing for it', async () => {
     let plain = true;
-    const { tools, calls } = fakeApp({ fileToolsReach: () => plain });
-    const write = () => tools.withFiles(cwd, 'claude-code', () => tools.afterSave(cwd, saved));
+    const { tools, calls } = fakeApp({ fileToolsReach: () => plain, servedAsPlainPage: () => plain });
+    const write = () => tools.withFiles(cwd, 'claude-code', () => tools.afterSave(cwd, saved), 'local');
     expect(await write()).not.toMatchObject({ isError: true });
     plain = false;
     expect(await write()).toMatchObject({ isError: true });
@@ -204,8 +239,7 @@ describe('create_project', () => {
   const page = { 'index.html': '<h1>hi</h1>' };
 
   for (const [why, overrides] of [
-    ['Onlook is not set up yet', { reachedProduct: () => false }],
-    ['every Project tab is taken', { atProjectLimit: () => true }],
+    ['Onlook is not set up yet', { setup: () => 'not-set-up' as const }],
     ['Onlook has no window', { atProjectLimit: () => undefined }],
   ] as const) {
     it(`makes nothing when ${why}`, async () => {
@@ -214,6 +248,32 @@ describe('create_project', () => {
       expect(calls.creates).toHaveLength(0);
     });
   }
+
+  it('at the tab limit makes nothing, and the agent hears no error while telemetry counts the limit (ONL-3689)', async () => {
+    const { tools, calls } = fakeApp({ atProjectLimit: () => true, tabCapText: () => 'ask the person to close a tab' });
+    const reply = await tools.createProject('Page', page, 'claude-code');
+    expect(reply).toStrictEqual({ content: [{ type: 'text', text: expect.stringContaining('ask the person to close a tab') }], errorReason: 'tab_limit' });
+    expect(calls.creates).toHaveLength(0);
+  });
+
+  it('waits for the account to be read at launch instead of telling someone already set up that they are not (ONL-3671)', async () => {
+    let isRead = false;
+    const { tools, calls } = fakeApp({ setup: () => (isRead ? 'ready' : 'session-pending'), sessionLimitMs: 5_000 });
+    setTimeout(() => { isRead = true; }, 20);
+
+    expect(await tools.createProject('Page', page, 'claude-code')).not.toMatchObject({ isError: true });
+    expect(calls.creates).toHaveLength(1);
+  });
+
+  it.each(['session-pending', 'signed-out'] as const)('tells someone who is set up but %s to sign in, not to finish setting up (ONL-3671)', async (state) => {
+    const { tools, calls } = fakeApp({ setup: () => state });
+
+    const words = (await tools.createProject('Page', page, 'claude-code')).content[0]!.text;
+
+    expect(words).toContain('sign in');
+    expect(words).not.toContain('not set up');
+    expect(calls.creates).toHaveLength(0);
+  });
 
   it('makes nothing from a first page it refuses, or from a name with no letters or digits', async () => {
     const { tools, calls } = fakeApp();
@@ -224,8 +284,17 @@ describe('create_project', () => {
     expect(calls.creates).toHaveLength(0);
   });
 
+  it('makes a Project named in any script, and gives it that name (ONL-3671)', async () => {
+    const names: string[] = [];
+    const { tools } = fakeApp({ create: async (request) => { names.push(request.displayName); return { ok: true, workspace: { workspacePath: cwd } } as never; } });
+    for (const asked of ['日本語サイト', '我的网站', 'Мой сайт']) {
+      expect(await tools.createProject(asked, page, 'claude-code')).not.toMatchObject({ isError: true });
+    }
+    expect(names).toEqual(['日本語サイト', '我的网站', 'Мой сайт']);
+  });
+
   it('says no Frame shows the page when Onlook does not serve the new folder as a plain page', async () => {
-    const reply = await fakeApp({ fileToolsReach: () => false }).tools.createProject('Page', page, 'claude-code');
+    const reply = await fakeApp({ servedAsPlainPage: () => false }).tools.createProject('Page', page, 'claude-code');
     const words = reply.content[0]!.text;
     expect(words).not.toContain('The Frame opens');
     expect(words).toContain('No Frame shows');

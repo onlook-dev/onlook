@@ -1,4 +1,5 @@
 import type { HarnessId, WelcomeProject } from '@studio/events';
+import { MAX_DELETE_PATHS } from '@studio/events';
 import { askMethod } from './harness.js';
 import { BUILD_INTO_FRAME_GUIDANCE, quoteOnPlacedFrameGuidance } from './frame-quote.js';
 import { interfaceLanguageGuidance } from './language.js';
@@ -161,7 +162,13 @@ export function briefing(
     '',
     inPlace
       ? "This is the person's own folder, shown in place: not a copy. Run all commands here. " +
-        'Your changes land in their real files, on the branch they have checked out. Another agent may be ' +
+        (context.history === 'none'
+          ? 'Your changes land in their real files. The folder has no git repository, so nothing keeps a history of your changes: ' +
+            'take care before you overwrite or delete a file. Do not start a repository unless the user asks. Another agent may be '
+          : workspace.branchName === ''
+          ? 'Your changes land in their real files. The folder was not on a branch when Onlook opened it. If it still isn’t, a commit made here ' +
+            'belongs to no branch and can be lost, so check before you commit, and offer the user a branch to keep it on. Another agent may be '
+          : 'Your changes land in their real files, on the branch they have checked out. Another agent may be ') +
         'editing these same files while you work. Do not switch branches, stash, reset, clean or discard ' +
         'changes you did not make, and leave Git history alone unless the user asks.'
       : context.history === 'none'
@@ -186,10 +193,12 @@ export function briefing(
     '',
     sharedWriterNotice(context.harness),
     '',
-    'For every project file removal, use `delete_project_file` with the file path, never Bash, ' +
+    'For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash, ' +
       '`rm`, or another shell command. Onlook needs this structured tool lifecycle to report the ' +
-      'deletion in the changed-files list. Delete only existing regular project files, one per call; ' +
-      'do not remove directories or Git metadata. Normal destructive permission approval still applies.',
+      'deletion in the changed-files list. A multi-file call asks for one approval listing every path. Use `path` for a single file. ' +
+      `A batch accepts at most ${MAX_DELETE_PATHS} files; split larger batches. Delete only existing regular project files, ` +
+      'not directories or Git metadata. A folder the deletion leaves empty is removed with its last file, so recreate it before writing there again. ' +
+      'Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.',
     '',
     inPlace
       ? 'Start no dev server here: the agent that opened this folder runs its server, and Onlook serves a ' +
@@ -280,6 +289,11 @@ export function briefing(
       '— their order, which one the user is on, and the empty ones no reading of objects can ' +
       'show. Every create verb takes an optional page; omit it and the object lands on the page ' +
       'the user is currently on. Keep new work on the current canvas page by default. ' +
+      'Before placing new work, call `list_pages` to identify the current canvas page, even when it is empty. ' +
+      'When the user says "here", explicitly pass that page’s id to the create tool. ' +
+      'A frame copy without `beside` stays on its source page. To copy it onto another canvas page, ' +
+      'create the copy on its source page, then use `move_nodes_to_page` to move only the new copy to the requested page. ' +
+      'Use `beside` only for an object on the destination canvas page; omit it on an empty page. ' +
       'Use `create_page` only when the user explicitly asks for a new canvas page. ' +
       'A new site route, design, or variant is not a request for a new canvas page. ' +
       'Use `move_nodes_to_page` to gather objects ' +

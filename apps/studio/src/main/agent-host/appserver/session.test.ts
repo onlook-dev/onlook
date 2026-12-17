@@ -1,16 +1,18 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { foldSessionState } from '@studio/events';
-import type { AgentConnection, ElementEvidence, PromptOrigin, StudioEvent } from '@studio/events';
+import type { AgentConnection, ElementEvidence, ModelSelection, PromptOrigin, StudioEvent } from '@studio/events';
+import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from '../written-paths.js';
 import type { BackendState } from '../backend.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
 import { t } from '@studio/i18n';
 import { resetImagesStore } from '../../images/store.js';
 import { resetUserEnvForTests } from '../../env/shell-env.js';
-import { rememberAppServerThread, resetSessionsCache } from '../sessions.js';
+import { harnessKey, rememberAppServerThread, resetSessionsCache } from '../sessions.js';
 import { prepareCodexForSession, registerCodexHost } from '../../codex/index.js';
 import type { LoginOutcome } from '../../codex/login.js';
 import { codexInstallRoot } from '../../codex/paths.js';
@@ -20,43 +22,13 @@ import { QUESTION_TOOL } from '../reduce.js';
 import { TurnNotifications } from '../turn-notifications.js';
 import { AppServerSession, type AppServerSessionOptions, type SessionTransport } from './session.js';
 import { inertToolSinks } from './tools.js';
+import { ONLOOK_ENTRY_OFF } from './onlook-entry.js';
 import type { TransportHandlers } from './transport.js';
 import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../../project-setup/state.js';
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
-
-function interceptConnectorPolls() {
-  const scheduled: (() => void)[] = [];
-  const nativeTimeout = globalThis.setTimeout;
-  const schedule = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-    const timer = nativeTimeout(callback, delay, ...args);
-    if (delay === 5000) {
-      const unref = timer.unref.bind(timer);
-      let captured = false;
-      timer.unref = () => {
-        if (!captured) {
-          captured = true;
-          clearTimeout(timer);
-          scheduled.push(() => callback(...args));
-        }
-        return unref();
-      };
-    }
-    return timer;
-  }) as typeof setTimeout);
-  return {
-    async next(): Promise<() => void> {
-      for (let attempt = 0; attempt < 50 && scheduled.length === 0; attempt += 1) {
-        await new Promise<void>((resolve) => nativeTimeout(resolve, 0));
-      }
-      const poll = scheduled.shift();
-      if (poll === undefined) throw new Error('Connector inventory did not schedule its next poll');
-      return poll;
-    },
-    restore(): void { schedule.mockRestore(); },
-  };
-}
+import { deleteProjectFiles } from '../delete-project-file.js';
 
 const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 const savedFlags = process.env['STUDIO_FLAGS'];
@@ -67,9 +39,11 @@ afterEach(() => {
 });
 let scratch: string;
 let codexRoot: string;
+let stateRoot: string;
 
 beforeAll(() => {
-  process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'appserver-session' });
+  stateRoot = makeStateRoot({ name: 'appserver-session' });
+  process.env['STUDIO_STATE_ROOT'] = stateRoot;
   resetSessionsCache();
   resetTranscriptCache();
   scratch = mkdtempSync(join(tmpdir(), 'appserver-session-'));
@@ -145,8 +119,8 @@ function fakeWire(
     frame(frame: { method: string; params?: unknown }): void {
       handlers?.onFrame?.(JSON.stringify(frame), frame, 'notification');
     },
-    ask(method: string, id: string | number, params: unknown): void {
-      handlers?.onServerRequest?.(method, id, params);
+    async ask(method: string, id: string | number, params: unknown): Promise<void> {
+      await handlers?.onServerRequest?.(method, id, params);
     },
     exit(): void {
       bury('the ChatGPT agent exited (code=0, signal=null)');
@@ -159,6 +133,8 @@ const HANDSHAKE = (method: string): unknown => {
   switch (method) {
     case 'initialize':
       return {};
+    case 'account/read':
+      return { account: { type: 'chatgpt', email: 'first@example.test', planType: 'plus' }, requiresOpenaiAuth: true };
     case 'model/list':
       return { data: [] };
     case 'thread/start':
@@ -255,7 +231,6 @@ describe("where ChatGPT saves this chat (ONL-2903)", () => {
 describe('warm connector inventory', () => {
   it.each(['figma', 'mobbin'] as const)('sends current %s status on start and steer after external sign-in and an authentication failure', async (provider) => {
     const label = provider === 'figma' ? 'Figma' : 'Mobbin';
-    const polls = interceptConnectorPolls();
     let activeSession: AppServerSession | undefined;
     try {
       let connected = false;
@@ -267,7 +242,6 @@ describe('warm connector inventory', () => {
       });
       activeSession = session;
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'needs-sign-in');
-      const refresh = await polls.next();
       expect(inventoryReads).toBe(1);
       expect(session.prompt(`Use ${label} for the header`)).toBe(true);
       await until(() => startsSent(wire) === 1);
@@ -276,9 +250,8 @@ describe('warm connector inventory', () => {
       wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
 
       connected = true;
-      refresh();
+      session.refreshConnectors();
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
-      await polls.next();
       expect(inventoryReads).toBe(2);
       expect(session.prompt(`Try ${label} again`)).toBe(true);
       await until(() => wire.sent.some((item) => item.method === 'turn/steer'));
@@ -300,7 +273,6 @@ describe('warm connector inventory', () => {
       expect(startsSent(wire)).toBe(1);
       expect(wire.sent.some((entry) => entry.method === 'mcpServer/oauth/login' || entry.method === 'config/batchWrite')).toBe(false);
     } finally {
-      polls.restore();
       await activeSession?.close();
     }
   });
@@ -341,6 +313,57 @@ describe('warm connector inventory', () => {
     expect(wire.sent.some((item) => item.method === 'config/batchWrite' || item.method === 'mcpServer/oauth/login')).toBe(false);
     expect(wire.sent.filter((item) => item.method === 'thread/start')).toHaveLength(1);
   });
+  it('reads one server by name when its own thread reports its startup, and ignores other threads', async () => {
+    const cwd = mkdtempSync(join(scratch, 'startup-cwd-'));
+    let starting = true;
+    const wire = fakeWire((method, params) => {
+      if (method !== 'mcpServerStatus/list') return HANDSHAKE(method);
+      const named = (params as { serverName?: string }).serverName;
+      const design = { name: 'design', authStatus: 'oAuth', runtimeStatus: starting ? 'starting' : 'connected', httpOrigin: 'https://mcp.figma.com' };
+      return named === undefined ? { data: [design, { name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : { data: named === 'design' ? [design] : [] };
+    });
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'startup-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'starting');
+    starting = false;
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'another-thread', name: 'design', status: 'ready' } });
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'thread-1', name: 'design', status: 'ready' } });
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
+    const reads = wire.sent.filter((item) => item.method === 'mcpServerStatus/list').map((item) => item.params);
+    expect(reads).toEqual([{ threadId: 'thread-1', detail: 'toolsAndAuthOnly' }, { threadId: 'thread-1', detail: 'toolsAndAuthOnly', serverName: 'design' }]);
+    expect(foldSessionState(emitted).connectors?.servers.map((server) => [server.id, server.state])).toEqual([['design', 'connected'], ['search', 'connected']]);
+  });
+
+  it('reads the whole inventory once when the thread starts and again only when asked', async () => {
+    const cwd = mkdtempSync(join(scratch, 'asked-cwd-'));
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'asked-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    const fullReads = () => wire.sent.filter((item) => item.method === 'mcpServerStatus/list').length;
+    const settle = async (): Promise<void> => { for (let i = 0; i < 40; i += 1) await new Promise<void>((resolve) => setImmediate(resolve)); };
+    jest.useFakeTimers();
+    try {
+      session.open();
+      for (let i = 0; i < 20 && foldSessionState(emitted).connectors === undefined; i += 1) await settle();
+      expect(foldSessionState(emitted).connectors?.servers).toHaveLength(1);
+      jest.advanceTimersByTime(10 * 60_000);
+      await settle();
+      expect(fullReads()).toBe(1);
+      session.refreshConnectors();
+      await settle();
+      expect(fullReads()).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+    await session.close();
+    session.refreshConnectors();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(fullReads()).toBe(2);
+  });
+
   it('rejects repeated pagination cursors without publishing a partial inventory', async () => {
     const cwd = mkdtempSync(join(scratch, 'cursor-cwd-'));
     let reads = 0;
@@ -811,7 +834,7 @@ describe('a runtime upgrade during project startup', () => {
     expect(session.isTurnLive).toBe(false);
     expect(session.prompt('Try the footer instead')).toBe(true);
     expect(session.isTurnLive).toBe(true);
-    openThread({ thread: { id: 'thread-1' } });
+    openThread({ thread: { id: 'thread-1' }, model: 'gpt-5.5' });
     await until(() => wire.sent.some((request) => request.method === 'turn/start'));
     expect(session.isTurnLive).toBe(true);
     expect(wire.sent.filter((request) => request.method === 'turn/start')).toHaveLength(1);
@@ -891,7 +914,11 @@ describe('a runtime upgrade during project startup', () => {
   it('shows the saved conversation before a prompt typed while the runtime installs', async () => {
     const cwd = mkdtempSync(join(scratch, 'restore-order-cwd-'));
     rememberAppServerThread(cwd, 'thread-1');
-    const wire = fakeWire((method) => (method === 'thread/resume' ? { thread: { id: 'thread-1' } } : HANDSHAKE(method)));
+    const wire = fakeWire(method => {
+      if (method === 'thread/resume') return { thread: { id: 'thread-1' } };
+      if (method === 'model/list') return { data: [{ id: 'gpt-5.5', isDefault: true }] };
+      return HANDSHAKE(method);
+    });
     const emitted: StudioEvent[] = [];
     const { promise: prepared, resolve: finish } = Promise.withResolvers<void>();
     const session = new AppServerSession({
@@ -1034,8 +1061,10 @@ async function runningTurn(steerAnswer: (params: unknown) => unknown, connection
 }
 
 describe('the posture the codex thread opens with (ONL-2190)', () => {
-  it('security marks the Codex project untrusted before the server starts', async () => {
-    resetUserEnvForTests(async () => ({}));
+  it('security marks the Codex project untrusted and turns off Onlook’s own entry before the server starts', async () => {
+    const codexHome = mkdtempSync(join(scratch, 'codex-home-'));
+    writeFileSync(join(codexHome, 'config.toml'), '[mcp_servers.onlook]\nurl = "http://127.0.0.1:52000/mcp"\n');
+    resetUserEnvForTests(async () => ({ CODEX_HOME: codexHome }));
     cleanups.push(async () => resetUserEnvForTests());
     const wire = fakeWire(HANDSHAKE);
     const cwd = mkdtempSync(join(scratch, 'untrusted-project-'));
@@ -1052,6 +1081,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     session.open();
     await until(() => wire.sent.some((entry) => entry.method === 'thread/start'));
     expect(config?.[`projects.${JSON.stringify(cwd)}.trust_level`]).toBe('"untrusted"');
+    expect(config?.['mcp_servers.onlook']).toBe(ONLOOK_ENTRY_OFF);
   });
   it('gives captures Project ownership so cleanup finds them without a legacy thread id', async () => {
     const wire = fakeWire(HANDSHAKE);
@@ -1098,6 +1128,21 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     expect(params?.approvalsReviewer).toBe('user');
     // `never` would make codex refuse every host tool with no request at all.
     expect(params?.approvalPolicy).toBe('on-request');
+  });
+
+  it('resumes a saved thread without returning its turns', async () => {
+    const cwd = mkdtempSync(join(scratch, 'resume-cwd-'));
+    rememberAppServerThread(cwd, 'saved-thread');
+    const wire = fakeWire((method) => {
+      if (method === 'thread/resume') return { thread: { id: 'saved-thread', turns: [] } };
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'resume-without-turns', { cwd });
+    await started.ready;
+    expect(wire.sent.filter((request) => request.method === 'thread/resume')).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ threadId: 'saved-thread', excludeTurns: true }) }),
+    ]);
+    expect(wire.sent.some((request) => request.method === 'thread/start')).toBe(false);
   });
 
   it('offers approve and deny only, with no always-allow to remember', async () => {
@@ -1414,15 +1459,30 @@ async function openedSession(
     codexRoot,
     captureRoot: mkdtempSync(join(scratch, 'capture-')),
     connect: wire.connect,
-    onEvent: (event) => emitted.push(event),
     onState: (state) => states.push(state),
     onConnection: () => undefined,
     ...extra,
+    onEvent: (event) => {
+      emitted.push(event);
+      extra.onEvent?.(event);
+    },
   });
   cleanups.push(() => session.close());
   session.open();
-  await until(() => wire.sent.some((s) => s.method === 'thread/start'));
+  await until(() => ofType(emitted, 'session.settings').some((event) => event.permissionModes !== undefined));
   return { wire, emitted, states, session };
+}
+
+async function liveSession(extra: Partial<AppServerSessionOptions> = {}) {
+  let turnNumber = 0;
+  const made = await openedSession((method) => method === 'turn/start'
+    ? { turn: { id: `turn-${String(++turnNumber)}` } }
+    : HANDSHAKE(method), extra);
+  expect(made.session.prompt('first')).toBe(true);
+  await until(() => startsSent(made.wire) === 1);
+  made.wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+  expect(made.session.isTurnLive).toBe(true);
+  return made;
 }
 
 const startsSent = (wire: { sent: Sent[] }): number =>
@@ -1432,16 +1492,22 @@ const failedToStart = (emitted: StudioEvent[]) =>
   ofType(emitted, 'session.error').filter((row) => row.message === t('chat.codex.failedToStart'));
 
 /** Opened without awaiting the handshake: these tests act while startup is still in flight. */
-function startingSession(wire: { connect: AppServerSessionOptions['connect'] }, name: string) {
+function startingSession(wire: { connect: AppServerSessionOptions['connect'] }, name: string, extra: Partial<AppServerSessionOptions> = {}) {
   const emitted: StudioEvent[] = [];
   const codes: string[] = [];
   const record: { ended?: SessionEndSummary } = {};
+  const ready = Promise.withResolvers<void>();
   const session = new AppServerSession({
     cwd: mkdtempSync(join(scratch, `${name}-`)),
     codexRoot,
     captureRoot: mkdtempSync(join(scratch, `${name}-capture-`)),
     connect: wire.connect,
-    onEvent: (event) => emitted.push(event),
+    ...extra,
+    onEvent: (event) => {
+      emitted.push(event);
+      extra.onEvent?.(event);
+      if (event.type === 'session.settings' && event.permissionModes !== undefined) ready.resolve();
+    },
     onState: () => undefined,
     onConnection: () => undefined,
     onError: (code) => codes.push(code),
@@ -1449,7 +1515,7 @@ function startingSession(wire: { connect: AppServerSessionOptions['connect'] }, 
   });
   cleanups.push(() => session.close());
   session.open();
-  return { session, emitted, codes, get ended(): SessionEndSummary | undefined { return record.ended; } };
+  return { session, emitted, codes, ready: ready.promise, get ended(): SessionEndSummary | undefined { return record.ended; } };
 }
 
 describe('unanswered Codex turns and user resumes', () => {
@@ -1585,7 +1651,7 @@ describe('unanswered Codex turns and user resumes', () => {
     });
     session.prompt('first');
     await until(() => startsSent(wire) === 1);
-    wire.ask('item/commandExecution/requestApproval', 'approval-teardown', { itemId: 'tool-teardown', command: 'ls' });
+    await wire.ask('item/commandExecution/requestApproval', 'approval-teardown', { itemId: 'tool-teardown', command: 'ls' });
     const beforeTeardown = published.length;
     interruptOnTeardown = true;
     await session.interrupt();
@@ -1914,6 +1980,45 @@ describe('the live-turn fact the codex session publishes (ONL-2294)', () => {
     wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'interrupted' } } });
     expect(session.isStreaming).toBe(false);
     expect(session.isTurnLive).toBe(false);
+  });
+
+  it('keeps the main turn live when other threads complete first', async () => {
+    const { wire, session, emitted, states } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+
+    for (const threadId of ['worker-a', 'worker-b']) {
+      wire.frame({ method: 'turn/completed', params: { threadId, turn: { id: `turn-${threadId}`, status: 'completed' } } });
+      expect(session.isTurnLive).toBe(true);
+      expect(session.isStreaming).toBe(true);
+      expect(states.at(-1)?.isTurnLive).toBe(true);
+      expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+    }
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
+  });
+
+  it('interrupts the main turn even after another thread starts', async () => {
+    const { wire, session, emitted } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+    wire.frame({ method: 'turn/started', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a' } } });
+    expect(ofType(emitted, 'turn.started')).toHaveLength(1);
+
+    await session.interrupt();
+    expect(wire.sent.find((frame) => frame.method === 'turn/interrupt')?.params).toEqual({ threadId: 'thread-1', turnId: 'turn-1' });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a', status: 'interrupted' } } });
+    expect(session.isTurnLive).toBe(true);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'interrupted' } } });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-b', turn: { id: 'turn-worker-b', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
   });
 
   it('rises on the accept, before codex has named the turn, and falls at turn/completed', async () => {
@@ -2260,8 +2365,8 @@ describe('AppServerSession — the setup card a project without a working setup 
   });
 
   const callSetup = async (cwd: string, tool: string) => {
-    const made = await openedSession(HANDSHAKE, { tools: inertToolSinks(), cwd });
-    made.wire.ask('item/tool/call', 11, {
+    const made = await liveSession({ tools: inertToolSinks(), cwd });
+    await made.wire.ask('item/tool/call', 11, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_setup',
@@ -2292,29 +2397,149 @@ describe('AppServerSession — the setup card a project without a working setup 
 });
 
 describe('AppServerSession — destructive project file deletion approval', () => {
+  const batch = async () => {
+    const cwd = mkdtempSync(join(scratch, 'batch-delete-'));
+    mkdirSync(join(cwd, 'src'));
+    for (const name of ['first.ts', 'second.ts', 'later.ts']) writeFileSync(join(cwd, 'src', name), name);
+    const made = await liveSession({ cwd, tools: {
+      ...inertToolSinks(),
+      onDeleteProjectFile: (paths, signal) => deleteProjectFiles(cwd, paths, signal),
+    } });
+    const ask = (id: number, args: unknown) => made.wire.ask('item/tool/call', id, {
+      threadId: 'thread-1', turnId: 'turn-1', callId: `delete_${id}`, tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: args,
+    });
+    return { ...made, cwd, ask };
+  };
+
+  test('one approval lists every path, deletes only that batch, and grants nothing to later calls', async () => {
+    const { cwd, ask, emitted, wire, session } = await batch();
+    const paths = ['src/first.ts', 'src/second.ts'];
+    await ask(3550, { paths });
+    const request = permissionRequested(emitted);
+    expect(ofType(emitted, 'permission.requested')).toHaveLength(1);
+    expect(request.deletePaths).toEqual(paths);
+    expect(request.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+    expect(paths.every((path) => existsSync(join(cwd, path)))).toBe(true);
+    paths.push('src/later.ts');
+    expect(request.deletePaths).toEqual(['src/first.ts', 'src/second.ts']);
+    expect(session.respond(request.requestId, 'allow_once')).toBe(true);
+    await until(() => wire.answered.length === 1);
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(false);
+    expect(existsSync(join(cwd, 'src/second.ts'))).toBe(false);
+    expect(existsSync(join(cwd, 'src/later.ts'))).toBe(true);
+    expect(session.respond(request.requestId, 'allow_once')).toBe(false);
+    await ask(3551, { path: 'src/later.ts' });
+    expect(ofType(emitted, 'permission.requested')).toHaveLength(2);
+    expect(existsSync(join(cwd, 'src/later.ts'))).toBe(true);
+  });
+
+  test('Deny and Stop delete nothing and a stale answer cannot revive a batch', async () => {
+    for (const action of ['deny', 'stop'] as const) {
+      const { cwd, ask, emitted, session, wire } = await batch();
+      await ask(3552, { paths: ['src/first.ts', 'src/second.ts'] });
+      const request = permissionRequested(emitted);
+      if (action === 'deny') {
+        session.respond(request.requestId, 'reject_once');
+        await until(() => wire.answered.length === 1);
+      } else {
+        await session.interrupt();
+        expect(ofType(emitted, 'permission.resolved')).toContainEqual(expect.objectContaining({ requestId: request.requestId, outcome: 'canceled' }));
+      }
+      expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+      expect(existsSync(join(cwd, 'src/second.ts'))).toBe(true);
+      expect(session.respond(request.requestId, 'allow_once')).toBe(false);
+    }
+  });
+
+  test('an invalid or oversized batch returns a tool error before asking for consent', async () => {
+    const { cwd, ask, emitted, wire } = await batch();
+    await ask(3553, { paths: ['src/first.ts', '../outside.ts'] });
+    await ask(3554, { paths: Array.from({ length: 51 }, (_, index) => `src/${index}.ts`) });
+    await until(() => wire.answered.length === 2);
+    expect(ofType(emitted, 'permission.requested')).toEqual([]);
+    expect(wire.answered).toMatchObject([{ result: { success: false } }, { result: { success: false } }]);
+    expect(JSON.stringify(wire.answered[1])).toContain('Split larger batches');
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+  });
+
+  test('rechecks the complete batch after approval if a file disappeared while the card was open', async () => {
+    const { cwd, ask, emitted, wire, session } = await batch();
+    await ask(3555, { paths: ['src/first.ts', 'src/second.ts'] });
+    const request = permissionRequested(emitted);
+    rmSync(join(cwd, 'src/second.ts'));
+    session.respond(request.requestId, 'allow_once');
+    await until(() => wire.answered.length === 1);
+    expect(wire.answered).toMatchObject([{ result: { success: false } }]);
+    expect(JSON.stringify(wire.answered)).toContain('notDeleted');
+    expect(JSON.stringify(wire.answered)).toContain('The file does not exist.');
+    expect(JSON.stringify(wire.answered)).not.toContain('ENOENT');
+    expect(JSON.stringify(wire.answered)).not.toContain(cwd);
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+  });
+
+  test('keeps successful per-file deletions in the event projection after an unlink fails', async () => {
+    const { cwd, ask, emitted, wire, session } = await batch();
+    const paths = ['src/first.ts', 'src/second.ts', 'src/later.ts'];
+    symlinkSync(join(cwd, 'src'), join(cwd, 'inside'), 'dir');
+    const input = { paths: ['inside/first.ts', 'inside/second.ts', 'inside/later.ts'] };
+    const item = { id: 'delete_3556', type: 'dynamicToolCall', tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: input };
+    wire.frame({ method: 'item/started', params: { threadId: 'thread-1', turnId: 'turn-1', item } });
+    await ask(3556, input);
+    expect(permissionRequested(emitted).deletePaths).toEqual(paths);
+    expect(foldSessionState(emitted).touchedFiles.map((file) => file.path)).toEqual(paths);
+    const notices: string[] = [];
+    setWrittenPathsSink((_cwd, written) => notices.push(...written));
+    const unlink = fs.unlinkSync;
+    const failure = jest.spyOn(fs, 'unlinkSync').mockImplementation((path) => {
+      if (String(path).endsWith(join('src', 'second.ts'))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      unlink(path);
+    });
+    try {
+      session.respond(permissionRequested(emitted).requestId, 'allow_once');
+      await until(() => wire.answered.length === 1);
+      const result = wire.answered[0]!.result as { success: boolean; contentItems: unknown[] };
+      expect(result.success).toBe(false);
+      wire.frame({ method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: { ...item, ...result, status: 'failed' } } });
+      expect(foldSessionState(emitted).touchedFiles.map(({ path, status }) => ({ path, status }))).toEqual([
+        { path: 'src/first.ts', status: 'deleted' }, { path: 'src/second.ts', status: 'failed' }, { path: 'src/later.ts', status: 'deleted' },
+      ]);
+      expect(notices).toEqual(['src/first.ts', 'src/later.ts']);
+      expect(paths.map((path) => existsSync(join(cwd, path)))).toEqual([false, true, false]);
+    } finally {
+      failure.mockRestore();
+      resetWrittenPathsSinkForTests();
+    }
+  });
+
   for (const decision of ['allow_once', 'reject_once'] as const) {
     test(`waits for ${decision} before reaching the deletion sink`, async () => {
-      const paths: string[] = [];
-      const { wire, emitted, session } = await openedSession(HANDSHAKE, {
+      const cwd = mkdtempSync(join(scratch, 'deletion-'));
+      mkdirSync(join(cwd, 'src'));
+      writeFileSync(join(cwd, 'src/old.ts'), 'old');
+      const paths: string[][] = [];
+      const { wire, emitted, session } = await liveSession({
+        cwd,
         tools: {
           ...inertToolSinks(),
           onDeleteProjectFile: (path) => {
             paths.push(path);
-            return { ok: true, path };
+            return { ok: true, deleted: path, notDeleted: [] };
           },
         },
       });
-      wire.ask('item/tool/call', 2606, {
+      await wire.ask('item/tool/call', 2606, {
         threadId: 'thread-1', turnId: 'turn-1', callId: 'delete_2606',
-        tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/old.ts' },
+        tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { paths: ['./src/old.ts'] },
       });
       const request = permissionRequested(emitted);
       expect(request.toolName).toBe(DELETE_PROJECT_FILE_TOOL_NAME);
+      expect(request.deletePaths).toEqual(['src/old.ts']);
+      expect(request.description).not.toBe('Delete these files?');
       expect(paths).toEqual([]);
       expect(wire.answered).toEqual([]);
       session.respond(request.requestId, decision);
       await until(() => wire.answered.length > 0);
-      expect(paths).toEqual(decision === 'allow_once' ? ['src/old.ts'] : []);
+      expect(paths).toEqual(decision === 'allow_once' ? [['src/old.ts']] : []);
       expect(wire.answered).toMatchObject([{ id: 2606, result: { success: decision === 'allow_once' } }]);
     });
   }
@@ -2324,7 +2549,7 @@ describe('AppServerSession — Stop reaches a tool that is still working (ONL-34
   test('a capture running when the user stops sees its signal aborted, and the next turn starts on a fresh one', async () => {
     const held: (() => void)[] = [];
     const seen: (AbortSignal | undefined)[] = [];
-    const { wire, session } = await openedSession(HANDSHAKE, {
+    const { wire, session } = await liveSession({
       tools: {
         ...inertToolSinks(),
         onCaptureFrame: async ({ signal }) => {
@@ -2334,19 +2559,23 @@ describe('AppServerSession — Stop reaches a tool that is still working (ONL-34
         },
       },
     });
-    const call = (id: number): void => wire.ask('item/tool/call', id, {
-      threadId: 'thread-1', turnId: 'turn-1', callId: `capture_${String(id)}`,
+    const call = (id: number, turnId: string): Promise<void> => wire.ask('item/tool/call', id, {
+      threadId: 'thread-1', turnId, callId: `capture_${String(id)}`,
       tool: CAPTURE_FRAME_TOOL_NAME, arguments: { frame_id: 'frame-1' },
     });
 
-    call(3400);
+    await call(3400, 'turn-1');
     await until(() => seen.length === 1);
     expect(seen[0]?.aborted).toBe(false);
 
     await session.interrupt();
 
     expect(seen[0]?.aborted).toBe(true);
-    call(3401);
+    wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'interrupted' } } });
+    expect(session.prompt('capture again')).toBe(true);
+    await until(() => startsSent(wire) === 2);
+    wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-2' } } });
+    await call(3401, 'turn-2');
     await until(() => seen.length === 2);
     expect(seen[1]?.aborted).toBe(false);
     expect(seen[1]).not.toBe(seen[0]);
@@ -2357,8 +2586,8 @@ describe('AppServerSession — Stop reaches a tool that is still working (ONL-34
 
 describe('AppServerSession — a declined host tool ends denied (ONL-2304)', () => {
   test('the deny branch ends the row denied, tells codex the call failed, and the item/completed that follows cannot turn it failed', async () => {
-    const { wire, emitted, session } = await openedSession(HANDSHAKE, { tools: inertToolSinks() });
-    wire.ask('item/tool/call', 7, {
+    const { wire, emitted, session } = await liveSession({ tools: inertToolSinks() });
+    await wire.ask('item/tool/call', 7, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_7',
@@ -2383,8 +2612,8 @@ describe('AppServerSession — a declined host tool ends denied (ONL-2304)', () 
 describe('the attention fact the codex session publishes (ONL-2455)', () => {
   const firstRequestId = (events: StudioEvent[]): string => permissionRequested(events).requestId;
 
-  const askApproval = (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): void => {
-    wire.ask('item/commandExecution/requestApproval', requestId, {
+  const askApproval = async (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): Promise<void> => {
+    await wire.ask('item/commandExecution/requestApproval', requestId, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       itemId,
@@ -2420,20 +2649,20 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('publishes it on its own, because streaming never moved', async () => {
-    const { wire, states } = await openedSession();
+    const { wire, states } = await liveSession();
     const before = states.length;
 
-    askApproval(wire, 3, 'call_3');
+    await askApproval(wire, 3, 'call_3');
 
     expect(states).toHaveLength(before + 1);
-    expect(states.at(-1)?.isStreaming).toBe(false);
+    expect(states.at(-1)?.isStreaming).toBe(true);
     expect(states.at(-1)?.needsAttention).toBe(true);
   });
 
   test('says it for a parked approval until the answer, declined included', async () => {
-    const { wire, session, emitted, states } = await openedSession();
+    const { wire, session, emitted, states } = await liveSession();
 
-    askApproval(wire, 4, 'call_4');
+    await askApproval(wire, 4, 'call_4');
     expect(session.needsAttention).toBe(true);
 
     session.respond(firstRequestId(emitted), 'reject_once');
@@ -2442,9 +2671,9 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('says it for a host tool held for approval', async () => {
-    const { wire, session, emitted } = await openedSession(HANDSHAKE, { tools: inertToolSinks() });
+    const { wire, session, emitted } = await liveSession({ tools: inertToolSinks() });
 
-    wire.ask('item/tool/call', 5, {
+    await wire.ask('item/tool/call', 5, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_5',
@@ -2458,10 +2687,10 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('is the count, not the last one: answering one of two keeps attention and re-says nothing', async () => {
-    const { wire, session, emitted, states } = await openedSession();
+    const { wire, session, emitted, states } = await liveSession();
 
-    askApproval(wire, 6, 'call_6');
-    askApproval(wire, 7, 'call_7');
+    await askApproval(wire, 6, 'call_6');
+    await askApproval(wire, 7, 'call_7');
     const afterBoth = states.length;
 
     session.respond(firstRequestId(emitted), 'allow_once');
@@ -2472,7 +2701,7 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   it('drops it at the turn boundary, which ends the row the card hangs on', async () => {
     const { wire, session, states } = await runningTurn(() => ({ turnId: 'turn-1' }));
 
-    askApproval(wire, 9, 'call_9');
+    await askApproval(wire, 9, 'call_9');
     expect(session.needsAttention).toBe(true);
     expect(states.at(-1)?.needsAttention).toBe(true);
 
@@ -2484,7 +2713,7 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   it('drops it on an interrupt, which is what Stop leaves behind', async () => {
     const { wire, session } = await runningTurn(() => ({ turnId: 'turn-1' }));
 
-    askApproval(wire, 10, 'call_10');
+    await askApproval(wire, 10, 'call_10');
     expect(session.needsAttention).toBe(true);
 
     await session.interrupt();
@@ -2492,9 +2721,9 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('drops it when close clears what was parked', async () => {
-    const { wire, session, states } = await openedSession();
+    const { wire, session, states } = await liveSession();
 
-    askApproval(wire, 8, 'call_8');
+    await askApproval(wire, 8, 'call_8');
     expect(session.needsAttention).toBe(true);
 
     await session.close();
@@ -2504,6 +2733,144 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
 });
 
 describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
+  const identity = (email: string, chatgptAccountId: string) => ({
+    account: { type: 'chatgpt', email, planType: 'plus' },
+    requiresOpenaiAuth: true,
+    workspaceRouting: { chatgptAccountId, backendOrigin: 'https://chatgpt.com', accountRoutingOverride: 'NO_CONSTRAINT' },
+  });
+  const accountUpdated = { method: 'account/updated', params: { authMode: 'chatgpt', planType: 'plus' } };
+
+  it('strips legacy quota when resuming a Codex transcript and rewrites the stored prefix', () => {
+    const cwd = mkdtempSync(join(scratch, 'restore-quota-'));
+    rememberAppServerThread(cwd, 'thread-1');
+    const emitted: StudioEvent[] = [];
+    const saved = savedConversation(cwd);
+    const base = { sessionId: 'a-earlier', cwd, ts: 5 };
+    const session = new AppServerSession({
+      cwd, codexRoot, captureRoot: scratch, connect: fakeWire(HANDSHAKE).connect,
+      restoredEvents: [
+        ...saved,
+        { ...base, type: 'usage.limits', eventId: 'e5', seq: 5, windows: [{ kind: 'primary', usedPercent: 98 }], availability: 'available' },
+        { ...base, type: 'usage.account', eventId: 'e6', seq: 6, account: 'expired-token' },
+      ],
+      onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined,
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    expect(session.storedRows).toBe(0);
+    expect(emitted.slice(0, saved.length).map((event) => event.type)).toEqual(saved.map((event) => event.type));
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+  });
+
+  it('clears Codex quota on a same-plan account switch and keeps the replacement out of the transcript', async () => {
+    const next = deferred<unknown>();
+    const firstReplacement = deferred<unknown>();
+    const reread = deferred<unknown>();
+    let switched = false;
+    let replacementReads = 0;
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') return switched ? next.promise : identity('first@example.test', 'workspace-a');
+      if (method === 'account/rateLimits/read') {
+        if (switched) {
+          replacementReads += 1;
+          return replacementReads === 1 ? firstReplacement.promise : reread.promise;
+        }
+        return { accountId: 'workspace-a', rateLimits: { secondary: { usedPercent: 98, resetsAt: 1_900_000_000 } } };
+      }
+      return HANDSHAKE(method);
+    });
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    const first = ofType(emitted, 'usage.account').at(-1)?.account;
+    if (typeof first !== 'string') throw new Error('Expected an active quota owner');
+    expect(ofType(emitted, 'usage.limits').at(-1)?.account).toEqual(first);
+    const since = session.lastSeq;
+
+    switched = true;
+    wire.frame(accountUpdated);
+    expect(foldSessionState(emitted).limits).toEqual([]);
+    expect(session.eventsSince(since)).toEqual([expect.objectContaining({ type: 'usage.account', account: null })]);
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { secondary: { usedPercent: 99 } } } });
+    next.settle(identity('second@example.test', 'workspace-b'));
+    await until(() => replacementReads === 1);
+    firstReplacement.settle({ accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 20 } } });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { secondary: { usedPercent: 99 } } } });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 97 } } } });
+    await until(() => replacementReads === 2);
+    expect(foldSessionState(emitted).limits).toEqual([]);
+    reread.settle({ accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 24 } } });
+    await until(() => ofType(emitted, 'usage.limits').length === 2);
+
+    const replacement = ofType(emitted, 'usage.account').at(-1)?.account;
+    expect(replacement).toEqual(expect.any(String));
+    expect(replacement).not.toBe(first);
+    expect(JSON.stringify(session.eventsSince())).not.toMatch(/example\.test|workspace-[ab]/);
+    expect(session.events.filter((event) => event.type === 'usage.account' || event.type === 'usage.limits')).toEqual([]);
+    const limits = [{ kind: 'primary', usedPercent: 24 }];
+    expect(foldSessionState(emitted).limits).toEqual(limits);
+    expect(foldSessionState(session.eventsSince()).limits).toEqual(limits);
+    expect(ofType(session.eventsSince(), 'usage.limits')).toEqual([expect.objectContaining({ account: replacement, windows: limits })]);
+  });
+
+  it('ignores stale Codex identity and quota replies after a sign-out', async () => {
+    const staleIdentity = deferred<unknown>();
+    const staleQuota = deferred<unknown>();
+    let reads = 0;
+    let snapshots = 0;
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') {
+        reads += 1;
+        if (reads === 3) return staleIdentity.promise;
+        if (reads === 4) return { account: null, requiresOpenaiAuth: true };
+        return identity('first@example.test', 'workspace-a');
+      }
+      if (method === 'account/rateLimits/read') {
+        snapshots += 1;
+        if (snapshots === 2) return staleQuota.promise;
+        return { rateLimits: { primary: { usedPercent: 22 } } };
+      }
+      return HANDSHAKE(method);
+    });
+
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    wire.frame(accountUpdated);
+    await until(() => snapshots === 2);
+    wire.frame(accountUpdated);
+    await until(() => reads === 3);
+    wire.frame({ method: 'account/updated', params: { authMode: null, planType: null } });
+    await until(() => reads === 4);
+    staleIdentity.settle(identity('second@example.test', 'workspace-b'));
+    staleQuota.settle({ rateLimits: { primary: { usedPercent: 97 } } });
+    await Bun.sleep(0);
+
+    expect(snapshots).toBe(2);
+    expect(ofType(emitted, 'usage.limits')).toHaveLength(1);
+    expect(ofType(session.eventsSince(), 'usage.account').at(-1)?.account).toBeNull();
+    expect(foldSessionState(session.eventsSince()).limits).toEqual([]);
+  });
+
+  it('does not publish a snapshot belonging to a different ChatGPT workspace', async () => {
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') return identity('first@example.test', 'workspace-a');
+      if (method === 'account/rateLimits/read') return { accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 97 } } };
+      return HANDSHAKE(method);
+    });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 95 } } } });
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(ofType(session.eventsSince(), 'usage.account')).toEqual([]);
+  });
+
+  it('opens with an API key without asking for ChatGPT plan usage', async () => {
+    const { wire, session, emitted } = await openedSession((method) => method === 'account/read'
+      ? { account: { type: 'apiKey' }, requiresOpenaiAuth: true }
+      : HANDSHAKE(method));
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 95 } } } });
+    expect(wire.sent.some((request) => request.method === 'account/rateLimits/read')).toBe(false);
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(session.prompt('Continue with the key')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+  });
+
   it('keeps a newer sparse notification that arrives before the snapshot continuation', async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 86400;
     const wire = fakeWire((method) => {
@@ -2519,15 +2886,16 @@ describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
     });
     cleanups.push(() => session.close());
     session.open();
-    await until(() => wire.sent.some((request) => request.method === 'thread/start'));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
     expect(foldSessionState(emitted).limits).toEqual([{ kind: 'secondary', usedPercent: 100, windowDurationMins: 10080, resetsAt }]);
   });
 
-  it('reads the weekly limit before the first refused turn after opening', async () => {
+  it('uses the live weekly limit when a turn is refused', async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 86400;
     const { wire, emitted, session } = await openedSession((method) => method === 'account/rateLimits/read'
       ? { rateLimits: { secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt } } }
       : HANDSHAKE(method));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
     expect(wire.sent.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(1);
     expect(session.prompt('Try again')).toBe(true);
     await until(() => startsSent(wire) === 1);
@@ -2547,8 +2915,43 @@ describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
     await until(() => startsSent(wire) === 1);
   });
 
+  it.each([
+    ['account/read', 'close'],
+    ['account/rateLimits/read', 'exit'],
+  ] as const)('opens chat with %s pending and ignores its reply after %s', async (pending, end) => {
+    const delayed = deferred<unknown>();
+    const { wire, emitted, session } = await openedSession((method) => method === pending ? delayed.promise : HANDSHAKE(method));
+    await until(() => wire.sent.some((request) => request.method === pending));
+    expect(session.prompt('Chat does not wait for quota')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+
+    if (end === 'close') await session.close();
+    else wire.exit();
+    delayed.settle(pending === 'account/read' ? identity('first@example.test', 'workspace-a') : { rateLimits: { primary: { usedPercent: 97 } } });
+    await Bun.sleep(0);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(wire.sent.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(pending === 'account/read' ? 0 : 1);
+  });
+
+  it('revokes an active quota owner on exit and ignores subsequent account notifications', async () => {
+    const { wire, emitted, session } = await openedSession((method) => method === 'account/rateLimits/read'
+      ? { rateLimits: { primary: { usedPercent: 24 } } }
+      : HANDSHAKE(method));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    wire.exit();
+    wire.frame(accountUpdated);
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 97 } } } });
+
+    expect(wire.sent.filter((request) => request.method === 'account/read')).toHaveLength(1);
+    expect(ofType(session.eventsSince(), 'usage.account').at(-1)?.account).toBeNull();
+    expect(ofType(session.eventsSince(), 'usage.limits')).toEqual([]);
+  });
+
   it('survives the turn it was reported in, because it is account state and not turn state', async () => {
     const { wire, emitted, session } = await runningTurn(() => ({ turnId: 'turn-1' }));
+    await until(() => ofType(emitted, 'usage.account').length === 1);
 
     wire.frame({
       method: 'account/rateLimits/updated',
@@ -2623,8 +3026,8 @@ describe('a turn codex fails on a refused credential (ONL-2114)', () => {
 
 describe('every abandoned codex request writes a terminal outcome (ONL-2190)', () => {
   test('a held host tool call is retired by close, and a later answer reports it was not accepted', async () => {
-    const { wire, emitted, session } = await openedSession(HANDSHAKE, { tools: inertToolSinks() });
-    wire.ask('item/tool/call', 7, {
+    const { wire, emitted, session } = await liveSession({ tools: inertToolSinks() });
+    await wire.ask('item/tool/call', 7, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_7',
@@ -2669,38 +3072,351 @@ describe('the permission mode codex publishes (ONL-2190)', () => {
 });
 
 describe('a codex model pick (ONL-2542)', () => {
-  test('offers GPT-6.2 Sol and Astra and uses the catalog default for the next turn', async () => {
-    const { session, emitted, wire } = await openedSession((method, params) => {
-      if (method === 'model/list') return {
-        data: [
-          { id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol', isDefault: true },
-          { id: 'gpt-6.2-astra', displayName: 'GPT-6.2 Astra', isDefault: false },
-        ],
-      };
-      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: (params as { model: string }).model };
+  const rememberedThread = (cwd: string): unknown => {
+    const written = JSON.parse(readFileSync(join(stateRoot, 'sessions.json'), 'utf8')) as { data: { byWorkspace: Record<string, unknown> } };
+    return written.data.byWorkspace[harnessKey(cwd, 'appserver')];
+  };
+
+  test.each(['failed', 'empty', 'no default'])('lets the provider choose on a reopened chat with a %s catalog and no runtime readback', async (catalog) => {
+    const turnStarted = Promise.withResolvers<void>();
+    const cwd = mkdtempSync(join(scratch, 'unknown-resumed-default-'));
+    rememberAppServerThread(cwd, 'unknown-default-thread');
+    const wire = fakeWire((method) => {
+      if (method === 'model/list') {
+        if (catalog === 'failed') throw new Error('Catalog unavailable');
+        return { data: catalog === 'empty' ? [] : [{ id: 'offered-model', isDefault: false }] };
+      }
+      if (method === 'thread/resume') return { thread: { id: 'unknown-default-thread', cwd } };
+      if (method === 'turn/start') turnStarted.resolve();
       return HANDSHAKE(method);
     });
+    const started = startingSession(wire, 'unknown-default', { cwd });
+    await started.ready;
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default' });
+    expect(wire.sent.find(request => request.method === 'thread/resume')?.params).not.toHaveProperty('model');
+    expect(started.session.prompt('Let the provider choose.')).toBe(true);
+    await turnStarted.promise;
+    const turn = wire.sent.find(request => request.method === 'turn/start');
+    expect(turn).toBeDefined();
+    expect(turn?.params).toMatchObject({ threadId: 'unknown-default-thread' });
+    expect(turn?.params).not.toHaveProperty('model');
+    expect(wire.sent.filter(request => request.method === 'thread/resume')).toHaveLength(1);
+    expect(wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(ofType(started.emitted, 'session.error')).toHaveLength(0);
+    expect(ofType(started.emitted, 'message.delivery').some(event => event.outcome === 'discarded')).toBe(false);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default' });
+    expect(rememberedThread(cwd)).not.toHaveProperty('model');
+  });
+
+  test.each(['failed', 'empty', 'no default'])('a fresh thread resolves automatic from its runtime with a %s catalog', async (catalog) => {
+    const turnStarted = Promise.withResolvers<void>();
+    const wire = fakeWire(method => {
+      if (method === 'model/list') {
+        if (catalog === 'failed') throw new Error('Catalog unavailable');
+        return { data: catalog === 'empty' ? [] : [{ id: 'offered-model', isDefault: false }] };
+      }
+      if (method === 'thread/start') return { thread: { id: 'fresh-default-thread' }, model: 'fresh-provider-default' };
+      if (method === 'turn/start') turnStarted.resolve();
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'fresh-unknown-catalog');
+    await started.ready;
+    const request = wire.sent.find(sent => sent.method === 'thread/start');
+    expect(request).toBeDefined();
+    expect(request?.params).not.toHaveProperty('model');
+    expect(wire.sent.some(sent => sent.method === 'thread/resume')).toBe(false);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'fresh-provider-default' });
+    expect(rememberedThread(started.session.cwd)).not.toHaveProperty('model');
+    expect(started.session.prompt('Use the freshly resolved default.')).toBe(true);
+    await turnStarted.promise;
+    expect(wire.sent.find(sent => sent.method === 'turn/start')?.params).toMatchObject({ threadId: 'fresh-default-thread' });
+    expect(wire.sent.find(sent => sent.method === 'turn/start')?.params).not.toHaveProperty('model');
+    expect(ofType(started.emitted, 'session.error')).toHaveLength(0);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'fresh-provider-default' });
+  });
+
+  test('falls back to the provider without Sol, sends the override, and remembers no default as a pick', async () => {
+    const turn = Promise.withResolvers<void>();
+    const wire = fakeWire((method, params) => {
+      if (method === 'model/list') return { data: [{ id: 'current-default', isDefault: true }] };
+      if (method === 'thread/start') return { thread: { id: 'automatic-thread' }, model: (params as { model?: string }).model };
+      if (method === 'turn/start') turn.resolve();
+      return HANDSHAKE(method);
+    });
+    const first = startingSession(wire, 'provider-default');
+    await first.ready;
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'current-default' });
+    expect(rememberedThread(first.session.cwd)).not.toHaveProperty('model');
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'current-default' });
+    expect(first.session.prompt('Use the provider default.')).toBe(true);
+    await turn.promise;
+    expect(wire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'current-default' });
+    await first.session.close();
+
+    const resumedWire = fakeWire((method, params) => {
+      if (method === 'model/list') return { data: [{ id: 'new-default', isDefault: true }] };
+      if (method === 'thread/resume') return { thread: { id: 'automatic-thread' }, model: (params as { model?: string }).model };
+      return HANDSHAKE(method);
+    });
+    const resumed = startingSession(resumedWire, 'automatic-resume', { cwd: first.session.cwd });
+    await resumed.ready;
+    expect(foldSessionState(resumed.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'new-default' });
+    expect(resumedWire.sent.find(request => request.method === 'thread/resume')?.params).toMatchObject({ model: 'new-default' });
+    expect(rememberedThread(resumed.session.cwd)).toMatchObject({ threadId: 'automatic-thread' });
+    expect(rememberedThread(resumed.session.cwd)).not.toHaveProperty('model');
+  });
+
+  test.each(['thread/start', 'thread/resume'])('a late %s cannot overwrite a newer pick, even when its value matches the original', async (threadMethod) => {
+    const requested = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<unknown>();
+    const wire = fakeWire(method => {
+      if (method === 'model/list') return { data: [{ id: 'current-default', isDefault: true }] };
+      if (method === threadMethod) {
+        requested.resolve();
+        return response.promise;
+      }
+      return HANDSHAKE(method);
+    });
+    const cwd = mkdtempSync(join(scratch, 'late-model-response-'));
+    if (threadMethod === 'thread/resume') rememberAppServerThread(cwd, 'late-model-thread');
+    const started = startingSession(wire, 'late-model-response', { cwd, model: 'earlier-pick' });
+    await requested.promise;
+    expect(await started.session.setModel('newer-pick')).toEqual({ accepted: true });
+    expect(await started.session.setModel('earlier-pick')).toEqual({ accepted: true });
+    const expected: ModelSelection = { kind: 'picked', model: 'earlier-pick' };
+    const selections = ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
+    response.resolve({ thread: { id: 'late-model-thread' }, model: 'stale-runtime-model' });
+    await started.ready;
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
+    expect(ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined)).toEqual(selections);
+    expect(ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined).at(-1)?.modelSelection).toEqual(expected);
+    expect(rememberedThread(started.session.cwd)).toMatchObject({ model: 'earlier-pick' });
+  });
+
+  test.each([
+    ['automatic', 'empty', undefined],
+    ['automatic', 'failed', undefined],
+    ['automatic', 'no default', undefined],
+    ['picked', 'empty', 'saved-pick'],
+    ['picked', 'failed', 'saved-pick'],
+    ['picked', 'no default', 'saved-pick'],
+  ] as const)('restores %s intent with a current %s catalog instead of historical resolution', async (_intent, catalogStatus, model) => {
+    const turnRequested = Promise.withResolvers<void>();
+    const cwd = mkdtempSync(join(scratch, 'model-replay-'));
+    rememberAppServerThread(cwd, 'historical-thread');
+    const base = { sessionId: 'historical', cwd, ts: 1 };
+    const restoredEvents: StudioEvent[] = [
+      ...(JSON.parse(JSON.stringify([
+        { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', model: 'legacy-start-model' },
+        { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model: 'legacy-settings-model', models: [{ value: 'legacy-settings-model', displayName: 'Legacy model' }] },
+      ])) as unknown as StudioEvent[]),
+      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'default', resolved: 'old-default' } },
+      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
+    ];
+    const wire = fakeWire(method => {
+      if (method === 'model/list') {
+        if (catalogStatus === 'failed') throw new Error('Catalog unavailable');
+        return { data: catalogStatus === 'no default' ? [{ id: 'offered-model', displayName: 'Offered model', isDefault: false }] : [] };
+      }
+      if (method === 'thread/resume') return { thread: { id: 'historical-thread', cwd }, model: 'resumed-runtime-model', modelProvider: 'fixture-provider', cwd };
+      if (method === 'turn/start') turnRequested.resolve();
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'replay-model', {
+      cwd,
+      model,
+      restoredEvents,
+    });
+    const expected: ModelSelection = model === undefined ? { kind: 'default' } : { kind: 'picked', model };
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
+    await started.ready;
+    const resolved: ModelSelection = model === undefined ? { kind: 'default', resolved: 'resumed-runtime-model' } : expected;
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(resolved);
+    expect(foldSessionState(started.emitted).models.map(choice => choice.value)).toEqual(catalogStatus === 'no default' ? ['offered-model'] : []);
+    expect(foldSessionState(started.emitted)).not.toHaveProperty('model');
+    const resume = wire.sent.find(request => request.method === 'thread/resume');
+    expect(resume).toBeDefined();
+    if (model === undefined) {
+      expect(resume?.params).not.toHaveProperty('model');
+      expect(rememberedThread(cwd)).not.toHaveProperty('model');
+    } else {
+      expect(resume?.params).toMatchObject({ model });
+      expect(rememberedThread(cwd)).toMatchObject({ model });
+    }
+    const promptText = 'Continue with the current model intent.';
+    expect(started.session.prompt(promptText)).toBe(true);
+    const prompt = ofType(started.emitted, 'message.user').at(-1);
+    expect(prompt).toMatchObject({ text: promptText, origin: 'user' });
+    await turnRequested.promise;
+    const turn = wire.sent.find(request => request.method === 'turn/start');
+    expect(turn).toBeDefined();
+    expect(turn?.params).toMatchObject({ threadId: 'historical-thread' });
+    if (model === undefined) {
+      expect(turn?.params).not.toHaveProperty('model');
+      expect(rememberedThread(cwd)).not.toHaveProperty('model');
+    } else {
+      expect(turn?.params).toMatchObject({ model });
+      expect(rememberedThread(cwd)).toMatchObject({ model });
+    }
+    expect(ofType(started.emitted, 'session.error')).toHaveLength(0);
+    expect(ofType(started.emitted, 'message.delivery')).not.toContainEqual(expect.objectContaining({ messageId: idOf(prompt), outcome: 'discarded' }));
+    expect(wire.sent.filter(request => request.method === 'thread/resume')).toHaveLength(1);
+    expect(wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(resolved);
+  });
+
+  test('refuses model changes after close without publishing a selection', async () => {
+    const started = startingSession(fakeWire(HANDSHAKE), 'closed-model-change');
+    await started.ready;
+    await started.session.close();
+    const selection = foldSessionState(started.emitted).modelSelection;
+    const count = started.emitted.length;
+    expect(await started.session.setModel('chosen-model')).toEqual({ accepted: false });
+    expect(started.emitted).toHaveLength(count);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(selection);
+  });
+
+  test('keeps a deliberate pick made while model discovery is pending', async () => {
+    const requested = Promise.withResolvers<void>();
+    const catalog = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method, params) => {
+      if (method === 'model/list') {
+        requested.resolve();
+        return catalog.promise;
+      }
+      if (method === 'thread/start') return { thread: { id: 'chosen-model-thread' }, model: (params as { model: string }).model };
+      return HANDSHAKE(method);
+    });
+    const { session, emitted, ready } = startingSession(wire, 'pending-model-choice', { model: 'saved-pick' });
+    await requested.promise;
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'saved-pick' });
+    expect(await session.setModel('gpt-6.1-sol')).toEqual({ accepted: true });
+    catalog.resolve({ data: [{ id: 'gpt-6.2-astra', isDefault: true }, { id: 'gpt-6.2-sol' }] });
+    await ready;
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.1-sol' });
+    expect(rememberedThread(session.cwd)).toMatchObject({ model: 'gpt-6.1-sol' });
+  });
+
+  test('does not publish a model catalog after close', async () => {
+    const catalog = Promise.withResolvers<unknown>();
+    const wire = fakeWire(method => method === 'model/list' ? catalog.promise : HANDSHAKE(method));
+    const { session, emitted } = startingSession(wire, 'closed-model-catalog');
+    await until(() => wire.sent.some(request => request.method === 'model/list'));
+    await session.close();
+    const count = emitted.length;
+    catalog.resolve({ data: [{ id: 'gpt-6.2-sol', isDefault: true }] });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(emitted).toHaveLength(count);
+  });
+
+  test.each(['present', 'removed'])('follows the newest offered Sol on reopen with the previous Sol %s', async (previous) => {
+    const keepOld = previous === 'present';
+    const first = await openedSession((method, params) => {
+      if (method === 'model/list') return { data: [{ id: 'gpt-6.1-sol' }, { id: 'gpt-6.1-astra', isDefault: true }] };
+      if (method === 'thread/start') return { thread: { id: 'previous-thread' }, model: (params as { model: string }).model };
+      return HANDSHAKE(method);
+    });
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.1-sol' });
+    expect(rememberedThread(first.session.cwd)).not.toHaveProperty('model');
+    await first.session.close();
+    const nextTurn = Promise.withResolvers<void>();
+    const next = await openedSession((method, params) => {
+      if (method === 'model/list') return { data: [
+        { id: 'gpt-6.2-sol' },
+        { id: 'gpt-6.2-terra', isDefault: true },
+        ...(keepOld ? [{ id: 'gpt-6.1-sol', isDefault: false }] : []),
+      ] };
+      if (method === 'thread/resume') return { thread: { id: 'previous-thread' }, model: 'gpt-6.1-sol' };
+      if (method === 'thread/start') return { thread: { id: 'next-thread' }, model: (params as { model: string }).model };
+      if (method === 'turn/start') nextTurn.resolve();
+      return HANDSHAKE(method);
+    }, { cwd: first.session.cwd });
+    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.1-sol' });
+    expect(next.wire.sent.find((request) => request.method === 'thread/resume')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
+    expect(next.wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(next.session.prompt('Use the newest offered Sol.')).toBe(true);
+    await nextTurn.promise;
+    expect(next.wire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
+    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.1-sol' });
+    expect(rememberedThread(next.session.cwd)).not.toHaveProperty('model');
+  });
+
+  test.each(['astra', 'terra'])('requests the newest offered Sol instead of provider-default %s while displaying the runtime readback', async (provider) => {
+    const turn = Promise.withResolvers<void>();
+    const wire = fakeWire((method) => {
+      if (method === 'model/list') return {
+        data: [
+          { id: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol' },
+          { id: `gpt-6.2-${provider}`, displayName: `GPT-6.2 ${provider}`, isDefault: true },
+          { id: 'current-sol-row', model: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
+        ],
+      };
+      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: `gpt-6.2-${provider}` };
+      if (method === 'turn/start') turn.resolve();
+      return HANDSHAKE(method);
+    });
+    const { session, emitted, ready } = startingSession(wire, 'onlook-default');
+    await ready;
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
     expect(foldSessionState(emitted)).toMatchObject({
-      model: 'gpt-6.2-sol',
+      modelSelection: { kind: 'default', resolved: `gpt-6.2-${provider}` },
       models: [
+        { value: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol' },
+        { value: `gpt-6.2-${provider}`, displayName: `GPT-6.2 ${provider}` },
         { value: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
-        { value: 'gpt-6.2-astra', displayName: 'GPT-6.2 Astra' },
       ],
     });
-    session.prompt('Update the heading.');
-    await until(() => startsSent(wire) === 1);
+    expect(rememberedThread(session.cwd)).not.toHaveProperty('model');
+    expect(session.prompt('Update the heading.')).toBe(true);
+    await turn.promise;
     expect(wire.sent.find((request) => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
   });
 
-  test('keeps a saved model when the catalog default changes to Sol', async () => {
-    const { emitted } = await openedSession((method, params) => {
-      if (method === 'model/list') return {
-        data: [{ id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol', isDefault: true }],
-      };
-      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: (params as { model: string }).model };
+  test.each(['present', 'removed'])('keeps a saved pick through pending discovery and reopen when the picked row is %s', async (previous) => {
+    const requested = Promise.withResolvers<void>();
+    const catalog = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method, params) => {
+      if (method === 'model/list') {
+        requested.resolve();
+        return catalog.promise;
+      }
+      if (method === 'thread/start') return { thread: { id: 'saved-model-thread' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
-    }, { model: 'gpt-6.1-sol' });
-    expect(foldSessionState(emitted).model).toBe('gpt-6.1-sol');
+    });
+    const first = startingSession(wire, 'saved-pending-model', { model: 'gpt-6.1-sol' });
+    await requested.promise;
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    catalog.resolve({ data: [
+      { id: 'gpt-6.2-astra', isDefault: true },
+      { id: 'gpt-6.2-sol' },
+      ...(previous === 'present' ? [{ id: 'gpt-6.1-sol' }] : []),
+    ] });
+    await first.ready;
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.1-sol' });
+    expect(rememberedThread(first.session.cwd)).toMatchObject({ threadId: 'saved-model-thread', model: 'gpt-6.1-sol' });
+    await first.session.close();
+
+    const turn = Promise.withResolvers<void>();
+    const resumedWire = fakeWire((method, params) => {
+      if (method === 'model/list') return { data: [
+        { id: 'gpt-6.3-terra', isDefault: true },
+        { id: 'gpt-6.3-sol' },
+      ] };
+      if (method === 'thread/resume') return { thread: { id: 'saved-model-thread' }, model: (params as { model: string }).model };
+      if (method === 'turn/start') turn.resolve();
+      return HANDSHAKE(method);
+    });
+    const resumed = startingSession(resumedWire, 'saved-model-reopen', { cwd: first.session.cwd, model: 'gpt-6.1-sol' });
+    await resumed.ready;
+    expect(foldSessionState(resumed.emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    expect(resumedWire.sent.find(request => request.method === 'thread/resume')?.params).toMatchObject({ threadId: 'saved-model-thread', model: 'gpt-6.1-sol' });
+    expect(resumedWire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(resumed.session.prompt('Keep using the saved model.')).toBe(true);
+    await turn.promise;
+    expect(resumedWire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.1-sol' });
+    expect(rememberedThread(resumed.session.cwd)).toMatchObject({ model: 'gpt-6.1-sol' });
   });
 
   test('offers GPT 6.1 Sol with its reported efforts and sends the selected model on the next turn (ONL-2741)', async () => {
@@ -2726,7 +3442,7 @@ describe('a codex model pick (ONL-2542)', () => {
   test('is accepted and announced at once, since codex checks the model per turn', async () => {
     const { session, emitted } = await openedSession();
     expect(await session.setModel('gpt-5.5')).toStrictEqual({ accepted: true });
-    expect(foldSessionState(emitted).model).toBe('gpt-5.5');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-5.5' });
   });
 });
 
@@ -2959,8 +3675,8 @@ describe('a turn the teardown killed still reports (ONL-2463)', () => {
 describe('the pause the codex session publishes while it holds a question (ONL-2295)', () => {
   const firstRequestId = (events: StudioEvent[]): string => permissionRequested(events).requestId;
 
-  const askApproval = (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): void => {
-    wire.ask('item/commandExecution/requestApproval', requestId, {
+  const askApproval = async (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): Promise<void> => {
+    await wire.ask('item/commandExecution/requestApproval', requestId, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       itemId,
@@ -2981,9 +3697,9 @@ describe('the pause the codex session publishes while it holds a question (ONL-2
   });
 
   test('does not pause for a plain approval', async () => {
-    const { wire, states } = await openedSession();
+    const { wire, states } = await liveSession();
 
-    askApproval(wire, 7, 'call_7');
+    await askApproval(wire, 7, 'call_7');
 
     expect(states.at(-1)?.needsAttention).toBe(true);
     expect(states.at(-1)?.questionParkedSince).toBeUndefined();

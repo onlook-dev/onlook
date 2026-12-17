@@ -41,8 +41,9 @@ import {
 import { useCameraControls, useCameraFollowsLeftPanel } from './camera.js';
 import { usePanelCover, type PanelCover } from './panelCover.js';
 import { CanvasToolbar } from './CanvasToolbar.jsx';
+import { CANVAS_TOOLBAR } from '../layout.js';
 import { selectProjectSetupSnapshot, useProjectSetupStore } from '../project-setup/store.js';
-import { reportProjectRunIntent, reportRunIntent } from '../project-setup/runControl.js';
+import { projectRunUrls, reportProjectRunIntent, reportRunIntent } from '../project-setup/runControl.js';
 import { CANVAS_CLIPBOARD_TYPE, classifyPaste } from './clipboard/clipboard.js';
 import { ARTIFACT_PLACEMENT_TYPE, dropLibraryArtifact } from './artifact/libraryPlacement.js';
 import { EmptyCanvasSlot } from './EmptyCanvasIllustration.jsx';
@@ -516,13 +517,10 @@ export function Canvas({
   const serverStopPressed = useServerStore((state) => state.stopPressed);
   const projectSetup = useProjectSetupStore(selectProjectSetupSnapshot);
   const hasSavedSetup = projectSetup?.saved != null;
-  const frameUrls = useMemo(() => activationFrames.map(framePointedUrl), [activationFrames]);
   /** `hasStarter` bypasses `canRun`: a press on Studio's own starter is main's to act on and needs no session (ONL-2152). */
   const { runState: measuredRunState, hasStarter } = useMemo(
-    () => deriveRunControl(serverEntries, serverPending,
-      hasSavedSetup ? serverEntries.flatMap((entry) => entry.ports.map((port) => port.origin)) : frameUrls,
-      serverStopPressed),
-    [serverEntries, serverPending, frameUrls, serverStopPressed, hasSavedSetup],
+    () => deriveRunControl(serverEntries, serverPending, projectRunUrls(serverEntries), serverStopPressed),
+    [serverEntries, serverPending, serverStopPressed],
   );
   const savedSetupPending = hasSavedSetup && (projectSetup.state === 'preparing' || projectSetup.state === 'installing' || projectSetup.state === 'starting');
   const runState = projectSetup?.state === 'stopping' ? 'stopping'
@@ -761,9 +759,8 @@ export function Canvas({
     if (showsSetupPending && !hasSavedSetup) return;
     const isEngaged = runState !== 'idle';
     const entries = useServerStore.getState().entries;
-    const frameUrls = framePointedUrls(useCanvasStore.getState().nodes);
     if (isEngaged) useServerStore.getState().markStopPressed();
-    reportProjectRunIntent(isEngaged, hasSavedSetup, entries, frameUrls);
+    reportProjectRunIntent(isEngaged, hasSavedSetup, entries, projectRunUrls(entries));
   };
 
   const onFrameRunIntent = useCallback((intent: RunIntent): void => {
@@ -912,7 +909,7 @@ export function Canvas({
       <CanvasCenter
         style={{
           insetBlockStart: 'auto',
-          bottom: 'var(--spacing-4)',
+          bottom: CANVAS_TOOLBAR.bottom,
           pointerEvents: 'none',
           /* Hidden, not unmounted: the run control keeps its subscription, so a server that starts meanwhile is still measured. */
           ...(chromeHidden ? { display: 'none' } : {}),

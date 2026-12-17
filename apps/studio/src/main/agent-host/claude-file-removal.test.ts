@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join, resolve } from 'node:path';
 import { foldSessionState } from '@studio/events';
 import { readCodeFile } from '../code/read.js';
-import { deleteProjectFile, deleteProjectFileTool } from './delete-project-file.js';
+import { deleteProjectFiles, deleteProjectFileTool } from './delete-project-file.js';
 import { EventLog } from './event-log.js';
 import { DELETE_PROJECT_FILE_TOOL } from './tool-names.js';
 
@@ -32,8 +32,8 @@ describe('Claude project file removal', () => {
     const log = started();
     expect(foldSessionState(log.events).touchedFiles).toEqual([{ path: 'src/old.ts', status: 'editing' }]);
     expect(readFileSync(join(worktree, 'src/old.ts'), 'utf8')).toBe('original');
-    const tool = deleteProjectFileTool((path, signal) => deleteProjectFile(worktree, path, signal));
-    const result = await tool.handler({ path: 'src/old.ts' }, {});
+    const tool = deleteProjectFileTool((paths, signal) => deleteProjectFiles(worktree, paths, signal));
+    const result = await tool.handler({ path: 'src/old.ts', paths: undefined }, {});
     expect(result.isError).not.toBe(true);
     log.endTool('remove', 'completed');
     log.push({ type: 'turn.ended', turnId: log.turnId, stopReason: 'end_turn' });
@@ -46,8 +46,8 @@ describe('Claude project file removal', () => {
     const log = started();
     const controller = new AbortController();
     controller.abort();
-    const tool = deleteProjectFileTool((path, signal) => deleteProjectFile(worktree, path, signal));
-    expect(await tool.handler({ path: 'src/old.ts' }, { signal: controller.signal })).toMatchObject({ isError: true });
+    const tool = deleteProjectFileTool((paths, signal) => deleteProjectFiles(worktree, paths, signal));
+    expect(await tool.handler({ path: 'src/old.ts', paths: undefined }, { signal: controller.signal })).toMatchObject({ isError: true });
     log.endTool('remove', 'canceled');
     log.push({ type: 'turn.ended', turnId: log.turnId, stopReason: 'interrupted' });
     log.endTool('remove', 'completed');

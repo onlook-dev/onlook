@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { AgentConnector, ConnectorInventory, HarnessId, PermissionMode } from '@studio/events';
-import { ToolCalls } from '@studio/chat-ui';
+import { emptyState, type AgentConnector, type ConnectorInventory, type HarnessId, type PermissionMode, type TranscriptItem } from '@studio/events';
+import { ChatPanel, ToolCalls } from '@studio/chat-ui';
 import { CHAT_FIXTURE_STRINGS, tool } from '../ChatFixture.js';
 import { ConnectorsMenu } from '../../chat/connectors/ConnectorsMenu.js';
 import { ConnectorsNotice } from '../../chat/connectors/ConnectorsNotice.js';
@@ -118,6 +118,39 @@ function Notice({ state }: { state: string }): React.JSX.Element {
   return <div ref={root} style={{ width: state === 'narrow' ? 256 : 340, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}><style>{'[data-notice-hover] { background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover)); }'}</style>{state === 'tips' && <TipsPill />}<ConnectorsNotice onOpen={noop} onDismiss={noop} /></div>;
 }
 
+function NoticeInChat({ state }: { state: string }): React.JSX.Element {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (state === 'focus') root.current?.querySelector<HTMLButtonElement>('[data-testid="permission-deny"]')?.focus();
+  }, [state]);
+  const pending = tool('notice-command', 'execute', 'Bash', 'echo ready', 'awaiting_approval', true);
+  const finished = state.startsWith('finished');
+  const items: TranscriptItem[] = [
+    { kind: 'user', id: 'notice-prompt', text: 'Check that the project is ready.' },
+    { kind: 'assistant-text', id: 'notice-context', text: 'I checked the project configuration.\n\nThe next step is to run a command and confirm its output.\n\nNo project files need to change.', isStreaming: false },
+    finished
+      ? { kind: 'assistant-text', id: 'notice-reply', text: 'The project is ready.', isStreaming: false }
+      : { kind: 'tools', id: 'notice-tools', calls: [pending] },
+  ];
+  return (
+    <div ref={root} style={{ width: state.endsWith('narrow') ? 280 : 340, height: 520, border: 'var(--border-width) solid var(--color-border)', borderRadius: 'var(--radius-container)', overflow: 'hidden' }}>
+      <ChatPanel
+        state={{ ...emptyState, items, isStreaming: !finished, awaitingApproval: finished ? [] : [pending] }}
+        connection={{ status: 'ok' }}
+        strings={CHAT_FIXTURE_STRINGS}
+        composerValue=""
+        onComposerChange={noop}
+        onSend={noop}
+        onInterrupt={noop}
+        onRespond={noop}
+        onCopy={noop}
+        chevronIcon={ForwardIcon}
+        composerSlots={{ overChat: <ConnectorsNotice onOpen={noop} onDismiss={noop} /> }}
+      />
+    </div>
+  );
+}
+
 function Permissions({ state }: { state: string }): React.JSX.Element {
   const [mode, setMode] = useState<PermissionMode>(state === 'codex' ? 'danger-full-access' : state === 'accept-edits' ? 'acceptEdits' : state === 'auto' ? 'auto' : state === 'plan' ? 'plan' : 'default');
   const permission = permissionModeControls({ mode, offered: state === 'codex' ? ['danger-full-access'] : ['default', 'acceptEdits', 'auto', 'plan'], setMode });
@@ -153,6 +186,7 @@ export const CONNECTORS_GALLERY: Gallery = {
     { id: 'menu', title: 'Inventory', stories: ['default', 'expanded', 'loading', 'empty', 'unavailable', 'hover', 'focus', 'adding', 'awaiting-sign-in', 'sign-in-failed', 'needs-sign-in', 'failed', 'rows-hover', 'rows-focus', 'rows-sign-in', 'rows-sign-in-failed', 'rows-starting', 'rows-cloud', 'rows-cloud-handoff', 'rows-longest', 'rows-added', 'rows-settled'].map((state) => ({ id: `connectors-menu-${state}`, title: state, render: () => <Menu state={state} /> })).concat([{ id: 'connectors-menu-rows-cloud-return', title: 'rows-cloud-return', render: () => <CloudReturn /> }]) },
     { id: 'states', title: 'Approved design states', stories: DESIGN_STATES.map((state) => ({ id: `connectors-states-${state.id}`, title: state.id, render: () => <DesignState state={state} /> })) },
     { id: 'notice', title: 'Design tools notice', stories: ['default', 'hover', 'focus', 'narrow', 'tips'].map((state) => ({ id: `connectors-notice-${state}`, title: state, render: () => <Notice state={state} /> })) },
+    { id: 'notice-in-chat', title: 'Design tools notice in chat', stories: ['default', 'focus', 'narrow', 'finished', 'finished-narrow'].map((state) => ({ id: `connectors-notice-in-chat-${state}`, title: state, render: () => <NoticeInChat state={state} /> })) },
     { id: 'permissions', title: 'Permissions', stories: ['claude', 'accept-edits', 'auto', 'plan', 'codex', 'open', 'hover', 'focus', 'no-models'].map((state) => ({ id: `connectors-permissions-${state}`, title: state, render: () => <Permissions state={state} /> })) },
   ],
 };

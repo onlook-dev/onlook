@@ -7,7 +7,7 @@ import { writeLine } from './index.js';
 /** Where the renderers' lines arrive from. */
 export type RendererLogLines = (receive: (payload: RendererLogLine) => void) => void;
 
-const PROCESSES: readonly LogProcess[] = ['tab', 'chrome', 'task-manager'];
+const PROCESSES: readonly LogProcess[] = ['tab', 'chrome', 'task-manager', 'preview'];
 
 export function receiveRendererLog(payload: RendererLogLine): void {
   if (!isRecord(payload)) return;

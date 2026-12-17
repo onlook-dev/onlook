@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND, WINDOW_BAR_HEIGHT } from '@studio/events';
 import type { TabHealth } from './health.js';
 import { CAPTURE_RETRY_MS, TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js';
-import { fromMainFrame, seatedTabs } from './test-support.js';
+import { fromMainFrame, reportPresented, seatedTabs } from './test-support.js';
 
 /** Two points on a slow renderer's clock: one inside the present deadline, one past it. */
 const SLOW_MS = 2_000;
@@ -35,7 +35,7 @@ function tabWithView(id: string, contentsId: number) {
     ready: (): void => { contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents)); },
     navigate: (): void => { contents.emit('did-start-navigation', {}, 'about:blank', false, true); },
     /** What the renderer sends two frames after its view is shown again. */
-    presented: (): void => { contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents)); },
+    presented: (): void => { reportPresented(contents); },
     /** Answers one capture, the latest by default; `nth` answers the one asked for at that point instead. */
     draw: async (nth = -1): Promise<void> => {
       arrivals.at(nth)?.({ isEmpty: () => false });
@@ -303,7 +303,7 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
     expect(cold.tab.health).toBeUndefined();
 
     await cold.draw();
-
+    cold.presented();
     expect(host.visibleId).toBe(cold.tab.id);
     expect(cold.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
@@ -323,7 +323,7 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
     jest.advanceTimersByTime(LATE_MS - TAB_PRESENT_DEADLINE_MS);
     expect(cold.tab.health).toBeUndefined();
     await cold.draw();
-
+    cold.presented();
     expect(host.visibleId).toBe(cold.tab.id);
     expect(cold.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
@@ -343,7 +343,7 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
     expect(host.visibleId).toBe(cold.tab.id);
   });
 
-  it('shows a returning Tab as soon as its original capture answers and keeps it healthy', async () => {
+  it('shows a returning cold Tab as soon as its renderer reports and keeps it healthy', async () => {
     const { host, home, cold, visit } = coldTab();
     host.activate(cold.tab.id);
     cold.ready();
@@ -359,6 +359,8 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
 
     jest.advanceTimersByTime(2_000);
     await cold.draw(firstCapture);
+    expect(host.visibleId).toBe(home.tab.id);
+    cold.presented();
     expect(host.visibleId).toBe(cold.tab.id);
     expect(cold.tab.health).toBeUndefined();
 
@@ -401,7 +403,7 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
     expect(cold.tab.health).toBe('failed');
   });
 
-  it('rejects a returning pre-resize capture and reveals when the immediately requested new frame answers', async () => {
+  it('rejects a returning pre-resize capture and reveals when the cold renderer reports', async () => {
     const { host, home, cold, visit, resizeWindow } = coldTab();
     host.activate(cold.tab.id);
     cold.ready();
@@ -422,6 +424,8 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
     expect(host.visibleId).toBe(home.tab.id);
     jest.advanceTimersByTime(500);
     await cold.draw();
+    expect(host.visibleId).toBe(home.tab.id);
+    cold.presented();
     expect(host.visibleId).toBe(cold.tab.id);
     expect(cold.tab.health).toBeUndefined();
   });
@@ -576,6 +580,32 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
 });
 
 describe('a Tab whose view is gone (ONL-3528)', () => {
+  it('keeps the outgoing Project until the cold editor reports its rails, despite a non-empty capture', async () => {
+    const { host, home, a } = switching();
+    host.holdBack(a.tab);
+    host.revealWhenPainted(a.tab, a.view);
+    host.activate(a.tab.id);
+    a.ready();
+    expect(a.captures()).toBe(1);
+    await a.draw();
+    expect(host.visibleId).toBe(home.tab.id);
+    expect(home.view.setVisible).not.toHaveBeenCalledWith(false);
+    expect(a.contents.ipc.listenerCount(IPC_SEND.tabPresented)).toBe(1);
+    jest.advanceTimersByTime(50);
+    expect(host.visibleId).toBe(home.tab.id);
+    a.presented();
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(home.view.setVisible.mock.calls.filter(([shown]) => !shown)).toHaveLength(1);
+    expect(a.captures()).toBe(1);
+    a.presented();
+    expect(home.view.setVisible.mock.calls.filter(([shown]) => !shown)).toHaveLength(1);
+    expect(jest.getTimerCount()).toBe(0);
+    host.activate(home.tab.id);
+    await home.draw();
+    host.activate(a.tab.id);
+    expect(host.visibleId).toBe(a.tab.id);
+  });
+
   it('keeps the selected Tab deadline when its view is replaced mid-wait', () => {
     const { host, home, a } = switching();
     host.activate(a.tab.id);

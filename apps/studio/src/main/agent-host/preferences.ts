@@ -1,6 +1,7 @@
 // Resolution is whole-record: a stored record missing `effort` is not refilled from `defaults` (ONL-2183, ONL-2115).
 
 import type { DefaultPatch, EffortLevel, ModelChoice, PermissionMode } from '@studio/events';
+import { PROVIDER_DEFAULT_MODEL } from '@studio/events';
 import { defineDomain } from '../state/store.js';
 import { STORED_HARNESSES } from './harness.js';
 import { harnessKey, type SessionHarness } from './sessions.js';
@@ -111,7 +112,7 @@ function remember(
 
 export function rememberModelChoice(cwd: string, harness: SessionHarness, model: string): void {
   remember(cwd, harness, ({ model: _dropped, ...rest }) =>
-    model === 'default' ? rest : { ...rest, model },
+    model === PROVIDER_DEFAULT_MODEL ? rest : { ...rest, model },
   );
 }
 

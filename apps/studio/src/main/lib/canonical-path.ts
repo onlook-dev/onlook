@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 let mapPath: (path: string) => string | undefined = () => undefined;
 const canonicalPaths = new Map<string, string>();
@@ -18,15 +18,41 @@ export function setCanonicalPathMapper(mapper: (path: string) => string | undefi
   hashes.clear();
 }
 
+export const MAC_ALIAS_PREFIXES = ['/System/Volumes/Data', '/.nofollow'];
+
+/** Node's realpath keeps the data volume's firmlink and `/.nofollow` spellings that Bun's folds; both name the same folder as the plain path. */
+function withoutMacAlias(real: string): string {
+  if (process.platform !== 'darwin') return real;
+  for (const prefix of MAC_ALIAS_PREFIXES) {
+    if (!real.startsWith(`${prefix}/`)) continue;
+    const plain = real.slice(prefix.length);
+    try {
+      const [aliased, named] = [statSync(real), statSync(plain)];
+      if (aliased.dev === named.dev && aliased.ino === named.ino) return plain;
+    } catch {
+      return real;
+    }
+  }
+  return real;
+}
+
 // `resolve()` alone does not follow symlinks: on macOS `/var` and `/private/var` are two keys for one directory.
 export function canonicalPath(path: string): string {
   const mapped = mapPath(path);
   try {
-    const real = realpathSync.native(path);
+    const real = withoutMacAlias(realpathSync.native(path));
     return mapPath(real) ?? real;
   } catch {
     return mapped ?? resolve(path);
   }
+}
+
+/** For a path that may be gone: the folder still there resolves its links, where `canonicalPath` would resolve none. */
+export function canonicalPathOfGone(path: string): string {
+  const full = resolve(path);
+  const parent = dirname(full);
+  if (mapPath(path) !== undefined || existsSync(full) || parent === full) return canonicalPath(path);
+  return join(canonicalPathOfGone(parent), basename(full));
 }
 
 export function canonicalProjectPath(path: string, options: { refresh?: boolean } = {}): string {

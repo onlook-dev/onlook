@@ -6,11 +6,12 @@ import {
   ARTIFACTS_PARTITION,
   localPort,
   PERF_SPAN,
-  type EvaluateResult,
-  type FrameCaptureResult,
   type FrameCaptureStep,
 } from '@studio/events';
 import { messageOf } from '../errors/message.js';
+import { frameRefusal, type FrameCapture, type FrameEvaluation, type FrameFailure, type FrameRefusal } from './frame-failure.js';
+import { log } from '../log/index.js';
+import { restoreCaptureScroll, saveCaptureScroll } from './capture-scroll.js';
 import { framesSession } from '../frames/partition.js';
 import { withFrameAwake } from '../frames/activity.js';
 import { everyWebContents } from '../frames/guests.js';
@@ -19,7 +20,9 @@ import { measureSpan } from '../perf/probe.js';
 import { transitionPageLifecycle } from './lifecycle.js';
 import {
   captureViewPort,
+  captureQueuedView,
   imageRepeatsRows,
+  withCaptureQueue,
   withCaptureView,
   type CaptureViewDeps,
   type CaptureViewOutcome,
@@ -52,10 +55,10 @@ import {
 
 type GuestLookup =
   | { ok: true; guest: WebContents }
-  | { ok: false; reason: string };
+  | FrameRefusal;
 
 /** `'undefined'` is the string the model has been reading. */
-function serialize(value: unknown): EvaluateResult {
+function serialize(value: unknown): FrameEvaluation {
   if (value === undefined) return { ok: true, value: 'undefined' };
   try {
     const json = JSON.stringify(value);
@@ -64,6 +67,7 @@ function serialize(value: unknown): EvaluateResult {
   } catch (err) {
     return {
       ok: false,
+      failure: 'script_error',
       reason: `the result could not be serialized (${String(err)}) — return a plain value instead`,
     };
   }
@@ -79,6 +83,7 @@ function resolveLiveGuest(
   if (webContentsId === undefined) {
     return {
       ok: false,
+      failure: 'frame_not_loaded',
       reason:
         `frame ${frameId} has no live page to address — it may be covered, still ` +
         `loading, or not open yet`,
@@ -86,14 +91,14 @@ function resolveLiveGuest(
   }
   const guest = lookup(webContentsId);
   if (!guest || guest.isDestroyed()) {
-    return { ok: false, reason: `frame ${frameId}'s page went away before the command ran` };
+    return frameRefusal('frame_not_loaded', `frame ${frameId}'s page went away before the command ran`);
   }
   // Electron reuses retired ids; a holder that is not a Frame's <webview> is not the frame.
   const identityMatches = artifactId === undefined
     ? guest.session === framesSession()
     : guest.session === session.fromPartition(ARTIFACTS_PARTITION) && isArtifactPage(guest.getURL(), artifactId);
   if (guest.getType() !== 'webview' || !identityMatches) {
-    return { ok: false, reason: `frame ${frameId}'s page went away before the command ran` };
+    return frameRefusal('frame_not_loaded', `frame ${frameId}'s page went away before the command ran`);
   }
   return { ok: true, guest };
 }
@@ -109,8 +114,8 @@ function resolveGuest(
   if (!live.ok || artifactId !== undefined) return live;
   const url = live.guest.getURL();
   // The mirrored url is a debounce stale; re-judge the live one at attach time.
-  if (!isWebPage(url)) return { ok: false, reason: webOnlyRefusal(url) };
-  if (localOnly && localPort(url) === null) return { ok: false, reason: localOnlyRefusal(url) };
+  if (!isWebPage(url)) return frameRefusal('frame_not_loaded', webOnlyRefusal(url));
+  if (localOnly && localPort(url) === null) return frameRefusal('frame_not_loaded', localOnlyRefusal(url));
   return live;
 }
 
@@ -145,6 +150,18 @@ const REAL_GUESTS: GuestSource = (id) => webContents.fromId(id) ?? undefined;
 
 /** `awaitPromise` never settles against a stuck page; without a deadline the frame's debugger wedges. */
 const GUEST_COMMAND_DEADLINE_MS = 20_000;
+const logger = log('canvas');
+
+class PageDeadline extends Error {}
+
+/** Usually a result Chromium can't return, such as `window`; a debugger that detaches mid-script lands here too. */
+class ScriptResultRefused extends Error {}
+
+function failureOf(error: unknown, guest: WebContents): FrameFailure {
+  if (error instanceof PageDeadline) return 'page_not_responding';
+  if (guest.isDestroyed()) return 'frame_not_loaded';
+  return error instanceof ScriptResultRefused ? 'script_error' : 'onlook_failed';
+}
 
 function withDeadline<T>(
   work: Promise<T>,
@@ -154,7 +171,7 @@ function withDeadline<T>(
   return new Promise<T>((resolvePromise, rejectPromise) => {
     const timer = setTimeout(() => {
       rejectPromise(
-        new Error(reason),
+        new PageDeadline(reason),
       );
     }, ms);
     work.then(
@@ -174,13 +191,14 @@ function withDeadline<T>(
 async function withGuest<T>(
   guest: WebContents,
   run: (send: (method: string, params?: object) => Promise<never>) => Promise<T>,
+  deadline = withDeadline,
 ): Promise<T> {
   if (guest.debugger.isAttached()) {
     throw new Error('that page is already being debugged — close its DevTools and try again');
   }
   guest.debugger.attach('1.3');
   try {
-    return await withDeadline(
+    return await deadline(
       run((method, params) => guest.debugger.sendCommand(method, params) as Promise<never>),
       GUEST_COMMAND_DEADLINE_MS,
     );
@@ -206,25 +224,28 @@ export interface GuestCommandDeps {
   deadlineMs?: number;
   navigationLoadMs?: number;
   revealed?: RevealFacts;
+  setupScript?: string;
+  signal?: AbortSignal;
+  withDeadline?: typeof withDeadline;
 }
 
 /** Runs only behind the origin gate in `gate.ts` (ONL-1995). */
 export async function evaluateInGuest(
   deps: GuestCommandDeps,
   script: string,
-): Promise<EvaluateResult> {
+): Promise<FrameEvaluation> {
   const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
-  if (!found.ok) return { ok: false, reason: found.reason };
+  if (!found.ok) return found;
   try {
     return await withFrameAwake(found.guest, () => evaluateAwakeGuest(deps, script));
   } catch (error) {
-    return { ok: false, reason: messageOf(error) };
+    return frameRefusal(failureOf(error, found.guest), messageOf(error));
   }
 }
 
-async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promise<EvaluateResult> {
+async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promise<FrameEvaluation> {
   const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
-  if (!found.ok) return { ok: false, reason: found.reason };
+  if (!found.ok) return found;
 
   try {
     return await withGuest(found.guest, async (send) => {
@@ -233,6 +254,8 @@ async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promi
         returnByValue: true,
         awaitPromise: true,
         throwOnSideEffect: false,
+      }).catch((error: unknown) => {
+        throw isNavigationLoss(error) ? error : new ScriptResultRefused(messageOf(error));
       })) as {
         result?: { value?: unknown; description?: string };
         exceptionDetails?: { text?: string; exception?: { description?: string } };
@@ -241,15 +264,16 @@ async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promi
       const thrown = result.exceptionDetails;
       if (thrown) {
         const detail = thrown.exception?.description ?? thrown.text ?? 'the script threw';
-        return { ok: false, reason: `the script threw in the page: ${detail}` };
+        return frameRefusal('script_error', `the script threw in the page: ${detail}`);
       }
       return serialize(result.result?.value);
-    });
+    }, deps.withDeadline);
   } catch (error) {
-    if (!isNavigationLoss(error) || found.guest.isDestroyed()) return { ok: false, reason: messageOf(error) };
+    if (!isNavigationLoss(error) || found.guest.isDestroyed()) return frameRefusal(failureOf(error, found.guest), messageOf(error));
     if (!(await untilLoaded(found.guest, deps.navigationLoadMs ?? NAVIGATION_LOAD_MS))) {
       return {
         ok: false,
+        failure: found.guest.isDestroyed() ? 'frame_not_loaded' : 'page_not_responding',
         reason: found.guest.isDestroyed()
           ? `frame ${deps.frameId}'s page went away while the script ran`
           : 'the page navigated while the script ran and is still loading',
@@ -284,13 +308,42 @@ function untilLoaded(guest: WebContents, ms: number): Promise<boolean> {
 }
 
 /** `capturePage`, not `Page.captureScreenshot`: a hidden view never answers the paint-dependent command (ONL-2304). */
-export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCaptureResult> {
+export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCapture> {
   const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
-  if (!found.ok) return { ok: false, reason: found.reason };
+  if (!found.ok) return found;
   try {
-    return await withFrameAwake(found.guest, () => captureRevealedGuest(deps));
+    const setupScript = deps.setupScript;
+    if (setupScript === undefined) return await withFrameAwake(found.guest, () => captureRevealedGuest(deps));
+    return await withCaptureQueue(hostViewPort(found.guest)?.id ?? found.guest.id,
+      () => withFrameAwake(found.guest, () => captureWithSetup(found.guest, deps, setupScript)));
   } catch (error) {
-    return { ok: false, reason: messageOf(error) };
+    return frameRefusal(failureOf(error, found.guest), messageOf(error));
+  }
+}
+
+async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps, setupScript: string): Promise<FrameCapture> {
+  if (deps.signal?.aborted) return frameRefusal('frame_not_loaded', 'the capture was cancelled');
+  const admitted = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  if (!admitted.ok) return admitted;
+  const owner = crypto.randomUUID();
+  const deadline = deps.withDeadline ?? withDeadline;
+  try {
+    const saved = await deadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: saveCaptureScroll(owner) }]), GUEST_COMMAND_DEADLINE_MS);
+    if (saved !== true) return frameRefusal('onlook_failed', 'the frame could not save its scroll position');
+    if (deps.signal?.aborted) return frameRefusal('frame_not_loaded', 'the capture was cancelled');
+    const setup = await evaluateAwakeGuest(deps, setupScript);
+    if (!setup.ok) return { ...frameRefusal(setup.failure, 'the setup script could not run'), setup };
+    if (deps.signal?.aborted) return { ...frameRefusal('frame_not_loaded', 'the capture was cancelled'), setup };
+    const result = await captureRevealedGuest(deps, true, captureQueuedView);
+    return deps.signal?.aborted ? { ...frameRefusal('frame_not_loaded', 'the capture was cancelled'), setup } : { ...result, setup };
+  } finally {
+    try {
+      if (!guest.isDestroyed()) {
+        await deadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: restoreCaptureScroll(owner) }]), GUEST_COMMAND_DEADLINE_MS);
+      }
+    } catch {
+      logger.warn('capture scroll restore failed', { frame_id: deps.frameId });
+    }
   }
 }
 
@@ -354,9 +407,9 @@ async function readGuestViewport(guest: WebContents): Promise<Viewport> {
   return { width: value.width, height: value.height, ratio: value.ratio, zoom };
 }
 
-async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true): Promise<FrameCaptureResult> {
+async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true, captureView = withCaptureView): Promise<FrameCapture> {
   const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
-  if (!found.ok) return { ok: false, reason: found.reason };
+  if (!found.ok) return found;
   const guest = found.guest;
   const view = captureViewDeps();
   const facts = deps.revealed ?? { viewMoved: false, revealMs: 0, geometry: null };
@@ -364,15 +417,16 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true):
   const deadlineMs = deps.deadlineMs ?? 4_000;
   const bounded = async <R>(step: FrameCaptureStep, work: () => Promise<R>): Promise<R> => {
     try {
-      return await withDeadline(work(), deadlineMs, timeoutReason);
+      return await (deps.withDeadline ?? withDeadline)(work(), deadlineMs, timeoutReason);
     } catch (error) {
       if (messageOf(error) === timeoutReason) facts.stalledStep = step;
       throw error;
     }
   };
-  const failed = (error: unknown): FrameCaptureResult => {
+  const failed = (error: unknown): FrameCapture => {
     const detail = messageOf(error);
-    return { ok: false, reason: detail === timeoutReason ? detail : `FRAME_NOT_VISIBLE: the frame could not be captured (${detail}). ${READ_INSTEAD}` };
+    if (detail === timeoutReason) return frameRefusal('page_not_responding', detail);
+    return frameRefusal(failureOf(error, guest), `FRAME_NOT_VISIBLE: the frame could not be captured (${detail}). ${READ_INSTEAD}`);
   };
 
   const url = guest.getURL();
@@ -383,29 +437,29 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true):
     viewport = await bounded('viewport-read', () => readGuestViewport(guest));
     const rect = { x: 0, y: 0, width: Math.round(viewport.width * viewport.zoom), height: Math.round(viewport.height * viewport.zoom) };
     const expected = { width: Math.round(viewport.width * viewport.ratio), height: Math.round(viewport.height * viewport.ratio) };
-    outcome = await withCaptureView(hostViewPort(guest), deps.frameId, () => bounded('capture', () => guest.capturePage(rect)), (image) => judgeImage(image, expected), view, facts);
-    if (outcome.refusal?.kind === 'busy') return { ok: false, reason: VIEW_BUSY_REASON };
-    if (outcome.refusal?.kind === 'late') return { ok: false, reason: VIEW_LATE_REASON };
-    if (outcome.refusal?.kind === 'stalled') return { ok: false, reason: MOVED_STALL_REASON };
+    outcome = await captureView(hostViewPort(guest), deps.frameId, () => bounded('capture', () => guest.capturePage(rect)), (image) => judgeImage(image, expected), view, facts);
+    if (outcome.refusal?.kind === 'busy') return frameRefusal('person_busy', VIEW_BUSY_REASON);
+    if (outcome.refusal?.kind === 'late') return frameRefusal('onlook_failed', VIEW_LATE_REASON);
+    if (outcome.refusal?.kind === 'stalled') return frameRefusal('onlook_failed', MOVED_STALL_REASON);
     if (outcome.refusal?.kind === 'not-drawing') {
       facts.notDrawing = guestNotDrawingWhy(guest);
-      return { ok: false, reason: notDrawingReason(facts.notDrawing) };
+      return frameRefusal('onlook_failed', notDrawingReason(facts.notDrawing));
     }
     if (outcome.refusal?.kind === 'not-whole') {
-      return { ok: false, reason: `FRAME_NOT_VISIBLE: captured no whole image. Onlook moved the canvas view for this capture, and the frame still could not paint whole${shotSize(outcome.value, expected)}. ${notWholeWhy(outcome.refusal)}. ${NO_PARTIAL} ${READ_INSTEAD}` };
+      return frameRefusal('onlook_failed', `FRAME_NOT_VISIBLE: captured no whole image. Onlook moved the canvas view for this capture, and the frame still could not paint whole${shotSize(outcome.value, expected)}. ${notWholeWhy(outcome.refusal)}. ${NO_PARTIAL} ${READ_INSTEAD}`);
     }
-    if (outcome.value === undefined) return { ok: false, reason: 'FRAME_NOT_VISIBLE: the frame could not be captured.' };
+    if (outcome.value === undefined) return frameRefusal('onlook_failed', 'FRAME_NOT_VISIBLE: the frame could not be captured.');
     current = await bounded('viewport-recheck', () => readGuestViewport(guest));
   } catch (error) {
     return failed(error);
   }
   if (guest.isDestroyed() || guest.getURL() !== url) {
-    return { ok: false, reason: 'FRAME_PAGE_CHANGED: the frame navigated during capture. Wait for the page to finish loading, then retry capture_frame.' };
+    return frameRefusal('frame_not_loaded', 'FRAME_PAGE_CHANGED: the frame navigated during capture. Wait for the page to finish loading, then retry capture_frame.');
   }
   if (current.width !== viewport.width || current.height !== viewport.height ||
     current.ratio !== viewport.ratio || current.zoom !== viewport.zoom) {
-    if (retryResize) return captureRevealedGuest(deps, false);
-    return { ok: false, reason: 'FRAME_VIEWPORT_CHANGED: the frame size or display scale changed during capture. Wait for it to settle, then retry capture_frame.' };
+    if (retryResize) return captureRevealedGuest(deps, false, captureView);
+    return frameRefusal('onlook_failed', 'FRAME_VIEWPORT_CHANGED: the frame size or display scale changed during capture. Wait for it to settle, then retry capture_frame.');
   }
   const image = outcome.value;
   const size = image.getSize();
@@ -413,11 +467,12 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true):
   if (judgeImage(image, expected) === 'short') {
     return {
       ok: false,
+      failure: 'onlook_failed',
       reason: `FRAME_NOT_VISIBLE: captured ${String(size.width)}x${String(size.height)}, but the ${String(viewport.width)}x${String(viewport.height)} frame viewport requires ${String(expected.width)}x${String(expected.height)} pixels at device scale ${String(viewport.ratio)}. ${NO_PARTIAL} The frame had not finished painting${facts.viewMoved ? ' under the view Onlook moved to' : ''}; retry capture_frame once, and if it fails again, read the page with evaluate_in_frame.`,
     };
   }
   if (imageRepeatsRows(image)) {
-    return { ok: false, reason: `FRAME_NOT_VISIBLE: captured ${String(size.width)}x${String(size.height)}, but its lower rows repeat its top, so part of the frame was never painted. ${NO_PARTIAL} A page whose whole lower part repeats its top exactly also reads this way. ${READ_INSTEAD}` };
+    return frameRefusal('onlook_failed', `FRAME_NOT_VISIBLE: captured ${String(size.width)}x${String(size.height)}, but its lower rows repeat its top, so part of the frame was never painted. ${NO_PARTIAL} A page whose whole lower part repeats its top exactly also reads this way. ${READ_INSTEAD}`);
   }
   return { ok: true, pngBase64: image.toPNG().toString('base64') };
 }
@@ -547,12 +602,12 @@ function rememberedTile(guest: WebContents, remembered: (guest: WebContents) => 
 
 const FRAME_READ_DEADLINE_MS = 5_000;
 
-export type FrameReadResult = { ok: true; read: FrameRead } | { ok: false; reason: string };
+export type FrameReadResult = { ok: true; read: FrameRead } | FrameRefusal;
 
 /** Studio's isolated world and no debugger, so a page with DevTools open still reads. */
 export async function readGuestFrame(deps: GuestCommandDeps): Promise<FrameReadResult> {
   const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
-  if (!found.ok) return { ok: false, reason: found.reason };
+  if (!found.ok) return found;
   try {
     const value = await withFrameAwake(found.guest, () =>
       withDeadline(
@@ -561,9 +616,9 @@ export async function readGuestFrame(deps: GuestCommandDeps): Promise<FrameReadR
       ),
     );
     const read = frameReadOf(value);
-    return read === undefined ? { ok: false, reason: 'the page answered the read with nothing Onlook could list' } : { ok: true, read };
+    return read === undefined ? frameRefusal('onlook_failed', 'the page answered the read with nothing Onlook could list') : { ok: true, read };
   } catch (error) {
-    return { ok: false, reason: messageOf(error) };
+    return frameRefusal(failureOf(error, found.guest), messageOf(error));
   }
 }
 

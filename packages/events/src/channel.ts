@@ -12,11 +12,12 @@ export function of<T>(): Shape<T> {
 /** A main→renderer event whose listener is called with no arguments, whatever main sent. */
 export const ignored: Shape<void> & { readonly listener: 'bare' } = { listener: 'bare' };
 
-export type ViewRole = 'tab' | 'chrome' | 'taskManager';
+export type ViewRole = 'tab' | 'chrome' | 'taskManager' | 'preview';
 export const TAB = ['tab'] as const;
 export const CHROME = ['chrome'] as const;
 export const ANY = ['tab', 'chrome'] as const;
 export const TASK_MANAGER = ['taskManager'] as const;
+export const PREVIEW = ['preview'] as const;
 
 /** How a bridge method's arguments become the one payload that crosses: none, the first as given, the first or `{}`, or each one under a key. */
 export type ArgStyle = 'none' | 'one' | 'optional' | 'optional-or-null' | readonly string[];
@@ -53,6 +54,7 @@ interface Exposure {
   readonly tab?: string;
   readonly chrome?: string;
   readonly taskManager?: string;
+  readonly preview?: string;
   /** Exposed only while main has opened that gate. */
   readonly gate?: 'diagnostics';
 }

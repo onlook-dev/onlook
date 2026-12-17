@@ -1,5 +1,15 @@
 import type { ChromeSlotsPush, TabsState } from '@studio/events';
 
+export interface Subscription<Value> {
+  phase: 'read' | 'subscribed' | 'closed';
+  value: Value;
+}
+
+export function updateSubscription<Value>(state: Subscription<Value>, kind: 'read' | 'push' | 'close', value = state.value, accepts = true): Subscription<Value> {
+  if (state.phase === 'closed' || !accepts || (kind === 'read' && state.phase !== 'read')) return state;
+  return kind === 'close' ? { ...state, phase: 'closed' } : { phase: 'subscribed', value };
+}
+
 export interface ChromeState {
   phase: 'read' | 'subscribed' | 'closed';
   tabs: TabsState;
@@ -15,16 +25,8 @@ export function activeTabId(tabs: TabsState): string {
 }
 
 export function updateChromeState(state: ChromeState, update: ChromeUpdate): ChromeState {
-  if (state.phase === 'closed') return state;
-  switch (update.kind) {
-    case 'close':
-      return { ...state, phase: 'closed' };
-    case 'read':
-      return state.phase === 'read' ? { phase: 'subscribed', tabs: update.tabs } : state;
-    case 'tabs':
-      return { phase: 'subscribed', tabs: update.tabs };
-    case 'slots':
-      if (update.chrome.tabId === '' || update.chrome.tabId !== activeTabId(state.tabs)) return state;
-      return { phase: 'subscribed', tabs: { ...state.tabs, chrome: update.chrome } };
-  }
+  if (update.kind === 'slots' && (update.chrome.tabId === '' || update.chrome.tabId !== activeTabId(state.tabs))) return state;
+  const value = update.kind === 'slots' ? { ...state.tabs, chrome: update.chrome } : update.kind === 'close' ? state.tabs : update.tabs;
+  const next = updateSubscription({ phase: state.phase, value: state.tabs }, update.kind === 'tabs' || update.kind === 'slots' ? 'push' : update.kind, value);
+  return next.phase === state.phase && next.value === state.tabs ? state : { phase: next.phase, tabs: next.value };
 }

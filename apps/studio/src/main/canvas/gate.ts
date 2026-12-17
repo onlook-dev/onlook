@@ -1,10 +1,7 @@
 /** A script's origin is judged on the mirrored current url, never the document's `homeUrl`: a local-homed frame can be on any page its app links to (ONL-1995). */
 
-import {
-  type EvaluateResult,
-  type FrameCaptureResult,
-  type FrameFacts,
-} from '@studio/events';
+import type { FrameFacts } from '@studio/events';
+import { frameRefusal, type FrameCapture, type FrameEvaluation, type FrameRefusal } from './frame-failure.js';
 import {
   captureGuest,
   captureGuestForThumbnail,
@@ -25,7 +22,7 @@ import type { ClipTarget } from './clip.js';
 import type { RevealFacts } from './capture-view.js';
 import type { FrameMirrorReader } from './mirror.js';
 
-type PageLookup = { facts: FrameFacts } | { refusal: { ok: false; reason: string } };
+type PageLookup = { facts: FrameFacts } | { refusal: FrameRefusal };
 
 /** The canvas page holding the frame, passed only when it is not the page the canvas is showing — which is the page whose guests are mounted (ONL-2488). */
 export interface OffPage {
@@ -43,6 +40,7 @@ function peekPage(
     return {
       refusal: {
         ok: false,
+        failure: 'frame_on_other_page',
         reason:
           `frame ${frameId} is on page "${offPage.name}", which the canvas is not showing, so its ` +
           `page is not mounted. Live reads, evaluation and setup scripts are unavailable off-page. ` +
@@ -57,6 +55,7 @@ function peekPage(
     return {
       refusal: {
         ok: false,
+        failure: 'frame_not_loaded',
         reason: `frame ${frameId} has no live page — it may not be open yet, or may not exist`,
       },
     };
@@ -75,7 +74,7 @@ function admitScriptPage(
   if ('refusal' in peeked) return peeked;
   const { currentUrl } = peeked.facts;
   if (artifactId === undefined ? !isWebPage(currentUrl) : !isArtifactPage(currentUrl, artifactId)) {
-    return { refusal: { ok: false, reason: artifactId === undefined ? webOnlyRefusal(currentUrl) : `refused: ${currentUrl} is not this Artifact's page.` } };
+    return { refusal: frameRefusal('frame_not_loaded', artifactId === undefined ? webOnlyRefusal(currentUrl) : `refused: ${currentUrl} is not this Artifact's page.`) };
   }
   return peeked;
 }
@@ -87,10 +86,10 @@ export interface EvaluateDeps {
   script: string;
   artifactId?: string;
   offPage?: OffPage;
-  run?: (deps: GuestCommandDeps, script: string) => Promise<EvaluateResult>;
+  run?: (deps: GuestCommandDeps, script: string) => Promise<FrameEvaluation>;
 }
 
-export async function evaluateInFrame(deps: EvaluateDeps): Promise<EvaluateResult> {
+export async function evaluateInFrame(deps: EvaluateDeps): Promise<FrameEvaluation> {
   const { mirror, docId, frameId, script, offPage } = deps;
   const run = deps.run ?? evaluateInGuest;
 
@@ -124,15 +123,19 @@ export interface CaptureDeps {
   artifactId?: string;
   offPage?: OffPage;
   revealed?: RevealFacts;
-  run?: (deps: GuestCommandDeps) => Promise<FrameCaptureResult>;
+  setupScript?: string;
+  signal?: AbortSignal;
+  run?: (deps: GuestCommandDeps) => Promise<FrameCapture>;
 }
 
 /** Any page a Frame shows: it is on the Canvas for the Onlook Agent to see (ONL-2658). */
-export async function captureFrame(deps: CaptureDeps): Promise<FrameCaptureResult> {
+export async function captureFrame(deps: CaptureDeps): Promise<FrameCapture> {
   const { mirror, docId, frameId, offPage } = deps;
   const run = deps.run ?? captureGuest;
 
-  const peeked = peekPage(mirror, docId, frameId, offPage);
+  const peeked = deps.setupScript === undefined
+    ? peekPage(mirror, docId, frameId, offPage)
+    : admitScriptPage(mirror, docId, frameId, offPage, deps.artifactId);
   if ('refusal' in peeked) return peeked.refusal;
 
   return run({
@@ -140,6 +143,8 @@ export async function captureFrame(deps: CaptureDeps): Promise<FrameCaptureResul
     webContentsId: peeked.facts.webContentsId,
     ...(deps.artifactId === undefined ? {} : { artifactId: deps.artifactId }),
     ...(deps.revealed === undefined ? {} : { revealed: deps.revealed }),
+    ...(deps.setupScript === undefined ? {} : { setupScript: deps.setupScript }),
+    ...(deps.signal === undefined ? {} : { signal: deps.signal }),
   });
 }
 

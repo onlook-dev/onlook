@@ -1,13 +1,12 @@
 import { join } from 'node:path';
 import { BrowserWindow, type BaseWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
-import { is } from '@electron-toolkit/utils';
 import { IPC_EMIT, IPC_INVOKE, IPC_SEND, TASK_GROUPS, TASK_MANAGER_HEADER_HEIGHT, TASK_MANAGER_TRAFFIC_LIGHTS, type TaskGroup, type TaskManagerSnapshot } from '@studio/events';
 import { handle, on } from '../ipc/bridge.js';
 import { registerTaskManagerSender } from '../ipc/roles.js';
-import { devSwitches, rendererDevServerUrl } from '../env/dev-switches.js';
-import { isMac } from '../env/platform.js';
+import { devSwitches } from '../env/dev-switches.js';
 import { log } from '../log/index.js';
-import { captionButtonsOverGround, DRAWS_CAPTION_BUTTONS } from '../tabs/caption-buttons.js';
+import { auxiliaryWindowOptions, showAuxiliaryWindow } from '../window/auxiliary.js';
+import { loadAuxiliaryPage } from '../tabs/load.js';
 import { tabHost } from '../tabs/host.js';
 import { capture } from '../telemetry/index.js';
 import { appViewPreferences } from '../window/preferences.js';
@@ -17,10 +16,6 @@ import { createInputReader } from './read.js';
 import { buildSnapshot, type CpuBaseline } from './snapshot.js';
 
 const REFRESH_MS = 5_000;
-
-const TITLE_BAR: Partial<Electron.BrowserWindowConstructorOptions> = isMac()
-  ? { titleBarStyle: 'hiddenInset', trafficLightPosition: TASK_MANAGER_TRAFFIC_LIGHTS }
-  : DRAWS_CAPTION_BUTTONS ? { titleBarStyle: 'hidden', titleBarOverlay: captionButtonsOverGround(TASK_MANAGER_HEADER_HEIGHT) } : {};
 
 const logger = log('task-manager');
 
@@ -88,20 +83,11 @@ function topGroup(snapshot: TaskManagerSnapshot | undefined, measure: 'cpuPct' |
   return top;
 }
 
-function loadPage(window: BrowserWindow): void {
-  const devServerUrl = rendererDevServerUrl();
-  const loading = is.dev && devServerUrl
-    ? window.loadURL(`${devServerUrl}/task-manager.html`)
-    : window.loadFile(join(import.meta.dirname, '../renderer/task-manager.html'));
-  loading.catch((error: unknown) => logger.warn('task manager page failed to load', { error }));
-}
-
 export function openTaskManager(): void {
   const host = tabHost();
   if (session !== undefined && !session.window.isDestroyed()) {
     capture('task_manager_opened', { open_tabs: host?.openTabCount ?? 0, was_open: true });
-    if (session.window.isMinimized()) session.window.restore();
-    if (!isHeadless()) session.window.show();
+    showAuxiliaryWindow(session.window);
     session.window.focus();
     return;
   }
@@ -111,11 +97,8 @@ export function openTaskManager(): void {
     height: 620,
     minWidth: 480,
     minHeight: 360,
-    show: false,
     title: t('taskManager.title'),
-    backgroundColor: '#0a0a0a',
-    autoHideMenuBar: true,
-    ...TITLE_BAR,
+    ...auxiliaryWindowOptions(TASK_MANAGER_HEADER_HEIGHT, TASK_MANAGER_TRAFFIC_LIGHTS),
     webPreferences: appViewPreferences(join(import.meta.dirname, '../preload/task-manager.cjs')),
   });
   markAuxiliaryWindow(window);
@@ -155,9 +138,9 @@ export function openTaskManager(): void {
   });
 
   window.once('ready-to-show', () => {
-    if (!isHeadless()) window.show();
+    showAuxiliaryWindow(window);
   });
-  loadPage(window);
+  loadAuxiliaryPage(window.webContents, 'task-manager');
   void read(current);
 }
 

@@ -1,4 +1,12 @@
 {
+  "frame.preview.title": "プレビュー",
+  "frame.preview.detach": "新しいウィンドウに移動",
+  "frame.preview.attach": "タブに戻す",
+  "frame.preview.close": "プレビューを閉じる",
+  "frame.preview.startApp": "アプリを起動",
+  "frame.preview.failed": "ページを読み込めませんでした",
+  "frame.preview.failedDetail": "アドレスとアプリが起動していることを確認してから、再読み込みしてください。",
+  "frame.preview.invalidAddress": "http または https のアドレスを入力してください。",
   "frame.label": "フレーム — {url}",
   "frame.scrollbar.label": "ページをスクロール",
   "frame.nav.back": "戻る",

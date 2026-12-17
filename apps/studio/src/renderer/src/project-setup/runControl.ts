@@ -3,6 +3,10 @@ import { promptedEntries, startPromptEntryIds } from '../server/store.js';
 import { runFeedback } from '../server/runFeedbackStore.js';
 import { studio } from '../bridge.js';
 
+export function projectRunUrls(entries: readonly ServerEntryState[]): string[] {
+  return entries.flatMap((entry) => entry.ports.map((port) => port.origin));
+}
+
 export function projectRunIntent(
   isEngaged: boolean,
   hasSavedSetup: boolean,

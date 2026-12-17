@@ -8,6 +8,7 @@ import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@s
 import { createReverifyMoveAuthor } from '../canvas/authors.js';
 import { TabActivation } from '../tabs/activation.js';
 import { TabBook } from '../tabs/book.js';
+import { testSelection } from '../tabs/selection.test-support.js';
 import { TabPresence } from '../tabs/presence.js';
 import type { TabPresentation } from '../tabs/presentation.js';
 import type { Tab } from '../tabs/tab.js';
@@ -29,7 +30,7 @@ import {
   type StarterControl,
 } from './index.js';
 import type { ListenerIdentity } from './owner.js';
-import { noteServerStart, noteServerStop, observeServerStop, serverWasStopped } from './user-stop.js';
+import { noteServerStart, noteServerStop, observeServerStop, serverStopContext, serverWasStopped } from './user-stop.js';
 import { observeStartIntent } from './start-intent.js';
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 
@@ -179,7 +180,7 @@ describe('saved setup direct controls', () => {
     } finally { host.dispose(); }
   });
 
-  it('records user Stop and interrupts before signaling an agent-owned listener, then Start clears the intent', async () => {
+  it('records user Stop before signaling, then frame Restart clears the project stop', async () => {
     const world = makeWorld('stop-before-exit');
     const order: string[] = [];
     const machine = { listeners: new Map([[49000, { pid: 30201, cwd: world.worktree }]]) };
@@ -190,11 +191,17 @@ describe('saved setup direct controls', () => {
     try {
       await host.openProject(world.worktree);
       await host.report(world.worktree, world.worktree, 49000);
+      const [entry] = host.snapshotFor(world.worktree).entries;
+      if (!entry) throw new Error('missing server entry');
       host.press({ press: 'stop' }, world.worktree);
       await waitFor(() => order.includes('signal'), 'the server signal');
       expect(order).toEqual(['interrupt', 'signal']);
-      host.press({ press: 'start' }, world.worktree);
+      host.press({ press: 'start', entryIds: [entry.entryId] }, world.worktree);
+      machine.listeners.set(49001, { pid: 30202, cwd: world.worktree });
+      await host.report(world.worktree, world.worktree, 49001);
+      expect(serverStopContext(world.worktree)).toBeUndefined();
       expect(serverWasStopped(world.worktree)).toBe(false);
+      expect(serverWasStopped(world.worktree, [{ folder: world.worktree, port: 49001 }])).toBe(false);
     } finally {
       observeServerStop(() => undefined);
       noteServerStart(world.worktree);
@@ -445,11 +452,16 @@ describe('saved setup direct controls', () => {
     const calls: { action: string; serverIds?: string[] }[] = [];
     const { host } = makeHost(world, { listeners: new Map() }, { setup: { read: () => snapshot, ownsPort: () => true, serverIdsForPorts: (_cwd, ports) => snapshot.saved!.definition.servers.filter((server) => ports.includes(server.port)).map((server) => server.id), run: async (_cwd, action) => { calls.push(action); return { ok: true, snapshot }; } } });
     await host.openProject(world.worktree);
-    host.press({ press: 'start', entryIds: [webEntry.id] }, world.worktree);
-    host.press({ press: 'stop', entryId: webEntry.id }, world.worktree);
-    await host.closeWorkspace(world.worktree);
-    expect(calls).toEqual([{ action: 'start', serverIds: ['web'] }, { action: 'stop', serverIds: ['web'] }, { action: 'stop' }]);
-    host.dispose();
+    try {
+      host.press({ press: 'stop' }, world.worktree);
+      host.press({ press: 'start', entryIds: [webEntry.id] }, world.worktree);
+      expect(serverWasStopped(world.worktree, [{ folder: world.worktree, port: 49000 }])).toBe(false);
+      expect(serverWasStopped(world.worktree, [{ folder: api, port: 49001 }])).toBe(true);
+      host.press({ press: 'stop', entryId: webEntry.id }, world.worktree);
+      expect(serverWasStopped(world.worktree, [{ folder: world.worktree, port: 49000 }])).toBe(true);
+      await host.closeWorkspace(world.worktree);
+      expect(calls).toEqual([{ action: 'stop' }, { action: 'start', serverIds: ['web'] }, { action: 'stop', serverIds: ['web'] }, { action: 'stop' }]);
+    } finally { noteServerStart(world.worktree); host.dispose(); }
   });
 
   it('discards a canceled report before it can create a server claim', async () => {
@@ -1046,11 +1058,12 @@ function makeStarter(
       if (port !== undefined && options.hold !== true) machine.listeners.delete(port);
       options.onStop?.();
     },
-    spawn: async (worktree) => {
+    spawn: async (worktree, preferred) => {
       calls.push(`spawn ${basename(worktree)}`);
-      running.set(worktree, 4310);
-      machine.listeners.set(4310, { pid: 90, cwd: worktree });
-      return 4310;
+      const port = preferred ?? 4310;
+      running.set(worktree, port);
+      machine.listeners.set(port, { pid: 90, cwd: worktree });
+      return port;
     },
   };
 }
@@ -1362,15 +1375,16 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     second.host.dispose();
   });
 
-  it('Stop kills the starter and Start re-spawns and reports it — no prompt either way', async () => {
+  it('Stop and Start reuse the starter port even when a lower port is free', async () => {
     const world = makeWorld('starter-press');
+    const originalPort = 4311;
     const machine: Machine = {
-      listeners: new Map([[4310, { pid: 90, cwd: world.worktree }]]),
+      listeners: new Map([[originalPort, { pid: 90, cwd: world.worktree }]]),
     };
-    const starter = makeStarter(machine, new Map([[world.worktree, 4310]]));
+    const starter = makeStarter(machine, new Map([[world.worktree, originalPort]]));
     const { host, emitted } = makeHost(world, machine, { starter });
     await host.openProject(world.worktree);
-    await host.report(world.worktree, world.worktree, 4310);
+    await host.report(world.worktree, world.worktree, originalPort);
     await waitFor(() => lastEntry(emitted)?.status === 'running', 'the starter to verify');
     const entryId = lastEntry(emitted)?.entryId ?? '';
 
@@ -1381,6 +1395,8 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     host.press({ press: 'start' });
     await waitFor(() => lastEntry(emitted)?.status === 'running', 'the re-spawn to verify');
     expect(starter.calls).toEqual(['stop main', 'spawn main']);
+    expect(starter.portFor(world.worktree)).toBe(originalPort);
+    expect(lastEntry(emitted)?.port).toBe(originalPort);
     expect(emitted.at(-1)?.pending).toBe(false);
     expect(lastEntry(emitted)?.ownership).toBe('studio-started');
     host.dispose();
@@ -1567,7 +1583,7 @@ describe('N projects measured concurrently (ONL-2204)', () => {
     const otherView = Object.assign(new EventEmitter(), { id: 981002, isDestroyed: () => false, send: () => undefined });
     registerView(firstView as unknown as WebContents, linkedWorktree);
     registerView(otherView as unknown as WebContents, other);
-    const book = new TabBook(undefined);
+    const book = new TabBook(undefined, testSelection());
     book.enter({ id: 'first', workspacePath: linkedWorktree, isWorking: false, view: { webContents: firstView } as unknown as WebContentsView });
     book.enter({ id: 'other', workspacePath: other, isWorking: false, view: { webContents: otherView } as unknown as WebContentsView });
     book.select('first');
@@ -1681,7 +1697,13 @@ describe('N projects measured concurrently (ONL-2204)', () => {
 
   it('native warm Tab selection resumes the selected server monitor without a location open', async () => {
     const world = makeWorld('warm-selection-visibility');
-    const book = new TabBook(undefined);
+    const activation = new TabActivation({
+      get book() { return book; }, get window() { return window; }, get presentation() { return presentation; }, get presence() { return presence; },
+      views: { noteActivity: () => undefined } as unknown as TabViewPool,
+      createPreview: () => { throw new Error('No preview requested'); },
+      followSettingsRequest: () => undefined, tabsChanged: () => undefined,
+    });
+    const book = new TabBook(undefined, activation);
     book.finishBoot();
     Object.assign(book, { persist: () => undefined });
     const paths = [world.worktree, ...['second', 'third', 'fourth'].map((name) => join(world.root, name))];
@@ -1703,10 +1725,6 @@ describe('N projects measured concurrently (ONL-2204)', () => {
       forgetWarm: () => undefined,
       promoteRestored: () => false,
     } as unknown as TabPresentation;
-    const activation = new TabActivation(book, window, { noteActivity: () => undefined } as unknown as TabViewPool, presentation, presence, {
-      followSettingsRequest: () => undefined,
-      tabsChanged: () => undefined,
-    });
 
     try {
       await host.openProject(world.worktree);

@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import { Text } from '@astryxdesign/core/Text';
-import { useProjectName } from '../projects/useProjectName.js';
+import { useProjectTitle } from '../projects/useProjectName.js';
 import type { LeftPanelView } from '../rail/leftPanel.js';
 import './panels.css';
 
 export function LeftPanelContent({ view, width, children }: { view: LeftPanelView; width?: number; children: ReactNode }): React.JSX.Element {
-  const projectName = useProjectName();
+  const projectName = useProjectTitle();
   return <div data-testid="left-panel-content" data-view={view}
     className={projectName === undefined ? undefined : 'has-shared-project-name'}
     style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, overflow: 'hidden' }}>

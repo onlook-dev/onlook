@@ -21,6 +21,12 @@ test('typing, normal completion and streaming expose the matching action name', 
   expect(composerMarkup(true, true)).toContain('aria-label="Stop"');
 });
 
+test('a draft during a running turn exposes Send and a separate Stop instead of stopping on Send', () => {
+  const markup = composerMarkup(false, true, 'Change the heading');
+  expect(markup.match(/<button[^>]*data-testid="chat-send"[^>]*>/)?.[0]).toContain('aria-label="Send"');
+  expect(markup.match(/<button[^>]*data-testid="chat-stop"[^>]*>/)?.[0]).toContain('aria-label="Stop"');
+});
+
 test('an empty stopped composer sends its queued skill or document instead of resuming', () => {
   const attachments: PromptAttachment[] = [
     { kind: 'skill', name: 'design-review', description: 'Review the design.', agent: 'claude' },

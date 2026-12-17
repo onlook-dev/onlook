@@ -409,13 +409,7 @@ export class TabPresentation {
       return tab;
     }
     const rekeyed = this.rekey(tab, spare.id);
-    const ready = frameFor(spare.view).ready;
-    this.prepareView(rekeyed, ready ? 'shown' : 'held', spare.view);
-    // A spare the wake beat to its own paint is no warmer than a view built here.
-    if (ready) {
-      this.views.scheduleSpare();
-      return rekeyed;
-    }
+    this.prepareView(rekeyed, 'held', spare.view);
     return rekeyed;
   }
 

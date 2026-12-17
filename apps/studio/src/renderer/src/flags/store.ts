@@ -9,21 +9,29 @@ const OFF = Object.fromEntries(RENDERER_FLAGS.map(([, name]) => [name, false])) 
 const useFlagsStore = create<StudioFlags>()(() => OFF);
 
 let priming: Promise<void> | undefined;
+let stopHearing: (() => void) | undefined;
 
 export function primeFlags(): Promise<void> {
   priming ??= (async () => {
+    let isPushed = false;
+    stopHearing = studio().onFlagsChanged?.((flags) => {
+      isPushed = true;
+      useFlagsStore.setState(flags);
+    });
     /* A refusal leaves every flag off, so the log line is the only sign a build meant to have one on does not. */
     const flags = await studio().appFlags().catch((error: unknown): StudioFlags | undefined => {
       ignoreRefusal('flags', 'appFlags')(error);
       return undefined;
     });
-    if (flags !== undefined) useFlagsStore.setState(flags);
+    if (flags !== undefined && !isPushed) useFlagsStore.setState(flags);
   })();
   return priming;
 }
 
 /** Stands in for main's answer where there is no main: a Showroom gallery, a unit test. */
 export function seedFlags(flags: Partial<StudioFlags> = {}): void {
+  stopHearing?.();
+  stopHearing = undefined;
   priming = undefined;
   useFlagsStore.setState({ ...OFF, ...flags });
 }

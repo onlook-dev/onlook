@@ -29,6 +29,20 @@ const frames = (...frameIds: string[]): AgentStatusAction => ({ type: 'frames', 
 const marked = (frameIds: string[], changes: FrameChange[]): AgentStatusAction => ({ type: 'frames', frameIds, changes });
 
 describe('statusLines', () => {
+  it('an interrupted turn offers no completed frame in the Sidebar or Project Chat', () => {
+    const stopped = run(start(), frames('fr_1'), { ...end, interrupted: true });
+    expect(stopped.phase).toBe('stopped');
+    expect(stopped.changes).toEqual([]);
+    expect(statusLines(stopped, undefined, frameName)).toEqual([]);
+    expect(workingRowCopy(stopped, () => ({ name: 'Landing', link: '[Landing](onlook://project/demo/frame/fr_1)' }))).toBeUndefined();
+  });
+
+  it('Stop clears a pending question and ignores late frame metadata and endings', () => {
+    const stopped = run(start(), frames('fr_1'), { type: 'waitingOn', what: 'a font choice' }, { type: 'stop' }, frames('fr_2'), end);
+    expect(stopped).toEqual({ phase: 'stopped', frameIds: [], isSetupTurn: false, changes: [] });
+    expect(statusLines(stopped, 'question', frameName)).toEqual([]);
+  });
+
   it("a parked question says what it waits on in the agent's words, and keeps today's line when it gave none", () => {
     const asked = run(start(), { type: 'waitingOn', what: 'a font choice' });
     expect(statusLines(asked, 'question', frameName)[0]!.subject).toBe('a font choice');

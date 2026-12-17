@@ -28,7 +28,7 @@ function SectionScene({ state }: { state: SectionState }): React.JSX.Element {
       },
     };
     if (docId !== doc.docId) {
-      useCanvasStore.setState({ currentPageId: null, mountFitDone: true, restoredViewport: null, tool: 'select', mode: 'design', leftPanelView: 'designs' });
+      useCanvasStore.setState({ currentPageId: null, pageArrival: { phase: 'entered', restoredPageId: null }, restoredViewport: null, tool: 'select', mode: 'design', leftPanelView: 'designs' });
       useCanvasStore.getState().replaceDoc(doc);
       useCanvasStore.getState().deselectFrames();
       if (state === 'selected' || state === 'renaming' || state === 'node-menu' || state === 'surfaces') useCanvasStore.getState().selectFrame('section', false);

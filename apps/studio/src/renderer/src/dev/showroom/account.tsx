@@ -93,7 +93,7 @@ export function accountGallery(): Gallery {
   const stills: Still[] = [
     { id: 'connected', title: 'Star card up — the account under it', state: connected, hasCard: true },
     { id: 'card-dismissed', title: 'Star card dismissed — the account keeps its place', state: connected },
-    { id: 'connecting', title: 'Reconnecting — amber dot', state: { ...connected, connection: 'connecting' }, hasCard: true },
+    { id: 'connecting', title: 'Connecting — no connection warning', state: { ...connected, connection: 'connecting', me: null }, hasCard: true },
     { id: 'offline', title: 'Can’t reach Onlook — amber dot', state: { ...connected, connection: 'offline' }, hasCard: true },
     { id: 'cold-offline', title: 'Cold offline launch — no server answer yet', state: { ...connected, connection: 'offline', me: null } },
     { id: 'signed-out', title: 'Signed out', state: signedOut, hasCard: true },
@@ -103,6 +103,7 @@ export function accountGallery(): Gallery {
     { id: 'no-role', title: 'No role — no badge', state: { ...connected, me: { ...connectedMe, orgId: null, role: null } } },
     { id: 'long', title: 'Long name and email', state: { ...connected, profile: longProfile, me: longMe } },
     { id: 'menu-open', title: 'Menu open', state: connected, hasCard: true, open: true },
+    { id: 'menu-open-connecting', title: 'Menu open during launch', state: { ...connected, connection: 'connecting', me: null }, open: true },
     { id: 'menu-open-offline', title: 'Menu open while offline', state: { ...connected, connection: 'offline' }, open: true },
     { id: 'menu-open-no-name', title: 'Menu open with no name — the email is the only line', state: noName, open: true },
     { id: 'menu-open-long', title: 'Menu open with long values', state: { ...connected, profile: longProfile, me: longMe }, open: true },
@@ -111,18 +112,20 @@ export function accountGallery(): Gallery {
     { id: 'sign-in-busy', title: 'Sign-in pending', state: signedOut, busy: true },
     { id: 'sign-in-error', title: 'Sign-in refused', state: signedOut, error: t('account.signInFailed') },
     { id: 'sign-out-error', title: 'Sign-out refused — the menu carries it, the row takes no width', state: connected, error: t('account.signOutFailed') },
-    { id: 'hover', title: 'Row hovered', state: connected },
-    { id: 'focus', title: 'Keyboard focus', state: connected },
+    { id: 'hover', title: 'Row hovered', state: { ...connected, connection: 'connecting', me: null } },
+    { id: 'focus', title: 'Keyboard focus', state: { ...connected, connection: 'connecting', me: null } },
     { id: 'local', title: 'Local mode — nothing rendered, nothing reserved', state: { revision: 0, session: 'local', connection: 'idle', me: null, profile: null } },
     { id: 'rail-picture', title: 'Editor rail — picture, under Help', state: connected, variant: 'icon' },
+    { id: 'rail-connecting', title: 'Editor rail — connecting', state: { ...connected, connection: 'connecting', me: null }, variant: 'icon' },
     { id: 'rail-initials', title: 'Editor rail — initials', state: noName, variant: 'icon' },
     { id: 'rail-offline', title: 'Editor rail — amber dot', state: { ...connected, connection: 'offline', profile: { ...profile, picture: null } }, variant: 'icon' },
     { id: 'rail-signed-out', title: 'Editor rail — signed out', state: signedOut, variant: 'icon' },
     { id: 'rail-loading', title: 'Editor rail — placeholder avatar', state: { ...connected, me: null, profile: null }, variant: 'icon' },
     { id: 'rail-menu-open', title: 'Editor rail — menu open', state: connected, variant: 'icon', open: true },
+    { id: 'rail-menu-open-connecting', title: 'Editor rail — menu open during launch', state: { ...connected, connection: 'connecting', me: null }, variant: 'icon', open: true },
   ];
   const byId = new Map(stills.map((still) => [still.id, still]));
-  const openIds = ['menu-open', 'menu-open-offline', 'menu-open-no-name', 'menu-open-long', 'menu-open-refused', 'rail-menu-open'];
+  const openIds = ['menu-open', 'menu-open-connecting', 'menu-open-offline', 'menu-open-no-name', 'menu-open-long', 'menu-open-refused', 'rail-menu-open', 'rail-menu-open-connecting'];
   const pick = (ids: readonly string[]): Story[] => ids.map((id) => story(byId.get(id)!));
   return {
     id: 'account', title: 'Onlook account', subtitle: 'The Projects sidebar’s footer row, and the same account as one avatar in the editor rail.',
@@ -133,7 +136,7 @@ export function accountGallery(): Gallery {
     categories: [
       { id: 'session', title: 'Projects sidebar — session and connectivity', stories: pick(['connected', 'card-dismissed', 'connecting', 'offline', 'cold-offline', 'signed-out', 'loading', 'local']) },
       { id: 'details', title: 'Who is signed in', stories: pick(['no-picture', 'no-name', 'no-role', 'long']) },
-      { id: 'rail', title: 'Editor rail', stories: pick(['rail-picture', 'rail-initials', 'rail-offline', 'rail-signed-out', 'rail-loading']) },
+      { id: 'rail', title: 'Editor rail', stories: pick(['rail-picture', 'rail-connecting', 'rail-initials', 'rail-offline', 'rail-signed-out', 'rail-loading']) },
       // One category per open menu: a staged popover evicts its siblings, so only a targeted one opens.
       ...openIds.map((id) => ({ id, title: byId.get(id)!.title, stories: pick([id]) })),
       { id: 'interaction', title: 'Actions', stories: pick(['busy', 'sign-in-busy', 'sign-in-error', 'sign-out-error', 'hover', 'focus']) },

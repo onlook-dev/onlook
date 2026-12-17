@@ -1,4 +1,5 @@
-import { ANY, CHROME, TAB, TASK_MANAGER, fields, ignored, none, of, one, optional, optionalOrNull, type ChannelTable } from './channel.js';
+import { ANY, CHROME, TAB, TASK_MANAGER, PREVIEW, fields, ignored, none, of, one, optional, optionalOrNull, type ChannelTable } from './channel.js';
+import type { PreviewAction, PreviewOpenRequest, PreviewState } from './preview.js';
 import type { StudioFlags } from './flags.js';
 import type { NotificationSoundPreference } from './notification-sounds.js';
 import type { OnlookActionResult, OnlookSignInMethod, OnlookState, TeamCommand, TeamResult } from './onlook.js';
@@ -87,7 +88,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
-import type { AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppResult, AgentAppsSnapshot } from './agent-apps.js';
+import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppSignInEnd, AgentAppsSnapshot, AgentSignIn } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -127,6 +128,7 @@ import type { CaptureViewAnswer, CaptureViewRequest } from './capture-view.js';
 import type { OutsideAgentFollowChange, OutsideAgentGestureEvent, OutsideAgentPresenceEvent, OutsideAgentViewAnswer, OutsideAgentViewRequest } from './outside-agent.js';
 import type { CodexSetupState } from './codex.js';
 import type { ClaudeSetupState, ClaudeStatusRequest, SetupEntryPoint } from './claude-setup.js';
+import type { LaunchCheckQueue } from './models.js';
 import type { UpdateState } from './update.js';
 import type {
   BlankCreateResult,
@@ -160,6 +162,8 @@ import type {
  */
 export const CHANNELS = {
   invoke: {
+    previewOpen: { name: 'preview:open', from: TAB, scope: 'project', request: one<PreviewOpenRequest>(), response: of<boolean>(), tab: 'openPreview' },
+    previewState: { name: 'preview:state', from: PREVIEW, request: none, response: of<PreviewState | null>(), preview: 'state' },
     projectSetupRead: { name: 'projectSetup:read', from: TAB, scope: 'project', request: none, response: of<ProjectSetupSnapshot>(), tab: 'projectSetupRead' },
     projectSetupAsk: { name: 'projectSetup:ask', from: TAB, scope: 'project', request: none, response: of<ProjectSetupAskResult>(), tab: 'projectSetupAsk' },
     onlookState: { name: 'onlook:state', from: TAB, request: none, response: of<OnlookState>(), tab: 'onlookState' },
@@ -223,7 +227,19 @@ export const CHANNELS = {
     machineOpenHelp: { name: 'machine:openHelp', from: TAB, request: one<MachineHelpId>(), response: of<boolean>(), tab: 'machineOpenHelp' },
     agentAppsList: { name: 'agentApps:list', from: TAB, request: none, response: of<AgentAppsSnapshot>(), tab: 'agentAppsList' },
     agentAppsConnect: { name: 'agentApps:connect', from: TAB, request: one<AgentAppConnectRequest>(), response: of<AgentAppResult>(), tab: 'agentAppsConnect' },
-    agentAppsRemove: { name: 'agentApps:remove', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsRemove' },
+    agentAppsRemove: { name: 'agentApps:remove', from: TAB, request: one<AgentAppRemoveRequest>(), response: of<AgentAppResult>(), tab: 'agentAppsRemove' },
+    /** Runs the app's own sign-in check, which can reach the network. */
+    agentAppsCheck: { name: 'agentApps:check', from: TAB, request: one<AgentAppId>(), response: of<AgentAppSignIn>(), tab: 'agentAppsCheck' },
+    /** Answers once the sign-in has started, not finished. */
+    agentAppsSignIn: { name: 'agentApps:signIn', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsSignIn' },
+    /** The apps Onlook's local server approved on this computer. */
+    agentSignInsList: { name: 'agentSignIns:list', from: TAB, request: none, response: of<AgentSignIn[]>(), tab: 'agentSignInsList' },
+    /** Takes an approval's `clientId`; false when there was none. */
+    agentSignInsRevoke: { name: 'agentSignIns:revoke', from: TAB, request: one<string>(), response: of<boolean>(), tab: 'agentSignInsRevoke' },
+    /** Rejects when the cloud could not answer. */
+    agentAccessList: { name: 'agentAccess:list', from: TAB, request: none, response: of<AgentAccessList>(), tab: 'agentAccessList' },
+    /** Takes a grant's `clientId`; resolves once the cloud has cut the app off. */
+    agentAccessRevoke: { name: 'agentAccess:revoke', from: TAB, request: one<string>(), response: of<void>(), tab: 'agentAccessRevoke' },
     /** Await it: a failed write otherwise reappears as the flow at next launch. */
     onboardingComplete: { name: 'onboarding:complete', from: TAB, request: optional<OnboardingCompletion>(), response: of<void>(), tab: 'onboardingComplete' },
     updateStatus: { name: 'update:status', from: ANY, request: none, response: of<UpdateState>(), tab: 'updateStatus', chrome: 'updateStatus' },
@@ -232,6 +248,7 @@ export const CHANNELS = {
     codexInstall: { name: 'codex:install', from: TAB, request: none, response: of<{ accepted: boolean }>(), tab: 'codexInstall' },
     codexSignIn: { name: 'codex:signIn', from: TAB, request: optionalOrNull<{ entryPoint?: SetupEntryPoint; browserId?: string }>(), response: of<{ accepted: boolean }>(), tab: 'codexSignIn' },
     codexSignInCancel: { name: 'codex:signInCancel', from: TAB, request: none, response: of<void>(), tab: 'codexSignInCancel' },
+    launchChecksStatus: { name: 'launchChecks:status', from: TAB, request: none, response: of<LaunchCheckQueue>(), tab: 'launchChecksStatus' },
     claudeStatus: { name: 'claude:status', from: TAB, request: optional<ClaudeStatusRequest>(), response: of<ClaudeSetupState>(), tab: 'claudeStatus' },
     claudeSignIn: { name: 'claude:signIn', from: TAB, request: one<{ entryPoint: SetupEntryPoint; browserId?: string }>(), response: of<{ accepted: boolean }>(), tab: 'claudeSignIn' },
     claudeOpenPageAgain: { name: 'claude:openPageAgain', from: TAB, request: none, response: of<{ accepted: boolean }>(), tab: 'claudeOpenPageAgain' },
@@ -336,11 +353,13 @@ export const CHANNELS = {
     taskManagerSnapshot: { name: 'taskManager:snapshot', from: TASK_MANAGER, request: none, response: of<TaskManagerSnapshot | null>(), taskManager: 'snapshot' },
   },
   send: {
+    previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },
+    previewMenu: { name: 'preview:menu', from: CHROME, request: fields<{ tabId: string }>()('tabId'), chrome: 'previewMenu' },
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
     uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
     /** A revealed tab has drawn a fresh frame, so the one it replaced can go (ONL-2744). */
-    tabPresented: { name: 'tab:presented', from: TAB, request: none, tab: 'tabPresented' },
+    tabPresented: { name: 'tab:presented', from: TAB, request: one<number>(), tab: 'tabPresented' },
     tabFramesApplied: { name: 'tab:framesApplied', from: TAB, request: one<number>(), tab: 'tabFramesApplied' },
     /** Pushed on every clean-to-dirty transition: the idle sweep, a close and a quit all decide in main, and none can wait on a renderer that may already be gone (ONL-2563). */
     codeDirty: { name: 'code:dirty', from: TAB, request: one<CodeDirtyReport>(), tab: 'codeDirty' },
@@ -354,9 +373,9 @@ export const CHANNELS = {
     telemetryEvent: { name: 'telemetry:event', from: ANY, request: one<RendererTelemetryEvent>(), tab: 'telemetryEvent', chrome: 'telemetryEvent' },
     telemetrySession: { name: 'telemetry:session', from: TAB, request: one<ReplaySessionReport>(), tab: 'telemetrySession' },
     /** `renderer/src/log.ts` is the caller; it scrubs first. */
-    logLine: { name: 'log:line', from: [...ANY, ...TASK_MANAGER], request: one<RendererLogLine>(), tab: 'log', chrome: 'log', taskManager: 'log' },
+    logLine: { name: 'log:line', from: [...ANY, ...TASK_MANAGER, ...PREVIEW], request: one<RendererLogLine>(), tab: 'log', chrome: 'log', taskManager: 'log', preview: 'log' },
     /** `renderer/src/errors.ts` is the caller; it scrubs first. */
-    telemetryException: { name: 'telemetry:exception', from: [...ANY, ...TASK_MANAGER], request: one<RendererExceptionReport>(), tab: 'telemetryException', chrome: 'telemetryException', taskManager: 'telemetryException' },
+    telemetryException: { name: 'telemetry:exception', from: [...ANY, ...TASK_MANAGER, ...PREVIEW], request: one<RendererExceptionReport>(), tab: 'telemetryException', chrome: 'telemetryException', taskManager: 'telemetryException', preview: 'telemetryException' },
     taskManagerRefresh: { name: 'taskManager:refresh', from: TASK_MANAGER, request: none, taskManager: 'refresh' },
     taskManagerShowTab: { name: 'taskManager:showTab', from: TASK_MANAGER, request: fields<{ tabId: string }>()('tabId'), taskManager: 'showTab' },
     taskManagerNoted: { name: 'taskManager:noted', from: TASK_MANAGER, request: one<TaskManagerAction>(), taskManager: 'noted' },
@@ -405,6 +424,7 @@ export const CHANNELS = {
     chromeAction: { name: 'chrome:action', from: CHROME, request: one<ChromeSlotAction>(), chrome: 'action' },
   },
   emit: {
+    previewChanged: { name: 'preview:changed', payload: of<PreviewState>(), preview: 'onState' },
     frameIdleChanged: { name: 'frame:idle-changed', payload: of<FrameIdleChanged>(), tab: 'onFrameIdleChanged' },
     draftFlushRequested: { name: 'drafts:flushRequested', payload: of<{ requestId: number }>(), tab: 'onDraftFlushRequested' },
     projectSetupChanged: { name: 'projectSetup:changed', payload: of<ProjectSetupSnapshot>(), tab: 'onProjectSetupChanged' },
@@ -423,7 +443,10 @@ export const CHANNELS = {
     tabsCreateChanged: { name: 'tabs:createChanged', payload: of<ProjectCreateState | null>(), tab: 'onTabCreateState' },
     /** Measured by main: a renderer fetch to localhost is cross-origin from `file://` and reports "down" for an up server (ONL-1832). */
     serverState: { name: 'server:state', payload: of<ServerBookState>(), tab: 'onServerState' },
+    flagsChanged: { name: 'app:flagsChanged', payload: of<StudioFlags>(), tab: 'onFlagsChanged' },
     agentAppActivity: { name: 'agentApps:activity', payload: of<AgentAppActivity>(), tab: 'onAgentAppActivity' },
+    agentAppSignInEnded: { name: 'agentApps:signInEnded', payload: of<AgentAppSignInEnd>(), tab: 'onAgentAppSignInEnded' },
+    agentSignInsChanged: { name: 'agentSignIns:changed', payload: of<void>(), tab: 'onAgentSignInsChanged' },
     canvasFrameBlocked: { name: 'canvas:frame-blocked', payload: of<{ nodeId: string; url: string }>(), tab: 'onCanvasFrameBlocked' },
     /** From main: a focused guest delivers no key events to the host document (ONL-1989). */
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },
@@ -441,6 +464,7 @@ export const CHANNELS = {
     updateState: { name: 'update:state', payload: of<UpdateState>(), tab: 'onUpdateState', chrome: 'onUpdateState' },
     codexState: { name: 'codex:state', payload: of<CodexSetupState>(), tab: 'onCodexState' },
     claudeState: { name: 'claude:state', payload: of<ClaudeSetupState>(), tab: 'onClaudeState' },
+    launchChecksState: { name: 'launchChecks:state', payload: of<LaunchCheckQueue>(), tab: 'onLaunchChecksState' },
     authChanged: { name: 'auth:changed', payload: of<StudioIdentity>(), tab: 'onAuthChanged' },
     /** A clone stopped under the account that replaced the one which pressed Clone: nothing the picker asked for carries that answer (ONL-3389). */
     githubImportNotice: { name: 'github:import-notice', payload: of<import('./github-import.js').GithubImportNotice>(), tab: 'onGithubImportNotice' },
@@ -459,6 +483,7 @@ export const CHANNELS = {
     tabsChanged: { name: 'tabs:changed', payload: of<TabsState>(), tab: 'onTabsState', chrome: 'onTabsChanged' },
     tabFrames: { name: 'tab:frames', payload: of<{ discarded: boolean; request: number }>(), tab: 'onTabFrames' },
     tabOnScreen: { name: 'tab:onScreen', payload: of<TabPresenceFacts>(), tab: 'onTabOnScreen' },
+    tabFrameOwner: { name: 'tab:frameOwner', payload: of<number>(), tab: 'onTabFrameOwner' },
     tabsAssigned: { name: 'tabs:assigned', payload: of<TabAssignment>(), tab: 'onTabAssigned' },
     tabsDraftRequested: { name: 'tabs:draftRequested', payload: of<void>(), tab: 'onDraftRequested' },
     chromeSlotsChanged: { name: 'chrome:slotsChanged', payload: of<ChromeSlotsPush>(), chrome: 'onSlots' },

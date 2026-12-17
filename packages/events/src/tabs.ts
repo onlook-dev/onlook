@@ -22,6 +22,7 @@ export const MAX_PROJECT_TABS = 9;
 
 export interface TabsState {
   tabs: TabSummary[];
+  previews?: { id: string; name: string; sourceId: string }[];
   chrome?: ChromeSlotsPush;
   activeId?: string;
   canCreate: boolean;

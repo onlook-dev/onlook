@@ -21,14 +21,16 @@ import { capable } from '../capabilities.js';
 import { BlockedWindowBarContext } from '../topbar/slots.js';
 import { createOnboardingWalk } from './walk.js';
 import { TryItAside, TryItStep } from './TryItStep.js';
+import { AgentAppsStep } from './AgentAppsStep.js';
 import { refreshAgentApps, showsAskYourAgent, useAgentAppsStore } from '../agent/agentApps.js';
+import { watchAgentAccess } from '../agent/agentAccess.js';
 import { isConnected } from '../agents/mapping.js';
 import { HARNESSES } from '@studio/onboarding-ui';
 
 // Commits nothing: project state committed mid-flow flips the window bar to connected under an onboarding screen.
 
 type OnboardingStep = OnboardingProgress['resumeAt'];
-type Step = OnboardingStep;
+type Step = OnboardingStep | 'try-it';
 
 function reportPassed(screen: Exclude<OnboardingScreen, 'import'>): void;
 function reportPassed(screen: 'import', choice: OnboardingImportChoice): void;
@@ -59,12 +61,12 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   useEffect(() => {
     void refreshMachineChecks();
   }, [isMachineCheckOn]);
-  const isAgentSetupOn = useFlag('outsideAgentSetup');
   useEffect(() => {
-    if (isAgentSetupOn) void refreshAgentApps();
-  }, [isAgentSetupOn]);
+    void refreshAgentApps();
+  }, []);
+  useEffect(() => watchAgentAccess(), []);
   const hasHarness = useAgentSetupStore((state) => HARNESSES.some((id) => isConnected(state, id)));
-  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: hasHarness, ...state }));
+  const isCloudOn = useFlag('cloudMcp');
   const blocked = useMachineStore(machineBlocked);
   const isCreatingBlank = useBlankCreateStore((state) => state.status.kind === 'creating' || state.status.kind === 'canceling');
   const needsMachine = useMachineStore(machineNeedsAttention);
@@ -72,12 +74,15 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   const [machineShown, setMachineShown] = useState(false);
   const [machineTold, setMachineTold] = useState(false);
   const [step, setStep] = useState<Step>(first);
+  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ hasSubscription: step !== 'try-it' && hasHarness, isCloudOn, ...state }));
   // Back can leave the import step while a plan is in flight; the late answer must not create.
   const stepRef = useRef<Step>(first);
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
-  const showMachine = showsChecklist({ enabled: isMachineCheckOn, atFirstProject: step === 'import', blocked, needsAttention: needsMachine, shown: machineShown, told: machineTold });
+  const showMachine = showsChecklist({ enabled: isMachineCheckOn, atFirstProject: step === 'import' || step === 'try-it', blocked, needsAttention: needsMachine, shown: machineShown, told: machineTold });
+  if (step === 'import' && asksAgent && !showMachine) setStep('try-it');
+  else if (step === 'try-it' && !asksAgent) setStep('import');
   // The checklist covers the import step rather than leaving it, so `stepRef` alone no longer says what is on screen.
   const showMachineRef = useRef(showMachine);
   useEffect(() => {
@@ -85,7 +90,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     if (showMachine) setMachineShown(true);
   }, [showMachine]);
   const isBehindSignIn = useContext(BlockedWindowBarContext);
-  const screen: OnboardingScreen = step === 'role' || step === 'found' ? step : showMachine ? 'machine' : step;
+  const screen: OnboardingScreen = showMachine ? 'machine' : step === 'try-it' ? 'import' : step;
   const [walk] = useState(createOnboardingWalk);
   useEffect(() => {
     const shown = walk.shownEvent(screen, isBehindSignIn);
@@ -127,13 +132,21 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     [onComplete, onOpenExisting],
   );
 
-  const isTryItShown = step === 'import' && !showMachine && asksAgent;
+  const isTryItShown = step === 'try-it' && !showMachine;
   const isAgentAppReady = useRef(false);
   useEffect(() => {
     if (!isTryItShown || isAgentAppReady.current) return;
     isAgentAppReady.current = true;
     onAgentAppReady?.();
   }, [isTryItShown, onAgentAppReady]);
+
+  const preferredHarness = useRef<HarnessId | undefined>(undefined);
+  // A starred default wins: completing onboarding writes this harness to Settings › Agent.
+  const continueToImport = (preferred: HarnessId | undefined): void => {
+    harness.current = hasHarness ? preferred ?? harnessToRecord(useAgentSetupStore.getState()) : undefined;
+    void studio().onboardingProgress({ resumeAt: 'import', ...(harness.current === undefined ? {} : { harness: harness.current }) }).catch(ignoreRefusal('onboarding', 'save-progress'));
+    setStep('import');
+  };
 
   const createBlank = (): void => {
     const status = useBlankCreateStore.getState().status.kind;
@@ -182,11 +195,22 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
       {...(asksSurvey ? { hasBack: true, onBack: () => { setStep('found'); } } : {})}
       entryPoint="onboarding"
       onContinue={(preferred) => {
-        // A starred default wins: completing onboarding writes this harness to Settings › Agent.
-        harness.current = hasHarness ? preferred ?? harnessToRecord(useAgentSetupStore.getState()) : undefined;
-        void studio().onboardingProgress({ resumeAt: 'import', ...(harness.current === undefined ? {} : { harness: harness.current }) }).catch(ignoreRefusal('onboarding', 'save-progress'));
         reportPassed('agent');
-        setStep('import');
+        continueToImport(preferred);
+      }}
+      onOpenAgentApps={(preferred) => {
+        preferredHarness.current = preferred;
+        void studio().onboardingProgress({ resumeAt: 'agent-apps' }).catch(ignoreRefusal('onboarding', 'save-progress'));
+        setStep('agent-apps');
+      }}
+    />
+  ) : step === 'agent-apps' ? (
+    <AgentAppsStep
+      aside={aside}
+      onBack={() => { setStep('agent'); }}
+      onContinue={() => {
+        reportPassed('agent-apps');
+        continueToImport(preferredHarness.current);
       }}
     />
   ) : isTryItShown ? (

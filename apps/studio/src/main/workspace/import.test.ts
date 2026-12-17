@@ -8,6 +8,7 @@ import {
   makeStateRoot,
   makeWorkspaceRoot,
   restoreWorkspaceRoot,
+  makeDirWithFiles,
 } from '@studio/fixtures';
 import type {
   ProjectCreateState,
@@ -21,6 +22,7 @@ import { knownCanvasDocId, resetCanvasRegistryCache } from '../canvas/registry.j
 import { resetSessionsCache, storedClaudeSession } from '../agent-host/sessions.js';
 import { BLANK_MARKER_FILE, BLANK_SOURCE_DIR } from './blank.js';
 import { projectCreations, type ProjectCreateDeps } from './create-project.js';
+import { resetUserEnvForTests } from '../env/shell-env.js';
 import { addWorktree } from './git.js';
 import { importWorktreeAt, type ProjectImportDeps } from './import.js';
 import type { ReadyWorkspacePlan } from './index.js';
@@ -596,6 +598,39 @@ describe('importing a folder in place (ONL-3462)', () => {
 
     expect(imported).toMatchObject({ ok: true, workspace: { branchName: 'master', baseBranch: 'master' } });
     expect((await importWorktreeAt(checkout, 'picked', recorder())).ok).toBe(false);
+  });
+
+  it('imports a worktree that is not on a branch in place, with no branch name, and still refuses one from the Projects screen (ONL-3671)', async () => {
+    useOwnWorkspaceRoot('in-place-detached');
+    const source = join(makeWorkspaceRoot({ name: 'import-in-place-detached-src' }), 'site');
+    mkdirSync(source, { recursive: true });
+    sh(source, ['init', '--quiet', '-b', 'trunk']);
+    sh(source, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
+    const worktree = join(makeWorkspaceRoot({ name: 'import-in-place-detached-wt' }), 'site');
+    sh(source, ['worktree', 'add', '--quiet', '--detach', worktree]);
+
+    expect(await importWorktreeAt(worktree, 'picked', recorder())).toMatchObject({ ok: false, reason: 'fields-incomplete' });
+    expect(await importWorktreeAt(worktree, 'outside-agent', recorder(), { placement: 'in-place' })).toMatchObject({ ok: true, workspace: { branchName: '', baseBranch: 'trunk' } });
+  });
+
+  it('refuses a folder whose branch git fails to read, rather than recording it as on none (ONL-3671)', async () => {
+    useOwnWorkspaceRoot('in-place-branch-unread');
+    const checkout = seedLocalRepo(join(makeWorkspaceRoot({ name: 'import-branch-unread-src' }), 'site'));
+    const bin = makeDirWithFiles({ name: 'import-branch-unread-bin' });
+    const entering = process.env['PATH'];
+    writeFileSync(
+      join(bin, 'git'),
+      `#!/bin/sh\ncase "$*" in *"--abbrev-ref HEAD"*|*"symbolic-ref"*) echo 'fatal: could not read HEAD' >&2; exit 128;; esac\nexec '${Bun.which('git')!}' "$@"\n`,
+      { mode: 0o755 },
+    );
+    process.env['PATH'] = `${bin}:${entering ?? ''}`;
+    resetUserEnvForTests();
+    try {
+      expect(await importWorktreeAt(checkout, 'outside-agent', recorder(), { placement: 'in-place' })).toMatchObject({ ok: false, reason: 'fields-incomplete' });
+    } finally {
+      process.env['PATH'] = entering;
+      resetUserEnvForTests();
+    }
   });
 
   it('leaves a worktree picked from the Projects screen without a placement', async () => {

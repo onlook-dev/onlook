@@ -294,7 +294,7 @@ export function replayedQuery(path: string, run: ReplayRun = {}): typeof query {
       setModel: () => Promise.resolve(),
       applyFlagSettings: () => Promise.resolve(),
       setMcpPermissionModeOverride: () => Promise.resolve(),
-      supportedModels: () => Promise.resolve([]),
+      supportedModels: () => controls === undefined ? Promise.resolve([]) : control('supportedModels', { model: options.model }),
       ...(controls === undefined ? {} : {
         mcpServerStatus: () => control('mcpServerStatus'),
         reloadPlugins: () => control('reloadPlugins'),

@@ -67,6 +67,12 @@ test('MCP approval shows the requested arguments before consent (ONL-3087)', () 
   });
 });
 
+test('one path in a list renders exactly like the single-file approval', () => {
+  const single: ToolCallView = { ...call(false), name: 'mcp__studio__delete_project_file', kind: 'delete', title: 'Delete', input: { path: 'src/only.ts' } };
+  const listed: ToolCallView = { ...single, input: { paths: ['src/only.ts'] }, permission: { ...permissionOf(single), deletePaths: ['src/only.ts'] } };
+  expect(subjectRowFor(listed, LINES, VERBS)).toEqual(subjectRowFor(single, LINES, VERBS));
+});
+
 describe('ToolApproval shell subject (ONL-2285)', () => {
   const command = 'git log --oneline origin/main..HEAD && git push -u origin wren/push-branch';
   const bash = (input: unknown): ToolCallView => ({ ...call(false), name: 'Bash', title: 'Bash', target: command, input });

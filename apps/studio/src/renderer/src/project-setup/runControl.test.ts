@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { runFeedback, useRunFeedbackStore } from '../server/runFeedbackStore.js';
-import { useServerStore } from '../server/store.js';
+import { deriveRunControl, useServerStore } from '../server/store.js';
 import type { RunIntent, ServerEntryState } from '@studio/events';
-import { projectRunIntent, reportProjectRunIntent, reportRunIntent } from './runControl.js';
+import { projectRunIntent, projectRunUrls, reportProjectRunIntent, reportRunIntent } from './runControl.js';
 
 function entry(entryId: string, ownership: ServerEntryState['ownership'], port: number): ServerEntryState {
   return { entryId, ownership, folderName: entryId, status: 'running', everMeasuredLive: true,
@@ -12,6 +12,29 @@ function entry(entryId: string, ownership: ServerEntryState['ownership'], port: 
 afterEach(() => { runFeedback.reset(); jest.useRealTimers(); });
 
 describe('direct Canvas project control', () => {
+  it('reads the project server state without depending on frames on the viewed page', () => {
+    const server = entry('web', 'agent-started', 3000);
+    expect(deriveRunControl([server], false, projectRunUrls([server])).runState).toBe('running');
+    for (const status of ['starting', 'stopping', 'stopped'] as const) {
+      const changed = { ...server, status, ports: [{ ...server.ports[0]!, measured: 'dead' as const }] };
+      expect(deriveRunControl([changed], false, projectRunUrls([changed])).runState)
+        .toBe(status === 'stopped' ? 'idle' : status);
+    }
+    expect(deriveRunControl([server], true, projectRunUrls([server]), true).runState).toBe('stopping');
+    const external = entry('external', 'users-own', 4000);
+    expect(deriveRunControl([external], false, projectRunUrls([external])).runState).toBe('idle');
+  });
+
+  it('restarts the same stopped project servers even from an empty canvas page', () => {
+    const server = { ...entry('web', 'agent-started', 3000), status: 'stopped' as const,
+      ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'dead' as const, everLive: true }] };
+    const intents: RunIntent[] = [];
+    reportProjectRunIntent(false, false, [server], projectRunUrls([server]), {
+      serverIntent: (intent) => { intents.push(intent); },
+    });
+    expect(intents).toEqual([{ press: 'start', entryIds: ['web'] }]);
+  });
+
   it('begins feedback before a targeted frame restart can synchronously fail its saved setup', () => {
     const intents: RunIntent[] = [];
     const intent: RunIntent = { press: 'start', entryIds: ['frame-server'] };

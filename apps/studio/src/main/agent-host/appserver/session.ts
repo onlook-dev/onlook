@@ -1,17 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { AppServerTurnLifecycle } from './turn-lifecycle.js';
-import { codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
+import { CODEX_STARTING_RECHECK, codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
 import { ConnectorSignIn } from '../connector-sign-in.js';
 import { recordConnectorActivity } from '../connector-telemetry.js';
 import { CodexConnectorSignIn } from './connector-sign-in.js';
+import { onlookEntryOverride, readCodexConfig } from './onlook-entry.js';
 import { flagOn } from '../../flags/index.js';
 
 import type {
   AgentConnection,
+  AgentConnector,
   EffortLevel,
   ElementEvidence,
   MidTurnPolicy,
   ModelChoice,
+  ModelSelection,
   PromptAttachment,
   PromptOrigin,
   QuestionAnswers,
@@ -20,11 +23,13 @@ import type {
   ToolStatus,
   WelcomeProject,
 } from '@studio/events';
-import { asksQuestion } from '@studio/events';
+import { asksQuestion, modelSelectionFor, pickedModel, resolveDefaultModel } from '@studio/events';
 import { QUESTION_TOOL } from '../reduce.js';
 import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
 import { withheldSetupTool } from '../../project-setup/approval.js';
+import { validateDeleteProjectFiles } from '../delete-project-file.js';
+import { DELETE_PROJECT_FILE_TOOL_NAME } from '../tool-names.js';
 
 import { briefing, type StarterBriefing } from '../../../instructions/context.js';
 import { sessionBriefingContext } from '../briefing-context.js';
@@ -46,7 +51,7 @@ import {
   type DynamicToolResult,
 } from './tools.js';
 import { EventLog, SESSION_CLOSED, settleUndelivered } from '../event-log.js';
-import { publishChangedSkills, recordQuestionReply, settleQuestionPark, type PublishedSkills } from '../session-core.js';
+import { publishChangedSkills, publishModelCatalog, recordQuestionReply, settleQuestionPark, type PublishedSkills } from '../session-core.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
 import type { SessionErrorCode } from '@studio/events';
 import {
@@ -70,9 +75,9 @@ import { retryTelemetry } from '../../telemetry/retries.js';
 import { APPSERVER_PRESENTATION } from './presentation.js';
 import type { FrameCapture } from './capture.js';
 import { checkHealth, resolveCodex } from './resolve.js';
-import { createAppServerTurnState, handleAppServerFrame, mergeRateLimits, type AppServerAccountState } from './translate.js';
-import { obj } from '../coerce.js';
-import type { AppServerTurnState } from './translate.js';
+import { createAppServerTurnState, handleAppServerFrame, mergeRateLimits, publishRateLimits, type AppServerAccountState } from './translate.js';
+import { filledStr, obj } from '../coerce.js';
+import type { AppServerQuotaOwner, AppServerTurnState } from './translate.js';
 import { rememberAppServerThread, storedAppServerThread } from '../sessions.js';
 import { clearTranscript } from '../transcript.js';
 import { scheduleGc } from '../../images/store.js';
@@ -88,6 +93,14 @@ export type SessionTransport = Pick<
   AppServerTransport,
   'request' | 'notify' | 'respond' | 'respondError' | 'close'
 >;
+
+type PlanUsagePhase =
+  | { phase: 'booting' | 'unverified' | 'stopped' }
+  | { phase: 'verifying-account' }
+  | VerifyingQuota
+  | AppServerAccountState;
+
+type VerifyingQuota = { phase: 'verifying-quota'; owner: AppServerQuotaOwner; needsReread: boolean };
 
 export interface AppServerSessionOptions {
   readonly cwd: string;
@@ -187,8 +200,7 @@ export class AppServerSession implements AgentBackend {
   private readonly publishedSkills: PublishedSkills = { fingerprint: undefined };
   private capture: FrameCapture = NO_CAPTURE;
   private turn: AppServerTurnState = createAppServerTurnState();
-  /** Survives `run()`'s turn reset: the rate-limit snapshot is account-scoped (ONL-2197). */
-  private readonly account: AppServerAccountState = {};
+  private planUsage: PlanUsagePhase = { phase: 'booting' };
   private threadId?: string;
   private turnId?: string;
   private turnOrigin: PromptOrigin = 'user';
@@ -230,7 +242,8 @@ export class AppServerSession implements AgentBackend {
   private readonly steersInFlight = new Set<string>();
   private readonly steersAwaitingTurn = new Set<string>();
   private readonly addressableWaiters = new Set<() => void>();
-  private model?: string;
+  private modelSelection: ModelSelection;
+  private defaultModel: string | undefined;
   private effort?: EffortLevel;
   /** `open()` is not awaited by the host; `run()` awaits this or a prompt is silently dropped. */
   private ready?: Promise<void>;
@@ -238,7 +251,7 @@ export class AppServerSession implements AgentBackend {
   constructor(options: AppServerSessionOptions) {
     this.opts = options;
     this.cwd = options.cwd;
-    this.model = options.model;
+    this.modelSelection = modelSelectionFor(options.model);
     this.runTool = options.tools ? appServerToolRunner(options.tools, () => this.toolCancels.signal) : undefined;
     this.toolTitles = options.tools ? appServerToolTitles(options.tools) : {};
     this.log = new EventLog({
@@ -314,7 +327,7 @@ export class AppServerSession implements AgentBackend {
     this.log.push({
       type: 'session.started',
       cwd: this.cwd,
-      model: this.opts.model,
+      modelSelection: this.modelSelection,
       harnessId: 'codex',
       permissionMode: APPSERVER_SANDBOX,
     });
@@ -572,8 +585,9 @@ export class AppServerSession implements AgentBackend {
   }
 
   async setModel(model: string): Promise<ModelPick> {
-    this.model = model;
-    this.log.push({ type: 'session.settings', model });
+    if (this.closed) return { accepted: false };
+    this.modelSelection = { kind: 'picked', model };
+    this.log.push({ type: 'session.settings', modelSelection: this.modelSelection });
     return Promise.resolve({ accepted: true });
   }
 
@@ -585,6 +599,7 @@ export class AppServerSession implements AgentBackend {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.log.interruptFileChanges();
     this.cancelRunningTools();
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
@@ -620,7 +635,9 @@ export class AppServerSession implements AgentBackend {
 
   async close(): Promise<void> {
     if (this.closed) return;
+    this.log.closeFileChanges();
     this.lifecycle.dispatch({ type: 'close' });
+    this.stopPlanUsage();
     this.cancelRunningTools();
     // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
     this.toolCancels.abort();
@@ -822,12 +839,12 @@ export class AppServerSession implements AgentBackend {
         | { data?: WireModel[] }
         | undefined;
       const data = response?.data;
-      if (!Array.isArray(data)) return;
+      if (!Array.isArray(data) || this.closed) return;
 
       const models: ModelChoice[] = data
         .filter((model) => model.hidden !== true)
         .flatMap((model) => {
-          const value = model.id ?? model.model;
+          const value = model.model ?? model.id;
           if (value === undefined) return [];
           const levels = (model.supportedReasoningEfforts ?? [])
             .map((option) => option.reasoningEffort)
@@ -843,15 +860,16 @@ export class AppServerSession implements AgentBackend {
           ];
         });
 
-      // A session reporting no model renders the composer's Anthropic default (ONL-2020).
       const fallback = data.find((model) => model.isDefault === true);
-      const chosen = this.model ?? fallback?.id ?? fallback?.model;
-      this.log.push({
-        type: 'session.settings',
+      const providerDefault = fallback?.model ?? fallback?.id;
+      this.defaultModel = resolveDefaultModel('codex', models, providerDefault)?.model;
+      this.modelSelection = publishModelCatalog(
+        this.log,
         models,
-        ...(chosen === undefined ? {} : { model: chosen }),
-      });
-      this.model ??= chosen;
+        pickedModel(this.modelSelection),
+        providerDefault,
+        'codex',
+      );
     } catch {}
   }
 
@@ -863,6 +881,17 @@ export class AppServerSession implements AgentBackend {
 
   actOnConnector(id: string): boolean {
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
+  }
+
+  refreshConnectors(): void {
+    if (flagOn('connectors') && !this.closed) void this.connectors?.revalidate();
+  }
+
+  /** Reads the one server by name, which reuses the thread's connection instead of opening a new one (ONL-3718). */
+  private onServerStartup(params: unknown): void {
+    const update = params as { threadId?: unknown; name?: unknown } | null;
+    if (update === null || typeof update !== 'object' || typeof update.name !== 'string' || update.threadId !== this.threadId) return;
+    void this.connectors?.refreshServer(update.name);
   }
 
   private publishSkillCatalog(skills: AgentSkill[], unavailable: boolean): void {
@@ -885,16 +914,19 @@ export class AppServerSession implements AgentBackend {
     }
   }
 
-  private publishThreadSettings(thread: ThreadResponse | undefined): void {
-    if (thread === undefined) return;
+  private publishThreadSettings(thread: ThreadResponse | undefined, owner: ModelSelection): void {
+    if (thread === undefined || this.closed) return;
     const model = thread.model;
     const effort = thread.reasoningEffort;
-    if (model === undefined && effort === undefined) return;
-    if (model !== undefined) this.model = model;
+    const modelSelection = model !== undefined && this.modelSelection === owner
+      ? modelSelectionFor(pickedModel(owner), model)
+      : undefined;
+    if (modelSelection === undefined && effort === undefined) return;
+    if (modelSelection !== undefined) this.modelSelection = modelSelection;
     if (effort !== undefined) this.effort = effort;
     this.log.push({
       type: 'session.settings',
-      ...(model === undefined ? {} : { model }),
+      ...(modelSelection === undefined ? {} : { modelSelection }),
       ...(effort === undefined ? {} : { effort }),
     });
   }
@@ -904,6 +936,59 @@ export class AppServerSession implements AgentBackend {
     if (!this.closed) return false;
     void this.transport?.close();
     return true;
+  }
+
+  private stopPlanUsage(): void {
+    const hadOwner = this.planUsage.phase === 'current';
+    this.planUsage = { phase: 'stopped' };
+    if (hadOwner) this.log.push({ type: 'usage.account', account: null }, { liveQuota: true });
+  }
+
+  private async refreshPlanUsage(transport: SessionTransport): Promise<void> {
+    if (this.planUsage.phase === 'stopped') return;
+    const initial = this.planUsage.phase === 'booting';
+    const checkingAccount = { phase: 'verifying-account' } as const;
+    this.planUsage = checkingAccount;
+    if (!initial) this.log.push({ type: 'usage.account', account: null }, { liveQuota: true });
+
+    const identity = await transport.request('account/read', {}, 5000).then(obj, () => undefined);
+    if (this.planUsage !== checkingAccount) return;
+    if (obj(identity?.['account'])?.['type'] !== 'chatgpt') {
+      this.planUsage = { phase: 'unverified' };
+      return;
+    }
+
+    const owner = {
+      token: randomUUID(),
+      workspaceId: filledStr(obj(identity?.['workspaceRouting'])?.['chatgptAccountId']),
+    };
+    const checkingQuota: AppServerAccountState | VerifyingQuota = initial
+      ? { phase: 'priming', owner, rateLimits: {} }
+      : { phase: 'verifying-quota', owner, needsReread: false };
+    this.planUsage = checkingQuota;
+    const readSnapshot = () => transport.request('account/rateLimits/read', {}, 5000).then(obj, () => undefined);
+    let snapshot = await readSnapshot();
+    if (this.planUsage !== checkingQuota) return;
+    if (checkingQuota.phase === 'verifying-quota' && checkingQuota.needsReread) {
+      snapshot = await readSnapshot();
+      if (this.planUsage !== checkingQuota) return;
+    }
+
+    const snapshotAccountId = filledStr(snapshot?.['accountId']);
+    const rateLimits = obj(snapshot?.['rateLimits']);
+    if ((owner.workspaceId !== undefined && snapshotAccountId !== undefined && owner.workspaceId !== snapshotAccountId)
+      || (checkingQuota.phase === 'verifying-quota' && rateLimits === undefined)) {
+      this.planUsage = { phase: 'unverified' };
+      return;
+    }
+    const windows = mergeRateLimits(undefined, rateLimits);
+    if (checkingQuota.phase === 'priming') {
+      for (const [kind, window] of Object.entries(checkingQuota.rateLimits)) windows[kind] = { ...windows[kind], ...window };
+    }
+    const account = { phase: 'current', owner, rateLimits: windows } as const;
+    this.planUsage = account;
+    this.log.push({ type: 'usage.account', account: owner.token }, { liveQuota: true });
+    publishRateLimits(this.log, account);
   }
 
   private async start(): Promise<void> {
@@ -938,9 +1023,16 @@ export class AppServerSession implements AgentBackend {
         // Not the exited phase: `exit` can beat the last of stdout, and those rows are the
         // agent's last words before the crash (ONL-3104).
         if (this.closed) return;
-        this.capture.write('in', frame);
+        const result = obj(frame.result);
+        if (!frame.method?.startsWith('account/') && result?.['requiresOpenaiAuth'] === undefined && result?.['rateLimits'] === undefined) {
+          this.capture.write('in', frame);
+        }
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
+        if (this.threadId !== undefined && (frame.method === 'turn/started' || frame.method === 'turn/completed')) {
+          const threadId = obj(frame.params)?.['threadId'];
+          if (typeof threadId === 'string' && threadId !== this.threadId) return;
+        }
         const retries = frame.method === 'turn/completed' ? retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts) : undefined;
         if (frame.method === 'thread/status/changed') {
           const params = frame.params as { threadId?: string; status?: { type?: string } } | undefined;
@@ -989,12 +1081,21 @@ export class AppServerSession implements AgentBackend {
           this.settleTurn();
         }
         if (frame.method !== undefined && frame.id === undefined) {
+          if (frame.method === 'account/updated') {
+            if (this.planUsage.phase !== 'booting' && this.transport !== undefined) void this.refreshPlanUsage(this.transport);
+            return;
+          }
+          if (frame.method === 'account/rateLimits/updated' && this.planUsage.phase === 'verifying-quota') {
+            this.planUsage.needsReread = true;
+            return;
+          }
           if (frame.method === 'mcpServer/oauthLogin/completed') this.connectorAdapter?.completed(frame.params);
+          if (frame.method === 'mcpServer/startupStatus/updated') this.onServerStartup(frame.params);
           if (frame.method === 'skills/changed') void this.publishSkills();
           handleAppServerFrame(this.log, bag, this.turn, {
             connectors: flagOn('connectors'),
             internalMcpServers: this.internalMcpServers,
-            account: this.account,
+            ...(this.planUsage.phase === 'priming' || this.planUsage.phase === 'current' ? { account: this.planUsage } : {}),
             onConnection: this.opts.onConnection,
             onTurnEnded: (summary) => {
               this.opts.onTurnEnded?.({ ...summary, origin: this.turnOrigin,
@@ -1021,6 +1122,7 @@ export class AppServerSession implements AgentBackend {
           this.stopStreaming();
           return;
         }
+        this.stopPlanUsage();
         this.log.push({ type: 'session.settings', connectors: { servers: [], unavailable: true } });
         // A dead child owes no answer: without this the card answers into a transport that drops it (ONL-2190).
         this.settleParked();
@@ -1053,7 +1155,12 @@ export class AppServerSession implements AgentBackend {
       },
     };
     // No `codexHome`: a scratch one strips the user's auth, config.toml, MCP servers and skills.
-    const spawn = async (): Promise<SpawnOptions> => ({ bin: resolved.bin, cwd: this.cwd, config, env: await userEnv() });
+    // Inside WSL codex reads its own Linux config, which this side cannot see (ONL-3701).
+    const spawn = async (): Promise<SpawnOptions> => {
+      const env = await userEnv();
+      const onlookEntry = onlookEntryOverride(wsl === undefined ? readCodexConfig(env) : undefined, wsl !== undefined);
+      return { bin: resolved.bin, cwd: this.cwd, config: { ...config, ...onlookEntry }, env };
+    };
     this.transport =
       this.opts.connect === undefined
         ? new AppServerTransport(await spawn(), handlers)
@@ -1066,17 +1173,7 @@ export class AppServerSession implements AgentBackend {
     });
     if (this.abandoned()) return;
     this.transport.notify('initialized');
-
-    try {
-      const snapshot = await this.transport.request('account/rateLimits/read', {}, 5000);
-      if (this.abandoned()) return;
-      const windows = mergeRateLimits(undefined, obj(obj(snapshot)?.['rateLimits']));
-      for (const [kind, window] of Object.entries(this.account.rateLimits ?? {})) {
-        windows[kind] = { ...windows[kind], ...window };
-      }
-      this.account.rateLimits = windows;
-      if (Object.keys(windows).length > 0) this.log.push({ type: 'usage.limits', windows: Object.values(windows) });
-    } catch {}
+    void this.refreshPlanUsage(this.transport);
 
     await this.publishModels();
     await this.publishSkills();
@@ -1088,6 +1185,7 @@ export class AppServerSession implements AgentBackend {
       ...(this.opts.starter === undefined ? {} : { starter: this.opts.starter }),
     });
 
+    const model = pickedModel(this.modelSelection) ?? this.defaultModel;
     const params = {
       cwd: this.cwd,
       // Kebab-case here; the per-turn `sandboxPolicy` in `run()` is camel-case.
@@ -1099,14 +1197,15 @@ export class AppServerSession implements AgentBackend {
       ...(briefingText === undefined ? {} : { developerInstructions: briefingText }),
       // Thread-level only; a resume cannot change the set.
       ...(toolSpecs.length === 0 ? {} : { dynamicTools: toolSpecs }),
-      ...(this.model === undefined ? {} : { model: this.model }),
+      ...(model === undefined ? {} : { model }),
     };
 
+    const modelOwner = this.modelSelection;
     const resumeId = storedAppServerThread(this.cwd);
     let thread: ThreadResponse | undefined;
     if (resumeId !== undefined) {
       thread = (await this.transport
-        .request('thread/resume', { threadId: resumeId, ...params })
+        .request('thread/resume', { ...params, threadId: resumeId, excludeTurns: true })
         .catch((error: Error) => {
           logger.warn('thread/resume refused; starting fresh', { error });
           return undefined;
@@ -1136,7 +1235,7 @@ export class AppServerSession implements AgentBackend {
 
     const path = thread?.thread?.path;
     if (typeof path === 'string' && path !== '') this.savedAt = path;
-    this.publishThreadSettings(thread);
+    this.publishThreadSettings(thread, modelOwner);
     // Published beside the backend that enforces it; one entry means the control has no choice to offer (ONL-2190).
     this.log.push({
       type: 'session.settings',
@@ -1171,11 +1270,18 @@ export class AppServerSession implements AgentBackend {
       };
       this.connectorAdapter = new CodexConnectorSignIn(this.transport, threadId, this.cwd, readServers);
       this.connectorSignIn = new ConnectorSignIn(this.connectorAdapter, (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('appserver', activity));
-      this.connectors = new ConnectorMonitor(async () => codexConnectors(await readServers()), (connectors) => this.connectorSignIn?.update(connectors));
+      const readServer = async (name: string): Promise<AgentConnector | undefined> => {
+        const result = await this.transport!.request('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly', serverName: name }, 15000) as { data: CodexServer[] };
+        const server = result.data.find((candidate) => candidate.name === name);
+        if (server !== undefined && codexInternalServer(server.name, server.pluginId)) this.internalMcpServers.add(server.name);
+        return server === undefined ? undefined : codexConnectors([server])[0];
+      };
+      this.connectors = new ConnectorMonitor(async () => codexConnectors(await readServers()), (connectors) => this.connectorSignIn?.update(connectors), { readOne: readServer, startingRecheck: CODEX_STARTING_RECHECK });
+      this.connectorSignIn.whenSettled((server) => this.connectors?.settle(server));
       void this.connectors.refresh();
     }
     if (this.threadId !== undefined) {
-      rememberAppServerThread(this.cwd, this.threadId, this.model);
+      rememberAppServerThread(this.cwd, this.threadId, pickedModel(this.modelSelection));
     }
     if (this.threadId !== undefined) {
       this.capture = openCapture({
@@ -1203,10 +1309,16 @@ export class AppServerSession implements AgentBackend {
   }
 
   private onHostTool(call: HostToolCall): void {
-    // The row first: the approval card groups under the row carrying its `toolCallId` and renders nowhere without it.
+    const deletion = call.tool === DELETE_PROJECT_FILE_TOOL_NAME ? validateDeleteProjectFiles(this.cwd, call.args) : undefined;
+    if (deletion?.ok === false) {
+      this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: deletion.reason }] });
+      return;
+    }
+    if (deletion?.ok) call = { ...call, args: { paths: deletion.paths } };
     this.log.ensureToolStart(call.callId, call.tool, call.args, 'in_progress' as ToolStatus, {
       source: 'stream',
     });
+    const deletePaths = deletion?.ok ? deletion.paths : undefined;
     const withheld = withheldSetupTool(this.cwd, call.tool);
     if (withheld !== undefined) {
       recordSetupApprovalWithheld({ cwd: this.cwd, tool: withheld, harness: 'appserver' });
@@ -1223,8 +1335,9 @@ export class AppServerSession implements AgentBackend {
       requestId,
       toolCallId: call.callId,
       toolName: call.tool,
-      description: this.toolTitles[call.tool] ?? call.tool,
+      description: (deletePaths?.length ?? 0) > 1 ? t('chat.permission.deleteFiles') : this.toolTitles[call.tool] ?? call.tool,
       input: (call.args ?? {}) as Record<string, unknown>,
+      ...(deletePaths === undefined ? {} : { deletePaths }),
       options: [
         { optionId: 'allow_once', label: t('chat.permission.approve'), kind: 'allow_once' },
         { optionId: 'reject_once', label: t('chat.permission.deny'), kind: 'reject_once' },
@@ -1373,13 +1486,14 @@ export class AppServerSession implements AgentBackend {
         method: 'turn/start',
         params: { promptChars: modelText.length, imageCount: attachments.length },
       });
+      const model = pickedModel(this.modelSelection) ?? this.defaultModel;
       const started = (await this.transport.request('turn/start', {
         threadId: this.threadId,
         input,
         // Without this the turn inherits a restricted policy and an agent-started dev server dies on EPERM (ONL-2069).
         sandboxPolicy: { type: 'dangerFullAccess' },
         // Sent every turn and omitted when unset: a null clears the thread's resolved value (ONL-2071).
-        ...(this.model === undefined ? {} : { model: this.model }),
+        ...(model === undefined ? {} : { model }),
         ...(this.effort === undefined ? {} : { effort: this.effort }),
       })) as { turn?: { id?: string } } | undefined;
       running = true;

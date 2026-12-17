@@ -1,5 +1,5 @@
 import type { ElementEvidence } from './elements.js';
-import type { HarnessId } from './models.js';
+import type { HarnessId, ModelSelection } from './models.js';
 import type { PenVerdict } from './pen.js';
 
 export type ToolKind =
@@ -74,6 +74,7 @@ export type KnownRateLimitWindowKind =
   | 'seven_day'
   | 'seven_day_opus'
   | 'seven_day_sonnet'
+  | 'seven_day_oauth_apps'
   | 'seven_day_overage_included'
   | 'overage'
   | 'primary'
@@ -82,6 +83,20 @@ export type KnownRateLimitWindowKind =
 /** Open on purpose: each provider enumerates its own windows, and a closed union dropped real rows (ONL-2197). */
 // eslint-disable-next-line @typescript-eslint/ban-types -- the `string & {}` idiom is the point
 export type RateLimitWindowKind = KnownRateLimitWindowKind | (string & {});
+
+export type RateLimitAvailability = 'available' | 'unsupported' | 'read_failed' | 'account_unavailable';
+
+export interface RateLimitSnapshot {
+  windows: RateLimitWindow[];
+  availability: RateLimitAvailability;
+  account?: string;
+}
+
+interface LegacyRateLimitDelta {
+  windows: RateLimitWindow[];
+  availability?: undefined;
+  account?: undefined;
+}
 
 /** Every member comes from a closed enum the backend declares; `unknown` stays reachable because a plain bad request has no enumerated name (ONL-2463). */
 export type SessionErrorCode =
@@ -233,7 +248,7 @@ export type StudioEvent =
   | (EventBase & {
       type: 'session.started';
       cwd: string;
-      model?: string;
+      modelSelection?: ModelSelection;
       /** Absent means Claude: the Agent SDK withholds `system:init` until the first prompt. */
       harnessId?: HarnessId;
       sdkSessionId?: string;
@@ -249,7 +264,7 @@ export type StudioEvent =
       skills?: import('./attachments.js').AgentSkill[];
       skillsUnavailable?: boolean;
       models?: ModelChoice[];
-      model?: string;
+      modelSelection?: ModelSelection;
       /** `null` clears the override; `undefined` leaves it unchanged. */
       effort?: EffortLevel | null;
       /** What the backend is enforcing now — not what a CLI reports it defaulted to (ONL-2190). */
@@ -280,11 +295,14 @@ export type StudioEvent =
       threadId: string;
     })
   /** Account-scoped: either provider can send it outside a turn, so it is not a `turn.*` shape (ONL-2197). */
-  | (EventBase & { type: 'usage.limits'; windows: RateLimitWindow[] })
+  | (EventBase & { type: 'usage.limits' } & (RateLimitSnapshot | LegacyRateLimitDelta))
+  | (EventBase & { type: 'usage.account'; account: string | null })
   /** One per failed attempt, and non-terminal: the turn is still live, so it is not a `session.error` (ONL-2491). */
   | (EventBase & { type: 'session.retrying' } & ProviderRetry)
 
   | (EventBase & { type: 'turn.started'; turnId: string })
+  | (EventBase & { type: 'turn.files'; turnId: string; observation: TurnFileObservation })
+  | (EventBase & { type: 'turn.status'; turnId: string; status: 'requesting' | 'compacting' | null })
   | (EventBase & {
       type: 'turn.ended';
       turnId: string;
@@ -347,6 +365,7 @@ export type StudioEvent =
       parentToolUseId?: string;
       agentId?: string;
       fileChanges?: ToolFileChange[];
+      fileActivity?: FileActivity;
       status: ToolStatus;
       /** First announcer. On the SDK path `stream` is provisional and says nothing about hook coverage (ONL-2142). */
       source?: 'hook' | 'permission' | 'assistant' | 'stream';
@@ -359,6 +378,7 @@ export type StudioEvent =
       title?: string;
       target?: string;
       fileChanges?: ToolFileChange[];
+      fileActivity?: FileActivity;
     })
   | (EventBase & {
       type: 'tool.end';
@@ -390,6 +410,7 @@ export type StudioEvent =
       description?: string;
       decisionReason?: string;
       blockedPath?: string;
+      deletePaths?: string[];
       input?: unknown;
       options: PermissionOption[];
       /** Present only for `AskUserQuestion`; the UI keys the picker on it. */
@@ -656,6 +677,8 @@ export interface AgentWorkingFramesEvent {
   waitingOn?: string;
 }
 
+export type TurnFileObservation = { phase: 'ready'; files: ToolFileChange[] };
+
 export interface ToolFileChange {
   path: string;
   operation: 'create' | 'edit' | 'delete';
@@ -671,6 +694,8 @@ export interface TouchedFileView {
   deletions?: number;
 }
 
+export type FileActivity = { name: 'Write' | 'Edit' | 'Delete'; target: string } | 'outside-project' | 'unchanged';
+
 export interface ToolCallView {
   answeredQuestions?: { questions: Question[]; answers: QuestionAnswers };
   dismissedQuestions?: Question[];
@@ -679,6 +704,7 @@ export interface ToolCallView {
   kind: ToolKind;
   title: string;
   target?: string;
+  fileActivity?: FileActivity;
   status: ToolStatus;
   displayStatus: ToolDisplayStatus;
   input?: unknown;
@@ -698,6 +724,7 @@ export interface ToolCallView {
     title?: string;
     description?: string;
     decisionReason?: string;
+    deletePaths?: string[];
     options: PermissionOption[];
     questions?: Question[];
     destructiveClass?: DestructiveClass;
@@ -715,6 +742,7 @@ export type TranscriptItem =
       text: string;
       /** Absent means the user typed it; `studio` marks a prompt the app sent on their behalf. */
       origin?: PromptOrigin;
+      suggestionOutcome?: 'succeeded';
       hidden?: true;
       attachments?: PromptAttachment[];
       context?: string;
@@ -737,7 +765,7 @@ export type TranscriptItem =
       text: string;
       isStreaming: boolean;
     }
-  | { kind: 'tools'; id: string; calls: ToolCallView[] }
+  | { kind: 'tools'; id: string; calls: ToolCallView[]; turnSucceeded?: true }
   | { kind: 'boundary'; id: string; message: string }
   | {
       kind: 'error';
@@ -767,7 +795,7 @@ export interface SessionState {
   unknownEventTypes?: string[];
   cwd?: string;
   harnessId?: HarnessId;
-  model?: string;
+  modelSelection: ModelSelection;
   permissionMode?: PermissionMode;
   /** What the composer may offer; empty until a backend publishes its set (ONL-2190). */
   permissionModes: PermissionMode[];
@@ -782,6 +810,7 @@ export interface SessionState {
   /** Anchor for the whole-turn elapsed readout; per-block `startedAt` resets at every `text.start`. */
   turnStartedAt?: number;
   latestTurnId?: string;
+  turnProgress?: { turnId: string; phase: 'pending' | 'compacting' | 'responding' };
   /** Host-owned, like `isStreaming`: when the agent began holding a question, and the wait banked so far (ONL-2295). */
   questionParkedSince?: number;
   turnWaitedMs?: number;
@@ -794,6 +823,8 @@ export interface SessionState {
   retrying?: ProviderRetry;
   retryingSince?: number;
   limits?: RateLimitWindow[];
+  limitsAvailability?: RateLimitAvailability;
+  usageAccount?: string | null;
   /** When the live turn last heard anything, for a reader with a clock to compare against `STALL_NOTICE_MS`. */
   silentSince?: number;
   lastSeq: number;

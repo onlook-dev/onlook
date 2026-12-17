@@ -106,12 +106,17 @@ describe('Onlook account in the Projects sidebar and the editor rail', () => {
     expect(html).toContain(t('account.offline'));
   });
 
-  it('carries the connection in the trigger name and shows a dot only when not connected', () => {
-    const connected = renderToStaticMarkup(menu(CONNECTED));
-    expect(connected).toContain(`aria-label="${t('account.menu')} — Alex Designer"`);
-    expect(connected).not.toContain('--color-icon-orange');
-    for (const connection of ['connecting', 'offline'] as const) {
-      const html = renderToStaticMarkup(menu({ ...CONNECTED, connection }));
+  it('reserves the connection warning and dot for an explicit offline state', () => {
+    for (const connection of ['idle', 'connecting', 'connected'] as const) {
+      for (const variant of ['row', 'icon'] as const) {
+        const html = renderToStaticMarkup(menu({ ...CONNECTED, connection, me: null }, { variant }));
+        expect(html).toContain(`aria-label="${t('account.menu')} — Alex Designer"`);
+        expect(html).not.toContain(t('account.offline'));
+        expect(html).not.toContain('onlook-account-connection-dot');
+      }
+    }
+    for (const variant of ['row', 'icon'] as const) {
+      const html = renderToStaticMarkup(menu({ ...CONNECTED, connection: 'offline' }, { variant }));
       expect(html).toContain(t('account.offline'));
       expect(html).toContain('--color-icon-orange');
       expect(html).toContain('onlook-account-connection-dot');
@@ -191,12 +196,17 @@ describe('Onlook account in the Projects sidebar and the editor rail', () => {
     expect(mounted.textContent).not.toContain('designer@example.com');
   });
 
-  it('shows the status line in the menu only while not connected', async () => {
-    const mounted = await mount(menu(CONNECTED));
+  it('updates an open menu through launch, connection loss, retry and recovery', async () => {
+    const mounted = await mount(menu({ ...CONNECTED, connection: 'connecting', me: null }));
     await open(mounted);
-    expect(mounted.textContent).not.toContain(t('account.offline'));
-    await act(async () => { root!.render(menu({ ...CONNECTED, connection: 'offline' })); });
-    expect(mounted.textContent).toContain(t('account.offline'));
+    for (const connection of ['connecting', 'connected', 'offline', 'connecting', 'offline', 'connected', 'idle'] as const) {
+      await act(async () => { root!.render(menu({ ...CONNECTED, connection })); });
+      const offline = connection === 'offline';
+      expect(mounted.textContent?.includes(t('account.offline'))).toBe(offline);
+      expect(mounted.querySelector('[data-testid="onlook-account-connection-dot"]') !== null).toBe(offline);
+      expect(mounted.querySelector('[data-testid="onlook-account-menu"]')?.getAttribute('aria-label')?.includes(t('account.offline'))).toBe(offline);
+      expect(mounted.querySelector('[data-testid="onlook-account-trigger"]')?.getAttribute('aria-expanded')).toBe('true');
+    }
   });
 
   it('carries only rows that exist today, with Sign out last', async () => {

@@ -1,3 +1,10 @@
+export function parseHttpUrl(value: string | undefined): URL | undefined {
+  try {
+    const url = new URL(value ?? '');
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : undefined;
+  } catch { return undefined; }
+}
+
 export function normalizeDevUrl(input: string): string | null {
   const raw = input.trim();
   if (raw === '') return null;
@@ -10,13 +17,7 @@ export function normalizeDevUrl(input: string): string | null {
 
   // Any scheme, not just http(s): `ftp://x` must reach the protocol guard below (ONL-1883).
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`;
-  try {
-    const url = new URL(candidate);
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
+  return parseHttpUrl(candidate)?.href ?? null;
 }
 
 /** Display form, scheme stripped; not a navigable URL. */

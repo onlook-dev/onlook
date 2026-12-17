@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, jest, mock, spyOn } from 'bun:test';
-import { IPC_SEND } from '@studio/events';
 import type { WebContentsView } from 'electron';
 import { TabBook } from './book.js';
+import { testSelection } from './selection.test-support.js';
 import { composeTabs } from './compose.js';
 import { logger } from './log.js';
 import {
@@ -10,7 +10,7 @@ import {
   type DeadlinePhase, type FirstPaintPhase, type FrameEvent, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
 } from './presentation-machine.js';
 import type { Tab } from './tab.js';
-import { fromMainFrame, seatedTabs } from './test-support.js';
+import { reportPresented, seatedTabs } from './test-support.js';
 import { TabWindow } from './window.js';
 import { frameFor } from './view-frame.js';
 
@@ -214,7 +214,7 @@ describe('presentation reconciles the selected view with the screen', () => {
           if (event === 'capture' || event === 'late-answer') {
             answer({ isEmpty: () => false });
             await Promise.resolve();
-          } else if (event === 'presented') contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+          } else if (event === 'presented') reportPresented(contents);
           else if (event === 'repeat') host.present();
           expect(host.visibleId).toBe(event === 'leave' || event === 'late-answer' ? home.id
             : event === 'repeat' && state === 'waiting' ? home.id : incoming.id);
@@ -400,7 +400,7 @@ describe('runs and refusals', () => {
 
   it('a re-keyed record shares its view readiness without mutating its watch phase', () => {
     const { machine } = machineUnderTest();
-    const book = new TabBook(undefined);
+    const book = new TabBook(undefined, testSelection());
     const view = {} as WebContentsView;
     const tab: Tab = { id: 'a', isWorking: false, view };
     book.enter(tab);

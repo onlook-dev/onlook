@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { emptyState, PROJECT_SETUP_REPAIR_PROMPT, SETUP_REPAIR_CONTEXT_OPENING, SUGGEST_NEXT_TASKS_TOOL, type TranscriptItem } from '@studio/events';
+import { emptyState, foldSessionState, PROJECT_SETUP_REPAIR_PROMPT, SETUP_REPAIR_CONTEXT_OPENING, SUGGEST_NEXT_TASKS_TOOL, type StudioEvent, type TranscriptItem } from '@studio/events';
 import { VStack } from '@astryxdesign/core/Layout';
 import { ChatPanel, type ChatPanelProps } from './ChatPanel.js';
 import type { ChatStrings } from './strings.js';
@@ -302,6 +302,65 @@ describe('a confirmed next task pins while the agent works on it (ONL-2901)', ()
     { kind: 'user', id: 'u3', text: 'Show it on mobile', origin: 'suggestion' },
   ];
   const lineStrings = { ...strings, errorTitle: 'Failed', errorCutOffTitle: 'Cut off', failure: { line: { cutOff: 'Cut off.' } } } as ChatStrings;
+  const stamp = { sessionId: 'session', eventId: 'event', seq: 1, ts: 0, cwd: '/project' };
+  const suggestion: StudioEvent[] = [
+    { ...stamp, type: 'message.user', eventId: 'chosen', turnId: 'chosen-turn', text: 'Push the remix further', origin: 'suggestion' },
+    { ...stamp, type: 'turn.started', turnId: 'chosen-turn' },
+  ];
+  const end = (stopReason: string, turnId = 'chosen-turn'): StudioEvent => ({ ...stamp, type: 'turn.ended', turnId, stopReason });
+  const drawAttempt = (...events: StudioEvent[]): string => {
+    const state = foldSessionState([...suggestion, ...events]);
+    return render([...firstTap.slice(0, -1), ...state.items], state.isStreaming);
+  };
+
+  it.each(['success', 'completed', 'end_turn'])('draws a suggestion as the original sent prompt after %s', (reason) => {
+    const markup = drawAttempt(end(reason));
+    expect(markup).not.toContain('data-chat-pin="next-task"');
+    expect(markup).not.toContain('join key');
+    expect(markup.match(/data-testid="chat-user-actions"/g)).toHaveLength(2);
+    expect(markup).toContain('data-suggestion-exit="" inert=""');
+    expect(markup).toMatch(/data-suggestion-outcome="succeeded"[\s\S]*?>Push the remix further</);
+    expect(markup).toContain('data-testid="chat-response-meta"');
+  });
+
+  it('keeps the chosen card while pending, after failure or stop, and when another turn succeeds', () => {
+    for (const events of [[], [end('failed')], [end('interrupted')], [end('completed', 'other-turn')], [end('interrupted'), end('completed', 'chosen-turn')]]) {
+      expect(drawAttempt(...events)).toContain('data-chat-pin="next-task"');
+    }
+  });
+
+  it('settles a successful retry without changing the stopped card it repeated', () => {
+    const [prompt] = suggestion;
+    if (prompt?.type !== 'message.user') throw new Error('Expected the suggestion prompt');
+    const markup = drawAttempt(
+      end('interrupted'),
+      { ...prompt, eventId: 'retry', turnId: 'retry-turn' },
+      { ...stamp, type: 'turn.started', turnId: 'retry-turn' },
+      end('completed', 'retry-turn'),
+    );
+    expect(markup.match(/data-chat-pin="next-task"/g)).toHaveLength(1);
+    expect(markup.match(/data-suggestion-outcome="succeeded"/g)).toHaveLength(1);
+  });
+
+  it('pins a retry of completed work without duplicating its offering reply’s footer', () => {
+    const [prompt] = suggestion;
+    if (prompt?.type !== 'message.user') throw new Error('Expected the suggestion prompt');
+    const markup = drawAttempt(
+      end('completed'),
+      { ...prompt, eventId: 'retry', turnId: 'retry-turn' },
+      { ...stamp, type: 'turn.started', turnId: 'retry-turn' },
+    );
+    expect(markup.match(/data-chat-pin="next-task"/g)).toHaveLength(1);
+    expect(markup.match(/data-testid="chat-response-meta"/g)).toHaveLength(1);
+    expect(markup).toContain('data-testid="chat-next-task-footer"');
+  });
+
+  it('leaves a successful suggestion prompt that matched no card in its existing presentation', () => {
+    const markup = render([{ kind: 'user', id: 'unmatched', text: 'A different task', origin: 'suggestion', suggestionOutcome: 'succeeded' }]);
+    expect(markup).toContain('class="chat-suggestion-pin');
+    expect(markup).not.toContain('data-suggestion-outcome="succeeded"');
+  });
+
   const drawn = (items: TranscriptItem[]): string => renderToStaticMarkup(
     <ChatPanel state={{ ...emptyState, items: [...items, { kind: 'assistant-text', id: 'working', text: 'Working on it', isStreaming: true }], isStreaming: true }} connection={{ status: 'ok' }} strings={lineStrings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} />,
   );
@@ -547,10 +606,16 @@ describe('a dismissed question (ONL-2901)', () => {
   });
 });
 
-describe('the layer over the chat (ONL-2812)', () => {
+describe('the notice above the composer', () => {
   const probe = <span data-testid="over-chat-probe" />;
+  const noticeStrings = {
+    ...strings,
+    toolVerbs: { run: { running: 'Run', done: 'Ran' } },
+    toolRows: {},
+    toolLines: Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: id, done: id }])),
+  } as ChatStrings;
   const draw = (state: Partial<ChatPanelProps['state']>): string => renderToStaticMarkup(
-    <ChatPanel state={{ ...emptyState, ...state }} connection={{ status: 'ok' }} strings={strings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} composerSlots={{ overChat: probe }} />,
+    <ChatPanel state={{ ...emptyState, ...state }} connection={{ status: 'ok' }} strings={noticeStrings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} composerSlots={{ overChat: probe }} />,
   );
   const asked = { toolCallId: 'q1', name: 'AskUserQuestion', kind: 'other' as const, title: 'AskUserQuestion', status: 'pending' as const, displayStatus: 'awaiting_approval' as const, startedAt: 0, permission: { requestId: 'r1', options: [], questions: [{ question: 'Which font?', header: 'Font', options: [{ label: 'Serif', description: '' }, { label: 'Sans', description: '' }] }] } };
   const offered: TranscriptItem[] = [
@@ -558,9 +623,32 @@ describe('the layer over the chat (ONL-2812)', () => {
     { kind: 'tools', id: 'g1', calls: [{ toolCallId: 's1', name: SUGGEST_NEXT_TASKS_TOOL, kind: 'other', title: 'Suggest next tasks', status: 'completed', displayStatus: 'completed', startedAt: 0, input: { tasks: ['Show the page on mobile', 'Tighten the menu'] } }] },
   ];
 
-  it('stands over an idle chat', () => {
+  it('appears above the composer in an idle or running chat', () => {
     expect(draw({})).toContain('over-chat-probe');
     expect(draw({ items: [{ kind: 'user', id: 'u1', text: 'Make it warmer' }], isStreaming: true })).toContain('over-chat-probe');
+  });
+
+  it('reserves layout space so approval actions and finished replies stay uncovered', () => {
+    const pending = { ...asked, toolCallId: 'command', name: 'Bash', title: 'Run a command', permission: { requestId: 'command-request', options: [
+      { optionId: 'allow', label: 'Approve', kind: 'allow_once' as const },
+      { optionId: 'deny', label: 'Deny', kind: 'reject_once' as const },
+    ] } };
+    for (const state of [
+      { items: [{ kind: 'tools' as const, id: 'command-row', calls: [pending] }], isStreaming: true, awaitingApproval: [pending] },
+      { items: [{ kind: 'assistant-text' as const, id: 'reply', text: 'Finished.', isStreaming: false }] },
+    ]) {
+      const markup = draw(state);
+      const notice = markup.match(/<div[^>]*data-testid="chat-over-chat"[^>]*>/)?.[0];
+      expect(notice).toBeDefined();
+      expect(notice).toContain('flex-shrink:0');
+      expect(notice).not.toContain('position:absolute');
+      expect(notice).not.toContain('bottom:100%');
+      expect(markup).toContain('over-chat-probe');
+      if (state.awaitingApproval) {
+        expect(markup).toContain('data-testid="permission-allow"');
+        expect(markup).toContain('data-testid="permission-deny"');
+      }
+    }
   });
 
   it('gives way while a question waits for an answer', () => {

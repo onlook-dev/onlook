@@ -7,7 +7,9 @@ import type {
   TerminalReason,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
+  modelSelectionFor,
   isCredentialRefusalKind,
+  deleteProjectFilePaths,
   isBillingFailure,
   isSignInFixable,
   RETRY_ERROR_KINDS as RETRY_KIND_VALUES,
@@ -16,7 +18,6 @@ import {
   type PermissionOption,
   type Question,
   type QuestionOption,
-  type RateLimitWindow,
   type SessionErrorCode,
   type ToolKind,
   type TurnTokens,
@@ -82,11 +83,13 @@ export function toolPresentation(
   name: string,
   input: unknown,
   cwd: string,
-): { title: string; target?: string } {
+): { title: string; target?: string; changedTargets?: string[] } {
   const i = (input ?? {}) as Record<string, unknown>;
   switch (name) {
-    case DELETE_PROJECT_FILE_TOOL:
-      return { title: 'Delete', target: rel(i.path, cwd) };
+    case DELETE_PROJECT_FILE_TOOL: {
+      const paths = (deleteProjectFilePaths(input).paths ?? []).map((path) => rel(path, cwd));
+      return { title: 'Delete', target: paths[0], changedTargets: paths };
+    }
     case 'Read':
       return { title: 'Read', target: rel(i.file_path, cwd) };
     case 'Write':
@@ -314,7 +317,6 @@ const IGNORED_TYPES: ReadonlySet<string> = new Set([
 ] satisfies readonly SDKMessage['type'][]);
 
 const IGNORED_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
-  'status',
   'thinking_tokens',
   'session_state_changed',
   'commands_changed',
@@ -447,33 +449,6 @@ function forgetCredentialVerdict(log: EventLog): void {
 }
 
 /**
- * codex documents its `resetsAt` as epoch seconds and Claude leaves its unit unstated, so a
- * millisecond-scale value is normalised rather than pinned to a guess (ONL-2197).
- */
-function resetInstant(value: unknown): number | undefined {
-  const at = num(value);
-  if (at === undefined) return undefined;
-  return at >= 1e11 ? Math.floor(at / 1_000) : at;
-}
-
-/** Every figure optional: an absent count is absent, never zero (ONL-2197). */
-export function rateLimitWindow(info: Record<string, unknown>): RateLimitWindow | undefined {
-  const kind = str(info['rateLimitType']);
-  if (kind === undefined) return undefined;
-  const status = str(info['status']);
-  const usedPercent = num(info['utilization']);
-  const resetsAt = resetInstant(info['resetsAt']);
-  return {
-    kind,
-    ...(usedPercent === undefined ? {} : { usedPercent }),
-    ...(resetsAt === undefined ? {} : { resetsAt }),
-    ...(status === 'allowed' || status === 'allowed_warning' || status === 'rejected'
-      ? { status }
-      : {}),
-  };
-}
-
-/**
  * The turn's own model, not the first key: a turn that ran a subagent has two `modelUsage`
  * entries and insertion order is not the main model, so an unresolvable pair reports no
  * window rather than another model's (ONL-2197).
@@ -546,6 +521,7 @@ export function sessionEndReason(state: {
 }
 
 export interface HandleOptions {
+  modelPick?: string;
   /**
    * True between a user Stop and the resulting `result`. Without it an interrupt
    * is indistinguishable from a failure — it arrives as
@@ -578,13 +554,8 @@ export function handleSdkMessage(
   opts: HandleOptions = {},
 ): void {
   switch (msg.type) {
-    // Account-scoped: it arrives between turns as well as inside one (ONL-2197).
-    case 'rate_limit_event': {
-      const window = rateLimitWindow(obj(msg.rate_limit_info) ?? {});
-      if (window !== undefined) log.push({ type: 'usage.limits', windows: [window], raw: msg });
+    case 'rate_limit_event':
       return;
-    }
-
     case 'system': {
       if (msg.subtype === 'init') {
         if (Array.isArray(msg.mcp_servers)) {
@@ -596,12 +567,16 @@ export function handleSdkMessage(
         log.push({
           type: 'session.started',
           cwd: str(msg.cwd) ?? log.cwd,
-          model: str(msg.model),
+          modelSelection: modelSelectionFor(opts.modelPick, str(msg.model)),
           sdkSessionId: str(msg.session_id),
           tools: Array.isArray(msg.tools) ? (msg.tools as string[]) : undefined,
           // Deliberately not `msg.permissionMode`: the CLI reports what it defaulted to, which is not what Studio passed (ONL-2190).
           raw: msg,
         });
+      } else if (msg.subtype === 'status') {
+        if (opts.interrupted !== true && (msg.status === 'compacting' || msg.status === 'requesting' || msg.status === null)) {
+          log.push({ type: 'turn.status', turnId: log.turnId, status: msg.status });
+        }
       } else if (msg.subtype === 'permission_denied') {
         // A denial that never reached `canUseTool` — a deny rule, the auto-mode
         // classifier, `dontAsk`. Without this the row spins forever, and the

@@ -477,6 +477,16 @@ describe('follow-ups steer the current turn by default (ONL-2623)', () => {
 });
 
 describe('a message sent while setup runs joins it, framed for the agent (ONL-2961)', () => {
+  it('Claude: accepts a typed message before the setup turn emits any response', async () => {
+    const { host, cwd, sdk, events } = await claudeHost('claude-silent-setup-steer', false);
+    await host.studioPrompt(cwd, 'start the app');
+    await drain();
+    expect(await host.command({ type: 'prompt', text: 'change the heading' }, cwd)).toEqual({ accepted: true });
+    await drain();
+    expect(host.pen(cwd)).toBeNull();
+    expect(sdk.reached().at(-1)).toBe(`change the heading\n\n${DURING_SETUP_CONTEXT}`);
+    expect(ofType(events, 'message.user').at(-1)).toMatchObject({ text: 'change the heading', delivery: 'steering' });
+  });
   it('Claude: steers the setup turn at once, carrying the during-setup framing the chat never shows', async () => {
     const { host, cwd, sdk, events } = await claudeHost('claude-setup-steer', false);
     await host.studioPrompt(cwd, 'start the app');

@@ -42,7 +42,7 @@ const still = (): void => undefined;
 const controls: CameraControls = { fitAll: still, placeOnOpen: still, fitSelection: still, zoomIn: still, zoomOut: still, zoomActual: still };
 const nodes = [{ id: 'a', position: { x: 0, y: 0 }, width: 400, height: 300 }] as CanvasFlowNode[];
 
-function sync(flyTo: { id: string; seq: number } | null) {
+function sync(flyTo: Parameters<typeof useCanvasCameraSync>[0]['flyTo']) {
   return {
     nodes,
     flyTo,
@@ -60,6 +60,25 @@ function sync(flyTo: { id: string; seq: number } | null) {
 }
 
 describe("the person's own camera moves end following", () => {
+  test('a Designs pick ends following only if it moves the camera', async () => {
+    const pane = document.createElement('div');
+    pane.className = 'react-flow';
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 800);
+    document.body.appendChild(pane);
+    const hook = await mountHook(useCanvasCameraSync, sync(null));
+    const request = { id: 'a', seq: 1, panOnly: true, source: 'designs' } as const;
+    try {
+      await hook.rerender({ ...sync(request), getViewport: () => ({ x: 400, y: 200, zoom: 1 }) });
+      expect(follows).toEqual([]);
+
+      await hook.rerender(sync({ ...request, seq: 2 }));
+      expect(follows).toEqual([{ docId: 'doc', intent: 1, following: false, why: 'pan' }]);
+    } finally {
+      await hook.unmount();
+      pane.remove();
+    }
+  });
+
   test('flying to an object the person picked from a list', async () => {
     const hook = await mountHook(useCanvasCameraSync, sync(null));
     expect(useAgentCursorStore.getState().following).toBe(true);

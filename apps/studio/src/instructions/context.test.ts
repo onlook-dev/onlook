@@ -28,6 +28,10 @@ describe('canvas page creation (ONL-3092)', () => {
       it(`keeps ${harness} on the current canvas page unless the user explicitly asks for a new one${context.history === 'none' ? ' without Git' : ''}`, () => {
         const text = briefing(workspace, context);
         expect(text).toContain('Keep new work on the current canvas page by default');
+        expect(text).toContain('call `list_pages` to identify the current canvas page, even when it is empty');
+        expect(text).toContain('explicitly pass that page’s id to the create tool');
+        expect(text).toContain('move only the new copy to the requested page');
+        expect(text).toContain('Use `beside` only for an object on the destination canvas page');
         expect(text).toContain('Use `create_page` only when the user explicitly asks for a new canvas page');
         expect(text).toContain('A new site route, design, or variant is not a request for a new canvas page');
         expect(text).not.toContain('rather than crowded onto what is already on screen');
@@ -52,10 +56,14 @@ describe('structured project file removal', () => {
   for (const harness of ['claude', 'codex'] as const) {
     it(`requires ${harness} to use the owned deletion tool rather than shell removal`, () => {
       const text = briefing(workspace, { harness });
-      expect(text).toContain('For every project file removal, use `delete_project_file` with the file path, never Bash');
+      expect(text).toContain('For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash');
       expect(text).toContain('`rm`, or another shell command');
       expect(text).toContain('changed-files list');
-      expect(text).toContain('Normal destructive permission approval still applies.');
+      expect(text).toContain('A multi-file call asks for one approval listing every path.');
+      expect(text).toContain('Use `path` for a single file.');
+      expect(text).toContain('A batch accepts at most 50 files; split larger batches.');
+      expect(text).toContain('A folder the deletion leaves empty is removed with its last file, so recreate it before writing there again.');
+      expect(text).toContain('Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.');
     });
   }
 });
@@ -142,7 +150,7 @@ describe('the tools the instructions name', () => {
   });
   it('names only tools Studio registers, or a harness question tool', () => {
     const registered = new Set([
-      ...studioToolDefinitions({ ...inertToolSinks(), onDeleteProjectFile: () => ({ ok: false, reason: 'inert' }) }).map((definition) => definition.name),
+      ...studioToolDefinitions({ ...inertToolSinks(), onDeleteProjectFile: (paths) => ({ ok: false, deleted: [], notDeleted: paths.map((path) => ({ path, reason: 'inert' })) }) }).map((definition) => definition.name),
       ...(['claude', 'codex'] as const).flatMap((harness) => askMethod(harness).tool ?? []),
     ]);
     const found: Omit<DetectionBriefing, 'harness'> = {
@@ -233,6 +241,13 @@ describe('a Project shown in place (ONL-3462)', () => {
       }
     });
   }
+
+  it('says the folder was not on a branch, and what that means for a commit, only when it has no branch name (ONL-3671)', () => {
+    const detached = briefing({ ...inPlace, branchName: '' }, { placement: 'in-place' });
+    expect(detached).toContain('not on a branch');
+    expect(detached).not.toContain('on the branch they have checked out');
+    expect(briefing(inPlace, { placement: 'in-place' })).not.toContain('not on a branch');
+  });
 
   it('tells Claude that Onlook asks before those commands there, and Codex nothing it does not hold', () => {
     const asks = 'In this folder Onlook also asks the user before';

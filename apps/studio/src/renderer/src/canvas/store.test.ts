@@ -1620,6 +1620,21 @@ describe('⌥-drag pulls a copy (ONL-1994)', () => {
 });
 
 describe('selection is a set with one armed frame (ONL-2043)', () => {
+  it('can reveal a picked frame again without changing how selection works', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })]));
+
+    useCanvasStore.getState().selectFrame('a', false);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+    useCanvasStore.getState().selectFrame('a', false, { reveal: true });
+    expect(selection()).toEqual(['a']);
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', panOnly: true });
+
+    useCanvasStore.getState().noteFlownTo();
+    useCanvasStore.getState().selectFrame('b', true, { reveal: true });
+    expect(selection()).toEqual(['a', 'b']);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
   it('keeps the real selection when a batch duplicate is refused locally', async () => {
     const wire = await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
     useCanvasStore.getState().selectFrame('a', false);
@@ -3039,6 +3054,15 @@ describe('one load value owns what a Frame is doing (ONL-3407)', () => {
 
     expect(frameLoadOf('a')).toEqual({ phase: 'failed', navigation: before + 1 });
     expect(frameNodes()[0]?.data.loadFailure).toBeUndefined();
+  });
+
+  it('clears the previous page title when a Frame is reseated on a different address', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    useCanvasStore.getState().patchFrame('a', { currentUrl: 'http://localhost:3000/previous', title: 'Previous' });
+    failFrameLoad('a', {}, FAILURE);
+
+    expect(useCanvasStore.getState().rehomeDeadFrame('a', 'http://localhost:3000/next')).toBe(true);
+    expect(frameNodes()[0]?.data).toMatchObject({ currentUrl: 'http://localhost:3000/next', title: '' });
   });
 });
 
@@ -6606,6 +6630,11 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
   const pageOf = (): string | null => currentCanvasPageId(useCanvasStore.getState());
 
+  function addFirstAgentFrameToSecondPage(): void {
+    const node = { ...browserNode('poster', { pageId: 'pg_b' }), provenance: undefined };
+    fakeUpdate(entryOf(2, { type: 'create', node }, 'agent'));
+  }
+
   async function pushed(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, FRAME_FACTS_PUSH_MS + 30));
   }
@@ -6734,7 +6763,6 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
     expect(useCanvasStore.getState().viewportRequest?.camera).toEqual({ x: -400, y: 120, zoom: 0.6 });
     expect(useCanvasStore.getState().fitRequest).toBeNull();
-    expect(useCanvasStore.getState().mountFitDone).toBe(true);
   });
 
   it('records the settled camera against the page it belongs to', async () => {
@@ -6768,6 +6796,43 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
     expect(useCanvasStore.getState().viewportRequest?.camera).toEqual({ x: 0, y: 0, zoom: 1 });
     expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it('fits the first agent frame on a fresh page after reopening on a saved page', async () => {
+    const saved = { x: -300, y: 180, zoom: 0.5 };
+    useCanvasStore.getState().seedCamera(saved, 'pg_a');
+    await connect(pagedDoc([browserNode('start', { pageId: 'pg_a' })]));
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
+    expect(useCanvasStore.getState().viewportRequest).toBeNull();
+    useCanvasStore.getState().setCurrentPage('pg_a', 'click');
+    expect(useCanvasStore.getState().viewportRequest?.camera).toEqual(saved);
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it('keeps the destination page’s own restored camera when its first frame arrives', async () => {
+    const saved = { x: 40, y: 60, zoom: 0.8 };
+    await connect(pagedDoc([]), { pg_b: saved });
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+    expect(useCanvasStore.getState().viewportRequest?.camera).toEqual(saved);
+  });
+
+  it('fits the first frame after the fresh page’s default view has settled', async () => {
+    useCanvasStore.getState().seedCamera({ x: -300, y: 180, zoom: 0.5 }, 'pg_a');
+    await connect(pagedDoc([]));
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    useCanvasStore.getState().noteViewportSet();
+    useCanvasStore.getState().noteCameraSettled({ x: 0, y: 0, zoom: 1 });
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
   });
 
   it('takes one fit on a page that holds nodes and has no camera', async () => {

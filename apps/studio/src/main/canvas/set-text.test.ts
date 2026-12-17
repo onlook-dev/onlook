@@ -81,7 +81,7 @@ describe('agent text rewrites preserve authored wrapping off-page', () => {
       expect((await listAgentFrames(worktree, undefined, { pageId: offPage.page.id })).find((node) => node.id === written.node.id))
         .toMatchObject({ width: wrapWidth, text: 'After', pageId: offPage.page.id });
 
-      const beside = await applyAgentCreateText(worktree, { text: 'Beside', beside: written.node.id, side: 'right' });
+      const beside = await applyAgentCreateText(worktree, { text: 'Beside', beside: written.node.id, side: 'right', pageId: offPage.page.id });
       if (!beside.ok) throw new Error(beside.reason);
       expect(beside.node).toMatchObject({ pageId: offPage.page.id, x: 1000 + wrapWidth + PLACEMENT_GAP });
       await flushCanvas();
