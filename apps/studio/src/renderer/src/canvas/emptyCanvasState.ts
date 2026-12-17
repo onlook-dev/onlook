@@ -1,4 +1,4 @@
-import type { ProjectCreateState } from '@studio/events';
+import type { ProjectCreateState, StartHold } from '@studio/events';
 import { narrationFor } from '../create/projectCreate.js';
 import { t } from '@studio/i18n';
 
@@ -8,7 +8,7 @@ export type EmptyCanvasState =
   | { kind: 'copying'; repo?: string }
   | { kind: 'question' }
   | { kind: 'failed'; stage: FailedStage }
-  | { kind: 'ready' }
+  | { kind: 'ready'; held?: StartHold }
   | { kind: 'ideas' }
   | { kind: 'quiet' }
   | { kind: 'unknown' };
@@ -23,11 +23,13 @@ export interface EmptyCanvasInputs {
   hasUserMessage?: boolean;
   isDocumentKnown: boolean;
   isChatKnown: boolean;
+  /** Main's answer for what a Start would wait on. */
+  startHold?: StartHold | null;
 }
 
-function readyState({ isBlankProject = false, isBlankMomentOn = false, hasNodes = false, hasUserMessage = false, isDocumentKnown, isChatKnown }: EmptyCanvasInputs): EmptyCanvasState {
+function readyState({ hasLiveServer, isBlankProject = false, isBlankMomentOn = false, hasNodes = false, hasUserMessage = false, isDocumentKnown, isChatKnown, startHold = null }: EmptyCanvasInputs): EmptyCanvasState {
   if (!isDocumentKnown) return { kind: 'unknown' };
-  if (!isBlankProject || !isBlankMomentOn || hasNodes) return { kind: 'ready' };
+  if (!isBlankProject || !isBlankMomentOn || hasNodes) return startHold === null || hasLiveServer ? { kind: 'ready' } : { kind: 'ready', held: startHold };
   if (!isChatKnown) return { kind: 'unknown' };
   return hasUserMessage ? { kind: 'quiet' } : { kind: 'ideas' };
 }

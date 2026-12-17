@@ -24,6 +24,7 @@ import {
   type CreationEntryPoint,
   type ProjectCreatePhase,
   type ProjectCreateState,
+  type StartHold,
   type WorkspaceCreated,
   type WorkspaceCreateResult,
   type WorkspacePlan,
@@ -32,6 +33,7 @@ import { startPrompt } from '../../instructions/start.js';
 import { projectHarness } from '../agent-host/project-harness.js';
 import { sendStudioPrompt, startAgentSession } from '../agent-host/index.js';
 import { resolveCreateFrameOps } from '../canvas/authors.js';
+import { startHoldFor } from '../project-setup/start-holds.js';
 import { applyCanvasOps, type CanvasAuthorResult } from '../canvas/index.js';
 import { autoInstall, type InstallOutcome } from '../install/index.js';
 import { recordProjectPreviewDiagnostics } from './preview-diagnostics.js';
@@ -99,6 +101,7 @@ export interface ProjectCreateDeps {
   detect(workspace: WorkspaceCreated): Promise<DetectionOutcome>;
   awaitOpen(cwd: string, token: CancelToken): Promise<ProjectOpenOutcome>;
   awaitStart(cwd: string, token: CancelToken, place: FirstFramePlacer): Promise<StartOutcome>;
+  heldStart?(cwd: string): StartHold | null;
   sendStartIntent(cwd: string, context: string | undefined, repair?: boolean): Promise<boolean>;
   authorFrame(cwd: string, port: number, signal?: AbortSignal): Promise<FirstFrameAnswer>;
   awaitRunning(cwd: string, port: number, boundMs: number): Promise<AwaitRunningOutcome>;
@@ -295,6 +298,18 @@ export async function createProject(
     return fail('starting', started.result.reason, context, setupErrorClass(started.result), false);
   }
   if (started.kind === 'turn-failed') {
+    const held = deps.heldStart?.(cwd) ?? null;
+    if (held !== null) {
+      deps.capture('project_setup_held', {
+        ...workspaceTelemetryProperties(workspace.repoIdentity),
+        harness: held.harness,
+        reason: held.reason,
+        has_local_agent_app: held.hasLocalAgentApp,
+        stage: 'starting',
+        duration_ms: Date.now() - startedAt,
+      }, cwd);
+      return settle({ kind: 'ready', workspace });
+    }
     return fail('starting', t('project.create.detail.agentFailed'), context, 'agent_turn_failed');
   }
   if (started.kind === 'turn-stopped') {
@@ -681,6 +696,7 @@ export function appProjectCreateDeps(
       }),
     awaitOpen: (cwd, token) => awaitProjectOpen(cwd, token, PROJECT_OPEN_BOUND_MS),
     awaitStart: awaitStartOutcome,
+    heldStart: startHoldFor,
     sendStartIntent: (cwd, context, repair) => {
       if (takeStartIntentForProof(cwd, context)) return Promise.resolve(true);
       const prompt = startPrompt([], { pendingFrame: flagOn('frame-covers'), harness: projectHarness(cwd), repair: repair ?? false });

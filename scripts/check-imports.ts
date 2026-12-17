@@ -181,6 +181,7 @@ export const RENDERER_LAYERS: Readonly<Record<string, Layer>> = {
   notifications: 'shell',
   panels: 'shell',
   rail: 'shell',
+  'settings/settingsDialogStore.ts': 'shell',
   'settings/store.ts': 'shell',
   'sidebar/footStore.ts': 'shell',
   'tips/early.ts': 'shell',

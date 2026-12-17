@@ -83,5 +83,10 @@
   "projectSetup.ask.setup.sending": "リクエストをエージェントに送信中…",
   "projectSetup.ask.setup.sent": "エージェントに送信しました。スクリプトが保存されると、ここに表示されます。",
   "projectSetup.ask.setup.busy": "エージェントは作業中です。準備ができたら、もう一度お試しください。",
-  "projectSetup.ask.setup.unavailable": "エージェントを利用できません。エージェントを接続して、もう一度お試しください。"
+  "projectSetup.ask.setup.unavailable": "エージェントを利用できません。エージェントを接続して、もう一度お試しください。",
+  "projectSetup.held.agentApp": "エージェントアプリに、このプロジェクトのセットアップと起動を依頼してください。",
+  "projectSetup.held.claude.signedOut": "このプロジェクトを起動するには、設定で Claude にサインインしてください。",
+  "projectSetup.held.claude.notInstalled": "Claude を起動できませんでした。Onlook を再ダウンロードして、インストール済みのものと置き換えてください。",
+  "projectSetup.held.codex.signedOut": "このプロジェクトを起動するには、設定で ChatGPT にサインインしてください。",
+  "projectSetup.held.codex.notInstalled": "このプロジェクトを起動するには、設定で ChatGPT をセットアップしてください。"
 }

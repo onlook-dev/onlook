@@ -45,6 +45,7 @@ import { useShortcut } from './shortcuts/index.js';
 import { LAYER } from './overlay/layers.js';
 import { useFlag } from './flags/store.js';
 import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
+import { selectStartHold, useProjectSetupStore } from './project-setup/store.js';
 
 const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
@@ -68,6 +69,7 @@ export function App({
   const isExportOpen = useExportPanel((state) => state.isOpen);
   const inPlaceChat = useFlag('in-place-chat');
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
+  const startHold = useProjectSetupStore(selectStartHold);
 
   /* Two ids for one behaviour: the registry is keyed by binding, so its
      conflict guard sees each combo. */
@@ -173,7 +175,7 @@ export function App({
         >
           <RegionErrorBoundary region="canvas">
             <ReactFlowProvider>
-              <CanvasSurface />
+              <CanvasSurface startHold={startHold} />
             </ReactFlowProvider>
           </RegionErrorBoundary>
           <Stack
