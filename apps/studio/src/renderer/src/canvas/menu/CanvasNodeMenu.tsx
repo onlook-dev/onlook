@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { openExportPanel } from '../artifact/exportPanelState.js';
+import { openExportPanel } from '../sample/exportPanelState.js';
 import { requestComposerFocus, requestComposerText } from '../../chat/composerRequest.js';
 import { useIsInPlace, useWorkspaceStore } from '../../workspace/store.js';
 import { sendTelemetry } from '../telemetry.js';
@@ -17,6 +17,10 @@ import { useLatestRef } from '../../useLatestRef.js';
 import { isCodePanelVisible, noteCodeOpened, useSelectionMappingRequest } from '../../code/selectionMapping.js';
 import { useCodeStore } from '../../code/store.js';
 import { useSettingsStore } from '../../settings/store.js';
+import { useOnlookState } from '../../app/onlookState.js';
+import { capable } from '../../capabilities.js';
+import { studio } from '../../bridge.js';
+import { ignoreRefusal } from '../../refusal.js';
 import { useCanvasStore } from '../store.js';
 import { correctedAnchorPoint } from './anchorPoint.js';
 import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
@@ -69,20 +73,20 @@ function runVerb(
     case 'delete':
       store.removeFrame(target.id);
       return;
-    case 'delete-artifact':
+    case 'delete-sample':
       // Asks first, in the app, the way deleting a page asks: the dialog names what is destroyed.
-      store.askDeleteArtifact(target.id);
+      store.askDeleteSample(target.id);
       return;
-    case 'export-artifact': {
+    case 'export-sample': {
       // The right rail's export panel: a preview, the format, then the save sheet (ONL-2593).
       openExportPanel();
       return;
     }
-    case 'attach-artifact':
+    case 'attach-sample':
       useCanvasStore.setState({ selectedNodeIds: [target.id] });
       requestComposerFocus();
       return;
-    case 'handoff-artifact': {
+    case 'handoff-sample': {
       const workspace = useWorkspaceStore.getState().workspace;
       if (workspace === null) return;
       useCanvasStore.setState({ selectedNodeIds: [target.id] });
@@ -106,6 +110,15 @@ function moveToPage(selection: CanvasMenuSelection, pageId: CanvasPageId): void 
     selection.targets.map((target) => target.id),
     pageId,
   );
+}
+
+function ShareMenuItem({ nodeId }: { nodeId: CanvasNodeId }): React.JSX.Element | null {
+  const { state } = useOnlookState();
+  if (state?.shareEnabled !== true) return null;
+  return <DropdownMenuItem
+    label={t('canvas.menu.share')}
+    onClick={() => { void studio().canvasShare({ nodeId }).catch(ignoreRefusal('canvas', 'share')); }}
+  />;
 }
 
 function CanvasNodeMenuItems({
@@ -142,8 +155,11 @@ function CanvasNodeMenuItems({
     [selection, mapping, codeEnabled, isInPlace],
   );
   if (items.length === 0) return null;
+  const target = selection.targets.length === 1 ? selection.targets[0] : undefined;
+  const share = capable('account') && (target?.kind === 'browser' || target?.kind === 'sample') ? target : undefined;
   return (
     <>
+      {share && <ShareMenuItem nodeId={share.id} />}
       {items.map((item) => (
         <Fragment key={item.verb}>
           {item.isGroupStart ? <Divider isFullBleed /> : null}

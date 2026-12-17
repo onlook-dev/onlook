@@ -6,7 +6,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { ShimmerText } from '@studio/chat-ui';
 
-import { pageWarmer } from '../canvas/artifact/warmPage.js';
+import { pageWarmer } from '../canvas/sample/warmPage.js';
 import { currentCanvasPageId } from '../canvas/compose.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { t } from '@studio/i18n';

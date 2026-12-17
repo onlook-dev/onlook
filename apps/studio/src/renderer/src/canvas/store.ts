@@ -1,7 +1,7 @@
 import {
-  artifactPageUrl,
+  samplePageUrl,
   type CanvasTool,
-  isArtifactNode,
+  isSampleNode,
   isBrowserNode,
   isDividerName,
   nextCurrentPage,
@@ -27,9 +27,9 @@ import { flagEnabled, onFlagsAnswered } from '../flags/store.js';
 import type { LeftPanelView } from '../rail/leftPanel.js';
 import { useSettingsStore } from '../settings/store.js';
 import { telemetryProjectFields } from '../workspace/store.js';
-import { peekArtifact, servesPage } from './artifact/artifactCache.js';
-import { artifactPreviewDemand, previewRequestFor } from './artifact/previewDemand.js';
-import { artifactSnapshots } from './artifact/snapshots.js';
+import { peekArtifact, servesPage } from './sample/artifactCache.js';
+import { artifactPreviewDemand, previewRequestFor } from './sample/previewDemand.js';
+import { artifactSnapshots } from './sample/snapshots.js';
 import { createClipboardActions, type ClipboardActions } from './clipboard/actions.js';
 import { composable, composition, currentCanvasPageId, recomposed, type Composable } from './compose.js';
 import {
@@ -91,19 +91,19 @@ import { stopFollowing } from './agentCursor/store.js';
 const CANVAS_ORIGIN: CanvasCamera = { x: 0, y: 0, zoom: 1 };
 
 /** Each layer behind the gate it is shown behind, and read at the switch, so what it counts is what the arriving page already holds, never what painted (ONL-2791). */
-function artifactPictures(pageNodes: readonly CanvasNode[]): { nodes: number; covers: number; snapshots: number } {
+function samplePictures(pageNodes: readonly CanvasNode[]): { nodes: number; covers: number; snapshots: number } {
   let nodes = 0;
   let covers = 0;
   let snapshots = 0;
   for (const node of pageNodes) {
-    if (!isArtifactNode(node)) continue;
+    if (!isSampleNode(node)) continue;
     nodes += 1;
-    const { artifactId, pagePath } = node.content;
-    const artifact = peekArtifact(artifactId);
+    const { sampleId, pagePath } = node.content;
+    const artifact = peekArtifact(sampleId);
     if (artifact === null || artifact === undefined) continue;
     if (!servesPage(artifact, pagePath)) continue;
-    if (artifactPreviewDemand.poster(previewRequestFor(artifactId, pagePath, artifact)) !== undefined) covers += 1;
-    const url = artifactPageUrl(artifactId, pagePath ?? artifact.pagePath);
+    if (artifactPreviewDemand.poster(previewRequestFor(sampleId, pagePath, artifact)) !== undefined) covers += 1;
+    const url = samplePageUrl(sampleId, pagePath ?? artifact.pagePath);
     if (artifactSnapshots.has(`${node.id}:${url}:${artifact.updatedAt}`)) snapshots += 1;
   }
   return { nodes, covers, snapshots };
@@ -135,7 +135,7 @@ function reportPageSwitched(
 export type { CanvasTool };
 
 /** The tools that add a node; `setTool` treats the two alike. */
-const OBJECT_TOOLS: readonly CanvasTool[] = ['frame', 'text', 'artifact', 'section'];
+const OBJECT_TOOLS: readonly CanvasTool[] = ['frame', 'text', 'sample', 'section'];
 
 export type CanvasMode = 'design' | 'interact';
 
@@ -665,7 +665,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       );
       const camera = held ?? (hasNodes ? null : CANVAS_ORIGIN);
       const pageNodes = nodesOnPage(doc, pageId);
-      reportPageSwitched(method, pageNodes.length, artifactPictures(pageNodes));
+      reportPageSwitched(method, pageNodes.length, samplePictures(pageNodes));
       return {
         ...reconciled(
           composable(state, { currentPageId: pageId, overlay, selectedNodeIds: [], gesture: {} }),

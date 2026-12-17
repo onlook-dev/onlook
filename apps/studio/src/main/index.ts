@@ -20,7 +20,7 @@ import { COMMIT_SHA } from './build-info.js';
 import { buildIdentity, OFFICIAL_BUILD } from './build-kind.js';
 import { flushCanvas, registerCanvasHandlers } from './canvas/index.js';
 import { installArtifacts } from './artifacts/index.js';
-import { artifactSchemeRegistration } from './artifacts/protocol.js';
+import { sampleSchemeRegistrations } from './artifacts/protocol.js';
 import { installThumbnailProtocol, registerThumbnailScheme } from './canvas/thumbnail/protocol.js';
 import { cancelClaudeLoginForQuit, checkClaudeSetup, recheckClaudeAfterUnauthenticated, registerClaudeHost } from './claude/index.js';
 import { pinClaudeConfigDirForHost } from './claude/config-dir.js';
@@ -173,7 +173,7 @@ if (!hasSingleInstanceLock) {
 // Module scope: `registerSchemesAsPrivileged` is process-wide and is no longer read once the app is ready (ONL-2471).
 // One call carries every scheme: it can be called only once (ONL-2568).
 registerThumbnailScheme((schemes) =>
-  protocol.registerSchemesAsPrivileged([...schemes, artifactSchemeRegistration()]),
+  protocol.registerSchemesAsPrivileged([...schemes, ...sampleSchemeRegistrations()]),
 );
 
 // A backstop, not a budget: 3000 put the flash back on slower hardware (ONL-1948).

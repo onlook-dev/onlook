@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { ARTIFACT_SCHEME, type BrowserNode } from '@studio/events';
+import { SAMPLE_SCHEME as ARTIFACT_SCHEME, type BrowserNode } from '@studio/events';
 import { appGuestAllowed, protectAppContents } from './host.js';
 import { appViewPreferences } from './preferences.js';
 import { frameBindings } from '../frames/bindings.js';

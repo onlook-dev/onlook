@@ -71,7 +71,7 @@ it('refuses a future-reader manifest without rewriting or quarantining it', asyn
   const store = createArtifactStore();
   const created = await store.create({ title: 'Idea', html: '<h1>Idea</h1>' });
   if ('code' in created) throw new Error(created.reason);
-  const path = join(root, 'artifacts', created.id, 'manifest.json');
+  const path = join(root, 'samples', created.id, 'manifest.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
   manifest.minReaderVersion = 99;
   const bytes = JSON.stringify(manifest);

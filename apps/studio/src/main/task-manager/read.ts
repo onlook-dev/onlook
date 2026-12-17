@@ -1,5 +1,5 @@
 import electron from 'electron';
-import { ARTIFACT_SCHEME } from '@studio/events';
+import { isSampleProtocol } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { isWindows } from '../env/platform.js';
 import { electronProcesses, readPs } from '../perf/sampler.js';
@@ -28,7 +28,7 @@ function viewIdentities(): ViewIdentity[] {
       } catch {
         url = undefined;
       }
-      const isArtifact = url?.protocol === `${ARTIFACT_SCHEME}:`;
+      const isArtifact = url !== undefined && isSampleProtocol(url.protocol);
       const isHttp = url !== undefined && (url.protocol === 'http:' || url.protocol === 'https:');
       const address = isHttp ? url!.host : undefined;
       const page = isHttp ? `${url!.host}${url!.pathname === '/' ? '' : url!.pathname}` : undefined;

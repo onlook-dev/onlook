@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  ARTIFACT_NODE_TYPE,
+  SAMPLE_NODE_TYPE,
   FRAME_NODE_TYPE,
   SECTION_NODE_TYPE,
   TEXT_NODE_TYPE,
@@ -49,11 +49,11 @@ function frame(id: string, box: Box): CanvasFlowNode {
 function artifact(id: string, box: Box): CanvasFlowNode {
   return {
     id,
-    type: ARTIFACT_NODE_TYPE,
+    type: SAMPLE_NODE_TYPE,
     position: { x: box.x, y: box.y },
     width: box.width,
     height: box.height,
-    data: { artifactId: `3f9c1d20-0000-4000-8000-${id.padStart(12, '0')}`, title: id, name: '' },
+    data: { sampleId: `3f9c1d20-0000-4000-8000-${id.padStart(12, '0')}`, title: id, name: '' },
   };
 }
 

@@ -12,7 +12,10 @@ import {
   createFsDocumentStore,
   canDeleteCanvasDocFiles,
   deleteCanvasDocFiles,
+  readExistingCanvasDoc,
+  readSmallExistingCanvasDoc,
 } from './fs-backend.js';
+import { readCanvasLog } from './log.js';
 import { thumbnailMtime, thumbnailPath, writeThumbnail } from './thumbnail/store.js';
 
 afterAll(() => {
@@ -360,6 +363,85 @@ describe('deleteCanvasDocFiles — the blank rollback’s removal (ONL-2152)', (
 });
 
 describe('fs document store — migration', () => {
+  it('migrates a Sample placement and its undo references from shipped v1 file shapes only once', async () => {
+    useOwnWorkspaceRoot('legacy-sample');
+    const docId = 'doc_legacy_sample';
+    const originalDoc = readFileSync(fixturePath('legacy-sample-canvas.json'), 'utf8');
+    const originalLog = readFileSync(fixturePath('legacy-sample-canvas.log.json'), 'utf8');
+    const stored = (JSON.parse(originalDoc) as { data: Omit<CanvasDoc, 'nodes'> }).data;
+    const sampleId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+    const originalNode = {
+      kind: 'sample' as const, id: 'placement_original', pageId: 'pg_notes', name: 'Original layout',
+      x: 0, y: 0, width: 480, height: 640, order: 0, content: { sampleId, title: 'Original layout' },
+    };
+    const copy = {
+      ...originalNode, id: 'placement_copy', name: 'Artifact: alternate layout', x: 524, order: 1,
+      provenance: { from: 'placement_original', at: '2026-12-15T10:01:00Z' },
+      content: { sampleId, title: 'Artifact: alternate layout', pagePath: 'pages/alternate.html' },
+    };
+    const doc: CanvasDoc = { ...stored, nodes: { placement_copy: copy } };
+    const [header, createLine, batchLine] = originalLog.trimEnd().split('\n');
+    const created: CanvasOpEntry = { ...JSON.parse(createLine!), op: { type: 'create', node: originalNode } };
+    const [duplicated, removed] = JSON.parse(batchLine!);
+    const batch: CanvasOpEntry[] = [
+      { ...duplicated, op: { type: 'duplicate', node: copy } },
+      { ...removed, prior: { kind: 'node', node: originalNode } },
+    ];
+    const docPath = canvasDocPath(docId);
+    const logPath = canvasLogPath(docId);
+    mkdirSync(canvasDir(), { recursive: true });
+    writeFileSync(docPath, originalDoc);
+    writeFileSync(logPath, originalLog);
+
+    expect(readExistingCanvasDoc(docId)).toEqual(doc);
+    expect(await readSmallExistingCanvasDoc(docId)).toEqual(doc);
+    expect(readCanvasLog(logPath)).toEqual([created, ...batch]);
+    expect(readFileSync(docPath, 'utf8')).toBe(originalDoc);
+    expect(readFileSync(logPath, 'utf8')).toBe(originalLog);
+
+    const store = createFsDocumentStore();
+    expect(await store.load(docId)).toEqual({ outcome: 'existing', doc });
+    expect(await store.readHistory(docId)).toEqual([created, ...batch]);
+
+    const migratedDoc = readFileSync(docPath, 'utf8');
+    const migratedLog = readFileSync(logPath, 'utf8');
+    expect(JSON.parse(migratedDoc)).toMatchObject({ version: 1, data: {
+      schemaVersion: 1, revision: 3, nodes: { placement_copy: { kind: 'sample', content: {
+        sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+        title: 'Artifact: alternate layout',
+        pagePath: 'pages/alternate.html',
+      } } },
+    } });
+    expect(migratedDoc).not.toContain('"artifactId"');
+    expect(migratedLog).not.toContain('"artifactId"');
+    const [newHeader, newCreateLine, newBatchLine] = migratedLog.trimEnd().split('\n');
+    expect(newHeader).toBe(header!);
+    expect(JSON.parse(newCreateLine!)).toMatchObject({ op: { type: 'create', node: { kind: 'sample' } } });
+    expect(JSON.parse(newBatchLine!)).toMatchObject([
+      { batchId: 'batch_replace', op: { type: 'duplicate', node: { kind: 'sample' } } },
+      { batchId: 'batch_replace', prior: { kind: 'node', node: { kind: 'sample' } } },
+    ]);
+
+    const snapshotInode = statSync(docPath).ino;
+    const historyInode = statSync(logPath).ino;
+    const reopened = createFsDocumentStore();
+    expect((await reopened.load(docId)).doc).toEqual(doc);
+    expect(await reopened.readHistory(docId)).toEqual([created, ...batch]);
+    expect(readExistingCanvasDoc(docId)).toEqual(doc);
+    expect(await readSmallExistingCanvasDoc(docId)).toEqual(doc);
+    expect(readCanvasLog(logPath)).toEqual([created, ...batch]);
+    expect(statSync(docPath).ino).toBe(snapshotInode);
+    expect(statSync(logPath).ino).toBe(historyInode);
+
+    await reopened.persist(doc);
+    expect(JSON.parse(readFileSync(docPath, 'utf8'))).toEqual(JSON.parse(migratedDoc));
+    await reopened.appendHistory(docId, [{ ...created, revision: 4 }]);
+    expect(statSync(logPath).ino).toBe(historyInode);
+    const appended = readFileSync(logPath, 'utf8').slice(migratedLog.length);
+    expect(JSON.parse(appended)).toMatchObject({ revision: 4, op: { node: { kind: 'sample' } } });
+    expect(appended).not.toContain('"artifactId"');
+  });
+
   it('a v0 (envelope-less) document loads migrated, and the migration is written back', async () => {
     useOwnWorkspaceRoot('migration');
     const doc = fixtureDoc();

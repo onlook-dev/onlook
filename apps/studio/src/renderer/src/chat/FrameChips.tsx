@@ -71,11 +71,11 @@ function FrameChip({
 }
 
 const OBJECT_CHIP: Readonly<
-  Record<'text' | 'image' | 'artifact' | 'section', { glyph: typeof TextGlyph; testId: string }>
+  Record<'text' | 'image' | 'sample' | 'section', { glyph: typeof TextGlyph; testId: string }>
 > = {
   text: { glyph: TextGlyph, testId: 'chat-text' },
   image: { glyph: ImageGlyph, testId: 'chat-image' },
-  artifact: { glyph: PlaygroundGlyph, testId: 'chat-artifact' },
+  sample: { glyph: PlaygroundGlyph, testId: 'chat-artifact' },
   section: { glyph: SectionGlyph, testId: 'chat-section' },
 };
 
@@ -91,7 +91,7 @@ function ObjectChip({
   const shape = OBJECT_CHIP[object.kind === 'browser' ? 'image' : object.kind];
 
   return (
-    <span {...(object.kind === 'artifact' ? ARTIFACT_ACCENT_ATTRS : CANVAS_ACCENT_ATTRS)} style={SCOPE}>
+    <span {...(object.kind === 'sample' ? ARTIFACT_ACCENT_ATTRS : CANVAS_ACCENT_ATTRS)} style={SCOPE}>
       <Pill
         object={object}
         label={label}

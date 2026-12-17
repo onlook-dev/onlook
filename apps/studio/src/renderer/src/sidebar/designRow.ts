@@ -1,7 +1,7 @@
 import type { IconType } from '@astryxdesign/core/Icon';
 
 import {
-  ARTIFACT_NODE_TYPE,
+  SAMPLE_NODE_TYPE,
   SECTION_NODE_TYPE,
   FRAME_NODE_TYPE,
   IMAGE_NODE_TYPE,
@@ -23,12 +23,12 @@ export function designRowFacts(node: CanvasFlowNode): DesignRowFacts {
       return { kind: 'text', name: node.data.name, text: node.data.text };
     case IMAGE_NODE_TYPE:
       return { kind: 'image', name: node.data.name };
-    case ARTIFACT_NODE_TYPE:
+    case SAMPLE_NODE_TYPE:
       return {
-        kind: 'artifact',
+        kind: 'sample',
         name: node.data.name,
         title: node.data.title,
-        artifactId: node.data.artifactId,
+        sampleId: node.data.sampleId,
       };
     case FRAME_NODE_TYPE:
       return { kind: 'browser', name: node.data.name, currentUrl: node.data.currentUrl };
@@ -49,7 +49,7 @@ export function designRowGlyph(facts: DesignRowFacts): IconType {
       return TextGlyph;
     case 'image':
       return ImageGlyph;
-    case 'artifact':
+    case 'sample':
       return PlaygroundGlyph;
     case 'browser':
       return WindowGlyph;

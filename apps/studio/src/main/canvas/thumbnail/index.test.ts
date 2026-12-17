@@ -171,7 +171,7 @@ interface Rig {
 function rig(
   options: {
     docs?: Record<string, CanvasDoc | null>;
-    artifactPreview?: (input: { artifactId: string; pagePath: string | undefined }, wanted: () => boolean) => Promise<number | null>;
+    samplePreview?: (input: { sampleId: string; pagePath: string | undefined }, wanted: () => boolean) => Promise<number | null>;
     renderText?: ThumbnailServiceDeps<number>['renderText'];
     /** Blob id to the marker byte its bytes carry; an id absent here is a blob the store has lost. */
     images?: Record<string, number>;
@@ -203,7 +203,7 @@ function rig(
     snapshot:
       options.snapshot ??
       (async (worktreePath) => ({ doc: docs.get(worktreePath.slice('/w/'.length)) ?? null })),
-    artifactPreview: options.artifactPreview,
+    samplePreview: options.samplePreview,
     async captureFrame(input) {
       const index = captures.length;
       captures.push(input);
@@ -266,15 +266,15 @@ function rig(
 
 it('draws each artifact from its page preview instead of a gray placeholder', async () => {
   const nodes: CanvasNode[] = Array.from({ length: 6 }, (_, index) => ({
-    id: `artifact-${index}`, pageId: 'pg_main', kind: 'artifact', name: 'Card',
+    id: `artifact-${index}`, pageId: 'pg_main', kind: 'sample', name: 'Card',
     x: index * 450, y: 0, width: 400, height: 300, order: index,
-    content: { artifactId: `art_${index}`, pagePath: `pages/${index}.html`, title: 'Card' },
+    content: { sampleId: `art_${index}`, pagePath: `pages/${index}.html`, title: 'Card' },
   }));
   const doc = docOf('artifacts', ...nodes);
   const requested: string[] = [];
-  const test = rig({ docs: { artifacts: doc }, artifactPreview: async (input) => {
-    requested.push(`${input.artifactId}:${input.pagePath}`);
-    return Number(input.artifactId.slice(4)) + 40;
+  const test = rig({ docs: { artifacts: doc }, samplePreview: async (input) => {
+    requested.push(`${input.sampleId}:${input.pagePath}`);
+    return Number(input.sampleId.slice(4)) + 40;
   } });
   test.service.markDirty('artifacts');
   expect((await test.service.captureIfDirtyNow('artifacts')).status).toBe('captured');
@@ -289,19 +289,19 @@ it('draws each artifact from its page preview instead of a gray placeholder', as
 
 it('keeps rendered artifacts, frames, text and images when another artifact stalls or fails', async () => {
   const artifact = (id: string, order: number): CanvasNode => ({
-    id, pageId: 'pg_main', kind: 'artifact', name: id,
+    id, pageId: 'pg_main', kind: 'sample', name: id,
     x: order * 450, y: 0, width: 400, height: 300, order,
-    content: { artifactId: id, pagePath: 'pages/index.html', title: id },
+    content: { sampleId: id, pagePath: 'pages/index.html', title: id },
   });
   const doc = docOf('mixed', artifact('ready', 0), artifact('slow', 1), artifact('failed', 2),
     artifact('missing', 3), frameNode('frame', { x: 1800, order: 4 }),
     labelNode('text', { x: 2250, order: 5 }), pictureNode('image', 'blob', { x: 2700, order: 6 }));
   let wantedAfterDeadline: (() => boolean) | undefined;
   let release: ((image: number) => void) | undefined;
-  const test = rig({ docs: { mixed: doc }, images: { blob: 70 }, artifactPreview: async (input, wanted) => {
-    if (input.artifactId === 'ready') return 40;
-    if (input.artifactId === 'failed') throw new Error('unavailable');
-    if (input.artifactId === 'missing') return null;
+  const test = rig({ docs: { mixed: doc }, images: { blob: 70 }, samplePreview: async (input, wanted) => {
+    if (input.sampleId === 'ready') return 40;
+    if (input.sampleId === 'failed') throw new Error('unavailable');
+    if (input.sampleId === 'missing') return null;
     wantedAfterDeadline = wanted;
     return new Promise<number>((resolve) => { release = resolve; });
   } });

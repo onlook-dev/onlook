@@ -3,7 +3,7 @@
   "agentStatus.change": "{subject} {what} を {verb}",
   "agentStatus.created": "{subject} を {verb}",
   "agentStatus.created.browser": "{subject} フレームを {verb}",
-  "agentStatus.created.artifact": "{subject} アーティファクトを {verb}",
+  "agentStatus.created.artifact": "{subject} のサンプルを {verb}",
   "agentStatus.created.image": "{subject} 画像を {verb}",
   "agentStatus.created.section": "{subject} セクションを {verb}",
   "agentStatus.created.text": "テキスト「{subject}」を {verb}",

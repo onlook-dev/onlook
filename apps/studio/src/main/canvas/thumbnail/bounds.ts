@@ -39,7 +39,7 @@ interface ThumbnailPlacementBase {
 
 /** Only a browser placement is photographed; the rest draw from what main already holds (ONL-2486). */
 type ThumbnailContent =
-  { kind: 'browser' } | { kind: 'section'; scale: number } | { kind: 'artifact'; artifactId: ArtifactId; pagePath: string | undefined } | ({ kind: 'text'; scale: number } & TextContent) | { kind: 'image'; imageId: string };
+  { kind: 'browser' } | { kind: 'section'; scale: number } | { kind: 'sample'; sampleId: ArtifactId; pagePath: string | undefined } | ({ kind: 'text'; scale: number } & TextContent) | { kind: 'image'; imageId: string };
 
 export type ThumbnailPlacement = ThumbnailPlacementBase & ThumbnailContent;
 
@@ -49,7 +49,7 @@ function thumbnailContent(node: CanvasNode, scale: number): ThumbnailContent {
     case 'text': return { kind: node.kind, ...node.content, scale };
     case 'section': return { kind: node.kind, scale };
     case 'image': return { kind: node.kind, imageId: node.content.imageId };
-    case 'artifact': return { kind: node.kind, artifactId: node.content.artifactId, pagePath: node.content.pagePath };
+    case 'sample': return { kind: node.kind, sampleId: node.content.sampleId, pagePath: node.content.pagePath };
     default: return node satisfies never;
   }
 }

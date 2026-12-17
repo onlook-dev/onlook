@@ -1,4 +1,4 @@
-import { artifactPageUrl, type ArtifactPreviewRequest } from '@studio/events';
+import { samplePageUrl, type ArtifactPreviewRequest } from '@studio/events';
 import { withOffscreenContents } from './offscreen.js';
 export { artifactPreviewPreferences } from './offscreen.js';
 import { artifactStore } from './instance.js';
@@ -15,7 +15,7 @@ export async function artifactPreviewPageAvailable(store: Pick<ArtifactStore, 'r
 
 export async function withArtifactPageContents<Result>(request: ArtifactPreviewRequest, render: (contents: Electron.WebContents) => Promise<Result>, timeoutMs = 8_000, scale: 1 | 2 = 1): Promise<Result> {
   if (!await artifactPreviewPageAvailable(artifactStore(), request)) throw new Error('preview page unavailable');
-  const url = new URL(artifactPageUrl(request.artifactId, request.pagePath)).href;
+  const url = new URL(samplePageUrl(request.artifactId, request.pagePath)).href;
   return withOffscreenContents(`artifact-${String(scale)}x`, ARTIFACT_PREVIEW_SIZE, url, timeoutMs, async (contents, active) => {
     await contents.loadURL(url);
     if (!active()) throw new Error('preview expired');

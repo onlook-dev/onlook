@@ -34,7 +34,10 @@ import { log } from '../log/index.js';
 import { nextArtifactTitle } from './naming.js';
 import type { ArtifactCreate, ArtifactFileBundle, ArtifactRead, ArtifactStore } from './adapter.js';
 import { artifactDocumentPaths, readArtifactBundle, validArtifactBundle } from './files.js';
-import { artifactDir, artifactFilePath, artifactManifestPath, artifactsDir } from './dir.js';
+import {
+  artifactDir, artifactFilePath, artifactManifestPath, hasSampleConflict, migrateSamplesDirectory,
+  newSampleDirectory, sampleDirectories,
+} from './dir.js';
 import { decodeManifest, machineLocalFieldIn } from './manifest.js';
 import {
   type ArtifactIndex,
@@ -105,13 +108,17 @@ type ManifestFile =
   | { corrupt: true };
 
 /** Read and parse are separate, and so are the two read failures: absent is a fact, unreadable may pass (ONL-2568). */
-function readManifestFile(id: ArtifactId): ManifestFile {
+function readManifestFileAt(path: string): ManifestFile {
   try {
-    const file = readStateFile(artifactManifestPath(id), ARTIFACT_MANIFEST_VERSION, { inline: true, versionKey: 'schemaVersion' });
+    const file = readStateFile(path, ARTIFACT_MANIFEST_VERSION, { inline: true, versionKey: 'schemaVersion' });
     return file.kind === 'missing' ? { absent: true } : { parsed: file.data };
   } catch (err) {
     return err instanceof SyntaxError ? { corrupt: true } : { unreadable: true };
   }
+}
+
+function readManifestFile(id: ArtifactId): ManifestFile {
+  try { return readManifestFileAt(artifactManifestPath(id)); } catch { return { unreadable: true }; }
 }
 
 function canChangeManifestDirectory(directory: string): boolean {
@@ -131,19 +138,23 @@ function loadManifest(
   id: ArtifactId,
   deps: ArtifactStoreDeps,
 ): { manifest: ArtifactManifest; readOnly: boolean } | undefined {
-  const previous = `${artifactDir(id)}.previous`;
-  if (!existsSync(artifactDir(id)) && existsSync(previous)) {
-    try {
-      if (lstatSync(previous).isSymbolicLink() || !lstatSync(previous).isDirectory()) return undefined;
+  let directory: string;
+  let conflict: boolean;
+  try {
+    directory = artifactDir(id);
+    conflict = hasSampleConflict(id);
+    const previous = `${directory}.previous`;
+    if (!existsSync(directory) && existsSync(previous)) {
+      if (!lstatSync(previous).isDirectory()) return undefined;
       if (!canChangeManifestDirectory(previous)) return undefined;
-      renameSync(previous, artifactDir(id));
-    } catch { return undefined; }
-  }
-  const file = readManifestFile(id);
+      renameSync(previous, directory);
+    }
+  } catch { return undefined; }
+  const file = readManifestFileAt(join(directory, 'manifest.json'));
 
   if ('parsed' in file) {
     const decoded = decodeManifest(file.parsed, id);
-    if (decoded.repaired && !decoded.readOnly) repairManifest(decoded.manifest);
+    if (decoded.repaired && !decoded.readOnly && !conflict) repairManifest(decoded.manifest);
     return { manifest: decoded.manifest, readOnly: decoded.readOnly };
   }
 
@@ -156,15 +167,15 @@ function loadManifest(
 
   // The page is the work; a manifest is recoverable metadata, so it is rebuilt from the
   // directory rather than costing the user their page (ONL-2568).
-  if (existsSync(artifactFilePath(id, ARTIFACT_FIRST_PAGE_PATH))) {
+  if (existsSync(join(directory, ARTIFACT_FIRST_PAGE_PATH))) {
     const decoded = decodeManifest({}, id);
-    repairManifest(decoded.manifest);
+    if (!conflict) repairManifest(decoded.manifest);
     return { manifest: decoded.manifest, readOnly: decoded.readOnly };
   }
 
   // Only corrupt bytes are set aside. A read that merely failed may succeed next time, and
   // renaming on it would destroy an artifact over a transient error.
-  if ('corrupt' in file && existsSync(artifactDir(id))) {
+  if (!conflict && 'corrupt' in file && existsSync(directory)) {
     quarantine(id, 'manifest bytes do not parse and no page remains');
     deps.onIntegrity?.('quarantined', 1);
   }
@@ -190,25 +201,57 @@ function writeManifest(manifest: ArtifactManifest): void {
   }
 }
 
-/** Runs only when the index holds nothing: a readable index is never added to (ONL-2568). */
-export function rebuildArtifactIndexFromDisk(deps: ArtifactStoreDeps = {}): ArtifactIndex {
-  // Read once and spread: salvage kept whatever a newer build wrote beside `artifacts` (ONL-2568).
-  const held = readArtifactIndex();
-  if (indexReadOnly()) return held;
-  let names: string[];
+function directoryNames(root: string): string[] {
   try {
-    names = readdirSync(artifactsDir());
+    return readdirSync(root);
   } catch {
-    return { ...held, artifacts: {} };
+    return [];
   }
+}
+
+/** The shared index cannot say which root wrote a row. In coexistence, list from the selected manifests without rewriting it. */
+function coexistingIndex(held: ArtifactIndex, roots: string[]): ArtifactIndex {
+  const ids = new Set(roots.flatMap(directoryNames).map((name) => name.replace(/\.previous$/, '')).filter(isArtifactId));
+  const artifacts: ArtifactIndex['artifacts'] = {};
+  for (const id of ids) {
+    try {
+      const directory = artifactDir(id);
+      const path = existsSync(directory) ? directory : `${directory}.previous`;
+      if (!lstatSync(path).isDirectory()) continue;
+      const file = readManifestFileAt(join(path, 'manifest.json'));
+      if ('unreadable' in file) {
+        const row = held.artifacts[id];
+        if (row !== undefined) artifacts[id] = row;
+        continue;
+      }
+      if ('parsed' in file) {
+        const decoded = decodeManifest(file.parsed, id);
+        if (!decoded.idConflict || decoded.readOnly) artifacts[id] = rowOf(decoded.manifest);
+      } else if (existsSync(join(path, ARTIFACT_FIRST_PAGE_PATH))) {
+        artifacts[id] = rowOf(decodeManifest({}, id).manifest);
+      }
+    } catch { continue; }
+  }
+  return { ...held, artifacts };
+}
+
+export function rebuildArtifactIndexFromDisk(deps: ArtifactStoreDeps = {}): ArtifactIndex {
+  migrateSamplesDirectory();
+  const held = readArtifactIndex();
+  const roots = sampleDirectories();
+  if (roots.length > 1) return coexistingIndex(held, roots);
+  if (indexReadOnly()) return held;
+  const [root] = roots;
+  if (root === undefined) return { ...held, artifacts: {} };
+  const names = directoryNames(root);
 
   const artifacts: Record<ArtifactId, ArtifactIndexRow> = {};
   for (const name of names) {
     if (!name.endsWith('.previous')) continue;
     const id = name.slice(0, -'.previous'.length);
-    if (!isArtifactId(id) || existsSync(artifactDir(id))) continue;
+    if (!isArtifactId(id) || existsSync(join(root, id))) continue;
     try {
-      if (!canChangeManifestDirectory(join(artifactsDir(), name))) {
+      if (!canChangeManifestDirectory(join(root, name))) {
         const row = held.artifacts[id];
         if (row !== undefined) artifacts[id] = row;
         continue;
@@ -235,7 +278,7 @@ export function rebuildArtifactIndexFromDisk(deps: ArtifactStoreDeps = {}): Arti
     }
     // The same recovery `read` does: a page with no readable manifest is still the user's work,
     // and a rebuild that skipped it would drop it from `list()` for good (ONL-2568).
-    if (!existsSync(artifactFilePath(name, ARTIFACT_FIRST_PAGE_PATH))) continue;
+    if (!existsSync(join(root, name, ARTIFACT_FIRST_PAGE_PATH))) continue;
     artifacts[name] = rowOf(decodeManifest({}, name).manifest);
   }
 
@@ -249,20 +292,23 @@ export function rebuildArtifactIndexFromDisk(deps: ArtifactStoreDeps = {}): Arti
   return rebuilt;
 }
 
-function currentIndex(deps: ArtifactStoreDeps): ArtifactIndex {
+function currentIndex(deps: ArtifactStoreDeps, includeCoexisting = true): ArtifactIndex {
+  migrateSamplesDirectory();
   const index = readArtifactIndex();
+  const roots = sampleDirectories();
+  if (roots.length > 1) return includeCoexisting ? coexistingIndex(index, roots) : index;
   if (indexReadOnly()) return index;
   if (Object.keys(index.artifacts).length > 0) return index;
   return rebuildArtifactIndexFromDisk(deps);
 }
 
 export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore {
+  migrateSamplesDirectory();
   const mintId = deps.mintId ?? ((): ArtifactId => randomUUID());
   const now = deps.now ?? ((): string => new Date().toISOString());
 
   const saveBundle = (directory: string, bundle: ArtifactFileBundle, manifest: ArtifactManifest): void => {
     if (machineLocalFieldIn(manifest) !== undefined) throw new Error('unsafe manifest');
-    mkdirSync(directory);
     for (const file of bundle.files) {
       const target = join(directory, file.path);
       mkdirSync(dirname(target), { recursive: true });
@@ -277,9 +323,11 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
   const openForWrite = (
     id: ArtifactId,
     expectedUpdatedAt?: string,
+    exporting = false,
   ): { manifest: ArtifactManifest } | ArtifactRefusal => {
     if (!isArtifactId(id)) return artifactRefusal('badId');
     try {
+      if (!exporting && hasSampleConflict(id)) return artifactRefusal('unavailable');
       if (!canWriteArtifactIndex() || !canChangeManifestDirectory(`${artifactDir(id)}.previous`)) {
         deps.onIntegrity?.('newer_build_refused', 1);
         return artifactRefusal('newerBuild');
@@ -287,7 +335,7 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
     } catch {
       return artifactRefusal('unavailable');
     }
-    let loaded: ReturnType<typeof loadManifest>;
+    let loaded: { manifest: ArtifactManifest; readOnly: boolean } | undefined;
     if (expectedUpdatedAt === undefined) loaded = loadManifest(id, deps);
     else {
       const file = readManifestFile(id);
@@ -343,7 +391,7 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
     readFiles(id, purpose): Promise<ArtifactFileBundle | ArtifactRefusal> {
       if (!isArtifactId(id)) return Promise.resolve(artifactRefusal('badId'));
       if (purpose === 'export') {
-        const writable = openForWrite(id);
+        const writable = openForWrite(id, undefined, true);
         if ('code' in writable) return Promise.resolve(writable);
       }
       const loaded = loadManifest(id, deps);
@@ -367,7 +415,10 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
       const next = { ...opened.manifest, pages: bundle.pages, files: bundle.files.map((file) => file.path), updatedAt: Date.parse(timestamp) > previousTime ? timestamp : new Date(previousTime + 1).toISOString() };
       let replaced = false;
       let moved = false;
+      let staged = false;
       try {
+        mkdirSync(stage);
+        staged = true;
         saveBundle(stage, bundle, next);
         rmSync(previous, { recursive: true, force: true });
         renameSync(directory, previous);
@@ -384,7 +435,7 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
           if (replaced) rmSync(directory, { recursive: true, force: true });
           if (moved) renameSync(previous, directory);
         } catch { logger.error('artifact replacement recovery deferred'); }
-        try { rmSync(stage, { recursive: true, force: true }); }
+        try { if (staged) rmSync(stage, { recursive: true, force: true }); }
         catch { logger.error('artifact replacement staging cleanup deferred'); }
         return Promise.resolve(artifactRefusal('unavailable'));
       }
@@ -444,7 +495,7 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
         files: [{ path: ARTIFACT_FIRST_PAGE_PATH, bytes: Buffer.from(input.html) }],
       };
       if (!validArtifactBundle(bundle)) return Promise.resolve(artifactRefusal('invalidFiles'));
-      const base = currentIndex(deps);
+      const base = currentIndex(deps, input.title === undefined);
       const at = now();
       const manifest: ArtifactManifest = {
         schemaVersion: ARTIFACT_MANIFEST_VERSION,
@@ -459,13 +510,18 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
         provenance: { madeIn: 'onlook', ...(input.copiedFrom ? { copiedFrom: input.copiedFrom } : {}) },
       };
 
-      mkdirSync(artifactsDir(), { recursive: true });
-      if (existsSync(artifactDir(id))) return Promise.resolve(artifactRefusal('unavailable'));
+      let directory: string;
       try {
-        saveBundle(artifactDir(id), bundle, manifest);
-        writeArtifactIndex({ ...base, artifacts: { ...base.artifacts, [id]: rowOf(manifest) } });
+        directory = newSampleDirectory(id);
+        mkdirSync(directory);
       } catch {
-        rmSync(artifactDir(id), { recursive: true, force: true });
+        return Promise.resolve(artifactRefusal('unavailable'));
+      }
+      try {
+        saveBundle(directory, bundle, manifest);
+        updateArtifactIndex((index) => ({ ...index, artifacts: { ...index.artifacts, [id]: rowOf(manifest) } }));
+      } catch {
+        rmSync(directory, { recursive: true, force: true });
         return Promise.resolve(artifactRefusal('unavailable'));
       }
       deps.onChanged?.(id);
@@ -539,12 +595,15 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
 
     remove(id, expectedUpdatedAt): Promise<{ ok: true } | ArtifactRefusal> {
       if (!isArtifactId(id)) return Promise.resolve(artifactRefusal('badId'));
+      let directory: string;
       try {
-        if (!canWriteArtifactIndex() || !canChangeManifestDirectory(`${artifactDir(id)}.previous`)) return Promise.resolve(artifactRefusal('newerBuild'));
+        if (hasSampleConflict(id)) return Promise.resolve(artifactRefusal('unavailable'));
+        directory = artifactDir(id);
+        if (!canWriteArtifactIndex() || !canChangeManifestDirectory(`${directory}.previous`)) return Promise.resolve(artifactRefusal('newerBuild'));
       } catch {
         return Promise.resolve(artifactRefusal('unavailable'));
       }
-      if (!existsSync(artifactDir(id))) {
+      if (!existsSync(directory) && !existsSync(`${directory}.previous`)) {
         updateArtifactIndex((index) => {
           const { [id]: _gone, ...rest } = index.artifacts;
           return { ...index, artifacts: rest };
@@ -554,7 +613,6 @@ export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore
       const opened = openForWrite(id);
       if ('code' in opened) return Promise.resolve(opened);
       if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== opened.manifest.updatedAt) return Promise.resolve(artifactRefusal('stale'));
-      const directory = artifactDir(id);
       const removed = `${directory}.deleted-${randomUUID()}`;
       let moved = false;
       try {

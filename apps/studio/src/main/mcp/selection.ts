@@ -13,11 +13,11 @@ export interface SourceBudget {
 export const SOURCE_BUDGET_MS = 30_000;
 export const HTML_START_LIMIT = 300;
 
-const KIND_WORD: Record<string, string | undefined> = { text: 'text', image: 'image', artifact: 'artifact', section: 'section' };
+const KIND_WORD: Record<string, string | undefined> = { text: 'text', image: 'image', sample: 'sample', section: 'section' };
 
 const CONFIDENCE = { exact: 'exact', likely: 'likely', 'best-guess': 'guess' } as const;
 
-type Unplaced = CodeMapDecline | 'artifact' | 'remote' | 'out-of-time';
+type Unplaced = CodeMapDecline | 'sample' | 'remote' | 'out-of-time';
 
 const NOT_PLACED: Record<Unplaced, string> = {
   'no-react': "Onlook couldn't read which component drew it",
@@ -26,7 +26,7 @@ const NOT_PLACED: Record<Unplaced, string> = {
   failed: "Onlook couldn't read the Frame's page",
   unaddressable: "the Frame's page isn't open right now",
   'attachment-unavailable': "something else, such as the page's developer tools, is attached to the Frame's page, so Onlook couldn't inspect it",
-  artifact: 'it is in an artifact, which has no file in the Project',
+  sample: 'it is in a Sample, which has no file in the Project',
   remote: "the Frame shows a page that isn't served from this computer, so it has no file in the Project",
   'out-of-time': 'Onlook ran out of time in this call before placing it',
 };
@@ -69,7 +69,7 @@ export async function describeSelection(doc: CanvasDoc | null, selected: Selecte
   for (const { frameId, evidence, stale } of selected.elements) {
     const placed = async (): Promise<Record<string, unknown>> => {
       if (sources === undefined) return {};
-      if (doc?.nodes[frameId]?.kind === 'artifact') return unplaced('artifact');
+      if (doc?.nodes[frameId]?.kind === 'sample') return unplaced('sample');
       if (localPort(evidence.frameUrl) === null) return unplaced('remote');
       return sourceOf(sources.map, frameId, evidence, deadline - now());
     };

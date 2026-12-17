@@ -5,6 +5,7 @@ import { isWindows } from '../env/platform.js';
 import type { SessionHarness } from './backend.js';
 import { isStoredHarness } from './harness.js';
 import type { ProjectTranscripts } from './transcript-protocol.js';
+import { decodeChatEvent, encodeChatEvent, type StoredChatEvent } from './chat-attachment-storage.js';
 
 export interface JournalTransaction {
   version: 1;
@@ -15,7 +16,7 @@ export interface JournalTransaction {
   events: StudioEvent[];
 }
 
-export function readJournal(path: string, project: ProjectTranscripts): number {
+export function readJournal(path: string, project: ProjectTranscripts, onLegacy?: () => void): number {
   let bytes: Buffer;
   try { bytes = readFileSync(path); }
   catch (error) {
@@ -25,7 +26,7 @@ export function readJournal(path: string, project: ProjectTranscripts): number {
   const end = bytes.lastIndexOf(10) + 1;
   for (const line of bytes.subarray(0, end).toString('utf8').split('\n')) {
     if (!line) continue;
-    const record = JSON.parse(line) as JournalTransaction;
+    const record = JSON.parse(line) as Omit<JournalTransaction, 'events'> & { events: StoredChatEvent[] };
     if (record.version > 1) throw new Error('newer transcript journal is read-only');
     if (record.journalId !== project.journalId) continue;
     if (record.version !== 1 || record.cwd !== project.cwd || !isStoredHarness(record.harness) ||
@@ -36,14 +37,14 @@ export function readJournal(path: string, project: ProjectTranscripts): number {
     const current = project.byHarness[record.harness] ?? [];
     if (record.start > current.length) throw new Error('transcript journal is out of sequence');
     current.length = record.start;
-    for (const event of record.events) current.push(event);
+    for (const event of record.events) current.push(decodeChatEvent(event, onLegacy));
     project.byHarness[record.harness] = current;
   }
   return end;
 }
 
 export function appendJournal(path: string, length: number, record: Omit<JournalTransaction, 'version'>): number {
-  const bytes = Buffer.from(`${JSON.stringify({ version: 1, ...record })}\n`);
+  const bytes = Buffer.from(`${JSON.stringify({ version: 1, ...record, events: record.events.map(encodeChatEvent) })}\n`);
   // Not O_APPEND: Windows refuses to truncate an append-only handle (ONL-3519).
   const descriptor = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {

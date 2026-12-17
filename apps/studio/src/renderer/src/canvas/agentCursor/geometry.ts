@@ -9,7 +9,7 @@ export function currentPageOf(doc: CanvasDoc, currentPageId: CanvasPageId | null
   return canvasPages(doc)[0]?.id;
 }
 
-const isPage = (node: CanvasNode): boolean => node.kind === 'browser' || node.kind === 'artifact';
+const isPage = (node: CanvasNode): boolean => node.kind === 'browser' || node.kind === 'sample';
 
 export function outerBoxOf(node: CanvasNode): Box {
   const above = node.kind === 'browser' ? FRAME_CHROME_ABOVE : 0;

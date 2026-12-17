@@ -29,7 +29,8 @@ import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
 import { withheldSetupTool } from '../../project-setup/approval.js';
 import { validateDeleteProjectFiles } from '../delete-project-file.js';
-import { DELETE_PROJECT_FILE_TOOL_NAME } from '../tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL_NAME, SHARE_CANVAS_ITEM_TOOL_NAME } from '../tool-names.js';
+import type { PreparedShare } from '../../canvas/share.js';
 
 import { briefing, type StarterBriefing } from '../../../instructions/context.js';
 import { sessionBriefingContext } from '../briefing-context.js';
@@ -184,7 +185,7 @@ export class AppServerSession implements AgentBackend {
   private readonly opts: AppServerSessionOptions;
   private readonly registry = new ChangeRegistry();
   private readonly pendingApprovals = new Map<string, PendingApproval>();
-  private readonly pendingToolCalls = new Map<string, HostToolCall>();
+  private readonly pendingToolCalls = new Map<string, HostToolCall & { share?: { run: PreparedShare; signal: AbortSignal } }>();
   private readonly pendingQuestions = new Map<
     string,
     { wireRequestId: string | number; itemId: string; idByText: Map<string, string> }
@@ -529,7 +530,7 @@ export class AppServerSession implements AgentBackend {
     if (parkedTool !== undefined) {
       this.pendingToolCalls.delete(requestId);
       this.emitState();
-      const allowed = optionId === 'allow_once' || optionId === 'allow_always';
+      const allowed = optionId === 'allow_once' || (!parkedTool.share && optionId === 'allow_always');
       this.log.push({
         type: 'permission.resolved',
         requestId,
@@ -537,7 +538,12 @@ export class AppServerSession implements AgentBackend {
         outcome: allowed ? 'allow_once' : 'deny',
         optionId,
       });
-      if (allowed) void this.executeTool(parkedTool);
+      if (allowed) {
+        if (parkedTool.share) {
+          const approval = this.opts.tools?.shareCanvasItem?.approve(parkedTool.share.run, parkedTool.share.signal);
+          void this.executeTool({ ...parkedTool, args: { approval } });
+        } else void this.executeTool(parkedTool);
+      }
       // Ends `denied` before answering: the `item/completed` that follows would end it `failed` first (ONL-2304).
       else {
         this.turn.openToolCalls.delete(parkedTool.callId);
@@ -1298,7 +1304,7 @@ export class AppServerSession implements AgentBackend {
     const handled = dispatchServerRequest(method, id, params, this.registry, {
       onApproval: (pending) => this.pushApproval(pending),
       onQuestion: (ask) => this.onQuestion(ask),
-      ...(this.runTool === undefined ? {} : { onHostTool: (call) => this.onHostTool(call) }),
+      ...(this.runTool === undefined ? {} : { onHostTool: (call) => { void this.onHostTool(call); } }),
       respond: (rid, result) => this.transport?.respond(rid, result),
       respondError: (rid, message) => this.transport?.respondError(rid, message),
     });
@@ -1308,7 +1314,18 @@ export class AppServerSession implements AgentBackend {
     }
   }
 
-  private onHostTool(call: HostToolCall): void {
+  private async onHostTool(call: HostToolCall): Promise<void> {
+    let share: { run: PreparedShare; signal: AbortSignal } | undefined;
+    if (call.tool === SHARE_CANVAS_ITEM_TOOL_NAME) {
+      const signal = this.toolCancels.signal;
+      const args = call.args as { nodeId?: unknown } | undefined;
+      const run = await this.opts.tools?.shareCanvasItem?.prepare(args?.nodeId, signal).catch(() => undefined);
+      if (!run || signal.aborted) {
+        this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: 'Share is unavailable.' }] });
+        return;
+      }
+      share = { run, signal };
+    }
     const deletion = call.tool === DELETE_PROJECT_FILE_TOOL_NAME ? validateDeleteProjectFiles(this.cwd, call.args) : undefined;
     if (deletion?.ok === false) {
       this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: deletion.reason }] });
@@ -1328,14 +1345,14 @@ export class AppServerSession implements AgentBackend {
       return;
     }
     const requestId = randomUUID();
-    this.pendingToolCalls.set(requestId, call);
+    this.pendingToolCalls.set(requestId, { ...call, ...(share ? { share } : {}) });
     this.emitState();
     this.log.push({
       type: 'permission.requested',
       requestId,
       toolCallId: call.callId,
       toolName: call.tool,
-      description: (deletePaths?.length ?? 0) > 1 ? t('chat.permission.deleteFiles') : this.toolTitles[call.tool] ?? call.tool,
+      description: share?.run.title ?? ((deletePaths?.length ?? 0) > 1 ? t('chat.permission.deleteFiles') : this.toolTitles[call.tool] ?? call.tool),
       input: (call.args ?? {}) as Record<string, unknown>,
       ...(deletePaths === undefined ? {} : { deletePaths }),
       options: [

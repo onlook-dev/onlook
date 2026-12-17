@@ -112,7 +112,7 @@ interface LayoutNode {
   measured?: { width?: number; height?: number };
 }
 
-const COVERABLE = new Set(['frame', 'artifact']);
+const COVERABLE = new Set(['frame', 'sample']);
 
 /** Where a node is drawn, when that is not where its wrapper sits: an ⌥-drag's source stays planted while React Flow moves it (ONL-2128). */
 export type PlantedPositions = ReadonlyMap<string, { x: number; y: number }> | null;

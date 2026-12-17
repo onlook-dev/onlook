@@ -39,7 +39,7 @@ describe('restoreCanvasEligibleAcrossAllPages', () => {
   });
 
   const otherNodes: CanvasNode[] = [
-    { ...browser('artifact', 'other'), kind: 'artifact', content: { artifactId: 'artifact', title: 'Artifact' } },
+    { ...browser('artifact', 'other'), kind: 'sample', content: { sampleId: 'artifact', title: 'Artifact' } },
     { ...browser('text', 'other'), kind: 'text', content: { text: 'Text', size: 'small' } },
     { ...browser('image', 'other'), kind: 'image', content: { imageId: 'image', name: 'Image', originalWidth: 800, originalHeight: 600 } },
     { ...browser('section', 'other'), kind: 'section', content: {} },

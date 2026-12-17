@@ -16,7 +16,7 @@ function fixture() {
 }
 it('admits readable newer/read-only pages and returns a canonical URL, never bytes or machine paths', async () => {
   const test = fixture();
-  expect(await test.handler({sender: test.sender, senderFrame: test.frame}, test.request)).toEqual({outcome: 'ready', url: `studio-artifact://${id}/pages/index.html`});
+  expect(await test.handler({sender: test.sender, senderFrame: test.frame}, test.request)).toEqual({outcome: 'ready', url: `studio-sample://${id}/pages/index.html`});
 });
 it('refuses unknown senders/subframes, stale revisions, missing pages and non-manifest paths', async () => {
   const test = fixture();

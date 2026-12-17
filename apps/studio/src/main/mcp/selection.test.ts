@@ -87,12 +87,12 @@ describe('what get_view reports as selected', () => {
     ]);
   });
 
-  it('never asks the mapper about an element in an artifact or on a page served elsewhere', async () => {
+  it('never asks the mapper about an element in a Sample or on a page served elsewhere', async () => {
     const map: MapSource = () => Promise.reject(new Error('asked the mapper'));
-    const artifactDoc = { ...doc, nodes: { ...doc.nodes, art: { ...doc.nodes['hero']!, id: 'art', kind: 'artifact' } } } as unknown as CanvasDoc;
+    const artifactDoc: CanvasDoc = { ...doc, nodes: { ...doc.nodes, art: { ...doc.nodes['hero']!, id: 'art', kind: 'sample', content: { sampleId: 'sample', title: 'Sample' } } } };
     const remote = { ...evidence('r'), frameUrl: 'https://example.com/' };
     const { elements } = await describeSelection(artifactDoc, { nodeIds: [], elements: [{ frameId: 'art', evidence: evidence('a'), stale: false }, { frameId: 'hero', evidence: remote, stale: false }] }, { map, totalMs: 1_000 });
-    expect(elements[0]).toMatchObject({ source: null, source_unknown: expect.stringContaining('artifact') });
+    expect(elements[0]).toMatchObject({ source: null, source_unknown: expect.stringContaining('Sample') });
     expect(elements[1]).toMatchObject({ source: null, source_unknown: expect.stringContaining("isn't served from this computer") });
   });
 

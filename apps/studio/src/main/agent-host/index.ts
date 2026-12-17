@@ -7,7 +7,7 @@ import { artifactStore } from '../artifacts/instance.js';
 import { importArtifactFromProject } from '../artifacts/import.js';
 import { MAX_ARTIFACT_RASTER_PIXELS } from '../artifacts/assets.js';
 import { artifactGrantSessionId, artifactSessionGrants, rememberArtifactSessionGrant } from '../artifacts/grants.js';
-import type { ArtifactToolReport } from './artifact-tools.js';
+import type { SampleToolReport } from './sample-tools.js';
 import { ARTIFACT_TOOL_NAMES } from './tool-names.js';
 import type { ArtifactToolResult, DebugArtifactToolRequest } from '@studio/events';
 import { electronImageOps } from '../canvas/thumbnail/compose.js';
@@ -53,7 +53,7 @@ import {
 } from '@studio/events';
 import {
   applyAgentCreateFrame,
-  applyAgentCreateArtifact,
+  applyAgentCreateSample,
   canvasSnapshotFor,
   applyAgentCreateImage,
   applyAgentCreatePage,
@@ -87,6 +87,9 @@ import {
 } from '../canvas/index.js';
 import { inspirationOpeningFor } from './inspiration.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
+import { canvasSharing } from '../cloud/share.js';
+import { createCanvasShare } from '../canvas/share.js';
+import { createShareTool } from './share-tool.js';
 import { projectKey, type ProjectKey } from '../project/key.js';
 import { projectMap, projectSet } from '../project/state.js';
 import { deleteProjectFiles } from './delete-project-file.js';
@@ -325,7 +328,7 @@ export class AgentHost {
   private readonly lifecycle = createKeyedQueue<string>();
   private readonly idleProcesses: IdleProcesses<AgentBackend>;
   private readonly workingFrames = projectMap<WorkingFrames>('agent.working-frames');
-  private readonly artifactReporters = projectMap<ArtifactToolReport>('agent.artifact-reporter');
+  private readonly artifactReporters = projectMap<SampleToolReport>('agent.sample-reporter');
   /** A prompt waiting in main; it becomes a `message.user` row only once it is sent (ONL-2294). */
   private readonly pens = projectMap<PenSlot>('agent.pen');
   private readonly inspirationsOpened = new Set<string>();
@@ -1398,7 +1401,7 @@ export class AgentHost {
   }
 
   async diagnosticArtifactTool(request: DebugArtifactToolRequest): Promise<ArtifactToolResult> {
-    if (!this.isDev || typeof request !== 'object' || request === null || typeof request.worktreePath !== 'string') return { ok: false, reason: 'No artifact session is available.' };
+    if (!this.isDev || typeof request !== 'object' || request === null || typeof request.worktreePath !== 'string') return { ok: false, reason: 'No Sample session is available.' };
     const session = this.sessions.get(request.worktreePath);
     const reporter = this.artifactReporters.get(projectKey(request.worktreePath));
     if (session === undefined || reporter === undefined || !this.isWanted(request.worktreePath) || !Object.keys(ARTIFACT_TOOL_NAMES).includes(request.verb)) return { ok: false, reason: 'Choose an open registered project first.' };
@@ -1550,14 +1553,14 @@ export class AgentHost {
           const session = this.sessions.get(cwd);
           return [
             ...(session === undefined ? [] : artifactSessionGrants(cwd, artifactGrantSessionId(session, storedAppServerThread(cwd)))),
-            ...Object.values((await canvasSnapshotFor(cwd)).doc?.nodes ?? {}).flatMap((node) => node.kind === 'artifact' ? [node.content.artifactId] : []),
+            ...Object.values((await canvasSnapshotFor(cwd)).doc?.nodes ?? {}).flatMap((node) => node.kind === 'sample' ? [node.content.sampleId] : []),
             ...(this.sessions.get(cwd)?.events ?? restored).flatMap((event) => event.type === 'message.user' ? splitAttachments(event.attachments ?? []).artifacts.map((attachment) => attachment.artifactId) : []),
           ];
         },
-        place: async ({ quote, ...input }) => {
-          const outcome = await applyAgentCreateArtifact(cwd, input);
-          if (outcome.ok && quote !== undefined && flagOn('frame-covers') && outcome.node.kind === 'artifact') {
-            this.placeFrameQuote(cwd, { id: outcome.node.id, kind: 'artifact', artifactId: outcome.node.content.artifactId }, quote, 'agent');
+        place: async ({ quote, artifactId, ...input }) => {
+          const outcome = await applyAgentCreateSample(cwd, { ...input, sampleId: artifactId });
+          if (outcome.ok && quote !== undefined && flagOn('frame-covers') && outcome.node.kind === 'sample') {
+            this.placeFrameQuote(cwd, { id: outcome.node.id, kind: 'artifact', artifactId: outcome.node.content.sampleId }, quote, 'agent');
             markFrame(outcome.node.id);
           }
           return outcome;
@@ -1580,7 +1583,7 @@ export class AgentHost {
           // The nodes showing it count as worked on, so their titles shimmer like a frame's (ONL-2593).
           void canvasSnapshotFor(cwd).then((snapshot) => {
             for (const node of Object.values(snapshot.doc?.nodes ?? {})) {
-              if (node.kind === 'artifact' && node.content.artifactId === artifactId) markFrame(node.id);
+              if (node.kind === 'sample' && node.content.sampleId === artifactId) markFrame(node.id);
             }
           }, () => undefined);
         },
@@ -1713,12 +1716,12 @@ export class AgentHost {
         // An artifact shows one name, its own title; renaming its node renames the artifact (ONL-2593).
         try {
           const node = (await canvasSnapshotFor(cwd)).doc?.nodes[request.frameId];
-          if (node?.kind === 'artifact') {
-            const read = await artifactStore().read(node.content.artifactId);
+          if (node?.kind === 'sample') {
+            const read = await artifactStore().read(node.content.sampleId);
             const title = request.name.trim();
             if (read.outcome === 'resolved' && !read.readOnly && title !== '' && title !== read.manifest.title) {
-              const renamed = await artifactStore().rename(node.content.artifactId, title, read.manifest.updatedAt);
-              if ('ok' in renamed) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: node.content.artifactId });
+              const renamed = await artifactStore().rename(node.content.sampleId, title, read.manifest.updatedAt);
+              if ('ok' in renamed) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: node.content.sampleId });
               else logger.warn('agent artifact rename refused', { code: renamed.code });
             }
           }
@@ -1773,6 +1776,11 @@ export class AgentHost {
 
     const sessionId: { current?: string } = {};
     const own: { current?: AgentBackend } = {};
+    if (canvasSharing()) {
+      const prepare = createCanvasShare({ available: canvasSharing, snapshot: canvasSnapshotFor });
+      studioSinks.shareCanvasItem = createShareTool((nodeId, signal) => prepare(cwd, nodeId, signal, () =>
+        own.current !== undefined && this.sessions.get(cwd) === own.current && !this.superseded.has(own.current)));
+    }
     const publishState = this.makeEmitState(cwd, sessionId, sessionWorkingFrames);
     const emitState = (state: BackendState): void => {
       if (own.current !== undefined && this.superseded.has(own.current)) return;
@@ -2139,7 +2147,7 @@ export function disposeAgentHost(): Promise<void> {
 }
 
 export function diagnosticArtifactTool(request: DebugArtifactToolRequest): Promise<ArtifactToolResult> {
-  return host?.diagnosticArtifactTool(request) ?? Promise.resolve({ ok: false, reason: 'No artifact session is available.' });
+  return host?.diagnosticArtifactTool(request) ?? Promise.resolve({ ok: false, reason: 'No Sample session is available.' });
 }
 
 /** A fresh start clears the stored transcript (ONL-1913), so cooling asks this before it frees anything (ONL-2210). */
