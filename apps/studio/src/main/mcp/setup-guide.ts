@@ -1,3 +1,5 @@
+import { setupGuideUrl } from '@studio/events';
+
 export interface SetupFacts {
   url: string;
   connectionFile: string;
@@ -40,7 +42,17 @@ The address isn't a secret. An app gets access in one of two ways: the person al
 
 ## Before you start
 
+Find out where you run before you decide you can't connect:
+
+- WSL: you run in WSL if \`/proc/version\` mentions microsoft in any case or \`WSL_DISTRO_NAME\` is set. Tell the person Onlook needs WSL's mirrored networking for now if \`wslinfo --networking-mode\` prints \`nat\`. Otherwise just try the request. Mirrored networking and WSL1 both reach Onlook at 127.0.0.1.
+- Onlook: Onlook is reachable if a request to ${setupGuideUrl(url)} answers.
+- Your sandbox: check whether it blocks network requests or changes to your app's settings. In Codex /status shows its sandbox and approval settings.
+
+The person may not know any of these terms. Use what you found to tell them the next step in plain words. Never name a menu or screen you haven't confirmed your app has.
+
 This setup works only from an app running on this computer that can add an MCP server or run a command. If you fetched this guide, you can reach Onlook, so you are on this computer. If the person asks you to set up an app that runs somewhere else (a chat website, a phone, another computer), tell them it can't reach Onlook and name an app on this computer that can.
+
+Your own sandbox may block a request to Onlook while your app's connection still works. Add the server anyway. Stop for the person only when a step you need stays blocked. Tell them plainly what was blocked and ask them to lift it. They can approve that one command outside your sandbox. They can switch your permission mode. In Codex they do that with /permissions. Or they can run the exact command themselves. Don't change your sandbox or permissions yourself. Point them to another app only when none of these works.
 
 ${signInSection(url)}
 ## Connect with the connection file
@@ -65,7 +77,7 @@ If Onlook's tools don't show up, adding the server again won't help. Tell the pe
 
 ## When it doesn't work
 
-- Connection refused at ${url}: Onlook isn't open, or this copy isn't serving agents. Ask the person to open Onlook.
+- Connection refused at ${url}: Onlook isn't open or this copy isn't serving agents. Your own sandbox can also cause it (see Before you start). Otherwise ask the person to open Onlook.
 - 401 from ${url}: your app hasn't signed in yet, or its sign-in expired. Sign in again.
 - "Onlook couldn’t start this sign-in": either Onlook couldn't confirm who your app is (its client metadata document didn't load or doesn't list the redirect), or the redirect isn't on this computer.
 - "Onlook is already asking about …": Onlook already has a question open for this app. The person answers it there.
