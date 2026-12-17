@@ -36,11 +36,12 @@ export interface RenameDeps {
 const defaultDeps: RenameDeps = { renameBranch, capture };
 
 /** `made` names the agent app when one asked for the rename through Onlook's MCP; the name is still recorded as the person's. */
-export function renameProjectByUser(workspacePath: string, name: string, made?: OutsideAgentMade): void {
-  renameProject(workspacePath, name, 'user');
+export function renameProjectByUser(workspacePath: string, name: string, made?: OutsideAgentMade): boolean {
+  if (!renameProject(workspacePath, name, 'user')) return false;
   recordProjectRenamed(workspacePath, made === undefined ? 'user' : 'outside-agent', made);
   broadcastWorkspacesChanged();
   noteTabLabelsChanged();
+  return true;
 }
 
 function skipped(reason: string): RenameProjectOutcome {

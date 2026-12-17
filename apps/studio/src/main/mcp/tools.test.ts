@@ -6,7 +6,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { setCrashContextRecorder } from '../telemetry/index.js';
+import { resolveWorkspaceTelemetryProperties, setCrashContextRecorder } from '../telemetry/index.js';
+import { renameProjectByUser } from '../workspace/rename.js';
 import { blankWithoutHistory, claimBlankBucket } from '../workspace/blank.js';
 import { knownProject, rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
 import { macFor, type ClientKind, type Via } from './clients.js';
@@ -268,10 +269,10 @@ describe('rename_project (ONL-3529)', () => {
     cleanupTempFixtures();
   });
 
-  it("renames as the person does, and reports the rename as the agent app's", async () => {
-    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: 'mcp-rename' });
+  function seed(name: string): string {
+    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: `mcp-rename-${name}` });
     resetWorkspaceCache();
-    const worktree = makeDirWithFiles({ name: 'mcp-rename-project' });
+    const worktree = makeDirWithFiles({ name: `mcp-rename-project-${name}` });
     rememberProject({
       workspacePath: worktree,
       workspaceName: 'teal-skylark',
@@ -280,22 +281,39 @@ describe('rename_project (ONL-3529)', () => {
       sourceRepoName: 'app',
       sourcePath: '/somewhere/app',
       sourceRepoRoot: '/somewhere/app',
-      repoIdentity: 'fixture/mcp-rename',
+      repoIdentity: `fixture/mcp-rename-${name}`,
       copiedEnvFiles: [],
     });
+    return worktree;
+  }
+
+  function renamedEvents(run: () => Promise<unknown> | unknown): Promise<unknown[]> {
     const captured: { event: string; properties: unknown }[] = [];
     setCrashContextRecorder((event, properties) => captured.push({ event, properties }));
-    try {
+    return Promise.resolve()
+      .then(run)
+      .finally(() => setCrashContextRecorder(undefined))
+      .then(() => captured.filter((entry) => entry.event === 'project_renamed').map((entry) => entry.properties));
+  }
+
+  it("renames as the person does, and reports the rename as the agent app's", async () => {
+    const worktree = seed('agent');
+    const events = await renamedEvents(async () => {
       expect(await call('codex', 'local', 'rename_project', { project: worktree, name: 'Pricing Page' })).toMatchObject({ isError: false });
       expect(await call('codex', 'local', 'rename_project', { project: join(worktree, 'gone'), name: 'Elsewhere' })).toMatchObject({ isError: true, text: expect.stringContaining("doesn't exist") });
-    } finally {
-      setCrashContextRecorder(undefined);
-    }
+    });
 
     expect(knownProject(worktree)).toMatchObject({ displayName: 'Pricing Page', displayNameSource: 'user', branchName: 'fixture/teal-skylark' });
-    expect(captured.filter((entry) => entry.event === 'project_renamed')).toEqual([
-      { event: 'project_renamed', properties: expect.objectContaining({ by: 'outside-agent', client_kind: 'codex', via: 'local' }) },
-    ]);
+    expect(events).toStrictEqual([{ ...resolveWorkspaceTelemetryProperties(worktree), by: 'outside-agent', client_kind: 'codex', via: 'local' }]);
+  });
+
+  it("reports the person's own rename with no agent app on it", async () => {
+    const worktree = seed('person');
+    const events = await renamedEvents(() => {
+      expect(renameProjectByUser(worktree, 'Pricing Page')).toBe(true);
+      expect(renameProjectByUser(join(worktree, 'no-record'), 'Elsewhere')).toBe(false);
+    });
+    expect(events).toStrictEqual([{ ...resolveWorkspaceTelemetryProperties(worktree), by: 'user' }]);
   });
 });
 
