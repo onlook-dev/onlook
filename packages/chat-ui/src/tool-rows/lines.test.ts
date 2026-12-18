@@ -116,6 +116,31 @@ describe('a tool line says what happened, never which tool did it (ONL-2960)', (
     expect(connector?.sentence).not.toContain('get_node');
   });
 
+  it('uses connector inventory names for project and built-in connector sentences and approval subjects', () => {
+    const connectors = [{ id: 'project-a1b2c3', name: 'Palette tools', state: 'connected' as const }, { id: 'figma', name: 'Figma', state: 'connected' as const }];
+    const named = { ...lines, connectors };
+    for (const server of connectors) {
+      for (const displayStatus of ['in_progress', 'completed', 'failed', 'canceled'] as const) {
+        const connector = call(`mcp__${server.id}__palette`, { displayStatus });
+        const node = classifyToolCalls([connector], named)[0];
+        expect(node).toMatchObject({ kind: 'row', line: 'connector' });
+        if (node?.kind !== 'row') throw new Error('expected connector row');
+        expect(node.sentence).toContain(server.name);
+        expect(node.sentence).not.toContain('project-a1b2c3');
+        expect(subjectRowFor(connector, named, verbs).verb).toContain(server.name);
+      }
+    }
+  });
+
+  it('never uses a missing project connector id as a display name', () => {
+    const connector = call('mcp__project-a1b2c3__palette');
+    for (const connectors of [undefined, [], [{ id: 'different', name: 'Other tools', state: 'off' as const }]]) {
+      const context = { ...lines, ...(connectors === undefined ? {} : { connectors }) };
+      expect(classifyToolCalls([connector], context)[0]).toMatchObject({ kind: 'row', line: 'other' });
+      expect(subjectRowFor(connector, context, verbs).verb).not.toContain('project-a1b2c3');
+    }
+  });
+
   it('asks a helper in the agent’s words, lowered to read mid-sentence', () => {
     expect(row(call('Task', { input: { description: 'Explore the header' } }))?.sentence).toBe('helper:done explore the header');
   });

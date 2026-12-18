@@ -180,8 +180,45 @@ function ConnectorCalls({ state }: { state: string }): React.JSX.Element {
   return <div ref={root} className="astryx-chat-layout" style={{ width: 340, padding: 12 }}><ToolCalls calls={calls} strings={CHAT_FIXTURE_STRINGS} chevronIcon={ForwardIcon} onRespond={noop} /></div>;
 }
 
+function ProjectTools({ state }: { state: string }): React.JSX.Element {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const disclosure = root.current?.querySelector<HTMLButtonElement>('.chat-project-connector-disclosure');
+    if (['reviewing', 'changed-reviewing', 'connected-open', 'definition-focus', 'long', 'long-end', 'url', 'url-long', 'sse'].includes(state)) disclosure?.click();
+    if (state === 'details-focus') disclosure?.focus();
+    if (state === 'details-hover') disclosure?.setAttribute('data-project-hover', 'true');
+    if (state === 'focus') disclosure?.focus();
+    if (state === 'hover') disclosure?.setAttribute('data-project-hover', 'true');
+    const definition = root.current?.querySelector<HTMLElement>('.chat-project-connector-definition');
+    if (state === 'definition-focus') definition?.focus();
+    if (state === 'long-end' && definition) definition.scrollTop = definition.scrollHeight;
+    const retry = root.current?.querySelector('[data-testid="chat-project-sync-error"]')?.parentElement?.querySelector<HTMLButtonElement>('button');
+    if (state === 'sync-focus') { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); retry?.focus({ preventScroll: true }); }
+    if (state === 'sync-hover') retry?.setAttribute('data-project-hover', 'true');
+  }, [state]);
+  const launchError = state === 'node-required' ? 'chat.connectors.project.nodeRequired' : state === 'command-not-found' ? 'chat.connectors.project.commandNotFound' : state === 'batch-arguments' ? 'chat.connectors.project.batchArguments' : undefined;
+  const narrow = state.startsWith('narrow-long-name');
+  const status = launchError ? 'failed' : state === 'connected-open' || state === 'narrow-long-name-connected' || state.startsWith('details-') ? 'connected' : state.replace('codex-', '');
+  const enabled = ['connected', 'starting', 'failed', 'needs-sign-in'].includes(status);
+  const remote = ['url', 'url-long', 'sse', 'codex-unsupported'].includes(state);
+  const host = state === 'url-long' ? 'component-library.preview.design-system.example.test:8443' : 'tools.example.test:8443';
+  const long = state === 'long' || state === 'long-end';
+  const args = ['node', long ? 'tools/Design system/component-and-design-token-server.js' : 'tools/palette-server.js', ...(long ? Array.from({ length: 12 }, (_, index) => `--component-${String(index)}=design-system-palette`) : ['--theme=violet'])];
+  const definition: NonNullable<AgentConnector['project']>['definition'] = remote
+    ? { kind: 'url', url: `https://${host}/mcp${state === 'url-long' ? '?workspace=design-system&collection=component-library&theme=violet' : ''}`, headers: ['Authorization', 'X-Workspace'] }
+    : { kind: 'command', command: args[0]!, args: args.slice(1), environment: [...(long ? [{ name: 'NODE_OPTIONS', value: '--require=./tools/bootstrap.js' }, { name: 'PATH', value: '/project/bin:/usr/bin' }] : []), { name: 'PALETTE', value: 'violet' }] };
+  const server: AgentConnector = { id: 'project-palette', name: narrow ? 'Palette tools with a long project-specific configuration' : 'Palette tools', state: enabled ? status as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', ...(status === 'unsupported' ? {} : { definition }), ...(remote ? { host } : {}), enabled, supported: status !== 'unsupported' } };
+  const servers: AgentConnector[] = [{ id: 'figma', name: 'Figma', featured: 'figma', state: 'connected' }, { id: 'claude.ai Mobbin', name: 'Mobbin', featured: 'mobbin', managedExternally: true, state: 'connected' }, server];
+  if (status === 'failed') server.error = t(launchError ?? 'chat.connectors.project.applyFailed');
+  const projectError = state.startsWith('sync-') ? { message: t('chat.connectors.project.syncFailed'), retryId: server.id } : undefined;
+  if (projectError) servers.push({ ...server, id: 'project-working', name: 'Component tools', state: 'connected', project: { ...server.project!, enabled: true } });
+  const reviewed = state === 'changed' || state === 'changed-reviewing' ? 'previous-definition' : state === 'reviewed-off' ? server.project!.fingerprint : undefined;
+  return <div ref={root} style={narrow ? { width: 220 } : undefined}><ConnectorsMenu agent={state.startsWith('codex') ? 'codex' : 'claude'} inventory={{ servers, ...(projectError ? { projectError } : {}), ...(state === 'disabled' ? { unavailable: true } : {}) }} reviewedProjectDefinitions={reviewed === undefined ? undefined : new Map([[server.id, reviewed]])} defaultExpanded onAdd={noop} onAct={noop} /></div>;
+}
+
 export const CONNECTORS_GALLERY: Gallery = {
   id: 'connectors', title: 'Connectors', categories: [
+    { id: 'project', title: 'Project tools', stories: ['off', 'reviewing', 'reviewed-off', 'changed', 'changed-reviewing', 'hover', 'focus', 'definition-focus', 'connected', 'connected-open', 'details-focus', 'details-hover', 'starting', 'failed', 'node-required', 'command-not-found', 'batch-arguments', 'sync-failed', 'sync-hover', 'sync-focus', 'needs-sign-in', 'unsupported', 'codex', 'codex-starting', 'codex-connected', 'codex-unsupported', 'long', 'long-end', 'narrow-long-name', 'narrow-long-name-connected', 'url', 'url-long', 'sse', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
     { id: 'calls', title: 'Connector calls', stories: ['default', 'focus', 'expanded', 'auth', 'auth-expanded'].map((state) => ({ id: `connectors-calls-${state}`, title: state, render: () => <ConnectorCalls state={state} /> })) },
     { id: 'menu', title: 'Inventory', stories: ['default', 'expanded', 'loading', 'empty', 'unavailable', 'hover', 'focus', 'adding', 'awaiting-sign-in', 'sign-in-failed', 'needs-sign-in', 'failed', 'rows-hover', 'rows-focus', 'rows-sign-in', 'rows-sign-in-failed', 'rows-starting', 'rows-cloud', 'rows-cloud-handoff', 'rows-longest', 'rows-added', 'rows-settled'].map((state) => ({ id: `connectors-menu-${state}`, title: state, render: () => <Menu state={state} /> })).concat([{ id: 'connectors-menu-rows-cloud-return', title: 'rows-cloud-return', render: () => <CloudReturn /> }]) },
     { id: 'states', title: 'Approved design states', stories: DESIGN_STATES.map((state) => ({ id: `connectors-states-${state.id}`, title: state.id, render: () => <DesignState state={state} /> })) },
