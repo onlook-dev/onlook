@@ -57,6 +57,24 @@ function expectNoLeaseListeners(contents: EventEmitter) {
   for (const event of navigationEvents) expect(contents.listenerCount(event)).toBe(0);
 }
 
+it('releases an aborted offscreen capture before its late pixels return', async () => {
+  const { windows, withOffscreenContents } = pool();
+  const controller = new AbortController();
+  const started = deferred<void>();
+  const pixels = deferred<string>();
+  const pending = withOffscreenContents('text', size, url, 1000, async () => {
+    started.resolve();
+    return pixels.promise;
+  }, controller.signal);
+  await started.promise;
+  controller.abort(new Error('capture cancelled'));
+  await expect(pending).rejects.toThrow('capture cancelled');
+  expect(windows[0]?.destroy).toHaveBeenCalledTimes(1);
+  expect(await withOffscreenContents('text', size, url, 1000, async () => 'new pixels')).toBe('new pixels');
+  pixels.resolve('stale pixels');
+  expect(windows[0]?.contents.loadURL).not.toHaveBeenCalled();
+});
+
 it('holds the lease through deferred rendering and blank reset, then reuses the healthy window', async () => {
   const rendering = deferred<string>();
   const resetting = deferred<void>();

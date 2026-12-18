@@ -13,7 +13,8 @@ import {
   type FrameIdleResult,
 } from '@studio/events';
 import { artifactsSession } from '../artifacts/session.js';
-import { markProjectDirty, noteFrameGuestLoaded } from '../canvas/index.js';
+import { noteFrameGuestLoaded } from '../canvas/host.js';
+import { markProjectDirty } from '../canvas/thumbnail/index.js';
 import { frameMirror } from '../canvas/mirror.js';
 import { ownerOf } from '../window/host.js';
 import { FRAMES_PARTITION, framesSession, installFrameSessionPolicies } from './partition.js';
