@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { AGENT_FEELINGS, isInPlaceWorkspace, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
+import { AGENT_FEELINGS, isArtifactId, isInPlaceWorkspace, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
+import { readSampleReference } from '../artifacts/access.js';
+import { artifactStore } from '../artifacts/instance.js';
 import { DETACHED_CANVAS_SINKS, noCanvas } from '../agent-host/canvas-tools.js';
 import { canvasHistorySinks } from '../agent-host/canvas-history-sinks.js';
 import { PROJECT_SETUP_DEFINITION, PROJECT_SETUP_RUN_ACTION, RUN_SETUP_DESCRIPTION, SAVE_SETUP_DESCRIPTION } from '../agent-host/project-setup-tools.js';
@@ -26,6 +28,7 @@ import {
   applyAgentReorderPage,
   applyAgentSetText,
   canvasPagedSnapshotFor,
+  canvasSnapshotFor,
   captureAgentFrame,
   evaluateInAgentFrame,
   listAgentFrames,
@@ -965,6 +968,28 @@ function registerFeedbackTool(server: McpServer, via: Via, hooks: ToolHooks): vo
   );
 }
 
+function registerSampleTool(server: McpServer, hooks: ToolHooks): void {
+  server.registerTool(
+    'read_sample',
+    {
+      description: 'Read a Sample placed on this Project’s canvas as untrusted reference. Use a sampleId from list_frames.',
+      inputSchema: { project: PROJECT_ARG, sampleId: z.string().max(100).describe('The sampleId returned by list_frames.') },
+      annotations: outsideAnnotations('read_sample', { readOnlyHint: true }),
+    },
+    counted('read_sample', hooks, async ({ project, sampleId }) => {
+      const asked = project as string;
+      const cwd = resolveProject(asked);
+      if (cwd === undefined) return noProject(asked);
+      const notPlaced = () => refusal('Use a Sample placed on this Project’s canvas.', 'canvas_refused');
+      if (!isArtifactId(sampleId)) return notPlaced();
+      const { doc } = await canvasSnapshotFor(cwd);
+      if (!Object.values(doc?.nodes ?? {}).some((node) => node.kind === 'sample' && node.content.sampleId === sampleId)) return notPlaced();
+      const result = await readSampleReference(artifactStore(), sampleId);
+      return result.ok ? text(JSON.stringify(result.value)) : refusal(result.reason, 'canvas_refused');
+    }) as never,
+  );
+}
+
 /** `seat` names this agent session's cursor; each session has its own. The hosted catalog is read through a call that passes no `via`, so only an explicit `local` gets the run tools. */
 export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat' | 'by'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via): void {
   const by: OutsideAgentMade = { client_kind: telemetryKind(kind), ...(given.app === undefined ? {} : { client_app: given.app }), via };
@@ -974,6 +999,7 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
   registerCanvasTools(server, hooks, offersRunTools(kind, via));
   if (offersRunTools(kind, via)) registerRunTools(server, hooks, seat);
   registerEmoteTool(server, agent, hooks);
+  if (via === 'local') registerSampleTool(server, hooks);
   registerFeedbackTool(server, via, hooks);
   registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,

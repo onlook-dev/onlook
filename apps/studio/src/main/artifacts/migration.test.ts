@@ -84,14 +84,12 @@ describe('Samples directory migration', () => {
     plant(legacy, FIRST, 'Original');
     plant(legacy, SECOND, 'Recoverable');
     renameSync(join(legacy, SECOND), join(legacy, `${SECOND}.previous`));
-    writeFileSync(join(legacy, 'unindexed.bin'), Buffer.from([0, 128, 255]));
     const originalManifest = readFileSync(join(legacy, FIRST, 'manifest.json'));
     const originalIndex = plantIndex(FIRST, 'Original');
     const savedReference = artifactPageUrl(FIRST, PAGE);
 
     createArtifactStore().rebuildIndexOnce();
     expect(existsSync(legacy)).toBe(false);
-    expect(readFileSync(join(canonical, 'unindexed.bin'))).toEqual(Buffer.from([0, 128, 255]));
     expect(existsSync(join(canonical, `${SECOND}.previous`, PAGE))).toBe(true);
 
     resetArtifactIndexCache();
@@ -111,6 +109,40 @@ describe('Samples directory migration', () => {
     expect(await createArtifactStore().list()).toMatchObject([{ id: FIRST, title: 'Original' }]);
     expect(lstatSync(canonicalIndex).ino).toBe(inode);
     expect(await reopened.readPage(SECOND, PAGE)).toBe('<h1>Recoverable</h1>');
+  });
+
+  it('unites split stores without adopting loose media', async () => {
+    plant(legacy, FIRST, 'From before');
+    const backup = join(root, 'seed-backup');
+    plant(backup, FIRST, 'Previous revision');
+    renameSync(join(backup, FIRST), join(legacy, `${FIRST}.previous`));
+    plant(canonical, SECOND, 'Already here');
+    plantIndex(SECOND, 'Already here');
+    writeFileSync(join(legacy, 'loose.png'), Buffer.from([0, 128, 255]));
+
+    const store = createArtifactStore();
+    expect(readFileSync(join(canonical, FIRST, PAGE), 'utf8')).toBe('<h1>From before</h1>');
+    expect(readFileSync(join(canonical, `${FIRST}.previous`, PAGE), 'utf8')).toBe('<h1>Previous revision</h1>');
+    expect(existsSync(join(legacy, FIRST))).toBe(false);
+    expect(existsSync(join(canonical, 'loose.png'))).toBe(false);
+    expect(readFileSync(join(legacy, 'loose.png'))).toEqual(Buffer.from([0, 128, 255]));
+    renameSync(legacy, join(root, 'saved-loose-files'));
+    resetArtifactIndexCache();
+    expect((await createArtifactStore().list()).map((sample) => sample.id).sort()).toEqual([FIRST, SECOND]);
+    expect(await store.readPage(FIRST, PAGE)).toBe('<h1>From before</h1>');
+  });
+
+  it('keeps an image as a dependency of its Sample page', async () => {
+    const store = createArtifactStore({ mintId: () => NEW });
+    const image = { path: 'assets/study.png', bytes: Buffer.from([0, 128, 255]) };
+    expect(await store.create({ html: '', bundle: { pages: [], files: [image] } })).toMatchObject({ code: 'invalidFiles' });
+    const html = '<img src="../assets/study.png" alt="Study">';
+    expect(await store.create({ html, bundle: {
+      pages: [{ path: PAGE, name: 'Study' }],
+      files: [{ path: PAGE, bytes: Buffer.from(html) }, image],
+    } })).toMatchObject({ id: NEW, pagePath: PAGE });
+    expect(await store.readPage(NEW, PAGE)).toBe(html);
+    expect((await store.list()).map((sample) => sample.id)).toEqual([NEW]);
   });
 
   it('reopens a profile whose directory already moved but whose index is still in the old format', async () => {
@@ -156,7 +188,7 @@ describe('Samples directory migration', () => {
     expect(existsSync(join(legacy, NEW))).toBe(false);
     expect(readFileSync(join(canonical, NEW, PAGE), 'utf8')).toBe('<p>New</p>');
     expect(await store.remove(SECOND)).toEqual({ ok: true });
-    expect(existsSync(join(legacy, SECOND))).toBe(false);
+    expect(existsSync(join(canonical, SECOND))).toBe(false);
 
     resetArtifactIndexCache();
     const reopened = createArtifactStore();

@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, it, mock } from 'bun:test';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -32,7 +32,8 @@ const sentAs = (event: string): Record<string, unknown>[] => sent.filter((item) 
 
 const { registerTools } = await import('./tools.js');
 const { endAgentVisits, endAllAgentVisits } = await import('./visit-telemetry.js');
-const { applyAgentCreateText, openCanvasForProject } = await import('../canvas/index.js');
+const { applyAgentCreateSample, applyAgentCreateText, openCanvasForProject } = await import('../canvas/index.js');
+const { artifactStore } = await import('../artifacts/instance.js');
 const { resetCanvasRegistryCache } = await import('../canvas/registry.js');
 const { canonicalPath } = await import('../lib/canonical-path.js');
 const { rememberProject, resetWorkspaceCache } = await import('../workspace/store.js');
@@ -95,6 +96,24 @@ async function call(name: string, args: Record<string, unknown>, via: 'local' | 
 }
 
 const BY = { client_kind: 'other', client_app: 'opencode', via: 'local' };
+
+it('lets local MCP read only Samples placed in the named Project', async () => {
+  const first = project();
+  const second = project();
+  await openCanvasForProject(first);
+  const store = artifactStore();
+  const made = await store.create({ title: 'Landing study', html: '<h1>Landing study</h1>' });
+  if ('code' in made) throw new Error(made.reason);
+  const placement = await applyAgentCreateSample(first, { sampleId: made.id, title: 'Landing study', pagePath: made.pagePath });
+  expect(placement.ok).toBe(true);
+  const root = process.env['STUDIO_STATE_ROOT']!;
+  mkdirSync(join(root, 'artifacts'));
+  renameSync(join(root, 'samples', made.id), join(root, 'artifacts', made.id));
+  store.rebuildIndexOnce();
+  expect(await call('read_sample', { project: first, sampleId: made.id })).toContain('<h1>Landing study</h1>');
+  await expect(call('read_sample', { project: second, sampleId: made.id })).rejects.toThrow('placed on this Project');
+  await expect(call('read_sample', { project: first, sampleId: '../secret' })).rejects.toThrow('placed on this Project');
+});
 
 it('what an agent app makes on the canvas through Onlook counts as made by that app, and nothing it named goes with it (ONL-3612)', async () => {
   const at = project();
