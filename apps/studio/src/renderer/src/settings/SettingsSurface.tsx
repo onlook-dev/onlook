@@ -8,10 +8,9 @@ import { agentSetupStrings } from '../agent-setup/strings.js';
 import { useNotificationControls } from '../notifications/NotificationSurfaces.js';
 import { useFlag } from '../flags/store.js';
 import { carriesEffort, offersTipsReset, selectedDefaults, type SelectedDefaults } from './derive.js';
-import { readinessByHarness } from './readiness.js';
+import { settingsReadiness } from './readiness.js';
 import { SettingsSections } from './SettingsPane.js';
 import type { ResetTipsRowProps } from './rows.js';
-import { useAgentSetupOn } from '../agent/agentApps.js';
 import { AgentAppsSettings } from './AgentAppsSettings.js';
 import { useSettingsStore } from './store.js';
 import { ExperimentalPane, SettingsNavigation, type SettingsPaneId } from './ExperimentalPane.js';
@@ -50,14 +49,11 @@ export function SettingsSurface(): React.JSX.Element {
   const setHarness = useSettingsStore((s) => s.setHarness);
   const defaults = useSettingsStore((s) => s.defaults);
   const setDefault = useSettingsStore((s) => s.setDefault);
-  const claudeStatus = useAgentSetupStore((s) => s.claude.status);
-  const claudeDetail = useAgentSetupStore((s) => s.claude.detail);
+  const claude = useAgentSetupStore((s) => s.claude);
   const claudePlan = useAgentSetupStore((s) => s.claude.plan ?? s.claudeSettled?.plan);
-  const codexStatus = useAgentSetupStore((s) => s.codex.status);
-  const readiness = useMemo(
-    () => readinessByHarness(claudeStatus, codexStatus, claudeDetail),
-    [claudeStatus, codexStatus, claudeDetail],
-  );
+  const codex = useAgentSetupStore((s) => s.codex);
+  const launchQueue = useAgentSetupStore((s) => s.launchQueue);
+  const readiness = useMemo(() => settingsReadiness({ claude, codex, launchQueue }), [claude, codex, launchQueue]);
   const selected = useMemo(() => selectedDefaults(defaults, harness), [defaults, harness]);
   const [open, setOpen] = useState<HarnessId | null>(null);
   const resetTips = useSettingsStore((s) => s.resetTips);
@@ -79,8 +75,6 @@ export function SettingsSurface(): React.JSX.Element {
     redetectForSetup(harness);
   }, []);
   const close = useCallback((): void => setOpen(null), []);
-
-  const isAgentSetupOn = useAgentSetupOn();
 
   const models = {
     value: selected.model,
@@ -109,7 +103,7 @@ export function SettingsSurface(): React.JSX.Element {
         models={models}
         effort={effort}
         {...(isTipsResetOffered ? { tips: { state: tipsState, onReset: onResetTips } } : {})}
-        {...(isAgentSetupOn ? { agentApps: <AgentAppsSettings /> } : {})}
+        agentApps={<AgentAppsSettings />}
       />}
       {open === null ? null : (
         <SetupDialogHost

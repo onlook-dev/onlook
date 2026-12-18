@@ -8,8 +8,8 @@ export interface QuotedFrameContext {
 /** What the agent is told about when its quote comes down, so it never believes the user still sees one (ONL-2960). */
 export function quoteLiftWords(liftsAtTurnEnd: boolean, on: 'frame' | 'artifact' | 'either' = 'frame'): string {
   if (liftsAtTurnEnd) return 'the first time `capture_frame` shows you what is under it, or when your turn ends, unless that turn ends on a question for the user';
-  if (on === 'artifact') return 'once your first set_artifact on it reaches the canvas';
-  return on === 'either' ? 'once your edits reach the page or your first set_artifact reaches the artifact' : 'once your edits reach the page';
+  if (on === 'artifact') return 'once your first set_sample on it reaches the canvas';
+  return on === 'either' ? 'once your edits reach the page or your first set_sample reaches the Sample' : 'once your edits reach the page';
 }
 
 export function quotedFrameInstruction(frame: QuotedFrameContext): string {
@@ -23,7 +23,7 @@ export function quotedFrameInstruction(frame: QuotedFrameContext): string {
 /** The quote names the thing being made with every choice filled in, never an echo of the user's answers (ONL-2960). */
 export function quoteBriefWords(on: 'page' | 'artifact', maxLength: number): string {
   return (
-    `What you are making for this ${on}, in one sentence, with every choice settled, including the ones the user left to you. ` +
+    `What you are making for this ${on === 'artifact' ? 'Sample' : 'page'}, in one sentence, with every choice settled, including the ones the user left to you. ` +
     'Name the actual thing as if it already had its title and its one telling detail: who it is for, what it covers, what it is used for. ' +
     'Never repeat their answers back. When they said to make it up, or that you choose, the quote says what you chose, ' +
     'and the user should feel the vague idea they gave you turned into something real. ' +

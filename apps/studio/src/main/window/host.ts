@@ -1,5 +1,5 @@
 import { BaseWindow, BrowserWindow, shell, type WebContents } from 'electron';
-import { ARTIFACT_SCHEME, isArtifactId, parseHttpUrl } from '@studio/events';
+import { isSampleProtocol, isArtifactId, parseHttpUrl } from '@studio/events';
 import { frameBindings } from '../frames/bindings.js';
 import { registerStudioChromeSender } from '../ipc/roles.js';
 
@@ -26,7 +26,7 @@ export function appGuestAllowed(src: string | undefined): boolean {
   if (!src) return false;
   try {
     const url = new URL(src);
-    return url.protocol === `${ARTIFACT_SCHEME}:` && isArtifactId(url.hostname);
+    return isSampleProtocol(url.protocol) && isArtifactId(url.hostname);
   } catch {
     return false;
   }

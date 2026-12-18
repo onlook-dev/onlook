@@ -1,13 +1,16 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import {
   cleanupTempFixtures,
   gitOutput as sh,
   makeGitRepo,
   makeDirWithFiles,
 } from '@studio/fixtures';
+import * as envGit from '../env/git.js';
+import * as platform from '../env/platform.js';
+import * as wsl from '../env/wsl.js';
 import { ignoredEnvFiles } from './env-files.js';
 import {
   addWorktree,
@@ -35,6 +38,23 @@ import {
 
 afterAll(() => {
   cleanupTempFixtures();
+});
+
+it.each(['macOS', 'WSL', 'Windows outside project setup'] as const)('keeps the ordinary Git deadlines on %s', async (host) => {
+  const windows = spyOn(platform, 'isWindows').mockReturnValue(host !== 'macOS');
+  const project = spyOn(wsl, 'wslProject').mockReturnValue(host === 'WSL'
+    ? { distro: 'ubuntu', hostPath: '/fixture', linuxPath: '/fixture' }
+    : undefined);
+  const run = spyOn(envGit, 'runGit').mockResolvedValue({ ok: true, out: '', err: '', exitCode: 0, timedOut: false, missing: false });
+  try {
+    if (host === 'Windows outside project setup') await initializeRepository('/fixture');
+    else await git('/fixture', ['init'], { sourceSetup: true });
+    expect(run.mock.calls.map(([, , { timeoutMs }]) => timeoutMs)).toEqual([20_000, 20_000]);
+  } finally {
+    run.mockRestore();
+    project.mockRestore();
+    windows.mockRestore();
+  }
 });
 
 async function legacyMainSnapshot(cwd: string): Promise<{ head: string; tree: string }> {

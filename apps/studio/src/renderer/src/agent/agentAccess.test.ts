@@ -75,6 +75,15 @@ describe('revoking a grant', () => {
     expect(useAgentAccessStore.getState().grants).toEqual([]);
   });
 
+  test('a grant given again after its revoke is listed by the next read', async () => {
+    installBridge({ agentAccessList: async () => ok([CODEX]), agentAccessRevoke: async () => {} });
+    await loadAgentAccess();
+    await revokeAgentAccess('codex-client');
+    expect(useAgentAccessStore.getState().grants).toEqual([]);
+    await loadAgentAccess();
+    expect(useAgentAccessStore.getState().grants).toEqual([CODEX]);
+  });
+
   test('a revoke that answers after the section was hidden leaves the next list alone', async () => {
     for (const ends of ['succeeds', 'fails'] as const) {
       const answer = deferred<void>();
@@ -128,7 +137,7 @@ describe('following the account', () => {
     stop();
   });
 
-  test('the list stays while any surface still watches, and hides when the last one stops', async () => {
+  test('the list is read once for every surface watching, and stays as it was last read once none does', async () => {
     let lists = 0;
     installBridge({
       onOnlookState: () => () => {},
@@ -144,7 +153,36 @@ describe('following the account', () => {
     settings();
     expect(useAgentAccessStore.getState()).toMatchObject({ phase: 'ready', grants: [CODEX] });
     step();
-    expect(useAgentAccessStore.getState().phase).toBe('hidden');
+    expect(useAgentAccessStore.getState()).toMatchObject({ phase: 'ready', grants: [CODEX] });
+  });
+
+  test('watching again shows the last list until a newer one answers, keeps it when that read fails, and drops it for another account', async () => {
+    let state = account({ revision: 1, sessionEpoch: 1 });
+    let list: () => Promise<AgentAccessList> = async () => ok([CODEX]);
+    installBridge({ onOnlookState: () => () => {}, onlookState: async () => state, agentAccessList: () => list() });
+    const turn = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
+    const shown = (): unknown => ({ phase: useAgentAccessStore.getState().phase, grants: useAgentAccessStore.getState().grants });
+    const open = async (): Promise<() => void> => { const stop = watchAgentAccess(); await turn(); return stop; };
+    (await open())();
+
+    const newer = deferred<AgentAccessList>();
+    list = () => newer.promise;
+    const second = await open();
+    expect(shown()).toEqual({ phase: 'ready', grants: [CODEX] });
+    newer.settle(ok([CLAUDE_CODE]));
+    await turn();
+    expect(shown()).toEqual({ phase: 'ready', grants: [CLAUDE_CODE] });
+    second();
+
+    list = async () => { throw new Error('offline'); };
+    (await open())();
+    expect(shown()).toEqual({ phase: 'ready', grants: [CLAUDE_CODE] });
+
+    state = account({ revision: 2, sessionEpoch: 2 });
+    list = () => new Promise(() => {});
+    const other = await open();
+    expect(shown()).toEqual({ phase: 'loading', grants: [] });
+    other();
   });
 
   test('an account read that answers after the watch stopped loads nothing', async () => {

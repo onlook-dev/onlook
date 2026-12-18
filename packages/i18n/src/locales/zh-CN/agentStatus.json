@@ -3,7 +3,7 @@
   "agentStatus.change": "{verb} {subject}{what}",
   "agentStatus.created": "{verb} {subject}",
   "agentStatus.created.browser": "{verb} {subject} 画框",
-  "agentStatus.created.artifact": "{verb} {subject} 工件",
+  "agentStatus.created.artifact": "{verb} {subject} 样稿",
   "agentStatus.created.image": "{verb} {subject} 图片",
   "agentStatus.created.section": "{verb} {subject} 区块",
   "agentStatus.created.text": "{verb}文本“{subject}”",

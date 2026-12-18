@@ -14,5 +14,5 @@ export { SetupDialog } from './SetupDialog.js';
 export { OtherAgentChoice } from './OtherAgentChoice.js';
 export type { OtherAgentChoiceProps } from './OtherAgentChoice.js';
 export type { SetupDialogProps } from './SetupDialog.js';
-export { AgentAppGroup, AgentAppPromptRow, AgentAppRow, AgentAppRows, AgentApps, AgentAppsSection } from './AgentApps.js';
-export type { AgentAppMark, AgentAppPromptRowProps, AgentAppRowAction, AgentAppRowProps, AgentAppsDensity, AgentAppsSectionProps } from './AgentApps.js';
+export { AgentAppGroup, AgentAppPromptRow, AgentAppRow, AgentAppRows, AgentApps, AgentAppsLink, AgentAppsSection, AgentAppsTag } from './AgentApps.js';
+export type { AgentAppActionHover, AgentAppGroupLink, AgentAppMark, AgentAppPromptRowProps, AgentAppRowAction, AgentAppRowProps, AgentAppsDensity, AgentAppsSectionProps } from './AgentApps.js';

@@ -44,6 +44,10 @@ export const FLAGS = {
     removeWhen: 'Sections are available to everyone (ONL-2661)',
     renderer: true,
   },
+  'background-toasts': {
+    default: false,
+    removeWhen: 'Background agent activity has a permanent notification surface (ONL-3640)',
+  },
   /** The notification invite is a tip at the Left Rail foot, never in Project Chat; off draws it in Project Chat after a finished turn. Either way it waits for a returning person (ONL-2995). */
   'invite-tip': {
     default: false,
@@ -111,13 +115,6 @@ export const FLAGS = {
     renderer: 'cloudMcp',
     onAtFirstSignIn: true,
   },
-  /** Setting up the person's own coding agent, from onboarding and from a card on the Projects screen (ONL-3466, ONL-3480). */
-  'outside-agent-setup': {
-    default: false,
-    removeWhen: 'Setting up your own coding agent from onboarding and the Projects screen has held up with users (ONL-3466)',
-    renderer: 'outsideAgentSetup',
-    onAtFirstSignIn: true,
-  },
   'wsl-projects': {
     default: false,
     removeWhen: 'Projects in WSL open, start and pick up edits reliably on Windows (ONL-3395)',
@@ -125,7 +122,7 @@ export const FLAGS = {
 } as const satisfies Record<string, FlagDef>;
 
 /** Keys a release configuration may still bake while it catches up; a retired key decides nothing and is not a build error (ONL-2950). */
-export const RETIRED_FLAGS: readonly string[] = ['workos-login', 'system-language', 'frame-scroll', 'question-sheet'];
+export const RETIRED_FLAGS: readonly string[] = ['workos-login', 'system-language', 'frame-scroll', 'question-sheet', 'outside-agent-setup'];
 
 export type FlagKey = keyof typeof FLAGS;
 

@@ -98,7 +98,7 @@ test('the chrome view and a guest are refused on every Project channel before th
   const invokeNames = scoped(CHANNELS.invoke);
   const sendNames = scoped(CHANNELS.send);
   expect(invokeNames).toContain(IPC_INVOKE.previewOpen);
-  expect(invokeNames.length + sendNames.length).toBe(41);
+  expect(invokeNames.length + sendNames.length).toBe(43);
   let reached = 0;
   for (const channel of invokeNames) {
     (handle as unknown as (channel: string, handler: () => void, declined: () => void) => void)(channel, () => { reached += 1; }, () => { reached += 1; });

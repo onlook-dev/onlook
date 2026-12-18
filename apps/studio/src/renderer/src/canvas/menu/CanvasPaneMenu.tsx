@@ -9,7 +9,7 @@ import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
 import { shortcutGlyph } from '../../shortcuts/glyphs.js';
 import { useCanvasStore } from '../store.js';
 import { sendTelemetry } from '../telemetry.js';
-import { useCanvasMenuDismissal } from './useCanvasMenuDismissal.js';
+import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
 import './menu.css';
 
 function noteCommand(command: RendererTelemetryEventMap['canvas_menu_used']['action']): void {
@@ -24,7 +24,6 @@ export function CanvasPaneMenu({ children, fitAll, paste }: {
   const point = useRef({ x: 0, y: 0 });
   const surface = useRef<HTMLDivElement>(null);
   const [isOpen, setIsOpen] = useState(false);
-  useCanvasMenuDismissal(isOpen);
   const hasNodes = useCanvasStore((state) => state.nodes.length > 0);
   const hasDoc = useCanvasStore((state) => state.doc !== null);
   const canAdd = useCanvasStore((state) => state.mode !== 'interact' && state.leftPanelView !== 'code');
@@ -32,6 +31,7 @@ export function CanvasPaneMenu({ children, fitAll, paste }: {
   return <div className="canvas-pane-context" style={{ height: '100%' }}>
     <ContextMenu label={t('canvas.menu.label')} data-testid="canvas-pane-menu" menuWidth={220} style={MENU_SURFACE} onOpenChange={setIsOpen}
       menuContent={<>
+        {isOpen && <CanvasMenuDismissal />}
         <DropdownMenuItem label={t('canvas.menu.paste')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys="⌘V" />}
           onClick={() => {
             noteCommand('paste');

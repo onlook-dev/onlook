@@ -5,7 +5,8 @@ import {
   type ClaudeSetupStatus,
   type CodexSetupStatus,
 } from '@studio/events';
-import { claudeReadiness, codexReadiness, offersSetUp, readinessByHarness } from './readiness.js';
+import { resetAgentSetupForTesting, useAgentSetupStore } from '../agent-setup/store.js';
+import { claudeReadiness, codexReadiness, offersSetUp, readinessByHarness, settingsReadiness } from './readiness.js';
 
 const CODEX_STATUSES = [
   'unsupported',
@@ -132,5 +133,40 @@ describe('readinessByHarness', () => {
     expect(readinessByHarness('signed-in', 'checking')).toEqual({ claude: 'ready', codex: 'checking' });
     expect(readinessByHarness('signed-out', 'unsupported')).toEqual({ claude: 'not-signed-in', codex: 'not-installed' });
     expect(readinessByHarness('awaiting-code', 'signing-in')).toEqual({ claude: 'sign-in-incomplete', codex: 'checking' });
+  });
+});
+
+describe('an agent the launch check has not reached yet', () => {
+  const queued = { claude: true, codex: true } as const;
+
+  it('reads checking while idle, not a verdict (ONL-3676)', () => {
+    expect(readinessByHarness('idle', 'idle', undefined, queued)).toEqual({ claude: 'checking', codex: 'checking' });
+  });
+
+  it('keeps every verdict main already holds', () => {
+    expect(readinessByHarness('signed-in', 'ready', undefined, queued)).toEqual({ claude: 'ready', codex: 'ready' });
+    expect(readinessByHarness('verification-failed', 'broken', 'turn-usage-limit', queued)).toEqual({ claude: 'needs-attention', codex: 'not-installed' });
+    expect(readinessByHarness('signed-out', 'signed-out', undefined, queued)).toEqual({ claude: 'not-signed-in', codex: 'not-signed-in' });
+  });
+
+  it('offers Set up again on idle once the check is no longer queued, as a stopped check leaves it (ONL-2496)', () => {
+    const released = readinessByHarness('idle', 'idle', undefined, { claude: false, codex: false });
+    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed' });
+    expect(offersSetUp(released.claude)).toBe(true);
+    expect(offersSetUp(released.codex)).toBe(true);
+  });
+});
+
+describe('the Agent row Settings draws from the setup store (ONL-3676)', () => {
+  it('reads Checking at launch, and the verdict main holds once the launch check releases each agent', () => {
+    resetAgentSetupForTesting();
+    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'checking', codex: 'checking' });
+    useAgentSetupStore.getState().applyLaunchQueue({ claude: false, codex: true });
+    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'needs-attention', codex: 'checking' });
+    useAgentSetupStore.getState().applyLaunchQueue({ claude: false, codex: false });
+    const released = settingsReadiness(useAgentSetupStore.getState());
+    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed' });
+    expect(offersSetUp(released.claude) && offersSetUp(released.codex)).toBe(true);
+    resetAgentSetupForTesting();
   });
 });

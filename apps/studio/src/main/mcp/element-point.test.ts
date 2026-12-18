@@ -13,9 +13,9 @@ test('names the element a selector finds, so the agent sees what Onlook outlined
 });
 
 test('a selector that matches nothing, or is not CSS, is refused in words', () => {
-  expect(elementFound({ ok: true, value: runIn({ querySelector: () => null }, '.nope') })).toEqual({ found: false, why: 'No element in the Frame matches that selector.' });
+  expect(elementFound({ ok: true, value: runIn({ querySelector: () => null }, '.nope') })).toEqual({ found: false, errorReason: 'not_found', reason: 'No element in the Frame matches that selector.' });
   const invalid = runIn({ querySelector: () => { throw new SyntaxError('bad'); } }, '[[');
-  expect(elementFound({ ok: true, value: invalid })).toEqual({ found: false, why: 'That selector is not valid CSS.' });
+  expect(elementFound({ ok: true, value: invalid })).toEqual({ found: false, errorReason: 'invalid_input', reason: 'That selector is not valid CSS.' });
 });
 
 test('a selector carrying quotes reaches the page as one string', () => {

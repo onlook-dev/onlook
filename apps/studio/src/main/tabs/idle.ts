@@ -78,5 +78,6 @@ export function createTabIdle(deps: TabIdleDeps) {
       state.owner = { kind: 'wake' };
       return queue.run('idle', awake);
     },
+    isFrozen: (): boolean => state.phase === 'freezing' || state.phase === 'frozen',
   };
 }

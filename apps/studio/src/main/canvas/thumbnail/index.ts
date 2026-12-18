@@ -93,7 +93,7 @@ export interface ThumbnailServiceDeps<S> {
   /** Carries the page in front of the user: the card draws that page alone (ONL-2488). */
   snapshot: (worktreePath: string) => Promise<{ doc: CanvasDoc | null; currentPageId?: CanvasPageId }>;
   captureFrame: (input: ThumbnailCaptureInput) => Promise<ThumbnailCaptureResult<S>>;
-  artifactPreview?: (input: { artifactId: ArtifactId; pagePath: string | undefined }, wanted: () => boolean) => Promise<S | null>;
+  samplePreview?: (input: { sampleId: ArtifactId; pagePath: string | undefined }, wanted: () => boolean) => Promise<S | null>;
   readImage?: (imageId: string) => { bytes: Uint8Array } | null;
   ops: ThumbImageOps<S>;
   write: (
@@ -271,8 +271,8 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
       }
     }
 
-    const artifactImages = new Map<string, S>();
-    if (deps.artifactPreview !== undefined && chosen.some((placement) => placement.kind === 'artifact')) {
+    const sampleImages = new Map<string, S>();
+    if (deps.samplePreview !== undefined && chosen.some((placement) => placement.kind === 'sample')) {
       const budget = Math.max(0, (THUMBNAIL_RUN_BUDGET_MS - elapsed()) / 2);
       const deadline = now() + budget;
       let active = true;
@@ -281,10 +281,10 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
       try {
         await Promise.race([
           Promise.all(chosen.map(async (placement) => {
-            if (placement.kind !== 'artifact' || !wanted()) return;
+            if (placement.kind !== 'sample' || !wanted()) return;
             try {
-              const image = await deps.artifactPreview!(placement, wanted);
-              if (image !== null && wanted()) artifactImages.set(placement.id, image);
+              const image = await deps.samplePreview!(placement, wanted);
+              if (image !== null && wanted()) sampleImages.set(placement.id, image);
             } catch { return; }
           })),
           new Promise<void>((resolve) => { cancelDeadline = setTimer(resolve, budget); }),
@@ -313,9 +313,9 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
             outline: { radius: 8 * placement.scale, width: placement.scale, colour: THUMBNAIL_SECTION_BORDER } };
           continue;
         }
-        if (placement.kind === 'text' || placement.kind === 'artifact') {
+        if (placement.kind === 'text' || placement.kind === 'sample') {
           drawn += 1;
-          const source = (placement.kind === 'text' ? textImages : artifactImages).get(placement.id);
+          const source = (placement.kind === 'text' ? textImages : sampleImages).get(placement.id);
           yield source === undefined
             ? { fill: THUMBNAIL_TEXT_FILL, rect: placement.rect }
             : { source, rect: placement.rect };
@@ -505,13 +505,13 @@ export function thumbnailService(): ThumbnailService {
         frameId: input.frameId,
         deadlineMs: input.deadlineMs,
       }),
-    artifactPreview: async (input, wanted) => {
-      const read = await artifactStore().read(input.artifactId);
+    samplePreview: async (input, wanted) => {
+      const read = await artifactStore().read(input.sampleId);
       if (read.outcome !== 'resolved' || !wanted()) return null;
       const pagePath = manifestPagePath(read.manifest, input.pagePath);
       if (pagePath === undefined) return null;
       const result = await artifactPreviews().request({
-        artifactId: input.artifactId, pagePath, updatedAt: read.manifest.updatedAt,
+        artifactId: input.sampleId, pagePath, updatedAt: read.manifest.updatedAt,
       }, wanted);
       if (result.outcome !== 'ready' || !wanted()) return null;
       return ops.decode(Buffer.from(result.image.slice('data:image/png;base64,'.length), 'base64'));

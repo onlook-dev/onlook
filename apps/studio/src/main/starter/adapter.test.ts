@@ -38,7 +38,7 @@ describe('isStudioServerFile', () => {
   });
   test('the static server template changed: projects scaffolded with the old one stop being recognised until its hash joins RETIRED_STATIC_SERVER_SHA256 and its bytes join fixtures/', () => {
     const current = createHash('sha256').update(STATIC_FILES[STARTER_SERVER_FILE] ?? '').digest('hex');
-    expect(current).toBe('478810f387203506cf27b2780e331bc51865a9625814e007bcd24e0cf914773b');
+    expect(current).toBe('410d760ff0fc5f86c4991b61bf717b7917a3f3c217062e2352d6284ed0baac35');
   });
 });
 

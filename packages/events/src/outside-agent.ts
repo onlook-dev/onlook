@@ -1,4 +1,5 @@
 import type { CanvasDocId, CanvasNodeId, CanvasPageId } from './canvas.js';
+import type { ElementEvidence } from './elements.js';
 import type { OutsideAgentName } from './outside-agent-names.js';
 
 export const OUTSIDE_AGENT_LINE_LIMIT = 120;
@@ -64,4 +65,6 @@ export interface OutsideAgentViewAnswer {
   cursor: { nodeId: CanvasNodeId | null; arrived: boolean; onScreen: boolean } | null;
   /** Onlook's window is on the person's screen: not hidden, minimized or covered. */
   windowShown: boolean;
+  /** Objects in selection order, the latest last, and the elements picked inside Frames. */
+  selected: { nodeIds: CanvasNodeId[]; elements: { frameId: CanvasNodeId; evidence: ElementEvidence; stale: boolean }[] };
 }

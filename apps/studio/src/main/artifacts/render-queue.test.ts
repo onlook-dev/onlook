@@ -68,7 +68,7 @@ it('completes visible guest picks and text preparation while an offscreen export
   const session = {} as Electron.Session;
   const node: ArtifactTextNode = {
     docId: 'doc', updatedAt: 'one', pagePath,
-    node: { kind: 'artifact', id: 'node', pageId: 'page', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: { artifactId, title: 'Idea', pagePath } },
+    node: { kind: 'sample', id: 'node', pageId: 'page', name: '', x: 0, y: 0, width: 480, height: 640, order: 0, content: { sampleId: artifactId, title: 'Idea', pagePath } },
   };
   const selected = {
     domPath: 'html:nth-of-type(1)>body:nth-of-type(1)>p:nth-of-type(1)', text: 'Hello',

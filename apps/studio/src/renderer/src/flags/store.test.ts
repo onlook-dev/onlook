@@ -69,9 +69,9 @@ describe('the renderer flag store (ONL-2661)', () => {
   it('takes the flags main pushes after its first answer', async () => {
     const main = answeringAndPushing(async () => ({ sections: true, connectors: false }) as StudioFlags);
     await primeFlags();
-    expect(flagEnabled('outsideAgentSetup')).toBe(false);
-    main.push({ sections: true, connectors: false, outsideAgentSetup: true, cloudMcp: true } as StudioFlags);
-    expect(flagEnabled('outsideAgentSetup')).toBe(true);
+    expect(flagEnabled('githubImport')).toBe(false);
+    main.push({ sections: true, connectors: false, githubImport: true, cloudMcp: true } as StudioFlags);
+    expect(flagEnabled('githubImport')).toBe(true);
     expect(flagEnabled('cloudMcp')).toBe(true);
   });
 
@@ -79,10 +79,10 @@ describe('the renderer flag store (ONL-2661)', () => {
     const { promise, resolve } = Promise.withResolvers<StudioFlags>();
     const main = answeringAndPushing(() => promise);
     const priming = primeFlags();
-    main.push({ sections: true, connectors: false, outsideAgentSetup: true, cloudMcp: true } as StudioFlags);
-    resolve({ sections: true, connectors: false, outsideAgentSetup: false } as StudioFlags);
+    main.push({ sections: true, connectors: false, githubImport: true, cloudMcp: true } as StudioFlags);
+    resolve({ sections: true, connectors: false, githubImport: false } as StudioFlags);
     await priming;
-    expect(flagEnabled('outsideAgentSetup')).toBe(true);
+    expect(flagEnabled('githubImport')).toBe(true);
   });
 
   it('stops hearing main once a test seeds its own flags', async () => {

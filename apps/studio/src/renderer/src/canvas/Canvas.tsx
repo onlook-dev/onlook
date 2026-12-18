@@ -45,7 +45,7 @@ import { CANVAS_TOOLBAR } from '../layout.js';
 import { selectProjectSetupSnapshot, useProjectSetupStore } from '../project-setup/store.js';
 import { projectRunUrls, reportProjectRunIntent, reportRunIntent } from '../project-setup/runControl.js';
 import { CANVAS_CLIPBOARD_TYPE, classifyPaste } from './clipboard/clipboard.js';
-import { ARTIFACT_PLACEMENT_TYPE, dropLibraryArtifact } from './artifact/libraryPlacement.js';
+import { ARTIFACT_PLACEMENT_TYPE, dropLibraryArtifact } from './sample/libraryPlacement.js';
 import { EmptyCanvasSlot } from './EmptyCanvasIllustration.jsx';
 import { sendIdea } from './ideas/send.js';
 import { SetupFailureCardSlot } from './SetupFailureCard.jsx';
@@ -63,20 +63,20 @@ import {
   useWindowEventSeat,
 } from './gestureWindowSeats.js';
 import {
-  ARTIFACT_NODE_TYPE,
+  SAMPLE_NODE_TYPE,
   SECTION_NODE_TYPE,
   FRAME_NODE_TYPE,
   frameFlowNodes,
   framePointedUrls,
   framePointedUrl,
   IMAGE_NODE_TYPE,
-  isArtifactFlowNode,
+  isSampleFlowNode,
   TEXT_NODE_TYPE,
   ZOOM_BOUNDS,
   type CanvasFlowNode,
 } from './model.js';
-import { ArtifactNode } from './artifact/ArtifactNode.jsx';
-import { DeleteArtifactDialog } from './artifact/DeleteArtifactDialog.jsx';
+import { SampleNode } from './sample/SampleNode.jsx';
+import { DeleteSampleDialog } from './sample/DeleteSampleDialog.jsx';
 import { ImageNode } from './image/ImageNode.jsx';
 import { CanvasRefusalBand, ImageRefusalBand } from './image/RefusalBand.jsx';
 import { useCanvasFileDrop } from './image/dropSeat.js';
@@ -126,7 +126,7 @@ const nodeTypes: NodeTypes = {
   [FRAME_NODE_TYPE]: memo(FrameNode),
   [TEXT_NODE_TYPE]: memo(TextNode),
   [IMAGE_NODE_TYPE]: memo(ImageNode),
-  [ARTIFACT_NODE_TYPE]: memo(ArtifactNode),
+  [SAMPLE_NODE_TYPE]: memo(SampleNode),
 };
 
 const EMPTY_EDGES: Edge[] = [];
@@ -299,18 +299,18 @@ function DimensionBadge({
   testid,
   box,
   scale,
-  isArtifact = false,
+  isSample = false,
 }: {
   testid: string;
   box: { x: number; y: number; width: number; height: number };
   scale: number;
   /** Carries the accent scope itself: the badge renders in a ViewportPortal, outside the node's subtree. */
-  isArtifact?: boolean;
+  isSample?: boolean;
 }): React.JSX.Element {
   return (
     <div
       data-testid={testid}
-      {...artifactAccentAttrs(isArtifact)}
+      {...artifactAccentAttrs(isSample)}
       style={{
         zIndex: LAYER.canvasOverlay,
         position: 'absolute',
@@ -327,7 +327,7 @@ function DimensionBadge({
         whiteSpace: 'nowrap',
       }}
     >
-      {isArtifact ? (
+      {isSample ? (
         <Tooltip content={t('frame.kind.htmlArtifact')} placement="below">
         <div
           data-testid="frame-dimension-kind"
@@ -373,11 +373,11 @@ const BADGE_SECTION = {
 
 function ResizeReadout(): React.JSX.Element | null {
   const readout = useCanvasStore((state) => state.resizeReadout);
-  /* By id: the readout carries the live box, not the node; a null id is a tool's draw, an artifact's when that tool is armed (ONL-2593). */
-  const isArtifact = useCanvasStore((state) =>
+  /* By id: the readout carries the live box, not the node; a null id is a tool's draw, a Sample's when that tool is armed (ONL-2593). */
+  const isSample = useCanvasStore((state) =>
     readout?.id == null
-      ? state.tool === 'artifact'
-      : state.nodes.some((node) => node.id === readout.id && isArtifactFlowNode(node)),
+      ? state.tool === 'sample'
+      : state.nodes.some((node) => node.id === readout.id && isSampleFlowNode(node)),
   );
   const { getViewport } = useReactFlow();
   if (!readout) return null;
@@ -387,7 +387,7 @@ function ResizeReadout(): React.JSX.Element | null {
         testid="frame-resize-readout"
         box={readout}
         scale={frameRingScale(getViewport().zoom)}
-        isArtifact={isArtifact}
+        isSample={isSample}
       />
     </ViewportPortal>
   );
@@ -411,7 +411,7 @@ function SelectionDimensionBadge(): React.JSX.Element | null {
           height: node.height ?? 0,
         }}
         scale={frameRingScale(zoom)}
-        isArtifact={isArtifactFlowNode(node)}
+        isSample={isSampleFlowNode(node)}
       />
     </ViewportPortal>
   );
@@ -420,8 +420,8 @@ function SelectionDimensionBadge(): React.JSX.Element | null {
 /** From the readout, not re-derived from the draw, so the rect and its badge agree. */
 function FrameDrawPreview(): React.JSX.Element | null {
   const readout = useCanvasStore((state) => state.resizeReadout);
-  // Drawing an artifact previews in the artifact blue, as the node it becomes (ONL-2593).
-  const isArtifact = useCanvasStore((state) => state.tool === 'artifact');
+  // Drawing a Sample previews in the Sample blue, as the node it becomes (ONL-2593).
+  const isSample = useCanvasStore((state) => state.tool === 'sample');
   const { getViewport } = useReactFlow();
   if (!readout || readout.id !== null) return null;
   const thickness = frameRingScale(getViewport().zoom);
@@ -429,7 +429,7 @@ function FrameDrawPreview(): React.JSX.Element | null {
     <ViewportPortal>
       <div
         data-testid="canvas-frame-draw-preview"
-        {...(isArtifact ? ARTIFACT_ACCENT_ATTRS : {})}
+        {...(isSample ? ARTIFACT_ACCENT_ATTRS : {})}
         style={{
           position: 'absolute',
           zIndex: LAYER.canvasOverlay,
@@ -460,9 +460,9 @@ export function Canvas({
   const activationFrames = useCanvasStore(useShallow((state) => frameFlowNodes(state.nodes).map((frame) => frame.data)));
   const onNodesChange = useCanvasStore((state) => state.onNodesChange);
   const tool = useCanvasStore((state) => state.tool);
-  const artifactDeleteAsk = useCanvasStore((state) => state.artifactDeleteAsk);
-  const endDeleteArtifactAsk = useCanvasStore((state) => state.endDeleteArtifactAsk);
-  const deleteArtifact = useCanvasStore((state) => state.deleteArtifact);
+  const sampleDeleteAsk = useCanvasStore((state) => state.sampleDeleteAsk);
+  const endDeleteSampleAsk = useCanvasStore((state) => state.endDeleteSampleAsk);
+  const deleteSample = useCanvasStore((state) => state.deleteSample);
   const mode = useCanvasStore((state) => state.mode);
   const leftPanelView = useCanvasStore((state) => state.leftPanelView);
   const selectionGesture = useSelectionGesture(tool, mode);
@@ -593,7 +593,7 @@ export function Canvas({
     setTool('text');
   }, { enabled: canAdd });
   useShortcut('canvas.tool-artifact', () => {
-    setTool('artifact');
+    setTool('sample');
   }, { enabled: canAdd && !isInPlace });
   useShortcut('canvas.tool-section', () => {
     setTool('section');
@@ -936,22 +936,22 @@ export function Canvas({
             hasSectionTool={hasSections}
             hasRunControl={startControlShown({ isOn: isStartControlOn, isBlankProject, isImportSettingUp: setupHidesRunControl(setupProgress, paintedCreate), hasBeenUp: wasAppUp || hasLiveServer, serverEntries, hasFrames: hasSavedFrames, isCreating })}
             isRunEnabled={showsSetupPending || hasSavedSetup || canRun || hasStarter}
-            hasArtifactTool={!isInPlace}
+            hasSampleTool={!isInPlace}
             isOwnServer={isInPlace && !hasStarter}
           />
         </Stack>
       </CanvasCenter>
 
       {/* One dialog for the whole canvas: a per-node one would unmount with the node it stands over. */}
-      <DeleteArtifactDialog
-        isOpen={artifactDeleteAsk !== null}
-        title={artifactDeleteAsk?.title ?? ''}
+      <DeleteSampleDialog
+        isOpen={sampleDeleteAsk !== null}
+        title={sampleDeleteAsk?.title ?? ''}
         onOpenChange={(isOpen) => {
-          if (!isOpen) endDeleteArtifactAsk();
+          if (!isOpen) endDeleteSampleAsk();
         }}
         onConfirm={() => {
-          if (artifactDeleteAsk !== null) void deleteArtifact(artifactDeleteAsk.nodeId);
-          endDeleteArtifactAsk();
+          if (sampleDeleteAsk !== null) void deleteSample(sampleDeleteAsk.nodeId);
+          endDeleteSampleAsk();
         }}
       />
     </Stack>

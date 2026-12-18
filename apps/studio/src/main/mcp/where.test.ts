@@ -63,6 +63,11 @@ describe('where a Project keeps its files', () => {
     expect(placeOf(blank, closed)?.kind).toBe('made-in-onlook');
   });
 
+  it('says a folder is not on a branch when it has no branch name (ONL-3671)', () => {
+    const place: ProjectPlace = { project: '/srv/work/site', name: 'site', branch: '', kind: 'in-place', repoIdentity: 'github.com/a/site', source: '/srv/work/site', openInTab: false };
+    expect(othersParagraph('/srv/work/other', [place])).toContain('a folder shown in place, not on a branch\n');
+  });
+
   it('calls a Duplicate of a blank Project one Onlook made, not a copy of another folder', () => {
     expect(placeOf(blankDuplicate, closed)?.kind).toBe('made-in-onlook');
     expect(projectKind({ origin: 'duplicate', heldOrigin: 'copied' }, true)).toBe('copy');

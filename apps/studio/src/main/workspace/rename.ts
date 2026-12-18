@@ -1,6 +1,6 @@
 import { isInPlaceWorkspace } from '@studio/events';
 import { log } from '../log/index.js';
-import type { TelemetryEventName, TelemetryProperties } from '../telemetry/events.js';
+import type { OutsideAgentMade, TelemetryEventName, TelemetryProperties } from '../telemetry/events.js';
 import { capture, workspaceTelemetryProperties, recordProjectRenamed } from '../telemetry/index.js';
 import { noteTabLabelsChanged } from '../tabs/signals.js';
 import { renameBranch, type RenameBranchResult } from './git.js';
@@ -35,11 +35,13 @@ export interface RenameDeps {
 
 const defaultDeps: RenameDeps = { renameBranch, capture };
 
-export function renameProjectByUser(workspacePath: string, name: string): void {
-  renameProject(workspacePath, name, 'user');
-  recordProjectRenamed(workspacePath, 'user');
+/** `made` names the agent app when one asked for the rename through Onlook's MCP; the name is still recorded as the person's. */
+export function renameProjectByUser(workspacePath: string, name: string, made?: OutsideAgentMade): boolean {
+  if (!renameProject(workspacePath, name, 'user')) return false;
+  recordProjectRenamed(workspacePath, made === undefined ? 'user' : 'outside-agent', made);
   broadcastWorkspacesChanged();
   noteTabLabelsChanged();
+  return true;
 }
 
 function skipped(reason: string): RenameProjectOutcome {

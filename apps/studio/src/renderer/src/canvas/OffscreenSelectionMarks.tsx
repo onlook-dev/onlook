@@ -4,7 +4,7 @@ import { useStoreApi, type ReactFlowState } from '@xyflow/react';
 
 import { ARTIFACT_ACCENT_ATTRS } from './artifactAccent.js';
 import { offscreenMarks, type MarkRect, type ScreenBox } from './offscreenMarks.js';
-import { isArtifactFlowNode, type CanvasFlowNode } from './model.js';
+import { isSampleFlowNode, type CanvasFlowNode } from './model.js';
 import { useCanvasStore } from './store.js';
 import { LAYER } from '../overlay/layers.js';
 
@@ -31,7 +31,7 @@ function readFrame(paneEl: HTMLElement): Frame {
 }
 
 interface NodeMark extends MarkRect {
-  isArtifact: boolean;
+  isSample: boolean;
 }
 
 /* Per node, never one box around them: a gap between selected nodes stays a gap on the rim. */
@@ -47,9 +47,9 @@ function marksFor(state: ReactFlowState, ids: readonly string[], frame: Frame): 
     const width = node.measured.width ?? node.width ?? 0;
     const height = node.measured.height ?? node.height ?? 0;
     const flowNode = node.internals.userNode as CanvasFlowNode;
-    const isArtifact = isArtifactFlowNode(flowNode);
+    const isSample = isSampleFlowNode(flowNode);
     const box = { left: ox + x * zoom, top: oy + y * zoom, right: ox + (x + width) * zoom, bottom: oy + (y + height) * zoom };
-    for (const rect of offscreenMarks(box, frame.view)) marks.push({ ...rect, isArtifact });
+    for (const rect of offscreenMarks(box, frame.view)) marks.push({ ...rect, isSample });
   }
   return marks;
 }
@@ -58,7 +58,7 @@ const sameMarks = (a: NodeMark[], b: NodeMark[]): boolean =>
   a.length === b.length &&
   a.every((m, i) => {
     const n = b[i];
-    return n !== undefined && m.x === n.x && m.y === n.y && m.width === n.width && m.height === n.height && m.isArtifact === n.isArtifact;
+    return n !== undefined && m.x === n.x && m.y === n.y && m.width === n.width && m.height === n.height && m.isSample === n.isSample;
   });
 
 /** Above the frosted band: its top edge is the window's, whatever the band's height. */
@@ -114,7 +114,7 @@ export function OffscreenSelectionMarks(): React.JSX.Element | null {
       {marks.map((mark, index) => (
         <div
           key={index}
-          {...(mark.isArtifact ? ARTIFACT_ACCENT_ATTRS : {})}
+          {...(mark.isSample ? ARTIFACT_ACCENT_ATTRS : {})}
           style={{ ...MARK, left: mark.x, top: mark.y, width: mark.width, height: mark.height }}
         />
       ))}

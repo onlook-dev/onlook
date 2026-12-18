@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { normalizeDevUrl, type ArtifactNode, type BrowserNode, type CanvasDoc, type CanvasNode } from '@studio/events';
+import { normalizeDevUrl, type BrowserNode, type CanvasDoc, type CanvasNode, type SampleNode } from '@studio/events';
 import { createFrameBindings, frameBindings } from './bindings.js';
 import { createFrameAttachHandler } from '../canvas/frame-attach.js';
 import { createImageTargetResolver } from '../canvas/image-target.js';
@@ -16,8 +16,8 @@ function browser(id = 'frame-a'): BrowserNode {
 const docHolding = (held: BrowserNode): CanvasDoc =>
   ({ schemaVersion: 1, docId: 'doc', revision: 1, pages: {}, nodes: { [held.id]: held } });
 
-function artifact(id: string, pagePath: string): ArtifactNode {
-  return { ...browser(id), kind: 'artifact', content: { artifactId, title: 'Artifact', pagePath } };
+function artifact(id: string, pagePath: string): SampleNode {
+  return { ...browser(id), kind: 'sample', content: { sampleId: artifactId, title: 'Artifact', pagePath } };
 }
 
 function nativeGuest(owner: Electron.WebContents, id: number, session: Electron.Session, initialUrl = 'about:blank') {
@@ -279,7 +279,7 @@ for (const creationOrder of ['created-first', 'prepared-first'] as const) {
         admitted: () => true,
         workspace: () => '/project',
         snapshot,
-        artifactUrl: async () => undefined,
+        sampleUrl: async () => undefined,
         issue: (owner, docId, current, destination) => test.bindings.issue(owner, docId, current, destination),
       });
       const lease = await handler({ sender: test.owner }, { nodeId: node.id });
@@ -297,7 +297,7 @@ for (const creationOrder of ['created-first', 'prepared-first'] as const) {
         snapshot,
         boundGuest: (owner, docId, current, pageUrl) => test.bindings.guest(owner, docId, current, pageUrl) as typeof guest | undefined,
         session: () => test.session,
-        artifact: async () => undefined,
+        sample: async () => undefined,
         revision: () => 0,
         navigation: () => () => {},
         capture: async current => { captured.push(current.id); return new Uint8Array([1]); },
@@ -405,7 +405,7 @@ it('refreshes each browser from its own native navigation history and ignores re
     admitted: () => true,
     workspace: () => '/project',
     snapshot: async () => ({ doc: { schemaVersion: 1, docId: 'doc', revision: 1, pages: {}, nodes: { [firstNode.id]: firstNode, [secondNode.id]: secondNode } } }),
-    artifactUrl: async () => undefined,
+    sampleUrl: async () => undefined,
     browserUrl: (owner, docId, node) => test.bindings.browserUrl(owner, docId, node),
     issue: (owner, docId, node, url) => test.bindings.issue(owner, docId, node, url),
   });
@@ -445,7 +445,7 @@ it('sends the next mount to the moved port, not to the route it remembers on the
     admitted: () => true,
     workspace: () => '/project',
     snapshot: async () => ({ doc: docHolding(node) }),
-    artifactUrl: async () => undefined,
+    sampleUrl: async () => undefined,
     browserUrl: (owner, docId, held) => test.bindings.browserUrl(owner, docId, held),
     issue: (owner, docId, held, url) => test.bindings.issue(owner, docId, held, url),
   });
@@ -494,7 +494,7 @@ for (const oldGuestState of ['ready', 'failed-old-port'] as const) {
       admitted: () => true,
       workspace: () => '/project',
       snapshot: async () => ({ doc: after }),
-      artifactUrl: async () => undefined,
+      sampleUrl: async () => undefined,
       browserUrl: (owner, docId, current) => test.bindings.browserUrl(owner, docId, current),
       issue: (owner, docId, current, url) => test.bindings.issue(owner, docId, current, url),
     });
@@ -775,12 +775,12 @@ it('accepts one exact activation start and preserves established browser navigat
   expect(test.bindings.browserUrl(test.owner, 'doc', node)).toBe(nextUrl);
 });
 
-for (const kind of ['browser', 'artifact'] as const) {
+for (const kind of ['browser', 'sample'] as const) {
   it(`rejects a different ${kind} initial commit after the exact canonical start`, () => {
     const test = fixture();
-    const node = kind === 'artifact' ? artifact('artifact-a', 'pages/index.html') : browser();
-    const url = kind === 'artifact' ? artifactUrl('pages/index.html') : browserUrl;
-    const otherUrl = kind === 'artifact' ? artifactUrl('pages/detail.html') : 'https://example.test/redirect';
+    const node = kind === 'sample' ? artifact('artifact-a', 'pages/index.html') : browser();
+    const url = kind === 'sample' ? artifactUrl('pages/index.html') : browserUrl;
+    const otherUrl = kind === 'sample' ? artifactUrl('pages/detail.html') : 'https://example.test/redirect';
     const guest = test.pending(node, url);
     expect(test.bindings.activate(guest, url)).toBe(true);
     test.bindings.navigating(guest, url);

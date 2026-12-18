@@ -2,7 +2,7 @@ import type {} from '../../apps/studio/src/renderer/src/env.js';
 import { expect, it } from 'bun:test';
 import type { NativeImage } from 'electron';
 import { canvasPicture } from '../../apps/studio/src/main/images/canvas-picture.js';
-import { createArtifactSnapshots } from '../../apps/studio/src/renderer/src/canvas/artifact/snapshots.js';
+import { createArtifactSnapshots } from '../../apps/studio/src/renderer/src/canvas/sample/snapshots.js';
 
 function capture(width: number, height: number): NativeImage {
   return {

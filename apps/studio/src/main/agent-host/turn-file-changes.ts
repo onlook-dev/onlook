@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { ToolFileChange, TurnFileObservation } from '@studio/events';
 import { TurnFileIndex } from './turn-file-index.js';
 import { inWorktree } from './written-paths.js';
@@ -16,7 +17,7 @@ function observation(turnId: string): Observation {
   return { turnId, state: { phase: 'idle' } };
 }
 
-function parseChanges(cwd: string, output: string): ToolFileChange[] {
+export function parseChanges(cwd: string, output: string): ToolFileChange[] {
   const fields = output.split('\0');
   const changes = new Map<string, ToolFileChange>();
   for (let index = 0; index < fields.length; index += 1) {
@@ -24,6 +25,7 @@ function parseChanges(cwd: string, output: string): ToolFileChange[] {
     if (field.startsWith(':')) {
       const status = field.slice(-1);
       const path = inWorktree(fields[++index], cwd);
+      if (path !== null && posix.basename(path) === '.DS_Store') continue;
       if (path !== null && (status === 'A' || status === 'D' || status === 'M' || status === 'T')) {
         changes.set(path, { path, operation: status === 'A' ? 'create' : status === 'D' ? 'delete' : 'edit' });
       }

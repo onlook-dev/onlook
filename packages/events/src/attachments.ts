@@ -19,6 +19,18 @@ export interface AgentSkill {
 
 export interface SkillAttachment extends AgentSkill { kind: 'skill'; }
 
+function renameSampleAttachment(value: unknown, from: 'artifact' | 'sample', to: 'artifact' | 'sample'): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  if (record['kind'] !== from) return value;
+  const { [`${from}Id`]: id, ...fields } = record;
+  if (typeof id !== 'string' || Object.hasOwn(fields, `${to}Id`)) return value;
+  return { ...fields, kind: to, [`${to}Id`]: id };
+}
+
+export const encodeSampleAttachment = (value: unknown): unknown => renameSampleAttachment(value, 'artifact', 'sample');
+export const decodeSampleAttachment = (value: unknown): unknown => renameSampleAttachment(value, 'sample', 'artifact');
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

@@ -8,18 +8,20 @@ import type {
   AgentAppSignIn,
   AgentAppSignInEnd,
   AgentSignIn,
+  OutsideAgentAppShown,
   OutsideAgentClientKind,
   OutsideAgentSetupEntryPoint,
   OutsideAgentSetupError,
   OutsideAgentSetupStep,
 } from '@studio/events';
 import { studio } from '../bridge.js';
-import { useFlag } from '../flags/store.js';
+import { flagEnabled } from '../flags/store.js';
 import { ignoreRefusal } from '../refusal.js';
 import { useSettingsStore } from '../settings/store.js';
-import { agentAppOf, loadAgentAccess, revokeAgentAccess, useAgentAccessStore, type AgentAccessState } from './agentAccess.js';
+import { agentAccessAnswered, agentAppOf, loadAgentAccess, revokeAgentAccess, useAgentAccessStore, type AgentAccessState } from './agentAccess.js';
 
-export type AgentAppStatus = 'installed' | 'connected' | 'working' | 'signed-out' | 'signing-in' | 'sign-in-failed' | 'stale' | 'not-installed' | 'leftover' | 'no-server' | 'failed' | 'taken' | 'access-kept';
+/** `unchecked`: nothing has said yet whether the app is signed in, so its row carries its name alone. */
+export type AgentAppStatus = 'installed' | 'checking' | 'unchecked' | 'connected' | 'working' | 'signed-out' | 'signing-in' | 'sign-in-failed' | 'stale' | 'not-installed' | 'leftover' | 'no-server' | 'failed' | 'taken' | 'access-kept';
 export type AgentAppAction = 'connect' | 'remove' | 'reconnect' | 'retry' | 'replace' | 'sign-in' | 'sign-in-again' | 'get' | 'copy-prompt' | 'help';
 type AgentAppMarkTone = 'live' | 'done' | 'attention';
 
@@ -58,6 +60,8 @@ export interface AgentAppsState {
   failures: Partial<Record<AgentAppId, AgentAppFailure>>;
   /** Absent until the app's check answers. */
   signIns: Partial<Record<AgentAppId, AgentAppSignIn>>;
+  /** One entry per check still running, so an app checked twice at once is listed twice. */
+  checking: AgentAppId[];
   /** Apps whose agent called a tool this launch. */
   reached: AgentAppId[];
   /** Apps whose agent reached Onlook's server this launch, by handshake or call, latest last. */
@@ -68,18 +72,19 @@ export interface AgentAppsState {
   firstCaller: AgentAppId | null;
   /** Apps connected from this launch's dialog, latest last. */
   connectedHere: AgentAppId[];
-  /** Claude chat's connector lives in the person's Claude account, so its grant to their Onlook account is what says it is signed in; `unknown` until the account's list has loaded. */
-  claudeChatGrant: 'granted' | 'none' | 'unknown';
+  /** Claude chat's connector lives in the person's Claude account, so its grant to their Onlook account is what says it is signed in; `checking` while the account's list is first read, `unknown` when there is none to read. */
+  claudeChatGrant: 'granted' | 'none' | 'checking' | 'unknown';
   isClaudeChatRevokeFailed: boolean;
   /** The app whose row's prompt was copied a moment ago. */
   copied: AgentAppId | null;
 }
 
-const INITIAL: AgentAppsState = { rows: [], connectionFile: undefined, hostedUrl: undefined, localUrl: undefined, localSignIns: [], removingSignIns: [], isPrimed: false, entryPoint: null, busy: [], connecting: [], pressed: {}, signingOut: [], failures: {}, signIns: {}, reached: [], arrived: [], hasAnyCalled: false, firstCaller: null, connectedHere: [], claudeChatGrant: 'unknown', isClaudeChatRevokeFailed: false, copied: null };
+const INITIAL: AgentAppsState = { rows: [], connectionFile: undefined, hostedUrl: undefined, localUrl: undefined, localSignIns: [], removingSignIns: [], isPrimed: false, entryPoint: null, busy: [], connecting: [], pressed: {}, signingOut: [], failures: {}, signIns: {}, checking: [], reached: [], arrived: [], hasAnyCalled: false, firstCaller: null, connectedHere: [], claudeChatGrant: 'unknown', isClaudeChatRevokeFailed: false, copied: null };
 
 export const useAgentAppsStore = create<AgentAppsState>(() => INITIAL);
 
 const without = (list: readonly AgentAppId[], id: AgentAppId): AgentAppId[] => list.filter((item) => item !== id);
+const withoutOne = (list: readonly AgentAppId[], id: AgentAppId): AgentAppId[] => list.filter((_, at) => at !== list.indexOf(id));
 const withLast = (list: readonly AgentAppId[], id: AgentAppId): AgentAppId[] => [...without(list, id), id];
 
 type SignInFacts = Pick<AgentAppsState, 'signIns'> & Partial<Pick<AgentAppsState, 'claudeChatGrant'>>;
@@ -105,15 +110,34 @@ const failedSignInAction = (row: AgentAppRow): AgentAppAction => (row.id === 'cl
 /** The prompt adds the local server, so only a local app's row whose server Onlook couldn't add offers it. */
 const offersPrompt = (row: AgentAppRow): boolean => isLocalApp(row.id) && row.entry !== 'stale';
 
-/** Claude Code and Codex reach Onlook's local server; Claude chat and Antigravity need its hosted one. */
+/** Claude Code and Codex reach Onlook's local server; Claude chat, and an Antigravity set up before, its hosted one. */
 export const isLocalApp = (id: AgentAppId): boolean => id === 'claude-code' || id === 'codex';
 
+export type AgentAppPlace = 'local' | 'cloud';
+
+export const placeOf = (id: AgentAppId): AgentAppPlace => (isLocalApp(id) ? 'local' : 'cloud');
+
+/** An app Onlook no longer sets up shows only while its entry is there to remove. */
+const isOffered = (row: Pick<AgentAppRow, 'canConnect' | 'entry'>): boolean => row.canConnect !== false || row.entry === 'current' || row.entry === 'stale';
+
 /** The rows a setup surface shows: the hosted server's apps only while hosted MCP is on. */
-export function shownAgentApps<T extends Pick<AgentAppRow, 'id'>>(rows: readonly T[], isCloudOn: boolean): T[] {
-  return rows.filter((row) => isCloudOn || isLocalApp(row.id));
+export function shownAgentApps<T extends Pick<AgentAppRow, 'id' | 'canConnect' | 'entry'>>(rows: readonly T[], isCloudOn: boolean): T[] {
+  return rows.filter((row) => (isCloudOn || isLocalApp(row.id)) && isOffered(row));
 }
 
-export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> & Partial<Pick<AgentAppsState, 'connecting' | 'claudeChatGrant' | 'isClaudeChatRevokeFailed' | 'copied'>>): AgentAppView {
+/** A row Onlook can't connect offers Remove alone, reading connected while it is and leftover otherwise. */
+export function agentAppView(row: AgentAppRow, state: Parameters<typeof viewOf>[1]): AgentAppView {
+  const view = viewOf(row, state);
+  if (row.canConnect !== false) return view;
+  const isConnected = view.status === 'connected' || view.status === 'working';
+  return { id: view.id, isBusy: view.isBusy, status: isConnected || view.status === 'unchecked' ? view.status : 'leftover', ...(isConnected && view.tone !== undefined ? { tone: view.tone } : {}), action: 'remove' };
+}
+
+/** Claude chat's check is the account's list being read; the others' is their own CLI answering. */
+const isBeingChecked = (row: AgentAppRow, state: Partial<Pick<AgentAppsState, 'checking' | 'claudeChatGrant'>>): boolean =>
+  row.id === 'claude-desktop' ? state.claudeChatGrant === 'checking' : isLocalApp(row.id) && state.checking?.includes(row.id) === true;
+
+function viewOf(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> & Partial<Pick<AgentAppsState, 'connecting' | 'checking' | 'claudeChatGrant' | 'isClaudeChatRevokeFailed' | 'copied'>>): AgentAppView {
   const base = { id: row.id, isBusy: state.busy.includes(row.id), ...(state.copied === row.id ? { isCopied: true as const } : {}) };
   const failure = state.failures[row.id];
   const signedIn = isSignedIn(row, state);
@@ -128,8 +152,10 @@ export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy
   if (row.entry === 'current' && signIn === 'pending') return { ...base, status: 'signing-in', ...signInActions(row, 'sign-in-again') };
   if (row.entry === 'current') {
     const tone = state.arrived.includes(row.id) ? 'live' as const : signedIn ? 'done' as const : undefined;
-    return { ...base, status: state.reached.includes(row.id) ? 'working' : 'connected', ...(tone === undefined ? {} : { tone }), action: 'remove' };
+    if (tone === undefined) return { ...base, status: isBeingChecked(row, state) ? 'checking' : 'unchecked', action: 'remove' };
+    return { ...base, status: state.reached.includes(row.id) ? 'working' : 'connected', tone, action: 'remove' };
   }
+  if (row.id === 'claude-desktop' && state.claudeChatGrant === 'checking' && !base.isBusy) return { ...base, status: 'checking' };
   const removable = row.entry === 'stale' ? { secondary: 'remove' as const } : {};
   if (failure === 'not-installed') return { ...base, status: 'not-installed', action: 'get' };
   if (failure === 'no-server' || row.blocker === 'no-server') return { ...base, status: 'no-server', ...(row.entry === 'stale' ? { action: 'remove' as const } : {}) };
@@ -154,8 +180,8 @@ export function hasAgentApp(state: Pick<AgentAppsState, 'rows' | 'connectedHere'
 }
 
 /** "Ask your agent" stands in for the first project only with an agent app and no subscription. */
-export function showsAskYourAgent(facts: { isOn: boolean; hasSubscription: boolean; isCloudOn: boolean } & Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
-  return facts.isOn && !facts.hasSubscription && hasAgentApp(facts);
+export function showsAskYourAgent(facts: { hasSubscription: boolean; isCloudOn: boolean } & Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
+  return !facts.hasSubscription && hasAgentApp(facts);
 }
 
 function telemetryClient(id: AgentAppId): OutsideAgentClientKind {
@@ -178,11 +204,100 @@ export function noteCopied(id: AgentAppId, forMs: number): void {
   }, forMs);
 }
 
-type SetupStepExtra = { id?: AgentAppId; failure?: AgentAppFailure; error?: OutsideAgentSetupError };
+const SHOWN_AS: Record<AgentAppStatus, OutsideAgentAppShown> = {
+  installed: 'installed',
+  checking: 'unknown',
+  unchecked: 'unknown',
+  connected: 'connected',
+  working: 'connected',
+  'signed-out': 'needs_sign_in',
+  'signing-in': 'needs_sign_in',
+  'sign-in-failed': 'needs_sign_in',
+  'not-installed': 'not_installed',
+  'no-server': 'no_server',
+  stale: 'needs_attention',
+  leftover: 'needs_attention',
+  failed: 'needs_attention',
+  taken: 'needs_attention',
+  'access-kept': 'needs_attention',
+};
 
-export function reportSetupStep(step: OutsideAgentSetupStep, extra: SetupStepExtra = {}): void {
+function agentAppShown(id: AgentAppId, state: AgentAppsState, isCloudOn: boolean): OutsideAgentAppShown {
+  const row = state.rows.find((item) => item.id === id);
+  if (row === undefined) return 'unknown';
+  if (shownAgentApps([row], isCloudOn).length === 0) return 'not_listed';
+  return SHOWN_AS[agentAppView(row, state).status];
+}
+
+const ACCOUNT_SAYS: readonly OutsideAgentAppShown[] = ['installed', 'needs_sign_in', 'connected'];
+
+/** The row may still show what the account last said; telemetry waits for what it says now. */
+function sendAppsShown(entryPoint: OutsideAgentSetupEntryPoint, hasAccountAnswered: boolean): void {
+  const state = useAgentAppsStore.getState();
+  const claudeChat = agentAppShown('claude-desktop', state, flagEnabled('cloudMcp'));
+  const isCloudOn = flagEnabled('cloudMcp');
+  studio().telemetryEvent({
+    event: 'outside_agent_setup_apps_shown',
+    properties: {
+      entry_point: entryPoint,
+      ...(state.connectionFile === undefined ? {} : { has_local_server: state.localUrl !== undefined }),
+      claude_code: agentAppShown('claude-code', state, isCloudOn),
+      codex: agentAppShown('codex', state, isCloudOn),
+      claude_desktop: !hasAccountAnswered && ACCOUNT_SAYS.includes(claudeChat) ? 'unknown' : claudeChat,
+      antigravity: agentAppShown('antigravity', state, isCloudOn),
+    },
+  });
+}
+
+/** `from`: where the press was, for a step that can land after its surface has gone. */
+type SetupStepExtra = { id?: AgentAppId; failure?: AgentAppFailure; error?: OutsideAgentSetupError; from?: OutsideAgentSetupEntryPoint | null };
+
+/** How long an app's steps still belong to the setup the person started, once setup is off the screen. */
+const SETUP_LASTS_MS = 60 * 60_000;
+
+interface StartedSetup {
+  from: OutsideAgentSetupEntryPoint;
+  until: number;
+  /** Started by the prompt for any app, which sets up one of those it could be. */
+  isFromPrompt: boolean;
+}
+
+const started = new Map<AgentAppId, StartedSetup>();
+
+function noteStarted(id: AgentAppId, isFromPrompt = false): void {
   const { entryPoint } = useAgentAppsStore.getState();
-  if (entryPoint !== null) sendSetupStep(entryPoint, step, extra);
+  if (entryPoint !== null) started.set(id, { from: entryPoint, until: Date.now() + SETUP_LASTS_MS, isFromPrompt });
+}
+
+function startedFrom(id: AgentAppId | undefined): OutsideAgentSetupEntryPoint | undefined {
+  const setup = id === undefined ? undefined : started.get(id);
+  return setup !== undefined && Date.now() < setup.until ? setup.from : undefined;
+}
+
+/** The prompt can set up any app with no entry yet, but not Claude chat, which takes no local server. */
+function notePromptStarted(): void {
+  const state = useAgentAppsStore.getState();
+  for (const row of state.rows) {
+    if (row.id !== 'claude-desktop' && row.entry === 'none' && !state.arrived.includes(row.id)) noteStarted(row.id, true);
+  }
+}
+
+function endStarted(id: AgentAppId): void {
+  const isFromPrompt = started.get(id)?.isFromPrompt === true;
+  started.delete(id);
+  if (!isFromPrompt) return;
+  for (const [other, setup] of started) if (setup.isFromPrompt) started.delete(other);
+}
+
+/** A step that lands after its surface has gone reports from where the setup started. */
+export function reportSetupStep(step: OutsideAgentSetupStep, extra: SetupStepExtra = {}): void {
+  if (step === 'prompt_copied') {
+    if (extra.id === undefined) notePromptStarted();
+    else noteStarted(extra.id);
+  }
+  const entryPoint = useAgentAppsStore.getState().entryPoint ?? extra.from ?? startedFrom(extra.id);
+  if (entryPoint !== undefined) sendSetupStep(entryPoint, step, extra);
+  if (step === 'connected' && extra.id !== undefined) endStarted(extra.id);
 }
 
 function sendSetupStep(entryPoint: OutsideAgentSetupEntryPoint, step: OutsideAgentSetupStep, extra: SetupStepExtra = {}): void {
@@ -200,11 +315,14 @@ function sendSetupStep(entryPoint: OutsideAgentSetupEntryPoint, step: OutsideAge
 
 /** A check that throws leaves the last answer standing. */
 async function checkAgentApp(id: AgentAppId): Promise<void> {
+  useAgentAppsStore.setState((state) => ({ checking: [...state.checking, id] }));
   try {
     const signIn = await studio().agentAppsCheck(id);
     useAgentAppsStore.setState((state) => ({ signIns: { ...state.signIns, [id]: signIn }, ...(signIn === 'pending' ? {} : { connecting: without(state.connecting, id) }) }));
   } catch {
     useAgentAppsStore.setState((state) => ({ connecting: without(state.connecting, id) }));
+  } finally {
+    useAgentAppsStore.setState((state) => ({ checking: withoutOne(state.checking, id) }));
   }
 }
 
@@ -214,6 +332,7 @@ const settledAt = new Map<AgentAppId, number>();
 const signInFailedAt = new Map<AgentAppId, number>();
 
 function claudeChatGrantOf(access: Pick<AgentAccessState, 'phase' | 'grants'>): AgentAppsState['claudeChatGrant'] {
+  if (access.phase === 'loading') return 'checking';
   return access.phase !== 'ready' ? 'unknown' : access.grants.some((grant) => agentAppOf(grant.kind) === 'claude-desktop') ? 'granted' : 'none';
 }
 
@@ -320,6 +439,7 @@ function serially<T>(work: () => Promise<T>): Promise<T> {
 
 function inTurn<T>(id: AgentAppId, work: () => Promise<T>): Promise<T | undefined> {
   if (useAgentAppsStore.getState().busy.includes(id)) return Promise.resolve(undefined);
+  surfaces.at(-1)?.reportApps();
   useAgentAppsStore.setState((state) => ({ busy: [...state.busy, id] }));
   return serially(work).finally(() => {
     useAgentAppsStore.setState((state) => ({ busy: state.busy.filter((item) => item !== id), pressed: unpressed(state.pressed, id) }));
@@ -350,6 +470,7 @@ async function act(id: AgentAppId, call: () => Promise<AgentAppResult>): Promise
 }
 
 export async function connectAgentApp(id: AgentAppId, options: { replace?: boolean } = {}): Promise<void> {
+  if (!useAgentAppsStore.getState().busy.includes(id)) noteStarted(id);
   const result = await inTurn(id, async () => {
     reportSetupStep('client_chosen', { id });
     const answer = await act(id, () => studio().agentAppsConnect({ id, ...(options.replace === true ? { replace: true } : {}) }));
@@ -372,6 +493,7 @@ const signInsStarting = new Map<AgentAppId, Promise<void>>();
 
 export async function signInAgentApp(id: AgentAppId): Promise<void> {
   if (useAgentAppsStore.getState().busy.includes(id)) return;
+  noteStarted(id);
   let reported = (): void => {};
   const starting = new Promise<void>((resolve) => {
     reported = resolve;
@@ -402,35 +524,37 @@ async function revokeClaudeChatAccess(): Promise<boolean> {
 }
 
 /** Claude chat's access to the account is revoked before anything here changes, so a failed revoke leaves the row as it was. An account list that can't be read leaves a Claude chat heard here as it was too, since its grant may outlive the remove. */
-async function revokeBeforeRemove(id: AgentAppId): Promise<'revoked' | 'none' | 'failed'> {
+async function revokeBeforeRemove(id: AgentAppId, from: SetupStepExtra['from']): Promise<'revoked' | 'none' | 'failed'> {
   if (id !== 'claude-desktop') return 'none';
-  if (useAgentAppsStore.getState().claudeChatGrant === 'unknown') await loadAgentAccess();
+  if (!['granted', 'none'].includes(useAgentAppsStore.getState().claudeChatGrant)) await loadAgentAccess();
   const grant = claudeChatGrantOf(useAgentAccessStore.getState());
-  if (grant === 'unknown' && useAgentAppsStore.getState().signIns['claude-desktop'] === 'signed-in') {
-    reportSetupStep('remove_failed', { id, failure: 'not-kept' });
+  if (grant !== 'granted' && grant !== 'none' && useAgentAppsStore.getState().signIns['claude-desktop'] === 'signed-in') {
+    reportSetupStep('remove_failed', { id, failure: 'not-kept', from });
     return 'failed';
   }
   if (grant !== 'granted') return 'none';
   useAgentAppsStore.setState({ isClaudeChatRevokeFailed: false });
   const isRevoked = await revokeClaudeChatAccess();
   useAgentAppsStore.setState(isRevoked ? { claudeChatGrant: 'none' } : { isClaudeChatRevokeFailed: true });
-  if (!isRevoked) reportSetupStep('remove_failed', { id, failure: 'not-kept' });
+  if (!isRevoked) reportSetupStep('remove_failed', { id, failure: 'not-kept', from });
   return isRevoked ? 'revoked' : 'failed';
 }
 
 export async function removeAgentApp(id: AgentAppId): Promise<void> {
+  const from = useAgentAppsStore.getState().entryPoint;
   const result = await inTurn(id, async () => {
-    const revoke = await revokeBeforeRemove(id);
+    const revoke = await revokeBeforeRemove(id, from);
     if (revoke === 'failed') return undefined;
     return act(id, () => studio().agentAppsRemove({ id, ...(revoke === 'revoked' ? { wasRevoked: true as const } : {}) }));
   });
   if (result === undefined) return;
   if (!result.ok) {
-    reportSetupStep('remove_failed', { id, failure: result.failure });
+    reportSetupStep('remove_failed', { id, failure: result.failure, from });
     await checkAgentApp(id);
     return;
   }
-  reportSetupStep('removed', { id });
+  reportSetupStep('removed', { id, from });
+  started.delete(id);
   useAgentAppsStore.setState((state) => {
     const signIns = { ...state.signIns };
     delete signIns[id];
@@ -438,23 +562,35 @@ export async function removeAgentApp(id: AgentAppId): Promise<void> {
   });
 }
 
-/** Setup for apps on this computer needs only Onlook's local server; the hosted server's apps join under `cloudMcp`. */
-export function useAgentSetupOn(): boolean {
-  return useFlag('outsideAgentSetup');
+interface SetupSurface {
+  entryPoint: OutsideAgentSetupEntryPoint;
+  /** Once, at whichever comes first: the checks answer, the person presses a row, or setup goes. */
+  reportApps: () => void;
 }
 
-let surfaces: { entryPoint: OutsideAgentSetupEntryPoint }[] = [];
+let surfaces: SetupSurface[] = [];
 
 /** A setup surface showed: the onboarding step, Settings' Agent apps, or Settings opened from the Projects screen's card. Settings can open over the onboarding step, so changes report from the newest surface still showing. */
 export function enterAgentSetup(entryPoint: OutsideAgentSetupEntryPoint): () => void {
-  const surface = { entryPoint };
+  let isReported = false;
+  let hasAccountAnswered = !flagEnabled('cloudMcp');
+  const reportApps = (): void => {
+    if (isReported) return;
+    isReported = true;
+    sendAppsShown(entryPoint, hasAccountAnswered);
+  };
+  const surface = { entryPoint, reportApps };
   surfaces = [...surfaces, surface];
-  useAgentAppsStore.setState({ entryPoint, failures: {} });
+  useAgentAppsStore.setState({ entryPoint, ...(entryPoint === 'onboarding' ? { failures: {} } : {}) });
   reportSetupStep('opened');
-  void refreshAgentApps();
+  void refreshAgentApps().then(async () => {
+    if (!hasAccountAnswered) hasAccountAnswered = await agentAccessAnswered();
+    reportApps();
+  });
   return () => {
     if (!surfaces.includes(surface)) return;
     surfaces = surfaces.filter((item) => item !== surface);
+    reportApps();
     sendSetupStep(entryPoint, 'closed');
     useAgentAppsStore.setState({ entryPoint: surfaces.at(-1)?.entryPoint ?? null });
   };

@@ -18,7 +18,7 @@ export function packagedWindowsProblems(app: string, product: string): string[] 
   const problems: string[] = [];
   const paths = [join(app, `${product}.exe`), join(sdk, 'claude-agent-sdk-win32-x64/claude.exe')];
   if (!loads) problems.push('No Windows terminal module found');
-  else for (const name of ['conpty.node', 'conpty_console_list.node']) paths.push(join(pty, loads, name));
+  else for (const name of ['conpty.node', 'conpty_console_list.node', 'conpty/conpty.dll', 'conpty/OpenConsole.exe']) paths.push(join(pty, loads, name));
   for (const path of paths) {
     if (!existsSync(path)) { problems.push(`Missing Windows executable: ${path}`); continue; }
     const descriptor = openSync(path, 'r');

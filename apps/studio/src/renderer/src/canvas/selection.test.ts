@@ -389,29 +389,29 @@ describe('the ambient frame-selection arm (ONL-2045)', () => {
     );
   });
 
-  it('names an artifact as an artifact, never as an image', () => {
+  it('names a Sample as a sample, never as an image', () => {
     // The agent reads this line and acts on what it says: calling a sketch an image sends it
     // looking for a picture to edit (ONL-2568).
     const sketch = selectedObjects(['a1'], () => ({
-      kind: 'artifact',
+      kind: 'sample',
       name: '',
       label: 'Pricing',
     }));
 
     expect(selectionFrameIdentity([], lookup, sketch)).toBe(
-      'The user currently has the canvas artifact "Pricing" (id a1) selected.',
+      'The user currently has the canvas sample "Pricing" (id a1) selected.',
     );
   });
 
-  it('names an artifact among several selected objects', () => {
+  it('names a Sample among several selected objects', () => {
     const several = selectedObjects(['a1', 'f1'], (id) =>
       id === 'a1'
-        ? { kind: 'artifact', name: '', label: 'Pricing' }
+        ? { kind: 'sample', name: '', label: 'Pricing' }
         : { kind: 'browser', name: 'Desktop', label: 'Desktop' },
     );
 
     expect(selectionFrameIdentity([], lookup, several)).toBe(
-      'The user currently has these canvas objects selected: the artifact "Pricing" (id a1), "Desktop" (id f1).',
+      'The user currently has these canvas objects selected: the sample "Pricing" (id a1), "Desktop" (id f1).',
     );
   });
 
@@ -468,21 +468,21 @@ describe('canvasNodeFacts — the document node the projection reads (ONL-2486)'
   /** A node is named against the set it sits in, and most of these sit alone in theirs. */
   const factsOf = (node: CanvasNode): SelectedNodeFacts | undefined =>
     canvasNodeFacts(node, translate, [node]);
-  const artifact = (id: string, title: string, artifactId: string): CanvasNode => ({
+  const sample = (id: string, title: string, sampleId: string): CanvasNode => ({
     ...box,
     id,
-    kind: 'artifact',
+    kind: 'sample',
     name: '',
-    content: { artifactId, title },
+    content: { sampleId, title },
   });
 
   it('shows the current artifact title alone, keeping the node alias stored but unshown (ONL-2593)', () => {
-    const node = {...artifact('node', 'Old title', 'artifact'), name: 'Local alias'};
+    const node = {...sample('node', 'Old title', 'artifact'), name: 'Local alias'};
     const current = canvasNodeFacts(node, translate, [node], new Map([['artifact', 'New title']]));
     expect(current?.name).toBe('New title');
     expect(current?.label).toBe('New title');
     expect(node.name).toBe('Local alias');
-    expect(node.content).toEqual({artifactId: 'artifact', title: 'Old title'});
+    expect(node.content).toEqual({sampleId: 'artifact', title: 'Old title'});
   });
 
   it('carries a picture stored id and nothing else off the content', () => {
@@ -522,8 +522,8 @@ describe('canvasNodeFacts — the document node the projection reads (ONL-2486)'
   });
 
   it('gives two artifacts sharing a title different chip labels (ONL-2568)', () => {
-    const one = artifact('a1', 'Pricing', ONE_ARTIFACT);
-    const two = artifact('a2', 'Pricing', TWO_ARTIFACT);
+    const one = sample('a1', 'Pricing', ONE_ARTIFACT);
+    const two = sample('a2', 'Pricing', TWO_ARTIFACT);
     const among = [one, two];
 
     const first = canvasNodeFacts(one, translate, among)?.label;
@@ -535,8 +535,8 @@ describe('canvasNodeFacts — the document node the projection reads (ONL-2486)'
   });
 
   it('gives them different labels even when their ids share the tag’s leading characters (ONL-2568)', () => {
-    const one = artifact('a1', 'Pricing', SHARED_ONE_ARTIFACT);
-    const two = artifact('a2', 'Pricing', SHARED_TWO_ARTIFACT);
+    const one = sample('a1', 'Pricing', SHARED_ONE_ARTIFACT);
+    const two = sample('a2', 'Pricing', SHARED_TWO_ARTIFACT);
     const among = [one, two];
 
     const first = canvasNodeFacts(one, translate, among)?.label;
@@ -549,9 +549,9 @@ describe('canvasNodeFacts — the document node the projection reads (ONL-2486)'
   });
 
   it('leaves an artifact chip label plain while no other artifact holds its title', () => {
-    const one = artifact('a1', 'Pricing', ONE_ARTIFACT);
+    const one = sample('a1', 'Pricing', ONE_ARTIFACT);
 
-    expect(canvasNodeFacts(one, translate, [one, artifact('a2', 'Checkout', TWO_ARTIFACT)])?.label).toBe(
+    expect(canvasNodeFacts(one, translate, [one, sample('a2', 'Checkout', TWO_ARTIFACT)])?.label).toBe(
       'Pricing',
     );
   });

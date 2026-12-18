@@ -1,10 +1,34 @@
 import { spawn } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { constants } from 'node:os';
+import { dirname, join } from 'node:path';
 
 interface InstallOptions {
   run?: (command: string[]) => Promise<number>;
   log?: (message: string) => void;
   heartbeatMs?: number;
+  placeTerminal?: () => string | undefined;
+}
+
+/** electron-builder's rebuild empties node-pty's build/Release, and with it the conpty.dll node-pty's own postinstall puts beside conpty.node, where its Windows terminal loads it. */
+export function placeConptyDll(ptyRoot: string, arch: string = process.arch): string | undefined {
+  const release = join(ptyRoot, 'build', 'Release');
+  const versions = join(ptyRoot, 'third_party', 'conpty');
+  if (!existsSync(join(release, 'conpty.node')) || !existsSync(versions)) return undefined;
+  const version = readdirSync(versions).sort().at(-1);
+  if (version === undefined) return undefined;
+  const source = join(versions, version, `win10-${arch}`);
+  const target = join(release, 'conpty');
+  mkdirSync(target, { recursive: true });
+  for (const file of ['conpty.dll', 'OpenConsole.exe']) copyFileSync(join(source, file), join(target, file));
+  return target;
+}
+
+function placeStudioConptyDll(): string | undefined {
+  if (process.platform !== 'win32') return undefined;
+  const fromStudio = createRequire(join(process.cwd(), 'package.json'));
+  return placeConptyDll(dirname(fromStudio.resolve('node-pty/package.json')));
 }
 
 function runCommand(command: string[]): Promise<number> {
@@ -30,6 +54,7 @@ export async function installAppDeps({
   run = runCommand,
   log = (message) => { process.stderr.write(`${message}\n`); },
   heartbeatMs = 10_000,
+  placeTerminal = placeStudioConptyDll,
 }: InstallOptions = {}): Promise<number> {
   const stages = [
     { label: 'Checking/downloading Electron', command: ['install-electron'] },
@@ -55,6 +80,12 @@ export async function installAppDeps({
     } finally {
       clearInterval(timer);
     }
+  }
+  try {
+    const placed = placeTerminal();
+    if (placed !== undefined) log(`[install-app-deps] Placed node-pty's conpty.dll in ${placed}`);
+  } catch (error) {
+    log(`[install-app-deps] Could not place node-pty's conpty.dll; Windows sign-ins in a terminal will fail\n${error instanceof Error ? error.message : String(error)}`);
   }
   return 0;
 }

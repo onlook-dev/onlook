@@ -6,7 +6,7 @@ import { initializeProjectSetup, projectSetupService, resetProjectSetupForTestin
 import { createSetupState, emptyRecord, versionDefinition } from '../project-setup/state.js';
 import { noteServerStart, noteServerStop } from '../server/user-stop.js';
 import { text } from './blank-projects.js';
-import { createRunTools, createServerReport, frameOnPort, offersRunTools, RUN_IN_PLACE, stillRunning, type RunToolPorts } from './run-tools.js';
+import { createRunTools, createServerReport, frameOnPort, offersRunTools, RUN_IN_PLACE, stillRunning, untrackedServerHint, withUntrackedServerHint, type RunToolPorts } from './run-tools.js';
 
 const DEFINITION: ProjectSetupDefinition = {
   prepare: '',
@@ -198,6 +198,33 @@ describe('the run tools', () => {
 
   it('reach a folder shown in place only to report a server, never to save or run a setup', () => {
     expect([...RUN_IN_PLACE]).toEqual(['server_running']);
+  });
+
+  it('send an agent that put a Frame on a server Onlook does not track to report it, by its port (ONL-3535)', () => {
+    const hint = untrackedServerHint('http://localhost:5173/about', new Set([4700]));
+    expect(hint).toContain('server_running');
+    expect(hint).toContain('5173');
+    expect(untrackedServerHint('localhost:5173', new Set())).toContain('5173');
+    expect(untrackedServerHint('5173', new Set())).toContain('5173');
+  });
+
+  it('add the hint only to a create_frame or set_frame_url that worked, for an agent with the run tools, outside a Project Onlook serves (ONL-3535)', () => {
+    const ok = { content: [{ type: 'text', text: 'Onlook added a frame.' }] };
+    const facts = { runTools: true, starterServed: false, tracked: new Set<number>() };
+    const url = 'http://localhost:5173/';
+    const hinted = (tool: string, result: { isError?: boolean; content: unknown[] }, given = facts): boolean => withUntrackedServerHint(tool, result, url, given).content.length > result.content.length;
+    expect(hinted('create_frame', ok)).toBe(true);
+    expect(hinted('set_frame_url', ok)).toBe(true);
+    expect(hinted('move_frame', ok)).toBe(false);
+    expect(hinted('create_frame', { ...ok, isError: true })).toBe(false);
+    expect(hinted('create_frame', ok, { ...facts, runTools: false })).toBe(false);
+    expect(hinted('create_frame', ok, { ...facts, starterServed: true })).toBe(false);
+  });
+
+  it('say nothing about a Frame on a server Onlook tracks, or on a page off this Mac (ONL-3535)', () => {
+    expect(untrackedServerHint('http://127.0.0.1:4700/', new Set([4700]))).toBeUndefined();
+    expect(untrackedServerHint('https://example.com/', new Set())).toBeUndefined();
+    expect(untrackedServerHint(undefined, new Set())).toBeUndefined();
   });
 
   it('find the Frame showing a port on this Mac, by where it is now or where it started', () => {

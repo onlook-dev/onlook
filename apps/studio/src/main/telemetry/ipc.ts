@@ -75,6 +75,7 @@ import {
   CONNECTOR_ACTIONS,
   AGENT_SETUP_CARD_OUTCOMES,
   DISCOVER_CTA_OUTCOMES,
+  OUTSIDE_AGENT_APPS_SHOWN,
   OUTSIDE_AGENT_CLIENT_KINDS,
   OUTSIDE_AGENT_SETUP_ENTRY_POINTS,
   OUTSIDE_AGENT_SETUP_ERRORS,
@@ -109,6 +110,7 @@ import {
   type AgentSetupCardOutcome,
   type DiscoverCtaOutcome,
   type OutsideAgentClientKind,
+  type OutsideAgentAppShown,
   type OutsideAgentSetupEntryPoint,
   type OutsideAgentSetupError,
   type OutsideAgentSetupStep,
@@ -830,6 +832,21 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
         entry_point: entry_point as OutsideAgentSetupEntryPoint,
         ...(client_kind === undefined ? {} : { client_kind: client_kind as OutsideAgentClientKind }),
         ...(error_class === undefined ? {} : { error_class: error_class as OutsideAgentSetupError }),
+      });
+      return;
+    }
+    case 'outside_agent_setup_apps_shown': {
+      if (!isRecord(payload.properties)) return;
+      const { entry_point, has_local_server, claude_code, codex, claude_desktop, antigravity } = payload.properties;
+      if (!(OUTSIDE_AGENT_SETUP_ENTRY_POINTS as readonly unknown[]).includes(entry_point) || (has_local_server !== undefined && typeof has_local_server !== 'boolean')) return;
+      if (![claude_code, codex, claude_desktop, antigravity].every((shown) => (OUTSIDE_AGENT_APPS_SHOWN as readonly unknown[]).includes(shown))) return;
+      capture('outside_agent_setup_apps_shown', {
+        entry_point: entry_point as OutsideAgentSetupEntryPoint,
+        ...(has_local_server === undefined ? {} : { has_local_server }),
+        claude_code: claude_code as OutsideAgentAppShown,
+        codex: codex as OutsideAgentAppShown,
+        claude_desktop: claude_desktop as OutsideAgentAppShown,
+        antigravity: antigravity as OutsideAgentAppShown,
       });
       return;
     }

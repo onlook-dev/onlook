@@ -31,6 +31,7 @@ export interface OnlookState {
   updateRequired?: { clientBuild: number; minimumSupportedBuild: number; message: string };
   teams?: OnlookTeams;
   teamsEnabled?: boolean;
+  shareEnabled?: boolean;
 }
 
 export type TeamRole = 'admin' | 'member';

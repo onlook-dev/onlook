@@ -29,5 +29,5 @@
   "taskManager.part.other": "その他",
   "taskManager.process.pid": "PID {pid}",
   "taskManager.measuring": "計測中…",
-  "taskManager.frame.artifact": "アーティファクト"
+  "taskManager.frame.artifact": "サンプル"
 }

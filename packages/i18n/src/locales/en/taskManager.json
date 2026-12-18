@@ -29,5 +29,5 @@
   "taskManager.part.other": "Other",
   "taskManager.process.pid": "PID {pid}",
   "taskManager.measuring": "Measuring…",
-  "taskManager.frame.artifact": "Artifact"
+  "taskManager.frame.artifact": "Sample"
 }
