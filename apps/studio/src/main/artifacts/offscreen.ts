@@ -14,38 +14,44 @@ export function artifactPreviewPreferences(scale: 1 | 2 = 1): Electron.WebPrefer
   };
 }
 
-export function createOffscreenRenderer(openWindow: (options: Electron.BrowserWindowConstructorOptions) => Electron.BrowserWindow = (options) => new BrowserWindow(options), idleMs = 30_000) {
+export function createOffscreenRenderer(openWindow: (options: Electron.BrowserWindowConstructorOptions) => Electron.BrowserWindow = (options) => new BrowserWindow(options), idleMs = 30_000, isolatedPreferences?: () => Electron.WebPreferences) {
   const renderer = createOffscreenOwner((key) => {
     const window = openWindow({
       width: 1000, height: 625, useContentSize: true, show: false, focusable: false,
       transparent: true, backgroundColor: '#00000000',
-      webPreferences: key === 'text' ? {
+      webPreferences: isolatedPreferences?.() ?? (key === 'text' ? {
         partition: 'studio-preview-text', sandbox: true, contextIsolation: true,
         nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, webSecurity: true,
         disableDialogs: true, backgroundThrottling: false, offscreen: { deviceScaleFactor: 1 },
-      } : artifactPreviewPreferences(key === 'artifact-2x' ? 2 : 1),
+      } : artifactPreviewPreferences(key === 'artifact-2x' ? 2 : 1)),
     });
     markAuxiliaryWindow(window);
-    if (key !== 'text') watchArtifactGuest(window.webContents);
+    if (key !== 'text' && !isolatedPreferences) watchArtifactGuest(window.webContents);
     else window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     return window;
   }, idleMs);
 
-  return async function withOffscreenContents<Result>(key: string, size: { width: number; height: number }, url: string, timeoutMs: number, render: (contents: Electron.WebContents, active: () => boolean) => Promise<Result>): Promise<Result> {
+  return async function withOffscreenContents<Result>(key: string, size: { width: number; height: number }, url: string, timeoutMs: number, render: (contents: Electron.WebContents, active: () => boolean) => Promise<Result>, signal?: AbortSignal): Promise<Result> {
+    signal?.throwIfAborted();
     const deadline = Date.now() + timeoutMs;
     const lease = renderer.acquire(key);
     const window = lease.resource;
     const contents = window.webContents;
-    const active = (): boolean => lease.active() && Date.now() < deadline;
+    const active = (): boolean => !signal?.aborted && lease.active() && Date.now() < deadline;
+    const cancelled = signal && Promise.withResolvers<never>();
+    const cancel = () => cancelled?.reject(signal?.reason);
     let healthy = false;
     const navigate = (event: Electron.Event, destination: string): void => { if (destination !== url) event.preventDefault(); };
-    const frameNavigate = (event: Electron.Event & { isMainFrame: boolean; url: string }): void => { if (event.isMainFrame && event.url !== url) event.preventDefault(); };
+    const frameNavigate = (event: Electron.Event & { isMainFrame: boolean; url: string }): void => {
+      if (event.isMainFrame ? event.url !== url : isolatedPreferences && event.url !== 'about:srcdoc') event.preventDefault();
+    };
     try {
+      signal?.addEventListener('abort', cancel, { once: true });
       contents.on('will-navigate', navigate);
       contents.on('will-redirect', navigate);
       contents.on('will-frame-navigate', frameNavigate);
       window.setContentSize(size.width, size.height);
-      const result = await withArtifactRenderDeadline(
+      const rendering = withArtifactRenderDeadline(
         Promise.resolve().then(() => {
           if (!active()) throw new ImageCaptureError('timeout');
           return render(contents, active);
@@ -55,10 +61,12 @@ export function createOffscreenRenderer(openWindow: (options: Electron.BrowserWi
           if (!active()) throw new ImageCaptureError('timeout');
           return result;
         }), deadline - Date.now());
+      const result = await (cancelled ? Promise.race([rendering, cancelled.promise]) : rendering);
       if (!active()) throw new ImageCaptureError('timeout');
       healthy = true;
       return result;
     } finally {
+      signal?.removeEventListener('abort', cancel);
       contents.removeListener('will-navigate', navigate);
       contents.removeListener('will-redirect', navigate);
       contents.removeListener('will-frame-navigate', frameNavigate);
