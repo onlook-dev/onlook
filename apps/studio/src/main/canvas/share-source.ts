@@ -56,7 +56,10 @@ async function captureBoundCanvasPage(sender: Electron.WebContents, project: str
 }
 
 export async function captureCanvasPage(sender: Electron.WebContents, project: string, docId: string, node: CanvasNode) {
-  return (await captureBoundCanvasPage(sender, project, docId, node))?.page ?? null;
+  const capture = await captureBoundCanvasPage(sender, project, docId, node);
+  if (!capture) return null;
+  const { html, findings, omissions } = capture.page;
+  return { html, findings, omissions };
 }
 
 export function canvasShareSource(sender: Electron.WebContents, project: string, docId: string, node: CanvasNode, owner: AbortSignal): CanvasShareSource {
@@ -82,7 +85,9 @@ export function canvasShareSource(sender: Electron.WebContents, project: string,
     const revision = createHash('sha256').update(JSON.stringify([title, page.html])).digest('hex');
     const result = { ok: true, title, html: page.html, revision, findings: page.findings } as const;
     if (purpose === 'revision') return result;
-    const previewJpeg = await captureSharePreview(page.html, latest.kind === 'sample' ? 'sample' : 'frame', active).catch(() => undefined);
+    const preview = frame?.page.preview;
+    const previewHtml = preview ? `${page.html.slice(0, preview.noticeOffset)}</body></html>` : page.html;
+    const previewJpeg = await captureSharePreview(previewHtml, latest.kind === 'sample' ? 'sample' : 'frame', active, preview).catch(() => undefined);
     if (active.aborted || !await current(true)) return { ok: false, reason: 'stale' };
     return previewJpeg === undefined ? result : { ...result, previewJpeg };
   };
