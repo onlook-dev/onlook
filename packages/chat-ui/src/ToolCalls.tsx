@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Text } from '@astryxdesign/core/Text';
 import type { IconType } from '@astryxdesign/core/Icon';
 import type { ToolCallView } from '@studio/events';
 import { ApprovalRequest, isAwaitingApproval, type RespondToPermission } from './ToolApproval.js';
@@ -97,7 +98,7 @@ export function ToolCalls({
       run = [];
     };
     nodes.forEach((node, i) => {
-      if (node.kind === 'answered' || node.kind === 'dismissed' || node.kind === 'feedback') {
+      if (node.kind === 'answered' || node.kind === 'dismissed' || node.kind === 'feedback' || node.kind === 'share-decision') {
         flush();
         out.push(rows[i]);
       } else run.push(i);
@@ -159,6 +160,11 @@ export function ToolCalls({
         }
         if (node.kind === 'feedback') {
           return <FeedbackSent key={node.key} message={node.message} status={node.status} strings={strings.feedbackSent} />;
+        }
+        if (node.kind === 'share-decision') {
+          return <Text key={node.key} size="sm" color="secondary">
+            {node.outcome === 'deny' ? strings.shareRequest.notShared : strings.shareRequest.withdrawn}
+          </Text>;
         }
         const running = node.status === 'running';
         let row: ReactNode;

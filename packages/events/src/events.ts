@@ -699,6 +699,7 @@ export type FileActivity = { name: 'Write' | 'Edit' | 'Delete'; target: string }
 export interface ToolCallView {
   answeredQuestions?: { questions: Question[]; answers: QuestionAnswers };
   dismissedQuestions?: Question[];
+  shareRequestOutcome?: PermissionOutcome;
   toolCallId: string;
   name: string;
   kind: ToolKind;

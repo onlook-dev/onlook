@@ -490,6 +490,25 @@ describe('tool groups', () => {
 });
 
 describe('the permission round trip', () => {
+  it.each(['deny', 'canceled', 'allow_once'] as const)('keeps a share decision of %s tied to its request', outcome => {
+    const toolName = 'share_canvas_item';
+    const events = log(
+      startTool('share', { name: toolName, kind: 'other', title: 'Share', status: 'in_progress' }),
+      { type: 'permission.requested', requestId: 'older', toolCallId: 'share', toolName, options: OPTIONS },
+      { type: 'permission.requested', requestId: 'current', toolCallId: 'share', toolName, options: OPTIONS },
+      { type: 'permission.resolved', requestId: 'older', toolCallId: 'share', outcome: 'canceled' },
+      { type: 'permission.resolved', requestId: 'current', toolCallId: 'share', outcome },
+      { type: 'tool.end', toolCallId: 'share', status: 'failed' },
+    );
+    const waiting = foldSessionState(events.slice(0, 4));
+    expect(call(waiting, 'share').shareRequestOutcome).toBeUndefined();
+    expect(waiting.awaitingApproval.map(entry => entry.permission?.requestId)).toEqual(['current']);
+    const settled = foldSessionState(events);
+    expect(settled.awaitingApproval).toEqual([]);
+    expect(call(settled, 'share').shareRequestOutcome).toBe(outcome);
+    expect(call(settled, 'share').status).toBe('failed');
+  });
+
   it('goes requested -> awaiting_approval -> resolved -> cleared', () => {
     const events = log(
       startTool('t1', { name: 'Edit', kind: 'edit', title: 'Edit', status: 'in_progress' }),
