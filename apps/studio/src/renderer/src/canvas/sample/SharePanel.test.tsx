@@ -44,3 +44,11 @@ it('distinguishes review, failure, retirement and a disabled link', () => {
   expect(disabled).toContain('Sharing is off for this workspace');
   expect(disabled).not.toContain('Copy link');
 });
+
+it('announces the phase once and keeps the waiting bar decorative', () => {
+  const checking = render({ phase: 'checking' });
+  expect(checking).toContain('role="status" class="canvas-share-announcement">Checking</span>');
+  expect(checking).toContain('aria-hidden="true" data-testid="canvas-share-phase"');
+  expect(checking).toContain('aria-hidden="true" class="canvas-share-progress"');
+  expect(render({ phase: 'needs-review', findings: ['local-address'] })).not.toContain('canvas-share-progress');
+});
