@@ -41,7 +41,7 @@ With the `web-attribution-link` flag off, Onlook sends `web_attribution_candidat
 
 ## Onboarding
 
-`onboarding_screen_shown` and `onboarding_screen_passed` name the screen (`ONBOARDING_SCREENS` in `packages/events/src/onboarding.ts`). A screen counts as shown only while the sign-in prompt isn't covering it. `visit` above 1 means the person came back with Back. `is_first_launch` is the same reading as on `app_opened`.
+`onboarding_screen_shown` and `onboarding_screen_passed` name the screen (`ONBOARDING_SCREENS` in `packages/events/src/onboarding.ts`). A screen counts as shown only while the sign-in prompt isn't covering it. `visit` above 1 means the person came back with Back. `try-it` is "Ask your agent", which takes the place of `import` for a person with an agent app connected and no subscription; it passes on Skip or Continue, with no `choice`. `is_first_launch` is the same reading as on `app_opened`.
 
 `onboarding_survey_answered` carries the question key and an option key from `FOUND_US_OPTIONS`; any other answer sends nothing here. Text typed for "other" goes to the provider with the answer and is never sent as usage data; only `has_detail` records that it exists. The person property `found_us` keeps the first answer. The survey screen appears only when the provider declares the `survey` capability, and answers are recorded only for a signed-in account.
 
