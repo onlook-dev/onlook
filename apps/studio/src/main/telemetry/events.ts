@@ -1253,6 +1253,8 @@ export interface TelemetryEventMap {
     is_first_on_mac?: boolean;
     /** Only on `other`, for the apps `appOf` knows (ONL-3465). */
     client_app?: OutsideAgentClientApp;
+    /** The version the app gave, only when it reads as a release or prerelease number (ONL-3729). */
+    client_version?: string;
     /** `sign_in`: the person allowed this app; `connection_file`: it brought the token Onlook keeps on disk, as the bridge and an agent's own script do. */
     auth: 'sign_in' | 'connection_file';
     /** The random part of the session's id, on its calls too. */
