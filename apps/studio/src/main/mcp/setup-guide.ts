@@ -10,7 +10,7 @@ Most agent apps add a server by URL and then sign in to it. Onlook has no API ke
 
 You can run the Claude Code and Codex commands yourself. The person runs the Hermes one. Whenever the person runs a command, give them the exact one:
 
-- Claude Code: \`claude mcp add --transport http --scope user onlook ${url}\`. It signs in the first time it uses Onlook, or when the person runs \`claude mcp login onlook\` in their own terminal.
+- Claude Code: \`claude mcp add --transport http --scope user onlook ${url}\`. It signs in the first time it uses Onlook, or when the person runs \`claude mcp login onlook\` in their own terminal. A Claude Code session that was already open, yours included, loads the server only after the person types \`/reload-plugins\` (see After adding it).
 - Codex: \`codex mcp add onlook --url ${url}\`. It signs in right away.
 - Hermes Agent: \`hermes mcp add onlook --url ${url} --auth oauth\`. The person runs this in their own terminal, because Hermes needs a terminal to sign in. After they choose Allow in Onlook, Hermes asks in that terminal whether to enable all the tools. They press Enter, and press it again if nothing happens. Hermes saves Onlook only after that answer, even though the browser already says connected. Tell them this before they start. \`hermes mcp list\` shows whether Onlook was saved. Without a terminal, the command stops before the sign-in and saves nothing, but still exits 0. Without \`--auth oauth\`, Hermes asks for an API key, which Onlook doesn't have.
 
@@ -18,7 +18,7 @@ On Windows, in Windows PowerShell 5.1, \`curl\` is another name for \`Invoke-Web
 
 For any other app, add an HTTP (streamable HTTP) MCP server named \`onlook\` at ${url}, with OAuth sign-in. Onlook accepts an app that identifies itself with a client metadata document or registers itself. Its redirect must be on this computer (127.0.0.1 or localhost).
 
-For Claude Code and Codex, the person can instead press Connect under Local agents in Onlook's Settings, which adds Onlook and signs the app in. If Claude Code's sign-in doesn't start within 30 seconds, Connect's row tells the person to type /mcp in Claude Code and sign in to onlook.
+For Claude Code and Codex, the person can instead press Connect under Local agents in Onlook's Settings, which adds Onlook and signs the app in. If Claude Code's sign-in doesn't start within 30 seconds, Connect's row tells the person to type /reload-plugins then /mcp in Claude Code and sign in to onlook.
 
 What the person sees when your app signs in:
 
@@ -56,7 +56,7 @@ If the file is missing or unreadable, stop without changing any settings and ask
 
 Some apps load a new server only in a new conversation or after a restart:
 
-- Claude Code: a new session, or after \`/mcp\`.
+- Claude Code: a new session, or after the person types \`/reload-plugins\`. A session that was open when you added the server, including the one you run in, doesn't list it in \`/mcp\` until then. Tell them to type /reload-plugins then /mcp. Then they pick onlook and sign in.
 - Codex: a new thread.
 - Claude Desktop: after it's quit and reopened.
 - Hermes Agent: a new session, or after the person types \`/reload mcp\`.

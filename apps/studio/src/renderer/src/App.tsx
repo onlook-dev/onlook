@@ -20,6 +20,8 @@ import { CanvasCorner } from './canvas/CanvasCorner.js';
 import { usePanelCover } from './canvas/panelCover.js';
 import { isChromeHidden, isRailHidden, useCanvasStore } from './canvas/store.js';
 import { ExportPanel } from './canvas/sample/ExportPanel.js';
+import { canvasNodeFacts } from './canvas/selection.js';
+import { submitChatPrompt } from './chat/submitRegistry.js';
 import { useExportPanel } from './canvas/sample/exportPanelState.js';
 import { ChatRegion } from './chat/ChatRegion.js';
 import { CodePanelSurface } from './code/CodePanelSurface.js';
@@ -45,6 +47,7 @@ import { useShortcut } from './shortcuts/index.js';
 import { LAYER } from './overlay/layers.js';
 import { useFlag } from './flags/store.js';
 import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
+import { selectStartHold, useProjectSetupStore } from './project-setup/store.js';
 
 const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
@@ -68,6 +71,7 @@ export function App({
   const isExportOpen = useExportPanel((state) => state.isOpen);
   const inPlaceChat = useFlag('in-place-chat');
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
+  const startHold = useProjectSetupStore(selectStartHold);
 
   /* Two ids for one behaviour: the registry is keyed by binding, so its
      conflict guard sees each combo. */
@@ -173,7 +177,7 @@ export function App({
         >
           <RegionErrorBoundary region="canvas">
             <ReactFlowProvider>
-              <CanvasSurface />
+              <CanvasSurface startHold={startHold} />
             </ReactFlowProvider>
           </RegionErrorBoundary>
           <Stack
@@ -260,7 +264,16 @@ export function App({
               <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
                 {isChatOff ? null : <ChatSurface />}
               </div>
-              <ExportPanel />
+              <ExportPanel submitShareFix={async (nodeId, text) => {
+                const doc = useCanvasStore.getState().doc;
+                if (!doc?.nodes[nodeId]) return false;
+                const nodes = Object.values(doc.nodes);
+                const result = await submitChatPrompt({ text, frames: {
+                  selectedFrameIds: [nodeId], frameName: node => doc.nodes[node]?.name,
+                  nodeAt: node => canvasNodeFacts(doc.nodes[node], t, nodes),
+                } });
+                return result.outcome === 'accepted';
+              }} />
             </div>
           </RegionErrorBoundary>
         </HStack>

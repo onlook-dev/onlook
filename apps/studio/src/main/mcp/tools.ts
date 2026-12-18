@@ -68,7 +68,11 @@ import { readOnboardingState } from '../onboarding/state.js';
 import { macFor, telemetryKind, type ClientKind, type Via } from './clients.js';
 import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
-import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type LocalRunToolName, type OfferedToolName, type ToolAnnotations } from './offered.js';
+import { flagOn } from '../flags/index.js';
+import { sendAgentFeedback } from '../report/agent.js';
+import { SEND_FEEDBACK_DESCRIPTION, SEND_FEEDBACK_TITLE, sendFeedbackShape } from '../agent-host/feedback-tool.js';
+import { SEND_FEEDBACK_TOOL_NAME } from '../agent-host/tool-names.js';
+import { isOfferedTool, OFFERED_CANVAS_TOOLS, OUTSIDE_TOOL_NAMES, outsideAnnotations, type LocalRunToolName, type OfferedToolName, type ToolAnnotations } from './offered.js';
 import {
   createRunTools,
   createServerReport,
@@ -947,6 +951,20 @@ export function frontNow(): Front {
   return { kind: 'project', name: active.name, project: active.workspacePath };
 }
 
+function registerFeedbackTool(server: McpServer, via: Via, hooks: ToolHooks): void {
+  if (via !== 'local' || !flagOn('agent-feedback')) return;
+  const { client_kind: client, client_app: app } = hooks.by;
+  const author = { kind: 'outside-agent' as const, ...(client === undefined ? {} : { client }), ...(app === undefined ? {} : { app }) };
+  server.registerTool(
+    SEND_FEEDBACK_TOOL_NAME,
+    { description: SEND_FEEDBACK_DESCRIPTION, inputSchema: sendFeedbackShape, annotations: outsideAnnotations('send_feedback', { title: SEND_FEEDBACK_TITLE }) },
+    counted('send_feedback', hooks, async (args) => {
+      const answer = await sendAgentFeedback(args, author, OUTSIDE_TOOL_NAMES);
+      return answer.ok ? text(answer.text) : refusal(answer.text, answer.reason);
+    }) as never,
+  );
+}
+
 /** `seat` names this agent session's cursor; each session has its own. The hosted catalog is read through a call that passes no `via`, so only an explicit `local` gets the run tools. */
 export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat' | 'by'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via): void {
   const by: OutsideAgentMade = { client_kind: telemetryKind(kind), ...(given.app === undefined ? {} : { client_app: given.app }), via };
@@ -956,6 +974,7 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
   registerCanvasTools(server, hooks, offersRunTools(kind, via));
   if (offersRunTools(kind, via)) registerRunTools(server, hooks, seat);
   registerEmoteTool(server, agent, hooks);
+  registerFeedbackTool(server, via, hooks);
   registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,
     resolve: resolveProject,

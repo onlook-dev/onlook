@@ -243,6 +243,27 @@ describe('registerAttributionLinks with open links', () => {
     expect(prevented).toBe(1);
   });
 
+  it('onlook://show brings Onlook forward from a running copy and nothing else', () => {
+    const app = Object.assign(new EventEmitter(), { isReady: () => true, isPackaged: true, setAsDefaultProtocolClient: () => true });
+    const opens: OpenLinkParams[] = [];
+    let shown = 0;
+    let prevented = 0;
+    registerAttributionLinks(
+      app as unknown as Parameters<typeof registerAttributionLinks>[0],
+      () => { throw new Error('no attribution expected'); },
+      (params) => { opens.push(params); },
+      ['app', 'onlook://show'],
+      () => { shown += 1; },
+    );
+    expect(shown).toBe(0);
+    app.emit('open-url', { preventDefault: () => { prevented += 1; } }, 'onlook://show');
+    app.emit('second-instance', {}, ['app', 'onlook://show']);
+    app.emit('second-instance', {}, ['app', 'onlook://show?utm_source=page']);
+    expect(shown).toBe(2);
+    expect(prevented).toBe(1);
+    expect(opens).toEqual([]);
+  });
+
   it('delivers warm open links from second-instance', () => {
     const app = Object.assign(new EventEmitter(), { isPackaged: true, setAsDefaultProtocolClient: () => true });
     const opens: { params: OpenLinkParams; launch: 'cold' | 'warm' }[] = [];

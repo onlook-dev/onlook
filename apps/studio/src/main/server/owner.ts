@@ -111,12 +111,14 @@ export function verifiesFor(
   identity: ListenerIdentity | undefined,
   entryFolder: string,
   projectRoot?: string,
+  rememberListenerFolder?: (folder: string) => void,
 ): ServerOwnership {
   if (identity?.cwd === undefined) return 'unknown';
-  const where = canonicalPath(identity.cwd);
+  const listenerFolder = canonicalPath(identity.cwd);
   const folder = canonicalPath(entryFolder);
-  if (isContainedIn(where, folder)) return 'ours';
-  const onPathToFolder = projectRoot !== undefined && isContainedIn(where, canonicalPath(projectRoot)) && isContainedIn(folder, where);
+  rememberListenerFolder?.(listenerFolder);
+  if (isContainedIn(listenerFolder, folder)) return 'ours';
+  const onPathToFolder = projectRoot !== undefined && isContainedIn(listenerFolder, canonicalPath(projectRoot)) && isContainedIn(folder, listenerFolder);
   return onPathToFolder ? 'ours' : 'foreign';
 }
 

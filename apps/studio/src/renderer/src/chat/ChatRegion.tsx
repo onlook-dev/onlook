@@ -21,12 +21,13 @@ import { useReviewedProjectConnectors } from './connectors/useReviewedProjectCon
 import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHeight.js';
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
-import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
-import { askedSetupFailure, isInPlaceWorkspace, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
+import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInLineTurn, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
+import { askedSetupFailure, isInPlaceWorkspace, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
 import { useLatestRef } from '../useLatestRef.js';
 import { failedSetupLineKey, narrationFor, usePaintedCreateState } from '../create/projectCreate.js';
 import { hasLiveEntry, useServerStore } from '../server/store.js';
 import { AppRunNotice } from '../server/RunNotice.js';
+import { HeldAgentChoice } from './AgentChoiceNotice.js';
 import { runFeedback } from '../server/runFeedbackStore.js';
 import { selectProjectSetupSnapshot, useProjectSetupStore } from '../project-setup/store.js';
 import { SETUP_STEP_GLYPHS } from './setupStepGlyphs.js';
@@ -76,7 +77,7 @@ import {
   WindowGlyph,
 } from '../icons/glyphs.js';
 import { isRailHidden, useCanvasStore } from '../canvas/store.js';
-import { frameFlowNodes, isLocalUrl } from '../canvas/model.js';
+import { frameFlowNodes } from '../canvas/model.js';
 import { canvasNodeFacts, soleNodeIdNamed } from '../canvas/selection.js';
 import { closeInlineChatCarrying } from '../canvas/useInlineElementChat.js';
 import { t } from '@studio/i18n';
@@ -349,7 +350,7 @@ export function ChatRegion(): React.JSX.Element {
       return;
     }
     if (scheme !== 'http:' && scheme !== 'https:') return;
-    if (isLocalUrl(href)) openLocalLink(href);
+    if (localPort(href) !== null || matchServerPort(useServerStore.getState().entries, href) !== undefined) openLocalLink(href);
     else window.open(href, '_blank', 'noopener,noreferrer');
   }, [workspace?.repoIdentity, flyToFrame, openLocalLink, showToast]);
 
@@ -540,10 +541,16 @@ export function ChatRegion(): React.JSX.Element {
 
   // Nothing to change yet while the canvas is empty on every page (ONL-2744).
   const isStartingFresh = chatCanvas.isEmpty;
+  const startHold = setupSnapshot?.startHold ?? null;
+  const isStartHeld = startHold !== null;
   const strings = useMemo<ChatStrings>(
-    () => chatStrings(agent, harnessId, isStartingFresh),
+    () => {
+      const shown = chatStrings(agent, harnessId, isStartingFresh);
+      // The card over the composer says what to do; a placeholder naming the agent as unavailable would argue with it (ONL-3732).
+      return isStartHeld ? { ...shown, composerPlaceholderDisconnected: '' } : shown;
+    },
     // Not `[]`: the pen's working label names the runtime.
-    [agent, harnessId, isStartingFresh],
+    [agent, harnessId, isStartingFresh, isStartHeld],
   );
 
   const [pendingModel, dispatchModelChoice] = useReducer(reduceOptimisticModel, { kind: 'idle' });
@@ -1178,7 +1185,7 @@ export function ChatRegion(): React.JSX.Element {
   ).state;
 
   const signInWhere = signInPlacement(session.state);
-  const signInTurnId = signInWhere === 'transcript' ? session.state.failedTurn?.turnId : undefined;
+  const signInTurnId = signInLineTurn(session.state, startHold !== null);
   const isSignInBusy = setupInFlight.claude.signIn || setupInFlight.claude.detect || setupInFlight.claude.check;
   const isSignInSetAside = signInTurnId !== undefined && signInSetAsideTurn === signInTurnId && isSetAsideable(signInState);
   const signInPending = signInState.state === 'signing-in' ? t('onboarding.setup.claude.signingIn.title') : signInState.state === 'checking' ? t('onboarding.setup.claude.checking.title') : undefined;
@@ -1188,7 +1195,7 @@ export function ChatRegion(): React.JSX.Element {
     isRejected: session.state.failedTurn?.code === 'credential_rejected',
     isDisabled: isSignInBusy || !canStartSignIn(signInState),
   } : undefined;
-  const signInCard = !isSignInShaped(session.connection) ? undefined : (
+  const signInCard = startHold !== null ? <HeldAgentChoice startHold={startHold} /> : !isSignInShaped(session.connection) ? undefined : (
     <SignInNotice
       state={signInState}
       strings={setupStrings().ui}
@@ -1338,7 +1345,7 @@ export function ChatRegion(): React.JSX.Element {
           notice,
           onConnectionRemedy: runConnectionRemedy,
           connectionRemedyBusy,
-          signIn: { slot: signInCard, placement: signInWhere },
+          signIn: { slot: signInCard, placement: signInWhere, isHold: startHold !== null },
           signInLine,
           isSignInSetAside,
           dismissedNotices,

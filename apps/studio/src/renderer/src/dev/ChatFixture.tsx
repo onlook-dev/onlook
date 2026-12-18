@@ -72,6 +72,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
   composerPlaceholderSkill: 'Add arguments, or send as is',
   approvalPrompt: 'Allow this?',
   questionSheet: { next: 'Next', send: 'Send', dismiss: 'Dismiss', goToQuestion: 'Question {n}', step: '{at} of {total}', ownWords: 'Type response…', dismissedOne: 'Question dismissed', dismissedMany: 'Questions dismissed' },
+  feedbackSent: { running: 'Sending feedback to the Onlook team', done: 'Sent feedback to the Onlook team', failed: 'Feedback may not have been sent' },
   toolAwaitingApproval: 'Needs approval',
   toolAwaitingAnswer: 'Question',
   toolDenied: 'Denied',

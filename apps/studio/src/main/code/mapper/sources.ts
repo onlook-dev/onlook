@@ -37,8 +37,8 @@ export function inlineMapOf(comment: string): string | null {
   }
 }
 
-/** The map's own url. The PAGE names it, and main has no origin and no CORS, so only the Frame's own local origin is admitted (ONL-2563). */
-export function sidecarUrlOf(comment: string, moduleUrl: string): string | null {
+/** The map's own url. The PAGE names it, and main has no origin and no CORS, so only the admitted module's own origin is allowed (ONL-2563). */
+export function sidecarUrlOf(comment: string, moduleUrl: string, ownsPage = loopbackPage): string | null {
   let module: URL;
   let sidecar: URL;
   try {
@@ -48,7 +48,7 @@ export function sidecarUrlOf(comment: string, moduleUrl: string): string | null 
     return null;
   }
   if (sidecar.origin !== module.origin) return null;
-  if (localPort(sidecar.href) === null) return null;
+  if (!ownsPage(module.href) || !ownsPage(sidecar.href)) return null;
   return sidecar.href;
 }
 
@@ -131,7 +131,10 @@ export function originalPositionOf(mapJson: string, position: StackPosition): Or
 export interface SourcesDeps {
   /** Returns the module's or map's text, or null when it could not be had. */
   fetchText: (url: string) => Promise<string | null>;
+  ownsPage?: (url: string) => boolean;
 }
+
+const loopbackPage = (url: string): boolean => localPort(url) !== null;
 
 /** Fetched from the admitted Frame's own origin only, and bounded: a map is JSON, not a download. */
 const MAX_BYTES = 16 * 1024 * 1024;
@@ -159,14 +162,15 @@ export async function resolveThroughMap(
     const path = sourcePathOf(position.url);
     return path === null ? null : { path, line: position.line, column: position.column };
   }
-  if (localPort(position.url) === null) return null;
+  const ownsPage = deps.ownsPage ?? loopbackPage;
+  if (!ownsPage(position.url)) return null;
   const moduleText = await deps.fetchText(position.url);
   if (moduleText === null) return null;
   const comment = mapCommentOf(moduleText);
   if (comment === null) return null;
   const inline = inlineMapOf(comment);
   if (inline !== null) return originalPositionOf(inline, position);
-  const sidecar = sidecarUrlOf(comment, position.url);
+  const sidecar = sidecarUrlOf(comment, position.url, ownsPage);
   if (sidecar === null) return null;
   const mapJson = await deps.fetchText(sidecar);
   return mapJson === null ? null : originalPositionOf(mapJson, position);

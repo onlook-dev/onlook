@@ -119,7 +119,7 @@ import type {
 } from './report.js';
 import type { RunIntent, ServerBookState } from './server.js';
 import type { AgentEmoteEvent, AgentEmoteShown } from './agent-emote.js';
-import type { ProjectSetupAskResult, ProjectSetupSnapshot } from './project-setup.js';
+import type { PreviewSetting, ProjectSetupAskResult, ProjectSetupResult, ProjectSetupSnapshot } from './project-setup.js';
 import type { DevThrowRequest, RendererExceptionReport, RendererTelemetryEvent, ReplaySessionReport, TelemetryConfig } from './telemetry.js';
 import type { RendererLogLine } from './log.js';
 import type { TaskManagerAction, TaskManagerSnapshot } from './task-manager.js';
@@ -166,6 +166,7 @@ export const CHANNELS = {
     previewState: { name: 'preview:state', from: PREVIEW, request: none, response: of<PreviewState | null>(), preview: 'state' },
     projectSetupRead: { name: 'projectSetup:read', from: TAB, scope: 'project', request: none, response: of<ProjectSetupSnapshot>(), tab: 'projectSetupRead' },
     projectSetupAsk: { name: 'projectSetup:ask', from: TAB, scope: 'project', request: none, response: of<ProjectSetupAskResult>(), tab: 'projectSetupAsk' },
+    projectSetupPreviewUrl: { name: 'projectSetup:preview-url', from: TAB, scope: 'project', request: one<{ serverId: string; expectedRevision: string; preview: PreviewSetting }>(), response: of<ProjectSetupResult>(), tab: 'projectSetupPreviewUrl' },
     onlookState: { name: 'onlook:state', from: TAB, request: none, response: of<OnlookState>(), tab: 'onlookState' },
     onlookSignOut: { name: 'onlook:sign-out', from: TAB, request: none, response: of<OnlookActionResult>(), tab: 'onlookSignOut' },
     onlookSignIn: { name: 'onlook:sign-in', from: TAB, request: one<OnlookSignInMethod>(), response: of<OnlookActionResult>(), tab: 'onlookSignIn' },
@@ -204,7 +205,9 @@ export const CHANNELS = {
     artifactTextSave: { name: 'artifact:text-save', from: TAB, scope: 'project', request: one<import('./artifacts.js').ArtifactTextSaveRequest>(), response: of<import('./artifacts.js').ArtifactTextSaveResult>(), tab: 'artifactTextSave' },
     artifactExport: { name: 'artifact:export', from: TAB, scope: 'project', request: one<import('./artifacts.js').ArtifactExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'artifactExport' },
     canvasExportImage: { name: 'canvas:export-image', from: TAB, scope: 'project', request: one<import('./artifacts.js').CanvasImageExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'canvasExportImage' },
-    canvasShare: { name: 'canvas:share', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<boolean>(), tab: 'canvasShare' },
+    canvasShare: { name: 'canvas:share', from: TAB, scope: 'project', request: one<{ nodeId: string; requestId: string }>(), response: of<import('./canvas-share.js').CanvasShareView | null>(), tab: 'canvasShare' },
+    canvasShareCommand: { name: 'canvas:share-command', from: TAB, scope: 'project', request: one<{ requestId: string; command: import('./canvas-share.js').ShareCommand | 'close' | 'copy' | 'refresh' }>(), response: of<boolean>(), tab: 'canvasShareCommand' },
+    canvasShareSignIn: { name: 'canvas:share-sign-in', from: TAB, scope: 'project', request: one<{ requestId: string; method: OnlookSignInMethod }>(), response: of<OnlookActionResult>(), tab: 'canvasShareSignIn' },
     canvasCapturePage: { name: 'canvas:capture-page', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<import('./canvas.js').CapturedFramePage | null>(), tab: 'canvasCapturePage' },
     canvasFrameAttach: { name: 'canvas:frame-attach', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<{ url: string } | null>(), tab: 'canvasFrameAttach' },
     canvasFrameReady: { name: 'canvas:frame-ready', from: TAB, scope: 'project', request: one<{ nodeId: string; webContentsId: number }>(), response: of<FrameDestinationReadiness>(), tab: 'canvasFrameReady' },
@@ -476,6 +479,7 @@ export const CHANNELS = {
     settingsChanged: { name: 'settings:changed', payload: of<SettingsState>(), tab: 'onSettingsChanged' },
     gitStatusChanged: { name: 'git-status:changed', payload: of<GitStatusChange>(), tab: 'onGitStatusChanged' },
     canvasUpdate: { name: 'canvas:update', payload: of<CanvasUpdate>(), tab: 'onCanvasUpdate' },
+    canvasShareState: { name: 'canvas:share-state', payload: of<import('./canvas-share.js').CanvasShareView>(), tab: 'onCanvasShareState' },
     canvasRejected: { name: 'canvas:rejected', payload: of<CanvasRejection>(), tab: 'onCanvasRejected' },
     canvasFrameQuotes: { name: 'canvas:frameQuotes', payload: of<CanvasFrameQuotes>(), tab: 'onCanvasFrameQuotes' },
     agentEmote: { name: 'agent:emote', payload: of<AgentEmoteEvent>(), tab: 'onAgentEmote' },

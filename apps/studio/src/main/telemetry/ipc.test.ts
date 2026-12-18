@@ -609,6 +609,7 @@ describe('receiveRendererTelemetry', () => {
     receiveRendererTelemetry({ event: 'onboarding_screen_passed', properties: { screen: 'found', is_first_launch: false } } as unknown as RendererTelemetryEvent);
     receiveRendererTelemetry({ event: 'onboarding_screen_shown', properties: { screen: 'machine', visit: 2 } });
     receiveRendererTelemetry({ event: 'onboarding_screen_passed', properties: { screen: 'import', choice: 'blank' } });
+    receiveRendererTelemetry({ event: 'onboarding_screen_passed', properties: { screen: 'try-it' } });
     for (const properties of [
       { screen: 'pricing', visit: 1 },
       { screen: 'agent', visit: 0 },
@@ -628,6 +629,7 @@ describe('receiveRendererTelemetry', () => {
       { event: 'onboarding_screen_passed', screen: 'found', visit: undefined, choice: undefined, is_first_launch: true },
       { event: 'onboarding_screen_shown', screen: 'machine', visit: 2, choice: undefined, is_first_launch: true },
       { event: 'onboarding_screen_passed', screen: 'import', visit: undefined, choice: 'blank', is_first_launch: true },
+      { event: 'onboarding_screen_passed', screen: 'try-it', visit: undefined, choice: undefined, is_first_launch: true },
     ]);
     expect(JSON.stringify(sent)).not.toContain('private');
   });

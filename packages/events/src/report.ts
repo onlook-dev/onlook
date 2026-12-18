@@ -26,7 +26,21 @@ export interface ReportImage {
   bytes: Uint8Array;
 }
 
-export interface ReportProviderRequest extends ReportSubmitRequest {
+/** Who wrote a report an agent sent once the person agreed in its chat, and on what machine. Main fills it in; the agent never does (ONL-3737). */
+export interface AgentReportFacts {
+  kind: 'onlook-agent' | 'outside-agent';
+  harness?: 'claude' | 'codex';
+  client?: string;
+  app?: string;
+  aboutTool?: string;
+  os: string;
+  osVersion: string;
+  arch: string;
+}
+
+export interface ReportProviderRequest extends Omit<ReportSubmitRequest, 'entryPoint'> {
+  entryPoint: ReportEntryPoint | 'agent';
+  agent?: AgentReportFacts;
   installId: string;
   launchId: string;
   sessionId?: string;

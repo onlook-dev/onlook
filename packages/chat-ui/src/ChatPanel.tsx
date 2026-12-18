@@ -162,6 +162,8 @@ export interface ChatPanelProps {
   onConnectionRemedy?: (remedy: ConnectionRemedy) => void;
   connectionRemedyBusy?: ConnectionRemedy;
   signInSlot?: ReactNode;
+  /** The slot explains a held start, so it shows whatever the connection's state, not only a Claude sign-in (ONL-3732). */
+  isSignInHold?: boolean;
   notificationSlot?: ReactNode;
   signInPlacement?: SignInPlacement;
   strings: ChatStrings;
@@ -492,6 +494,7 @@ export function ChatPanel({
   notice,
   connection,
   signInSlot,
+  isSignInHold = false,
   notificationSlot,
   signInPlacement = 'band',
   onConnectionRemedy,
@@ -623,7 +626,7 @@ export function ChatPanel({
     }),
     [failureContext, rowHarness, onSwitchAgent, onOpenBilling, isAgentSwitching],
   );
-  const surface = connectionSurface(connection, signInSlot !== undefined, dismissedVerdict, connectionRemedyBusy !== undefined);
+  const surface = connectionSurface(connection, signInSlot !== undefined, dismissedVerdict, connectionRemedyBusy !== undefined, isSignInHold);
   const signInHere = surface === 'card';
   const isConnectionBannerShown = surface === 'banner';
   const isEmpty = state.items.length === 0;

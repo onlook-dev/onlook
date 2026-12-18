@@ -16,6 +16,7 @@ import { fill } from './fill.js';
 import { ImageThumbnail, type ResolveImage } from './ImageThumbnail.js';
 import { AnsweredQuestions } from './AnsweredQuestions.js';
 import { DismissedQuestions } from './DismissedQuestions.js';
+import { FeedbackSent } from './FeedbackSent.js';
 import { asksQuestion } from '@studio/events';
 import type { ChatStrings } from './strings.js';
 import type { ToolFrameLinks } from './tool-rows/types.js';
@@ -98,7 +99,7 @@ export function ToolCalls({
       run = [];
     };
     nodes.forEach((node, i) => {
-      if (node.kind === 'answered' || node.kind === 'dismissed') {
+      if (node.kind === 'answered' || node.kind === 'dismissed' || node.kind === 'feedback') {
         flush();
         out.push(rows[i]);
       } else run.push(i);
@@ -157,6 +158,9 @@ export function ToolCalls({
         }
         if (node.kind === 'dismissed') {
           return <DismissedQuestions key={node.key} toolCallId={node.key} questions={node.questions} strings={strings.questionSheet} />;
+        }
+        if (node.kind === 'feedback') {
+          return <FeedbackSent key={node.key} message={node.message} status={node.status} strings={strings.feedbackSent} />;
         }
         const running = node.status === 'running';
         let row: ReactNode;

@@ -4,6 +4,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Button } from '@astryxdesign/core/Button';
 import { PREVIEW_TAB_HEIGHT, PREVIEW_TOOLBAR_HEIGHT, normalizeDevUrl, previewUrl, type PreviewAction, type PreviewState } from '@studio/events';
 import { t } from '@studio/i18n';
+import { startHoldLine } from '../../agent/startHold.js';
 import type { AddressEdit } from '../../address.js';
 import { BackIcon, ForwardIcon, OpenExternalIcon, ReloadIcon } from '../../icons/glyphs.js';
 import { PreviewPlay, TabCloseGlyph } from '../tabs/TabGlyphs.js';
@@ -60,6 +61,7 @@ export function Preview({ state, onAction }: PreviewProps): React.JSX.Element {
       {state.phase === 'failed' && <section className="preview-error" role="alert">
         <h1>{t('frame.preview.failed')}</h1>
         <p>{t('frame.preview.failedDetail')}</p>
+        {state.startHold !== undefined && <p data-testid="preview-start-held">{t(startHoldLine(state.startHold))}</p>}
         <div className="preview-error-actions">
           {(state.recovery === 'both' || state.recovery === 'start') && <Button size="sm" variant="secondary" label={t('frame.preview.startApp')} onClick={() => onAction({ kind: 'start-app' })} />}
           {state.recovery !== 'start' && <Button size="sm" variant="secondary" label={t('frame.nav.reload')} onClick={() => onAction({ kind: 'reload' })} />}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { connectionSurface, connectionVerdict, isSignInShaped, signInPlacement } from './connectionSurface.js';
+import { connectionSurface, connectionVerdict, isSignInShaped, signInLineTurn, signInPlacement } from './connectionSurface.js';
 
 describe('what answers a connection (ONL-2187)', () => {
   test('a usable connection answers with nothing', () => {
@@ -22,6 +22,12 @@ describe('what answers a connection (ONL-2187)', () => {
   test('codex signed out keeps the banner — the card drives Claude’s sign-in only', () => {
     expect(isSignInShaped({ status: 'unauthenticated', harness: 'codex' })).toBe(false);
     expect(connectionSurface({ status: 'unauthenticated', harness: 'codex' }, true, undefined)).toBe('banner');
+  });
+
+  test('a held start takes the card for any agent, and gives way once the agent connects (ONL-3732)', () => {
+    expect(connectionSurface({ status: 'unauthenticated', harness: 'codex' }, true, undefined, false, true)).toBe('card');
+    expect(connectionSurface({ status: 'cli_missing', harness: 'claude' }, true, undefined, false, true)).toBe('card');
+    expect(connectionSurface({ status: 'ok' }, true, undefined, false, true)).toBe('none');
   });
 
   test('states a sign-in cannot fix keep the banner, and keep their dismissal', () => {
@@ -68,5 +74,21 @@ describe('where the card sits (ONL-2187)', () => {
   test('a refused credential that raised the card answers its turn in place, as a sign-out does (ONL-2903)', () => {
     expect(signInPlacement({ failedTurn: { turnId: 't1', code: 'credential_rejected' } })).toBe('transcript');
     expect(signInPlacement({ failedTurn: { turnId: 't1', code: 'unknown' } })).toBe('band');
+  });
+});
+
+describe('the stop line of a held start (ONL-3732)', () => {
+  const signedOut = { failedTurn: { turnId: 't1', code: 'unauthenticated' } };
+
+  test('the failed start turn drops its sign-in line while the start is held', () => {
+    expect(signInLineTurn(signedOut, true)).toBeUndefined();
+  });
+
+  test('the line comes back once the hold clears', () => {
+    expect(signInLineTurn(signedOut, false)).toBe('t1');
+  });
+
+  test('a failure a sign-in cannot fix never had the line, held or not', () => {
+    expect(signInLineTurn({ failedTurn: { turnId: 't2', code: 'rate_limit_error' } }, false)).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 import { handle } from '../ipc/bridge.js';
-import { IPC_INVOKE, reportImageError, REPORT_IMAGE_MAX_EDGE, REPORT_IMAGE_MAX_PIXELS, type ReportSubmitOutcome, type ReportProviderRequest, type ReportFiled, type ReportImage, type StudioIdentity } from '@studio/events';
+import { IPC_INVOKE, reportImageError, REPORT_IMAGE_MAX_EDGE, REPORT_IMAGE_MAX_PIXELS, type AgentReportFacts, type ReportLane, type ReportSubmitOutcome, type ReportProviderRequest, type ReportFiled, type ReportImage, type StudioIdentity } from '@studio/events';
 import { hasOnlookSession } from '../cloud/access.js';
 import { log } from '../log/index.js';
 import { readIdentity } from '../identity/store.js';
@@ -21,7 +21,7 @@ export interface ReportDeps {
   identity: () => StudioIdentity | null;
   now: () => number;
   provider?: () => Promise<((request: ReportProviderRequest) => Promise<ReportFiled>) | undefined>;
-  context?: () => Omit<ReportProviderRequest, 'message' | 'lane' | 'entryPoint' | 'image'> | undefined;
+  context?: () => Omit<ReportProviderRequest, 'message' | 'lane' | 'entryPoint' | 'image' | 'agent'> | undefined;
   imageSize?: (bytes: Uint8Array) => { width: number; height: number } | null;
 }
 
@@ -50,18 +50,29 @@ const OUTCOME_OF: Record<DurableOutcome, ReportSubmitOutcome> = {
   lost: { kind: 'refused', reason: 'lost' },
 };
 
-export async function submitReport(
-  request: unknown,
+export function submitReport(request: unknown, deps: ReportDeps = liveDeps): Promise<ReportSubmitOutcome> {
+  return submit(request, deps);
+}
+
+/** A report an agent sends once the person agreed in its chat, filed like the form's (ONL-3737). */
+export function submitAgentReport(
+  report: { lane: ReportLane; message: string },
+  agent: AgentReportFacts,
   deps: ReportDeps = liveDeps,
 ): Promise<ReportSubmitOutcome> {
+  return submit({ lane: report.lane, entryPoint: 'agent', message: report.message }, deps, agent);
+}
+
+async function submit(request: unknown, deps: ReportDeps, agent?: AgentReportFacts): Promise<ReportSubmitOutcome> {
   const installId = deps.installId();
   if (installId === undefined) return { kind: 'refused', reason: 'disabled' };
-  const composed = composeReport(request, installId, deps.identity());
+  const composed = composeReport(request, installId, deps.identity(), agent?.kind ?? 'form');
   if (!composed.ok) return { kind: 'refused', reason: composed.reason };
   const provider = await deps.provider?.();
   const submitted = request as { image?: unknown };
   const now = deps.now();
-  if (taken >= REPORTS_PER_LAUNCH || (lastTakenAt !== undefined && now - lastTakenAt < MIN_REPORT_INTERVAL_MS)) {
+  const spaced = agent === undefined;
+  if (taken >= REPORTS_PER_LAUNCH || (spaced && lastTakenAt !== undefined && now - lastTakenAt < MIN_REPORT_INTERVAL_MS)) {
     return { kind: 'refused', reason: 'too-many' };
   }
   let image: ReportImage | undefined;
@@ -81,13 +92,13 @@ export async function submitReport(
   // Reserved before the await: two in flight otherwise both read the same count.
   const released = { taken, lastTakenAt };
   taken += 1;
-  lastTakenAt = now;
+  if (spaced) lastTakenAt = now;
   if (provider !== undefined) {
     try {
       const context = deps.context?.();
       if (context === undefined) throw new Error('report context unavailable');
       const result = await provider({ ...context, lane: composed.properties.lane, entryPoint: composed.properties.entry_point,
-        message: composed.properties.message, ...(image === undefined ? {} : { image }) });
+        message: composed.properties.message, ...(image === undefined ? {} : { image }), ...(agent === undefined ? {} : { agent }) });
       if (typeof result?.identifier !== 'string' || result.identifier.length === 0 || typeof result.url !== 'string'
         || !URL.canParse(result.url) || new URL(result.url).protocol !== 'https:') {
         throw new ReportSubmissionError('delivery-unknown');
@@ -103,7 +114,7 @@ export async function submitReport(
       const reason = error instanceof ReportSubmissionError ? error.reason : 'send-failed';
       if (reason !== 'delivery-unknown') {
         taken -= 1;
-        if (lastTakenAt === now) lastTakenAt = released.lastTakenAt;
+        if (spaced && lastTakenAt === now) lastTakenAt = released.lastTakenAt;
       }
       return { kind: 'refused', reason };
     }

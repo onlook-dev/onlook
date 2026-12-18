@@ -25,6 +25,7 @@ import { frameMirror } from '../canvas/mirror.js';
 import { identifyComponent, readComponentMap } from './mapper/identify.js';
 import { mapSelection } from './mapper/pipeline.js';
 import { fetchTextFromFrame } from './mapper/sources.js';
+import { projectOwnsPage } from '../server/book.js';
 
 function identify(req: CodeIdentifyRequest): Promise<CodeIdentifyResult> {
   return identifyComponent(
@@ -34,7 +35,7 @@ function identify(req: CodeIdentifyRequest): Promise<CodeIdentifyResult> {
 }
 
 export function mapElementSource(worktree: string, request: CodeMapRequest): Promise<CodeMapResult> {
-  return mapSelection({ worktree, identify, fetchText: fetchTextFromFrame, search: (query) => searchCode(worktree, { query }) }, request);
+  return mapSelection({ worktree, identify, fetchText: fetchTextFromFrame, ownsPage: (url) => projectOwnsPage(worktree, url), search: (query) => searchCode(worktree, { query }) }, request);
 }
 
 const unaddressable = { ok: false, decline: 'unaddressable' } as const;

@@ -1,0 +1,83 @@
+.canvas-share-body {
+  overflow: clip;
+  overflow-clip-margin: 2px;
+  transition: block-size 220ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+.canvas-share-body-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+}
+
+.canvas-share-body-content:has(> :not([inert])) { padding-block-start: var(--spacing-2); }
+.canvas-share-fade { min-width: 0; }
+
+.canvas-share-card {
+  box-sizing: content-box;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  overflow: hidden;
+}
+.canvas-share-card-content {
+  position: relative;
+}
+.canvas-share-audience { min-height: 30px; }
+
+.canvas-share-url, .canvas-share-strip, .canvas-share-findings {
+  padding-inline: var(--spacing-2);
+  padding-block: var(--spacing-2);
+}
+.canvas-share-url, .canvas-share-strip { position: relative; min-height: 34px; }
+
+.canvas-share-strip { border-block-start: 1px solid var(--color-border); }
+.canvas-share-findings { list-style: none; margin: 0; padding-block-start: 0; }
+
+.canvas-share-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.canvas-share-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-text-gray);
+}
+
+.canvas-share-dot[data-tone="success"] { background: var(--color-success); }
+.canvas-share-dot[data-tone="warning"] { background: var(--color-warning); }
+.canvas-share-dot[data-tone="error"] { background: var(--color-error); }
+
+.canvas-share-progress {
+  display: inline-block;
+  width: 78%;
+  height: 12px;
+  vertical-align: middle;
+  border-radius: var(--radius-element);
+  background: linear-gradient(90deg, var(--color-border), var(--color-text-gray), var(--color-border));
+  background-size: 200% 100%;
+  animation: canvas-share-shimmer 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes canvas-share-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
+.canvas-share-actions { position: relative; display: flex; gap: var(--spacing-2); padding-block-start: var(--spacing-1); }
+.canvas-share-actions > .canvas-share-fade { flex: 1 1 0; }
+.canvas-share-actions button { width: 100%; min-width: 0; min-height: 32px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-share-body { transition: none; }
+  .canvas-share-fade { opacity: 1 !important; }
+  .canvas-share-fade[inert] { display: none; }
+  .canvas-share-progress { animation: none; background-size: 100% 100%; }
+}

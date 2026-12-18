@@ -30,7 +30,7 @@ import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
 import { runCli } from './env/cli.js';
 import { registerIdentityHandlers } from './identity/ipc.js';
-import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay, refreshTeamsAvailability } from './cloud/index.js';
+import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay, refreshAccountCapabilities } from './cloud/index.js';
 import { registerImageHandlers } from './images/index.js';
 import { identity as providerIdentity } from '@onlook/cloud-provider';
 import { capabilities } from './cloud/capabilities.js';
@@ -42,6 +42,7 @@ import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
 import { cancelCodexSetupForQuit, checkCodexSetup, registerCodexHost } from './codex/index.js';
+import { noteLocalAgentAppsChanged, noteSetupSettled, observeStartHolds, offerLocalAgentApps } from './project-setup/start-holds.js';
 import { codexAcquisitionFixture } from './codex/acquisition-fixture.js';
 import { registerOnboardingHandlers } from './onboarding/index.js';
 import { registerAppCommandHandlers } from './app-commands/index.js';
@@ -93,9 +94,10 @@ import { appViewPreferences } from './window/preferences.js';
 import { registerTelemetryHandlers } from './telemetry/ipc.js';
 import { broadcastToRenderers } from './tabs/broadcast.js';
 import { createTabHost, tabHost, type TabHost } from './tabs/host.js';
+import { openWorkspaces } from './tabs/views.js';
 import { startOutsideAgentServer } from './mcp/index.js';
 import { endAllAgentVisits } from './mcp/visit-telemetry.js';
-import { registerAgentAppHandlers } from './mcp/agent-app-host.js';
+import { hasLocalSignIns, onLocalSignInsChanged, registerAgentAppHandlers } from './mcp/agent-app-host.js';
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
 import { gpuSwitch } from './env/gpu.js';
@@ -114,7 +116,7 @@ function announceFlags({ flags, turnedOn, failed }: FirstSignedInRead, source: '
   if (turnedOn.length === 0) return;
   log('flags').info('flags turned on', { source, flags: turnedOn.join(',') });
   if (source === 'first-sign-in') capture('flags_turned_on_after_sign_in', { flags: [...turnedOn] });
-  if (turnedOn.includes('teams')) refreshTeamsAvailability();
+  if (turnedOn.includes('teams') || turnedOn.includes('samples-publish')) refreshAccountCapabilities();
   broadcastToRenderers(IPC_EMIT.flagsChanged, flags);
 }
 
@@ -164,7 +166,10 @@ const hasSingleInstanceLock =
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
-  if (capabilities().links) registerAttributionLinks(app, receiveWebAttribution, receiveOpenLink);
+  if (capabilities().links) registerAttributionLinks(app, receiveWebAttribution, receiveOpenLink, process.argv, () => {
+    app.focus({ steal: true });
+    presentPrimaryWindow();
+  });
   app.on('second-instance', () => {
     presentPrimaryWindow();
   });
@@ -491,6 +496,11 @@ void app.whenReady().then(() => {
   // After `app` is ready, which `utilityProcess.fork` requires.
   registerProjectSetup();
   registerServerBook({ starter: registerStarter(), recoveryChanged: worktreePath => tabHost()?.refreshPreviewRecovery(worktreePath) });
+  observeStartHolds(() => {
+    for (const worktreePath of openWorkspaces()) tabHost()?.refreshPreviewRecovery(worktreePath);
+  });
+  offerLocalAgentApps(hasLocalSignIns);
+  onLocalSignInsChanged(noteLocalAgentAppsChanged);
   registerBlankCreateHandlers({
     begin: () => tabHost()?.beginDraftCreation() ?? false,
     finish: () => tabHost()?.setDraftCreating(false),
@@ -499,11 +509,19 @@ void app.whenReady().then(() => {
   registerUpdaterHandlers();
   const codexAcquire = codexAcquisitionFixture();
   registerCodexHost({
-    onState: (state) => noteCodexSetupChanged(state.status),
+    onState: (state) => {
+      noteCodexSetupChanged(state.status);
+      noteSetupSettled('codex', state.status);
+    },
     ...(codexAcquire === undefined ? {} : { acquire: codexAcquire }),
   });
   pinClaudeConfigDirForHost();
-  registerClaudeHost({ onState: (state, meta) => noteClaudeSetupChanged(state, meta) });
+  registerClaudeHost({
+    onState: (state, meta) => {
+      noteClaudeSetupChanged(state, meta);
+      noteSetupSettled('claude', state.status);
+    },
+  });
   registerTelemetryHandlers();
   registerDevErrorHook();
   // Before the agent host, which writes captures into the image store (ONL-1881).

@@ -5,7 +5,7 @@ import { Script } from 'node:vm';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { createArtifactStore } from './store.js';
 import { resetArtifactIndexCache } from './state.js';
-import { exportArtifact } from './export.js';
+import { exportArtifact, shareArtifact } from './export.js';
 import { artifactReferences } from './references.js';
 
 const saved = process.env['STUDIO_STATE_ROOT'];
@@ -15,6 +15,27 @@ afterAll(() => { if (saved === undefined) delete process.env['STUDIO_STATE_ROOT'
 
 it('returns a catalog-mappable code for an unavailable artifact', async () => {
   expect(await exportArtifact(createArtifactStore(), 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa')).toEqual({ok: false, reason: 'missing'});
+});
+
+it('shares the selected Sample page and its dependencies without embedding unrelated files', async () => {
+  const store = createArtifactStore();
+  const created = await store.create({ title: 'Catalog', html: '', bundle: {
+    pages: [{ path: 'pages/catalog.html', name: 'Catalog' }],
+    files: [
+      { path: 'pages/notes.js', bytes: Buffer.from('/* Unpublished notes */') },
+      { path: 'pages/catalog.html', bytes: Buffer.from('<link rel="stylesheet" href="catalog.css"><h1>Catalog</h1>') },
+      { path: 'pages/catalog.css', bytes: Buffer.from('h1 { color: green; }') },
+    ],
+  } });
+  if ('code' in created) throw new Error(created.reason);
+  const shared = await shareArtifact(store, created.id, 'pages/catalog.html', []);
+  expect(shared.ok).toBe(true);
+  if (!shared.ok) return;
+  expect(shared.html).toContain('h1 { color: green; }');
+  expect(shared.html).not.toContain('Unpublished notes');
+  expect(shared.html).not.toContain('pages/notes.js');
+  const local = await exportArtifact(store, created.id);
+  expect(local.ok && local.html).toContain('Unpublished notes');
 });
 
 it('exports team workspace data with ws, rows, news and profile keys without changing its scripts', async () => {

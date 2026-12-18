@@ -3,7 +3,9 @@ import { IPC_EMIT, IPC_INVOKE, type ProjectSetupSnapshot, type ProjectSetupAskRe
 import { applyCanvasOps } from '../canvas/index.js';
 import { createSetupPortMove } from './frames.js';
 import { serverHost } from '../server/index.js';
-import { views, workspaceOf } from '../tabs/views.js';
+import { openWorkspaces, views, workspaceOf } from '../tabs/views.js';
+import { createStartHoldRoute } from './start-hold.js';
+import { observeStartHolds, shownStartHold } from './start-holds.js';
 import { projectShownInPlace, registeredProject } from '../workspace/store.js';
 import { isSessionStreaming, noteSetupReport } from '../workspace/setup-signals.js';
 import { placeFirstFrame } from '../workspace/create-project.js';
@@ -14,13 +16,25 @@ import { t } from '@studio/i18n';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { recordProjectPreviewDiagnostics } from '../workspace/preview-diagnostics.js';
 import { log } from '../log/index.js';
+import { savePreviewUrl } from './preview-settings.js';
+import { portHeldByOtherProject } from '../server/book.js';
+import { projectHarness } from '../agent-host/project-harness.js';
 
 const logger = log('project-setup');
+
+const startHolds = createStartHoldRoute({
+  hold: (cwd, snapshot) => shownStartHold(cwd, snapshot.saved !== null),
+  send: (cwd, snapshot) => views.routeTo(cwd, IPC_EMIT.projectSetupChanged, snapshot),
+  open: openWorkspaces,
+  read: (cwd) => registeredProject(cwd) === undefined ? undefined : projectSetupService().read(cwd),
+});
 
 function initialize(): void {
   initializeProjectSetup({
     allowed: (cwd) => registeredProject(cwd) !== undefined,
-    changed: (cwd, snapshot) => views.routeTo(cwd, IPC_EMIT.projectSetupChanged, snapshot),
+    changed: startHolds.changed,
+    previewChanged: (cwd) => serverHost()?.refreshPreview(cwd),
+    previewBlocked: portHeldByOtherProject,
     runCompleted: (cwd, measurement) => capture('project_setup_run_completed', { ...resolveWorkspaceTelemetryProperties(cwd), ...measurement }, cwd),
     installationChecked: (cwd, reused) => capture('project_setup_installation_checked', { ...resolveWorkspaceTelemetryProperties(cwd), reused }),
     diagnostics: recordProjectPreviewDiagnostics,
@@ -30,7 +44,8 @@ function initialize(): void {
       host: serverHost,
       telemetryProperties: resolveWorkspaceTelemetryProperties,
       noteReport: noteSetupReport,
-      placeFrame: (cwd, port, signal) => placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), port),
+      placeFrame: (cwd, claim, signal) => placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), claim),
+      preview: (cwd, port, folder) => projectSetupService().resolvePreview(cwd, port, folder),
       failure: (kind, reason) => {
         switch (kind) {
           case 'hostUnavailable': return t('projectSetup.failure.hostUnavailable');
@@ -45,11 +60,11 @@ function initialize(): void {
 const askProjectSetup = createProjectSetupAsk({
   read: (cwd) => projectSetupService().read(cwd),
   busy: isSessionStreaming,
+  harness: projectHarness,
   detect: async (cwd) => {
     const project = registeredProject(cwd);
     if (project === undefined) return undefined;
     const { detectionContextFor } = await import('../workspace/detect.js');
-    const { projectHarness } = await import('../agent-host/project-harness.js');
     try {
       const outcome = await detectionContextFor({
         worktree: project.workspacePath, sourcePath: project.sourcePath,
@@ -103,11 +118,21 @@ export function registerProjectSetup(): void {
     workspaceOf,
     registered: (cwd) => registeredProject(cwd) !== undefined,
     inPlace: projectShownInPlace,
-    read: (cwd) => projectSetupService().read(cwd),
+    read: (cwd) => startHolds.dress(cwd, projectSetupService().read(cwd)),
     ask: askProjectSetup,
     noProject,
   });
   // The handlers look the sender up again: they also refuse a Project the registry no longer holds.
   handle(IPC_INVOKE.projectSetupRead, (_project, _request, event) => handlers.read(event.sender.id), () => { throw new Error(noProject()); });
+  observeStartHolds(startHolds.factsChanged);
   handle(IPC_INVOKE.projectSetupAsk, (_project, _request, event) => handlers.ask(event.sender.id), () => ({ ok: false, reason: 'no-project' }));
+  handle(IPC_INVOKE.projectSetupPreviewUrl, (project, request) => {
+    if (projectShownInPlace(project.root)) throw new Error(noProject());
+    const service = projectSetupService();
+    const result = savePreviewUrl(service, project.root, request);
+    if (result.ok) {
+      capture('project_preview_url_saved', { ...resolveWorkspaceTelemetryProperties(project.root), configured: request.preview.kind === 'manual' });
+    }
+    return result;
+  }, () => { throw new Error(noProject()); });
 }

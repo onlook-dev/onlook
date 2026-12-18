@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { canRedoProjectSetup, projectSetupAskKind, type ProjectSetupSnapshot, type StudioBridge } from '@studio/events';
+import { canRedoProjectSetup, projectSetupAskKind, type ProjectSetupSnapshot, type StartHold, type StudioBridge } from '@studio/events';
 import { useServerStore } from '../server/store.js';
 import { runFeedback } from '../server/runFeedbackStore.js';
 import { sessionCovered, useWorkspaceStore } from '../workspace/store.js';
@@ -25,6 +25,10 @@ export const useProjectSetupStore = create<ProjectSetupStore>()(() => ({
 
 export function selectProjectSetupSnapshot(state: ProjectSetupStore): ProjectSetupSnapshot | null {
   return state.read.kind === 'ready' ? state.read.snapshot : null;
+}
+
+export function selectStartHold(state: ProjectSetupStore): StartHold | null {
+  return selectProjectSetupSnapshot(state)?.startHold ?? null;
 }
 
 export function selectProjectSetupReadFailed(state: ProjectSetupStore): boolean {

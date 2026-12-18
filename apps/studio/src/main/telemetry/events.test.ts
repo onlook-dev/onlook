@@ -103,6 +103,7 @@ const PERMITTED: Record<string, string> = {
   message: "the user's own words, which they asked to send",
   'report_submitted.email': 'the reply address on explicitly submitted feedback (ONL-2618)',
   'report_submitted.account_id': 'the verified account on explicitly submitted feedback (ONL-2618)',
+  'report_submitted.author': 'which kind of agent sent a report once the person agreed (ONL-3737)',
   'onboarding_screen_shown.screen': 'an enumerated onboarding screen (ONL-3259)',
   'onboarding_screen_shown.visit': 'showings of one screen in one walk',
   'onboarding_screen_passed.screen': 'an enumerated onboarding screen (ONL-3259)',
@@ -112,6 +113,9 @@ const PERMITTED: Record<string, string> = {
   'onboarding_survey_answered.answer': 'an enumerated survey option key, never the words typed for other (ONL-3259)',
   has_detail: 'a flag: words were typed for other, which never ride',
   'flags_turned_on_after_sign_in.flags': 'enumerated flag keys (ONL-3608)',
+  'project_setup_held.has_local_agent_app': 'a flag: an agent app on this Mac is signed in to Onlook',
+  'project_setup_held.stage': 'the enumerated setup stage, as project_setup_failed names it',
+  'project_setup_held.duration_ms': 'a duration',
 };
 
 // A property whose name carries any of these is content or a measure of it.
@@ -203,11 +207,12 @@ const MAIN_EVENTS: Record<string, readonly string[]> = {
   page_renamed: ['project_id', 'method', 'became_divider'],
   page_deleted: ['project_id', 'method', 'had_nodes', 'confirmed'],
   page_nodes_moved: ['project_id', 'method', 'node_count'],
-  report_submitted: ['filed_by', 'lane', 'entry_point', 'install_id', 'message', 'email', 'account_id'],
+  report_submitted: ['filed_by', 'lane', 'entry_point', 'author', 'install_id', 'message', 'email', 'account_id'],
   onboarding_screen_shown: ['screen', 'visit', 'is_first_launch'],
   onboarding_screen_passed: ['screen', 'choice', 'is_first_launch'],
   onboarding_survey_answered: ['question', 'answer', 'has_detail'],
   flags_turned_on_after_sign_in: ['flags'],
+  project_setup_held: ['project_id', 'harness', 'reason', 'has_local_agent_app', 'stage', 'duration_ms'],
 };
 
 const RENDERER_EVENTS: Record<string, readonly string[]> = {
@@ -330,7 +335,8 @@ describe('what a registered event is allowed to declare (ONL-2486, ONL-2488, ONL
     expect(rows.map((row) => `${row.property}: ${row.type}`)).toEqual([
       "filed_by: 'cloud'",
       "lane: 'bug' | 'feature'",
-      "entry_point: 'menu' | 'canvas' | 'rail'",
+      "entry_point: 'menu' | 'canvas' | 'rail' | 'agent'",
+      "author: 'onlook-agent' | 'outside-agent'",
       'install_id: string',
       'message: string',
       'email: string',

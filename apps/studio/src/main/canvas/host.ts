@@ -841,6 +841,16 @@ export function frameShowsPage(worktreePath: string, frameId: string): boolean {
   return facts !== undefined && frameUnderQuote(facts).kind === 'page';
 }
 
+export function* canvasFrameAddresses(worktreePath: string): Iterable<{ id: string; url: string }> {
+  const doc = host.peek(worktreePath);
+  if (doc === undefined) return;
+  for (const node of Object.values(doc.nodes)) {
+    if (!isBrowserNode(node) || node.content.pendingHomeUrl !== undefined) continue;
+    const facts = frameMirror().peek(doc.docId, node.id);
+    yield { id: node.id, url: facts?.targetUrl ?? facts?.currentUrl ?? node.content.homeUrl };
+  }
+}
+
 export function frameShownOver(worktreePath: string, frameId: string): FrameShown | undefined {
   const facts = frameFactsUnderQuote(worktreePath, frameId);
   if (facts === undefined) return undefined;
