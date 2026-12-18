@@ -1,4 +1,6 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { AnimatePresence, domAnimation, LazyMotion, useIsPresent } from 'motion/react';
+import * as m from 'motion/react-m';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -42,6 +44,31 @@ const ISSUE_KEYS = {
   capture: 'canvas.share.captureFailed', publish: 'canvas.share.publishFailed', update: 'canvas.share.updateFailed', stop: 'canvas.share.stopFailed',
 } as const satisfies Record<ShareIssue, string>;
 
+function ShareFade({ children, ref }: { children: ReactNode; ref?: Ref<HTMLDivElement> }): React.JSX.Element {
+  const present = useIsPresent();
+  return <m.div ref={ref} inert={!present} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16, ease: 'linear' }} className="canvas-share-fade">{children}</m.div>;
+}
+
+function ShareBody({ children, card = false }: { children: ReactNode; card?: boolean }): React.JSX.Element {
+  const body = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const frame = body.current;
+    const inner = content.current;
+    if (frame === null || inner === null) return;
+    const measure = () => {
+      if (inner.getClientRects().length > 0) frame.style.blockSize = `${inner.offsetHeight}px`;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(inner, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, []);
+  return <div ref={body} className={card ? 'canvas-share-body canvas-share-card' : 'canvas-share-body'}>
+    <div ref={content} className={card ? 'canvas-share-card-content' : 'canvas-share-body-content'}>{children}</div>
+  </div>;
+}
+
 export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pending, copied, fixing = false, detailsInitiallyOpen = false, command, fix, viewChat = fix }: {
   isFrame?: boolean;
   snapshot: ShareSnapshot; outOfDate: boolean; pending: boolean; copied: boolean; command(value: ShareCommand | 'copy'): void;
@@ -60,46 +87,61 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
     : snapshot.phase === 'shared' && outOfDate ? t('canvas.share.outOfDate') : t(PHASE_KEYS[snapshot.phase]);
   const tone = issue ? 'error' : snapshot.phase === 'needs-review' || outOfDate ? 'warning' : snapshot.phase === 'shared' ? 'success' : 'neutral';
   const copy = link && <Button size="sm" icon={<Icon icon={ShareLinkIcon} size="sm" color="inherit" />} variant={snapshot.phase === 'shared' && !outOfDate && !issue ? 'primary' : 'secondary'} label={t(copied ? 'canvas.share.copied' : 'canvas.share.copy')} onClick={() => command('copy')} />;
-  return <VStack gap={2} data-testid="canvas-share-panel">
+  const showFrameNote = isFrame && !checked && snapshot.phase !== 'disabled';
+  const showActions = link !== undefined || moving || snapshot.phase === 'needs-review' || snapshot.phase === 'failed';
+  return <VStack gap={0} data-testid="canvas-share-panel">
     <HStack justify="between" align="center" style={{ minHeight: 44 }}>
       <Text>{t('canvas.share.link')}</Text>
       <Switch label={t('canvas.share.link')} isLabelHidden value={checked} isDisabled={pending || toggle === undefined}
         onChange={() => { if (toggle !== undefined) command(toggle); }} />
     </HStack>
-    {isFrame && !checked && snapshot.phase !== 'disabled' && <Text size="sm" color="secondary">{t('canvas.share.visibleData')}</Text>}
-    {checked && <HStack gap={2} align="center" className="canvas-share-audience">
+    <LazyMotion features={domAnimation} strict><ShareBody>
+    <AnimatePresence initial={false} mode="popLayout">
+    {showFrameNote && <ShareFade key="frame-note"><Text size="sm" color="secondary">{t('canvas.share.visibleData')}</Text></ShareFade>}
+    {checked && <ShareFade key="link-card"><VStack gap={2}><HStack gap={2} align="center" className="canvas-share-audience">
       <Icon icon={ShareAudienceIcon} size="sm" color="secondary" />
       <Text size="sm" color="secondary" style={{ flex: 1 }}>{t('canvas.share.audience')}</Text>
       <Icon icon={ChevronDownIcon} size="sm" color="secondary" />
-    </HStack>}
-    {checked && <VStack gap={0} className="canvas-share-card">
+    </HStack>
+    <ShareBody card>
       <div className="canvas-share-url">
-        {link ? <HStack align="center" justify="between"><Text size="sm" data-testid="canvas-share-url" color="secondary" style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{link.url.slice('https://'.length)}</Text>
+        <AnimatePresence initial={false} mode="popLayout">
+        {link ? <ShareFade key={link.url}><HStack align="center" justify="between"><Text size="sm" data-testid="canvas-share-url" color="secondary" style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{link.url.slice('https://'.length)}</Text>
           <IconButton label={t('canvas.share.open')} size="sm" variant="ghost" icon={<Icon icon={OpenExternalIcon} size="sm" color="inherit" />} onClick={() => { window.open(link.url, '_blank', 'noopener'); }} />
-        </HStack>
-          : moving ? <span aria-hidden="true" className="canvas-share-progress" /> : <Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text>}
+        </HStack></ShareFade>
+          : moving ? <ShareFade key="progress"><span aria-hidden="true" className="canvas-share-progress" /></ShareFade> : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
+        </AnimatePresence>
       </div>
       <HStack justify="between" align="center" className="canvas-share-strip">
+        <span role="status" className="canvas-share-announcement">{status}</span>
+        <AnimatePresence initial={false} mode="popLayout">
+        <ShareFade key={`${tone}:${status}`}>
         <HStack gap={2} align="center">
           <span className="canvas-share-dot" data-tone={tone} aria-hidden="true" />
-          <Text size="sm" role="status" data-testid="canvas-share-phase">{status}</Text>
+          <Text size="sm" aria-hidden="true" data-testid="canvas-share-phase">{status}</Text>
         </HStack>
-        {!fixing && (snapshot.phase === 'needs-review' || issue !== undefined) && <Button variant="ghost" size="sm" label={t(detailsOpen ? 'canvas.share.hide' : 'canvas.share.details')}
-          aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)} />}
+        </ShareFade>
+        {!fixing && (snapshot.phase === 'needs-review' || issue !== undefined) && <ShareFade key="details-toggle"><Button variant="ghost" size="sm" label={t(detailsOpen ? 'canvas.share.hide' : 'canvas.share.details')}
+          aria-expanded={detailsOpen} onClick={() => setDetailsOpen(open => !open)} /></ShareFade>}
+        </AnimatePresence>
       </HStack>
-      {!fixing && detailsOpen && snapshot.phase === 'needs-review' && <ul className="canvas-share-findings">
+      <AnimatePresence initial={false} mode="popLayout">
+      {!fixing && detailsOpen && snapshot.phase === 'needs-review' && <ShareFade key={snapshot.findings.join(':')}><ul className="canvas-share-findings">
         {snapshot.findings.map(finding => <li key={finding}><Text size="sm" color="secondary">{t(FINDING_KEYS[finding])}</Text></li>)}
-      </ul>}
-      {detailsOpen && issue && <div className="canvas-share-findings"><Text size="sm" role="alert" color="secondary">{t(ISSUE_KEYS[issue])}</Text></div>}
-    </VStack>}
-    {snapshot.phase === 'disabled' && <Text size="sm" color="secondary">{t('canvas.share.disabledReason')}</Text>}
-    <div className="canvas-share-actions">
-      {copy}
-      {moving && <Button icon={<Spinner size="sm" shade="subtle" />} label={t(PHASE_KEYS[snapshot.phase])} size="sm" isDisabled />}
-      {snapshot.phase === 'needs-review' && <Button icon={<Icon icon={ShareChatIcon} size="sm" color="inherit" />} label={t(fixing ? 'canvas.share.viewChat' : 'canvas.share.fixInChat')} size="sm" variant={fixing ? 'secondary' : 'primary'} isDisabled={!fixing && pending} onClick={fixing ? viewChat : fix} />}
-      {(snapshot.phase === 'failed' || snapshot.phase === 'shared' && issue) && <Button icon={<Icon icon={ReloadIcon} size="sm" color="inherit" />} label={t(COMMAND_KEYS.retry)} size="sm" variant="outline" isDisabled={pending} onClick={() => command(snapshot.phase === 'shared' ? issue === 'stop' ? 'stop' : 'update' : 'retry')} />}
-      {snapshot.phase === 'shared' && !issue && outOfDate && <Button icon={<Icon icon={ReloadIcon} size="sm" color="inherit" />} size="sm" variant="primary" label={t(COMMAND_KEYS.update)} isDisabled={pending} onClick={() => command('update')} />}
-    </div>
+      </ul></ShareFade>}
+      {detailsOpen && issue && <ShareFade key={issue}><div className="canvas-share-findings"><Text size="sm" role="alert" color="secondary">{t(ISSUE_KEYS[issue])}</Text></div></ShareFade>}
+      </AnimatePresence>
+    </ShareBody></VStack></ShareFade>}
+    {snapshot.phase === 'disabled' && <ShareFade key="disabled"><Text size="sm" color="secondary">{t('canvas.share.disabledReason')}</Text></ShareFade>}
+    {showActions && <ShareFade key="actions"><div className="canvas-share-actions"><AnimatePresence initial={false} mode="popLayout">
+      {copy && <ShareFade key="copy">{copy}</ShareFade>}
+      {moving && <ShareFade key={snapshot.phase}><Button icon={<Spinner size="sm" shade="subtle" />} label={t(PHASE_KEYS[snapshot.phase])} size="sm" isDisabled /></ShareFade>}
+      {snapshot.phase === 'needs-review' && <ShareFade key={fixing ? 'view-chat' : 'fix'}><Button icon={<Icon icon={ShareChatIcon} size="sm" color="inherit" />} label={t(fixing ? 'canvas.share.viewChat' : 'canvas.share.fixInChat')} size="sm" variant={fixing ? 'secondary' : 'primary'} isDisabled={!fixing && pending} onClick={fixing ? viewChat : fix} /></ShareFade>}
+      {(snapshot.phase === 'failed' || snapshot.phase === 'shared' && issue) && <ShareFade key="retry"><Button icon={<Icon icon={ReloadIcon} size="sm" color="inherit" />} label={t(COMMAND_KEYS.retry)} size="sm" variant="outline" isDisabled={pending} onClick={() => command(snapshot.phase === 'shared' ? issue === 'stop' ? 'stop' : 'update' : 'retry')} /></ShareFade>}
+      {snapshot.phase === 'shared' && !issue && outOfDate && <ShareFade key="update"><Button icon={<Icon icon={ReloadIcon} size="sm" color="inherit" />} size="sm" variant="primary" label={t(COMMAND_KEYS.update)} isDisabled={pending} onClick={() => command('update')} /></ShareFade>}
+    </AnimatePresence></div></ShareFade>}
+    </AnimatePresence>
+    </ShareBody></LazyMotion>
   </VStack>;
 }
 

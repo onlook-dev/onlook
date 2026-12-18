@@ -163,6 +163,7 @@ export type OutsideAgentTool =
   | 'remove_frames'
   | 'evaluate_in_frame'
   | 'read_frame'
+  | 'read_sample'
   | 'capture_frame'
   | 'undo_canvas'
   | 'redo_canvas'
@@ -173,6 +174,7 @@ export type OutsideAgentTool =
   | 'get_project_setup'
   | 'save_project_setup'
   | 'run_project_setup'
+  | 'send_feedback'
   | 'server_running';
 
 /** Why Onlook did not do what an outside agent's call asked. Each value is set where the refusal is written; none is read back from its text. */
@@ -212,6 +214,8 @@ export type OutsideAgentErrorReason =
   | 'frame_on_other_page'
   /** The script the agent sent threw or couldn't return its result. */
   | 'script_error'
+  /** `send_feedback` reached Onlook's report path and it did not go out. */
+  | 'feedback_not_sent'
   | 'page_not_responding'
   | 'onlook_failed'
   /** A canvas tool other than evaluate, read and capture declined the change. */
@@ -1250,6 +1254,8 @@ export interface TelemetryEventMap {
     is_first_on_mac?: boolean;
     /** Only on `other`, for the apps `appOf` knows (ONL-3465). */
     client_app?: OutsideAgentClientApp;
+    /** The version the app gave, only when it reads as a release or prerelease number (ONL-3729). */
+    client_version?: string;
     /** `sign_in`: the person allowed this app; `connection_file`: it brought the token Onlook keeps on disk, as the bridge and an agent's own script do. */
     auth: 'sign_in' | 'connection_file';
     /** The random part of the session's id, on its calls too. */
@@ -1472,7 +1478,9 @@ export interface TelemetryEventMap {
   report_submitted: {
     filed_by?: 'cloud';
     lane: 'bug' | 'feature';
-    entry_point: 'menu' | 'canvas' | 'rail';
+    entry_point: 'menu' | 'canvas' | 'rail' | 'agent';
+    /** Only on a report an agent sent once the person agreed in its chat (ONL-3737). */
+    author?: 'onlook-agent' | 'outside-agent';
     install_id: string;
     message: string;
     email?: string;

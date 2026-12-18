@@ -4,6 +4,7 @@ import { QUESTION_TOOL, toolKind, toolPresentation } from '../reduce.js';
 import {
   REMOVE_FRAME_TOOL_NAME,
   REMOVE_FRAMES_TOOL_NAME,
+  SEND_FEEDBACK_TOOL_NAME,
   STUDIO_MCP_SERVER,
   UNDO_CANVAS_TOOL_NAME,
 } from '../tool-names.js';
@@ -41,6 +42,7 @@ describe('appServerToolPresentation', () => {
       [REMOVE_FRAME_TOOL_NAME, { frameId: 'f1' }],
       [REMOVE_FRAMES_TOOL_NAME, { frame_ids: ['f1', 'f2'] }],
       [UNDO_CANVAS_TOOL_NAME, {}],
+      [SEND_FEEDBACK_TOOL_NAME, { message: 'The Frame stayed blank.', lane: 'bug' }],
     ];
     for (const [tool, args] of calls) {
       const fromItem = appServerToolPresentation(

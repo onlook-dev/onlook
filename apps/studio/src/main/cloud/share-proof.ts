@@ -1,18 +1,23 @@
 import { proofSwitchOn } from '../diagnostics/gate.js';
 import { shareCommands, type ShareSnapshot } from '@studio/events';
 import type { OnlookClient } from './client.js';
+import type { ShareCapture } from './share-contract.js';
 
 type Share = NonNullable<OnlookClient['shareCanvasItem']>;
 type RecordedShare = Pick<Parameters<Share>[0], 'kind' | 'nodeId'>;
-type ShareFixtureGlobal = typeof globalThis & { __studioShareProof?: { calls(): RecordedShare[]; failNextPublish(): void; disableLink(): void } };
+type CapturedShare = Extract<ShareCapture, { ok: true }>;
+type PublishedPreview = { count: number; revision: string; jpeg?: Uint8Array };
+type ShareFixtureGlobal = typeof globalThis & { __studioShareProof?: { calls(): RecordedShare[]; preview(): PublishedPreview | undefined; failNextPublish(): void; disableLink(): void } };
 
 export function shareFixture(): Share | undefined {
   if (!proofSwitchOn('STUDIO_SHARE_PROOF')) return undefined;
   const calls: RecordedShare[] = [];
+  let publishedPreview: PublishedPreview | undefined;
   let nextPublish: 'succeed' | 'fail' = 'succeed';
   let disableLink: (() => void) | undefined;
   (globalThis as ShareFixtureGlobal).__studioShareProof = {
     calls: () => calls.map((call) => ({ ...call })),
+    preview: () => publishedPreview,
     failNextPublish: () => { nextPublish = 'fail'; },
     disableLink: () => disableLink?.(),
   };
@@ -22,7 +27,7 @@ export function shareFixture(): Share | undefined {
     signal.throwIfAborted();
     const key = JSON.stringify([docId, nodeId]);
     let state: ShareSnapshot = shares.get(key) ?? { phase: 'not-shared' };
-    let reviewed: string | undefined;
+    let reviewed: CapturedShare | undefined;
     let previous: Extract<ShareSnapshot, { phase: 'shared' }> | undefined;
     const listeners = new Set<() => void>();
     const publish = (next: ShareSnapshot) => {
@@ -32,7 +37,7 @@ export function shareFixture(): Share | undefined {
       for (const listener of listeners) listener();
     };
     const hold = () => new Promise<void>(resolve => setTimeout(resolve, 850));
-    const updateLink = async (revision: string) => {
+    const updateLink = async (capture: CapturedShare) => {
       publish(previous ? { phase: 'updating', live: previous } : { phase: 'publishing' });
       await hold();
       if (nextPublish === 'fail') {
@@ -40,7 +45,8 @@ export function shareFixture(): Share | undefined {
         publish(previous ? { ...previous, issue: 'update' } : { phase: 'failed', issue: 'publish' });
         return;
       }
-      publish({ phase: 'shared', url: previous?.url ?? `https://example.test/s/${++nextLink}`, publishedRevision: revision });
+      publish({ phase: 'shared', url: previous?.url ?? `https://example.test/s/${++nextLink}`, publishedRevision: capture.revision });
+      publishedPreview = { count: (publishedPreview?.count ?? 0) + 1, revision: capture.revision, ...(capture.previewJpeg ? { jpeg: capture.previewJpeg } : {}) };
     };
     disableLink = () => {
       if (!signal.aborted && state.phase === 'shared') publish({ phase: 'disabled', reason: 'disabled-by-onlook' });
@@ -66,12 +72,12 @@ export function shareFixture(): Share | undefined {
         const result = await source.capture(signal);
         await hold();
         if (!result.ok) { publish(previous ? { ...previous, issue: 'update' } : { phase: 'failed', issue: 'capture' }); return; }
-        reviewed = result.revision;
+        reviewed = result;
         if (result.findings.length > 0) {
           publish({ phase: 'needs-review', findings: result.findings, ...(previous ? { live: previous } : {}) });
           return;
         }
-        await updateLink(result.revision);
+        await updateLink(result);
       },
     };
   };

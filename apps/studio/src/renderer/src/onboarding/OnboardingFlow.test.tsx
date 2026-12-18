@@ -101,9 +101,9 @@ test('New Draft is disabled while a blank project is already being created', asy
   expect(drafts).toBe(0);
 });
 
-function seedConnectedAgentApp(): void {
+function seedConnectedAgentApp(sent: unknown[] = []): void {
   const row = { id: 'codex' as const, isInstalled: true, entry: 'current' as const };
-  installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in', onboardingProgress: async () => {} });
+  installBridge({ telemetryEvent: (event) => { sent.push(event); }, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in', onboardingProgress: async () => {} });
   useAgentAppsStore.setState({ rows: [row], signIns: { codex: 'signed-in' } });
   seedFlags({ cloudMcp: true });
 }
@@ -150,6 +150,21 @@ test('the outside agent can answer after the subscription connects', async () =>
   await press(view, 'onboarding-continue');
   expect(continues).toBe(1);
 });
+
+for (const [state, button] of [['waiting', 'onboarding-skip'], ['done', 'onboarding-continue']] as const) {
+  test(`"Ask your agent" reports itself, not the first project, and passes once on ${button.slice('onboarding-'.length)} while ${state}`, async () => {
+    const sent: unknown[] = [];
+    seedConnectedAgentApp(sent);
+    const view = await renderFirstProject();
+    if (state === 'done') await act(async () => { useAgentAppsStore.setState({ hasAnyCalled: true, firstCaller: 'codex' }); });
+    await press(view, button);
+    await press(view, button);
+    expect(sent).toEqual([
+      { event: 'onboarding_screen_shown', properties: { screen: 'try-it', visit: 1 } },
+      { event: 'onboarding_screen_passed', properties: { screen: 'try-it' } },
+    ]);
+  });
+}
 
 async function renderAt(startAt: 'agent' | 'agent-apps'): Promise<HTMLDivElement> {
   container = document.createElement('div');

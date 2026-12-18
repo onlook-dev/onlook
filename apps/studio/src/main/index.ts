@@ -167,7 +167,10 @@ const hasSingleInstanceLock =
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
-  if (capabilities().links) registerAttributionLinks(app, receiveWebAttribution, receiveOpenLink);
+  if (capabilities().links) registerAttributionLinks(app, receiveWebAttribution, receiveOpenLink, process.argv, () => {
+    app.focus({ steal: true });
+    presentPrimaryWindow();
+  });
   app.on('second-instance', () => {
     presentPrimaryWindow();
   });

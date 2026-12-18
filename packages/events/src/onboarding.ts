@@ -19,7 +19,7 @@ export interface OnboardingCompletion {
   harness?: HarnessId;
 }
 
-export const ONBOARDING_SCREENS = ['role', 'found', 'agent', 'agent-apps', 'machine', 'import'] as const;
+export const ONBOARDING_SCREENS = ['role', 'found', 'agent', 'agent-apps', 'machine', 'import', 'try-it'] as const;
 export type OnboardingScreen = (typeof ONBOARDING_SCREENS)[number];
 
 /** How the import screen handed off: a folder to copy, a worktree Studio already holds, or a blank project. */

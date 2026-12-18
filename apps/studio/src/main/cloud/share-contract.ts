@@ -8,7 +8,7 @@ export interface CanvasShareTarget {
 }
 
 export type ShareCapture =
-  | { ok: true; title: string; html: string; revision: string; findings: readonly ShareFinding[] }
+  | { ok: true; title: string; html: string; revision: string; findings: readonly ShareFinding[]; previewJpeg?: Uint8Array }
   | { ok: false; reason: 'stale' | 'unavailable' };
 
 export interface CanvasShareSource {

@@ -95,7 +95,7 @@ function guestGlobals(root: FixtureNode[], sheets: unknown[] = []) {
       styleSheets: sheets, adoptedStyleSheets: [], baseURI: PAGE,
       get cookie() { throw new Error('read cookie'); },
     },
-    getComputedStyle: computed, location: { href: PAGE }, URL,
+    getComputedStyle: computed, location: { href: PAGE }, URL, innerWidth: 320, innerHeight: 250,
     get localStorage() { throw new Error('read storage'); },
     get sessionStorage() { throw new Error('read storage'); },
     fetch: () => { throw new Error('made a new request'); },
@@ -103,6 +103,19 @@ function guestGlobals(root: FixtureNode[], sheets: unknown[] = []) {
 }
 
 describe('captureFramePage', () => {
+  it('records the Frame viewport and separates only the generated copy notice from its page', async () => {
+    const test = bench();
+    const globals = guestGlobals([element('aside', [text('Trail information')])]);
+    test.binding.evaluate = async expression => runInNewContext(expression, globals, { timeout: 1_000 });
+    const { html, preview } = await test.capture();
+
+    expect(preview).toMatchObject({ width: 320, height: 250 });
+    const offset = preview!.noticeOffset;
+    expect(html.slice(0, offset)).toContain('<aside>Trail information</aside>');
+    expect(html.slice(0, offset)).not.toContain('Static capture');
+    expect(html.slice(offset)).toContain('Static capture &lt;not interactive&gt;</aside></body></html>');
+  });
+
   it('reads an allowlisted DOM without evaluating control, storage, or cookie values', async () => {
     const input = element('input', [], { width: '100px', border: '1px solid black' });
     Object.defineProperty(input, 'value', { get: () => { throw new Error('read input value'); } });
