@@ -171,6 +171,27 @@ describe('a report an agent sends (ONL-3737)', () => {
     expect(captured[0]).toMatchObject({ entry_point: 'agent', author: 'outside-agent', filed_by: 'cloud' });
   });
 
+  it('files every note the person agreed to, sent together or one right after another', async () => {
+    const { deps, sent } = filing();
+
+    const together = await Promise.all([
+      submitAgentReport({ lane: 'bug', message: 'create_frame left the canvas empty.' }, FACTS, deps),
+      submitAgentReport({ lane: 'feature', message: 'No way to group Frames.' }, FACTS, deps),
+    ]);
+    const after = await submitAgentReport({ lane: 'bug', message: 'set_text did nothing.' }, FACTS, deps);
+
+    expect([...together, after]).toEqual([{ kind: 'filed' }, { kind: 'filed' }, { kind: 'filed' }]);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("leaves the form's own guard against a double submit as it was", async () => {
+    const { deps } = filing();
+
+    await submitAgentReport({ lane: 'bug', message: 'It broke.' }, FACTS, deps);
+    expect(await submitReport(request(), deps)).toEqual({ kind: 'filed' });
+    expect(await submitReport(request(), deps)).toEqual({ kind: 'refused', reason: 'too-many' });
+  });
+
   it('cannot be claimed through the form channel', async () => {
     const { deps, sent } = filing();
 

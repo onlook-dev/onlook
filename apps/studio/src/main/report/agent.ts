@@ -52,7 +52,7 @@ export async function sendAgentFeedback(
   if (typeof message !== 'string' || message.trim().length === 0) return { ok: false, text: `${NOT_SENT} the message is empty.`, reason: 'invalid_input' };
   if (message.trim().length > REPORT_MESSAGE_MAX) return { ok: false, text: `${NOT_SENT} keep the message under ${REPORT_MESSAGE_MAX} characters.`, reason: 'invalid_input' };
   if (!isReportLane(lane)) return { ok: false, text: `${NOT_SENT} lane must be bug or feature.`, reason: 'invalid_input' };
-  const aboutTool = typeof named === 'string' ? bareToolName(named) : named;
+  const aboutTool = named === null || named === '' ? undefined : typeof named === 'string' ? bareToolName(named) : named;
   if (aboutTool !== undefined && (typeof aboutTool !== 'string' || !offeredTools.includes(aboutTool))) {
     return { ok: false, text: `${NOT_SENT} about_tool isn't the name of a tool Onlook offers you. Give the tool's name or leave it out when the problem isn't one tool.`, reason: 'invalid_input' };
   }

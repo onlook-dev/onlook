@@ -71,7 +71,8 @@ async function submit(request: unknown, deps: ReportDeps, agent?: AgentReportFac
   const provider = await deps.provider?.();
   const submitted = request as { image?: unknown };
   const now = deps.now();
-  if (taken >= REPORTS_PER_LAUNCH || (lastTakenAt !== undefined && now - lastTakenAt < MIN_REPORT_INTERVAL_MS)) {
+  const spaced = agent === undefined;
+  if (taken >= REPORTS_PER_LAUNCH || (spaced && lastTakenAt !== undefined && now - lastTakenAt < MIN_REPORT_INTERVAL_MS)) {
     return { kind: 'refused', reason: 'too-many' };
   }
   let image: ReportImage | undefined;
@@ -91,7 +92,7 @@ async function submit(request: unknown, deps: ReportDeps, agent?: AgentReportFac
   // Reserved before the await: two in flight otherwise both read the same count.
   const released = { taken, lastTakenAt };
   taken += 1;
-  lastTakenAt = now;
+  if (spaced) lastTakenAt = now;
   if (provider !== undefined) {
     try {
       const context = deps.context?.();
@@ -113,7 +114,7 @@ async function submit(request: unknown, deps: ReportDeps, agent?: AgentReportFac
       const reason = error instanceof ReportSubmissionError ? error.reason : 'send-failed';
       if (reason !== 'delivery-unknown') {
         taken -= 1;
-        if (lastTakenAt === now) lastTakenAt = released.lastTakenAt;
+        if (spaced && lastTakenAt === now) lastTakenAt = released.lastTakenAt;
       }
       return { kind: 'refused', reason };
     }

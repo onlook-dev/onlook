@@ -48,6 +48,17 @@ describe('send_feedback', () => {
     expect(sent).toEqual([]);
   });
 
+  it('sends with no tool named when about_tool comes as null or an empty string', async () => {
+    for (const empty of [null, '']) {
+      const { deps, sent } = rig();
+
+      const answer = await sendAgentFeedback({ message: 'It broke.', lane: 'bug', about_tool: empty }, OUTSIDE, TOOLS, deps);
+
+      expect(answer.ok).toBe(true);
+      expect(sent[0]?.facts).not.toHaveProperty('aboutTool');
+    }
+  });
+
   it("takes a tool name as the agent app lists it, with its server's prefix, and records the bare name", async () => {
     for (const named of ['mcp__onlook__create_frame', 'mcp__claude_ai_Onlook__create_frame']) {
       const { deps, sent } = rig();
