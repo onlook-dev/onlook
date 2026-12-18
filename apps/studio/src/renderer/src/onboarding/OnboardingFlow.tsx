@@ -90,7 +90,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     if (showMachine) setMachineShown(true);
   }, [showMachine]);
   const isBehindSignIn = useContext(BlockedWindowBarContext);
-  const screen: OnboardingScreen = showMachine ? 'machine' : step === 'try-it' ? 'import' : step;
+  const screen: OnboardingScreen = showMachine ? 'machine' : step;
   const [walk] = useState(createOnboardingWalk);
   useEffect(() => {
     const shown = walk.shownEvent(screen, isBehindSignIn);
@@ -214,7 +214,12 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
       }}
     />
   ) : isTryItShown ? (
-    <TryItStep onBack={() => { setStep('agent'); }} onDone={() => onSkipToProjects?.()} />
+    <TryItStep onBack={() => { setStep('agent'); }} onDone={() => {
+      if (isCompleted.current) return;
+      isCompleted.current = true;
+      reportPassed('try-it');
+      onSkipToProjects?.();
+    }} />
   ) : (
     <>
       <ImportSourceChooser
