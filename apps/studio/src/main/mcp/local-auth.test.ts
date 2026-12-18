@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Listener } from './listener.js';
-import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, codexServerClient, createLocalAuth, fetchMetadataDocument, isMetadataAddress, isPublicAddress, type LocalAuth, type LocalAuthOptions, type MetadataNetwork, type SignInAnswer } from './local-auth.js';
+import { alertMessage, CLAUDE_CODE_CLIENT, CODEX_CLIENT, codexServerClient, createLocalAuth, fetchMetadataDocument, isMetadataAddress, isPublicAddress, type AskRequest, type LocalAuth, type LocalAuthOptions, type MetadataNetwork, type SignInAnswer } from './local-auth.js';
 import { startMcpServer, type RunningMcpServer } from './server.js';
 
 const running: RunningMcpServer[] = [];
@@ -35,6 +35,8 @@ interface Rig {
   store: string;
   auth: LocalAuth;
   asked: string[];
+  /** What each dialog was asked to show. */
+  requests: AskRequest[];
   answers: SignInAnswer[];
   called: string[];
   /** The socket each callback was delivered to. */
@@ -53,12 +55,13 @@ const rigs = new Map<string, Rig>();
 const APP: Listener = { pid: 4242, name: 'claude', executable: '/srv/agent/.local/share/claude/versions/2.1.337', address: '127.0.0.1', isWsl: false, distro: '' };
 const CODEX_APP: Listener = { pid: 4343, name: 'codex', executable: '/opt/homebrew/bin/codex', address: '127.0.0.1', isWsl: false, distro: '' };
 
-async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; listener?: (port: number) => Listener | undefined; documents?: Record<string, unknown> } = {}): Promise<Rig> {
+async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; listener?: (port: number) => Listener | undefined; documents?: Record<string, unknown>; openOnlookUrl?: string } = {}): Promise<Rig> {
   const root = options.root ?? mkdtempSync(join(tmpdir(), 'local-auth-'));
   if (options.root === undefined) roots.push(root);
   const store = join(root, 'mcp-sign-ins.json');
   const clock = options.clock ?? { now: 1_000_000 };
   const asked: string[] = [];
+  const requests: AskRequest[] = [];
   const answers: SignInAnswer[] = [];
   const called: string[] = [];
   const addresses: (string | undefined)[] = [];
@@ -69,6 +72,7 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
     store,
     now: () => clock.now,
     ask: (request, signal) => {
+      requests.push(request);
       asked.push(`${request.label}${request.isSelfNamed ? ' (self-named)' : ''}${request.isWsl ? ' (wsl)' : ''}${request.process === APP.name || request.process === CODEX_APP.name ? '' : ` [${request.process}]`}`);
       return options.answer?.(signal) ?? Promise.resolve(true);
     },
@@ -88,12 +92,13 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
       return Promise.resolve(options.documents?.[url]);
     },
     ...(options.decideTimeoutMs === undefined ? {} : { decideTimeoutMs: options.decideTimeoutMs }),
+    ...(options.openOnlookUrl === undefined ? {} : { openOnlookUrl: options.openOnlookUrl }),
   };
   const auth = createLocalAuth(authOptions);
   const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: auth });
   if (server === undefined) throw new Error('the server did not listen');
   running.push(server);
-  const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, answers, called, addresses, clock, lookups, withWsl, read };
+  const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, requests, answers, called, addresses, clock, lookups, withWsl, read };
   rigs.set(made.base, made);
   return made;
 }
@@ -971,5 +976,55 @@ describe('which client ids are metadata addresses', () => {
   test('a public address only', () => {
     expect(['93.184.215.14', '2606:2800:21f:cb07:6820:80da:af6b:8b2c', '2001:4860:4860::8888', '1.1.1.1'].every(isPublicAddress)).toBe(true);
     expect(['127.0.0.1', '10.1.2.3', '::', '::1', '::ffff:10.0.0.1', '224.0.0.1', '255.255.255.255', '64:ff9b::7f00:1', '64:ff9b:1::a00:1', '2002:a00:1::1', '2001:0:a00:1::1', 'fec0::1', '::a00:1', '::10.0.0.1', 'not-an-address'].filter(isPublicAddress)).toEqual([]);
+  });
+});
+
+describe('the page that waits on the alert', () => {
+  const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36';
+  const WSL_APP: Listener = { ...APP, isWsl: true, distro: 'Ubuntu' };
+  const pageFor = async (r: Rig, userAgent: string): Promise<string> => (await fetch(authorizeUrl(r.base), { redirect: 'manual', headers: { 'user-agent': userAgent } })).text();
+  const never = (): Promise<boolean> => new Promise(() => {});
+  const escaped = (text: string): string => text.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
+
+  test('draws the alert the way the browser’s system shows it, with the message the alert was asked to show', async () => {
+    const wsl = await rig({ answer: never, listener: () => WSL_APP });
+    const onWindows = await pageFor(wsl, WINDOWS);
+    expect(onWindows).toContain('class="alert win"');
+    expect(wsl.requests[0]?.isWsl).toBe(true);
+    expect(onWindows).toContain(`<b>${escaped(alertMessage(wsl.requests[0]!))}</b>`);
+    const mac = await rig({ answer: never });
+    const onMac = await pageFor(mac, MAC);
+    expect(onMac).toContain('class="alert mac"');
+    expect(onMac).toContain(`<b>${escaped(alertMessage(mac.requests[0]!))}</b>`);
+  });
+
+  test('an app’s own name reaches the page as text, never as markup', async () => {
+    const r = await rig({ answer: never });
+    const registered = await fetch(`${r.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: '<script>x("1")</script> & Co', redirect_uris: [CALLBACK] }) });
+    const { client_id: clientId } = (await registered.json()) as { client_id: string };
+    const html = await (await fetch(authorizeUrl(r.base, clientId), { redirect: 'manual', headers: { 'user-agent': MAC } })).text();
+    expect(r.requests[0]?.label).toBe('<script>x("1")</script> & Co');
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('"1"');
+    expect(html).toContain('&lt;script&gt;x(&quot;1&quot;)&lt;/script&gt; &amp; Co');
+    expect(html).toContain(`<b>${escaped(alertMessage(r.requests[0]!))}</b>`);
+  });
+
+  test('Open Onlook leaves the waiting page where it is, so the page still hears the answer', async () => {
+    const html = await pageFor(await rig({ answer: never, openOnlookUrl: 'onlook://show' }), MAC);
+    expect(html).toMatch(/<a class="switch" href="onlook:\/\/show" target="_blank">/);
+  });
+
+  test('offers Open Onlook only where this build answers its link', async () => {
+    expect(await pageFor(await rig({ answer: never }), MAC)).not.toContain('onlook://');
+    expect(await pageFor(await rig({ answer: never, openOnlookUrl: 'onlook://show' }), MAC)).toContain('href="onlook://show"');
+  });
+
+  test('no other outcome draws the alert', async () => {
+    const r = await rig({ answer: never, openOnlookUrl: 'onlook://show' });
+    const refused = await (await fetch(`${r.base}/authorize?response_type=code`, { redirect: 'manual', headers: { 'user-agent': MAC } })).text();
+    expect(refused).not.toContain('class="scene"');
+    expect(refused).not.toContain('onlook://');
   });
 });

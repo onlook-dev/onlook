@@ -8,7 +8,7 @@ import { htmlLang, t, type StringKey } from '@studio/i18n';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
 import { isListener, ownListener, type Listener, type NoListener } from './listener.js';
-import { signInPageHtml } from './sign-in-page.js';
+import { signInPageHtml, type SignInPage } from './sign-in-page.js';
 
 const logger = log('mcp');
 
@@ -124,9 +124,23 @@ export interface LocalAuth {
   completeDirect: (authorizeUrl: string, serverOrigin: string, type?: (answer: string) => void) => Promise<DirectResult>;
 }
 
+export interface AskRequest {
+  label: string;
+  isSelfNamed: boolean;
+  process: string;
+  isWsl: boolean;
+}
+
+export function alertMessage(request: AskRequest): string {
+  const key = request.isWsl ? 'onboarding.agentApps.approve.messageWsl' : request.isSelfNamed ? 'onboarding.agentApps.approve.messageSelfNamed' : 'onboarding.agentApps.approve.message';
+  return t(key, { app: request.label, process: request.process });
+}
+
 export interface LocalAuthOptions {
   store: string;
-  ask: (request: { label: string; isSelfNamed: boolean; process: string; isWsl: boolean }, signal: AbortSignal) => Promise<boolean>;
+  ask: (request: AskRequest, signal: AbortSignal) => Promise<boolean>;
+  /** The link that brings Onlook to the front, where this build registers one. */
+  openOnlookUrl?: string;
   now?: () => number;
   /** Calls the app's callback; `address` is the socket the app was found listening on. */
   callback?: (url: string, address?: string) => Promise<number>;
@@ -346,10 +360,37 @@ const PAGE: Record<PageKind, { title: StringKey; text: StringKey }> = {
   failed: { title: 'onboarding.agentApps.signInPage.failed.title', text: 'onboarding.agentApps.signInPage.failed.text' },
 };
 
-function page(res: ServerResponse, status: number, kind: PageKind, app: string, next?: string): void {
+interface Waiting {
+  asked: AskRequest;
+  userAgent: string | undefined;
+  openOnlookUrl: string | undefined;
+}
+
+function page(res: ServerResponse, status: number, kind: PageKind, app: string, next?: string, waiting?: Waiting): void {
   res
     .writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" })
-    .end(signInPageHtml({ lang: htmlLang(), title: t(PAGE[kind].title, { app }), text: t(PAGE[kind].text, { app }), ...(next === undefined ? {} : { refreshTo: next }) }));
+    .end(signInPageHtml({
+      lang: htmlLang(),
+      title: t(PAGE[kind].title, { app }),
+      text: t(PAGE[kind].text, { app }),
+      ...(next === undefined ? {} : { refreshTo: next }),
+      ...(waiting === undefined ? {} : waitingParts(waiting)),
+    }));
+}
+
+function waitingParts({ asked, userAgent, openOnlookUrl }: Waiting): Pick<SignInPage, 'picture' | 'switchTo'> {
+  const message = alertMessage(asked);
+  return {
+    picture: {
+      platform: /\bWindows\b/.test(userAgent ?? '') ? 'windows' : 'mac',
+      appName: t('app.name'),
+      message,
+      allow: t('onboarding.agentApps.approve.approve'),
+      deny: t('onboarding.agentApps.approve.deny'),
+      label: t('onboarding.agentApps.signInPage.waiting.picture', { message }),
+    },
+    ...(openOnlookUrl === undefined ? {} : { switchTo: { label: t('onboarding.agentApps.signInPage.waiting.switch'), href: openOnlookUrl } }),
+  };
 }
 
 function emptyStore(): Stored {
@@ -412,6 +453,10 @@ const portOf = (redirectUri: string): number => Number(new URL(redirectUri).port
 function isItself(request: Pick<AuthorizeRequest, 'label' | 'isSelfNamed'>, listener: Listener): boolean {
   const known = KNOWN_PROCESSES[request.label];
   return !request.isSelfNamed && !listener.isWsl && known !== undefined && known.includes(listener.name.toLowerCase());
+}
+
+function askedAbout(request: Pick<AuthorizeRequest, 'label' | 'isSelfNamed'>, listener: Listener): AskRequest {
+  return { label: request.label, isSelfNamed: request.isSelfNamed || !isItself(request, listener), process: listener.name, isWsl: listener.isWsl };
 }
 
 type Answered = { kind: 'connected' } | { kind: 'ended' } | { kind: 'denied'; location: string };
@@ -573,7 +618,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
       dialog.controller.abort();
     }, decideTimeoutMs);
     return options
-      .ask({ label: request.label, isSelfNamed: request.isSelfNamed || !isItself(request, listener), process: listener.name, isWsl: listener.isWsl }, dialog.controller.signal)
+      .ask(askedAbout(request, listener), dialog.controller.signal)
       .catch(() => false)
       .then((approved) => {
         clearTimeout(timer);
@@ -666,7 +711,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
     return deliver(approve(request), current.address);
   };
 
-  const authorize = async (url: URL, base: string, res: ServerResponse): Promise<void> => {
+  const authorize = async (url: URL, base: string, res: ServerResponse, userAgent: string | undefined): Promise<void> => {
     prune();
     const parsed = await parseAuthorize(url, base);
     if (!parsed.ok) {
@@ -720,7 +765,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
       return (await deliverTo(request, listener)) ? { kind: 'connected' } : { kind: 'ended' };
     });
     pending.set(id, held);
-    page(res, 200, 'waiting', request.label, `/authorize/wait?id=${id}`);
+    page(res, 200, 'waiting', request.label, `/authorize/wait?id=${id}`, { asked: askedAbout(request, listener), userAgent, openOnlookUrl: options.openOnlookUrl });
   };
 
   const wait = async (url: URL, res: ServerResponse): Promise<void> => {
@@ -777,7 +822,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
       return true;
     }
     if (req.method === 'GET' && path === '/authorize') {
-      await authorize(url, base, res);
+      await authorize(url, base, res, req.headers['user-agent']);
       return true;
     }
     if (req.method === 'GET' && path === '/authorize/wait') {
