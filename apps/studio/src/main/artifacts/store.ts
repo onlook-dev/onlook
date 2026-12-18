@@ -235,8 +235,22 @@ function coexistingIndex(held: ArtifactIndex, roots: string[]): ArtifactIndex {
   return { ...held, artifacts };
 }
 
+function migrateStoredSamples(): void {
+  migrateSamplesDirectory((ids) => {
+    const held = readArtifactIndex();
+    const found = coexistingIndex(held, sampleDirectories());
+    const artifacts = { ...held.artifacts };
+    for (const row of Object.values(found.artifacts)) artifacts[row.id] ??= row;
+    for (const id of ids) {
+      const row = found.artifacts[id];
+      if (row !== undefined) artifacts[id] = { ...artifacts[id], ...row };
+    }
+    writeArtifactIndex({ ...held, artifacts });
+  });
+}
+
 export function rebuildArtifactIndexFromDisk(deps: ArtifactStoreDeps = {}): ArtifactIndex {
-  migrateSamplesDirectory();
+  migrateStoredSamples();
   const held = readArtifactIndex();
   const roots = sampleDirectories();
   if (roots.length > 1) return coexistingIndex(held, roots);
@@ -293,7 +307,7 @@ export function rebuildArtifactIndexFromDisk(deps: ArtifactStoreDeps = {}): Arti
 }
 
 function currentIndex(deps: ArtifactStoreDeps, includeCoexisting = true): ArtifactIndex {
-  migrateSamplesDirectory();
+  migrateStoredSamples();
   const index = readArtifactIndex();
   const roots = sampleDirectories();
   if (roots.length > 1) return includeCoexisting ? coexistingIndex(index, roots) : index;
@@ -303,7 +317,7 @@ function currentIndex(deps: ArtifactStoreDeps, includeCoexisting = true): Artifa
 }
 
 export function createArtifactStore(deps: ArtifactStoreDeps = {}): ArtifactStore {
-  migrateSamplesDirectory();
+  migrateStoredSamples();
   const mintId = deps.mintId ?? ((): ArtifactId => randomUUID());
   const now = deps.now ?? ((): string => new Date().toISOString());
 
