@@ -1,5 +1,5 @@
 import type { Node } from '@xyflow/react';
-import { localPort, originForPort, type CanvasTextSize, type FrameHealth } from '@studio/events';
+import { localPort, matchServerPort, originForPort, type CanvasTextSize, type FrameHealth, type ServerEntryState } from '@studio/events';
 import type { FrameServerCover, FrameShownFacts } from '@studio/events';
 import type { FrameLoadFailure } from './frame/loadFailure.js';
 import type { FrameLoadPhase } from './frame/frameLoad.js';
@@ -183,11 +183,6 @@ export function newFrameUrl(firstHomeUrl: string | undefined, livePort: number |
   return 'about:blank';
 }
 
-/** Covering a frame that shows a remote site because a local dev server died is the lie this stops. */
-export function isAtLocalPort(currentUrl: string, port: number): boolean {
-  return localPort(currentUrl) === port;
-}
-
 export function frameShownFacts(data: FrameNodeData): FrameShownFacts {
   return {
     health: data.health,
@@ -211,9 +206,9 @@ export function frameRecoveryUrl(data: {
   target?: { url: string };
   loadFailure?: { url: string };
   currentUrl: string;
-}): string {
+}, entries: readonly ServerEntryState[] = []): string {
   const failed = data.loadFailure?.url;
-  return data.target?.url ?? (failed !== undefined && localPort(failed) !== null ? failed : data.currentUrl);
+  return data.target?.url ?? (failed !== undefined && (localPort(failed) !== null || matchServerPort(entries, failed) !== undefined) ? failed : data.currentUrl);
 }
 
 export function framePointedUrls(nodes: readonly CanvasFlowNode[]): string[] {
@@ -222,8 +217,3 @@ export function framePointedUrls(nodes: readonly CanvasFlowNode[]): string[] {
 
 /** Also `zoomAboutCanvasPoint`'s clamp: a hand-copied range stops the relayed pinch at the old ceiling. */
 export const ZOOM_BOUNDS = { min: 0.05, max: 4 } as const;
-
-/** Shares `localPort` with frame following, so the chat's link routing and the canvas agree on local. */
-export function isLocalUrl(url: string): boolean {
-  return localPort(url) !== null;
-}

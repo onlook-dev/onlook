@@ -7,7 +7,7 @@ import { FrameToolbar } from '../../canvas/frame/FrameToolbar.js';
 import type { FrameNodeData } from '../../canvas/model.js';
 import { SetupFailureCardView } from '../../canvas/SetupFailureCard.js';
 import type { SetupFailureCard } from '../../canvas/failureCentre.js';
-import { FrameCover, type CoverBand } from '../../canvas/frame/FrameCover.js';
+import { FrameCover, hostOf, type CoverBand } from '../../canvas/frame/FrameCover.js';
 import { FrameRecoverySurface } from '../../canvas/frame/FrameRecovery.js';
 import { t } from '@studio/i18n';
 import { shownOverFrame, type FrameShownFacts } from '@studio/events';
@@ -55,13 +55,13 @@ const BAND_SIZE: Record<CoverBand, { width: number; height: number }> = {
   art: { width: 100, height: 70 },
 };
 
-function Cover({ state, width, height, canAsk = true }: { state: CoverState; width: number; height: number; canAsk?: boolean }): React.JSX.Element {
+function Cover({ state, width, height, canAsk = true, url = HOME }: { state: CoverState; width: number; height: number; canAsk?: boolean; url?: string }): React.JSX.Element {
   const shows = frameCover(shownOverFrame({ ...HEALTHY, ...FACTS[state] }), { hasLoaded: true, canAsk, startedBy: state === 'studio-starting' ? 'studio' : 'agent' });
   return (
     <VStack gap={1}>
       <Text size="sm" color="secondary">{state}</Text>
       <div style={{ position: 'relative', width, height, flex: '0 0 auto', overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
-        {shows.kind === 'cover' && <FrameCover cover={shows.cover} actions={shows.actions} width={width} height={height} url={HOME} homeUrl={HOME} failure={FAILURE} onAction={noop} />}
+        {shows.kind === 'cover' && <FrameCover cover={shows.cover} actions={shows.actions} width={width} height={height} url={url} homeUrl={url} failure={FAILURE} onAction={noop} />}
       </div>
     </VStack>
   );
@@ -79,6 +79,20 @@ function bandStory(band: CoverBand) {
     ),
   };
 }
+
+const namedHostOccupiedStories = (['full', 'plain', 'short', 'title', 'art'] as const).map((band) => {
+  const id = `canvas-frame-cover-named-host-occupied-${band}-default`;
+  return {
+    id,
+    title: `Named-host occupied cover, ${band} band, default`,
+    note: 'Occupied covers are noninteractive: hover and focus do not apply. Full and plain bands show the host and explanation; short shows the host; title and art show the Frame mark.',
+    render: () => (
+      <div data-testid={`${id}-sample`} style={{ width: 'fit-content', padding: 24, background: 'var(--studio-ground)' }}>
+        <Cover state="port-taken" url="https://app.example.test/design" {...BAND_SIZE[band]} />
+      </div>
+    ),
+  };
+});
 
 function CoversOn({ children }: { children: ReactNode }): React.JSX.Element | null {
   const [ready, setReady] = useState(false);
@@ -180,18 +194,20 @@ const RECOVERY_SIZES = [
   { id: 'tiny-short', title: 'Short, toolbar fallback', width: 98, height: 40 },
 ] as const;
 
-type RecoverySurface = 'cover-crash' | 'cover-nothing' | 'legacy';
+type RecoverySurface = 'cover-crash' | 'cover-nothing' | 'legacy' | 'legacy-named-host';
 type RecoveryStill = 'default' | 'hover' | 'focus' | 'disabled' | 'error' | 'unavailable' | 'failed' | 'pending';
 
 function RecoverySample({ surface, still, width, height }: { surface: RecoverySurface; still: RecoveryStill; width: number; height: number }): React.JSX.Element {
   const action = surface === 'cover-nothing' ? 'try-again' : 'restart';
-  const selector = surface === 'legacy' ? '.frame-failure-action button:last-child' : `[data-action="${action}"]`;
+  const legacy = surface === 'legacy' || surface === 'legacy-named-host';
+  const namedHost = surface === 'legacy-named-host';
+  const selector = legacy ? '.frame-failure-action button:last-child' : `[data-action="${action}"]`;
   const interaction = still === 'hover' || still === 'focus';
   return (
     <Focused selector={interaction ? selector : undefined} hover={still === 'hover'}>
       <div role="group" aria-label={`${surface}, ${still}`} data-recovery-still={still} style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
-        {surface === 'legacy' ? (
-          <FrameRecoverySurface title={t('frame.covers.pageCrashed.title')} note={t('frame.covers.pageCrashed.body')} canAsk={still !== 'unavailable'} restarting={still === 'pending'} failed={still === 'failed'} onAsk={noop} onRestart={noop} />
+        {legacy ? (
+          <FrameRecoverySurface title={namedHost ? t('canvas.frameCover.hostTaken.title', { host: hostOf('https://app.example.test/design') }) : t('frame.covers.pageCrashed.title')} note={namedHost ? t('frame.cover.occupied', { url: 'app.example.test/design' }) : t('frame.covers.pageCrashed.body')} canAsk={still !== 'unavailable'} restarting={still === 'pending'} failed={still === 'failed'} onAsk={noop} onRestart={noop} />
         ) : (
           <FrameCover cover={surface === 'cover-crash' ? 'page-crashed' : 'nothing'} actions={surface === 'cover-crash' ? ['restart'] : ['try-again', 'ask-agent']} width={width} height={height} url={HOME} homeUrl={HOME} isAsking={still === 'disabled'} askFailed={still === 'error'} onAction={noop} />
         )}
@@ -200,11 +216,11 @@ function RecoverySample({ surface, still, width, height }: { surface: RecoverySu
   );
 }
 
-const recoveryStories = (['cover-crash', 'cover-nothing', 'legacy'] as const).flatMap((surface) => RECOVERY_SIZES.map(({ id, title, width, height }) => {
+const recoveryStories = (['cover-crash', 'cover-nothing', 'legacy', 'legacy-named-host'] as const).flatMap((surface) => RECOVERY_SIZES.map(({ id, title, width, height }) => {
   const storyId = `canvas-frame-recovery-${surface}-${id}`;
   const tiny = width < COMPACT_ACTION_MIN.width || height < COMPACT_ACTION_MIN.height;
   const stills: RecoveryStill[] = tiny ? ['default'] : ['default', 'hover', 'focus'];
-  if (surface === 'legacy') stills.push('unavailable', 'failed', 'pending');
+  if (surface === 'legacy' || surface === 'legacy-named-host') stills.push('unavailable', 'failed', 'pending');
   if (surface === 'cover-nothing' && width >= 360) stills.push('disabled', 'error');
   return {
     id: storyId,
@@ -360,6 +376,19 @@ export const FRAME_COVERS: Category = {
       ),
     })),
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
+    ...namedHostOccupiedStories,
+    ...(['full', 'plain', 'short'] as const).map((band) => ({
+      id: `canvas-frame-cover-loopback-default-${band}`,
+      title: `Occupied loopback default ports, ${band}`,
+      note: 'Occupied covers are noninteractive. Default HTTP and HTTPS ports keep their numeric titles in every text band.',
+      render: () => (
+        <VStack gap={4} style={{ width: 'fit-content', padding: 24, background: 'var(--studio-ground)' }}>
+          {['http://localhost/', 'https://localhost/'].map((url) => (
+            <Cover key={url} state="port-taken" url={url} {...BAND_SIZE[band]} />
+          ))}
+        </VStack>
+      ),
+    })),
     smallBandsStory,
     ...recoveryStories,
     ...compactToolbarStories,

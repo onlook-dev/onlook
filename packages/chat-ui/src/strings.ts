@@ -154,6 +154,9 @@ export interface ChatStrings {
   /** Questions (AskUserQuestion). */
   questionSheet: QuestionSheetStrings;
 
+  /** Feedback the agent sent the Onlook team; `failed` covers a report refused before sending and one whose arrival is unconfirmed (ONL-3737). */
+  feedbackSent: { running: string; done: string; failed: string };
+
   /** Tool row. */
   toolAwaitingApproval: string;
   toolAwaitingAnswer: string;

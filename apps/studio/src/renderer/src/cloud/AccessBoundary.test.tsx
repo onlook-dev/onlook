@@ -1,6 +1,6 @@
 import '../testing/dom.js';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { act, useState } from 'react';
+import { act, useContext, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ChromeSlots, ChromeSlotsPush, OnlookActionResult, OnlookState } from '@studio/events';
 import { deferred, installBridge } from '../testing/bridge.js';
@@ -9,6 +9,7 @@ import { t } from '@studio/i18n';
 import AccessBoundary from './AccessBoundary.js';
 import Account from './Account.js';
 import type { SignInMethod } from './useAccountAction.js';
+import { ShareSignIn } from '../app/shareSignIn.js';
 
 mock.module('../tabIdentity.js', () => ({ TAB_ID: 'account-tab', isTabView: true }));
 const { useFillWindowBar } = await import('../topbar/slots.js');
@@ -51,18 +52,38 @@ function fixture() {
   return { snapshot, signIn, signOut, methods, slots, signOutCalls: () => signOutCalls, subscriptions: () => subscriptions, publish: (state: OnlookState) => { publish(state); } };
 }
 
-async function mount(children: React.ReactNode, requiresSession = false): Promise<HTMLDivElement> {
+async function mount(children: React.ReactNode, requiresSession = false, editor = false): Promise<HTMLDivElement> {
   takeComplaints();
   container = document.createElement('div');
   document.body.appendChild(container);
   await act(async () => {
     root = createRoot(container!);
-    root.render(<AccessBoundary requiresSession={requiresSession}>{children}</AccessBoundary>);
+    root.render(<AccessBoundary requiresSession={requiresSession} editor={editor}>{children}</AccessBoundary>);
   });
   return container;
 }
 
 describe('account access gate', () => {
+  for (const cancelled of [false, true]) it(`routes the canvas sign-in dialog to its request: ${cancelled ? 'cancelled' : 'continued'}`, async () => {
+    const cloud = fixture();
+    const signInForShare = mock(async (_method: SignInMethod) => ({ ok: true } as const));
+    const cancel = mock(() => {});
+    function CanvasShare() {
+      const signIn = useContext(ShareSignIn);
+      return <button data-testid="share-link" onClick={() => signIn?.({ signIn: signInForShare, cancel })}>Share link</button>;
+    }
+    const node = await mount(<CanvasShare />, true, true);
+    await act(async () => { cloud.snapshot.settle({ ...SIGNED_OUT, shareEnabled: true, sessionEnded: false }); });
+    expect(node.querySelector('[data-account-blocked]')).toBeNull();
+    await act(async () => { node.querySelector<HTMLButtonElement>('[data-testid="share-link"]')!.click(); });
+    expect(node.querySelector('[data-testid="account-access-gate"]')).not.toBeNull();
+    if (cancelled) await act(async () => { node.querySelector<HTMLButtonElement>('[data-testid="account-cancel-sign-in"]')!.click(); });
+    else await act(async () => { node.querySelector<HTMLButtonElement>('[data-testid="account-continue-github"]')!.click(); });
+    expect(cancel).toHaveBeenCalledTimes(cancelled ? 1 : 0);
+    expect(signInForShare).toHaveBeenCalledTimes(cancelled ? 0 : 1);
+    expect(cloud.methods).toEqual([]);
+  });
+
   it('explains an ended session without presenting a first-launch sign-in, and removes the notice after sign-in', async () => {
     const cloud = fixture();
     const node = await mount(<div>Projects</div>);

@@ -21,7 +21,7 @@ import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHei
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
 import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInLineTurn, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
-import { askedSetupFailure, isInPlaceWorkspace, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
+import { askedSetupFailure, isInPlaceWorkspace, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
 import { useLatestRef } from '../useLatestRef.js';
 import { failedSetupLineKey, narrationFor, usePaintedCreateState } from '../create/projectCreate.js';
 import { hasLiveEntry, useServerStore } from '../server/store.js';
@@ -76,7 +76,7 @@ import {
   WindowGlyph,
 } from '../icons/glyphs.js';
 import { isRailHidden, useCanvasStore } from '../canvas/store.js';
-import { frameFlowNodes, isLocalUrl } from '../canvas/model.js';
+import { frameFlowNodes } from '../canvas/model.js';
 import { canvasNodeFacts, soleNodeIdNamed } from '../canvas/selection.js';
 import { closeInlineChatCarrying } from '../canvas/useInlineElementChat.js';
 import { t } from '@studio/i18n';
@@ -349,7 +349,7 @@ export function ChatRegion(): React.JSX.Element {
       return;
     }
     if (scheme !== 'http:' && scheme !== 'https:') return;
-    if (isLocalUrl(href)) openLocalLink(href);
+    if (localPort(href) !== null || matchServerPort(useServerStore.getState().entries, href) !== undefined) openLocalLink(href);
     else window.open(href, '_blank', 'noopener,noreferrer');
   }, [workspace?.repoIdentity, flyToFrame, openLocalLink, showToast]);
 

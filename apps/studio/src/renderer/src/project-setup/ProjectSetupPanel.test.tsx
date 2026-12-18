@@ -7,12 +7,14 @@ import { ProjectSetupBody } from './ProjectSetupPanel.js';
 import { setupSnapshot, twoServerSetup } from './fixtures.test-support.js';
 import type { AskState } from './store.js';
 
+const savePreviewUrl = async () => ({ ok: true as const, snapshot: setupSnapshot() });
+
 function render(snapshot: ProjectSetupSnapshot | null, ask: AskState = 'idle'): string {
   return renderToStaticMarkup(<ProjectSetupBody snapshot={snapshot} ask={ask}
-    onAsk={() => undefined} />);
+    onAsk={() => undefined} onSavePreviewUrl={savePreviewUrl} />);
 }
 
-describe('the read-only project setup surface', () => {
+describe('the project setup surface', () => {
   it('explains an automatic port change in one sentence', () => {
     const snapshot = { ...setupSnapshot('running'), portMoves: [{ from: 48001, to: 4700 }] };
     expect(render(snapshot)).toContain(t('projectSetup.portMoved', snapshot.portMoves[0]!));
@@ -25,10 +27,15 @@ describe('the read-only project setup surface', () => {
 
   it('walks preparation, installation and every server as one sequence, in saved order', () => {
     const markup = render(twoServerSetup());
-    const order = ['project-setup-preparation', 'project-setup-install', 'project-setup-server-web', 'project-setup-server-api']
+    const order = ['project-setup-preparation', 'project-setup-install', 'project-setup-servers', 'project-setup-server-web', 'project-setup-server-api']
       .map((id) => markup.indexOf(`data-testid="${id}"`));
     expect(order.every((at) => at > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(markup).toMatch(/<h2[^>]*>Project setup<\/h2>/);
+    expect(markup).toMatch(/<h3[^>]*>Servers<\/h3>/);
+    expect(markup).toMatch(/aria-level="4"[^>]*><span[^>]*>web<\/span>/);
+    expect(markup).toContain('<dt>Folder</dt><dd>apps/web</dd>');
+    expect(markup).toContain('<dt>Port</dt><dd>3000</dd>');
   });
 
   it('shows every command in a code region, with no hand-rolled read-only textbox', () => {
@@ -38,7 +45,8 @@ describe('the read-only project setup surface', () => {
     expect(markup).toContain('pnpm dev --port 3000');
     expect(markup).toContain('apps/web');
     expect(markup).toContain('role="group"');
-    expect(markup).not.toContain('role="textbox"');
+    expect(markup).toContain(t('projectSetup.preview.label'));
+    expect(markup).toContain('project-setup-preview-save-web');
     expect(markup).not.toContain('aria-readonly');
     expect(markup).not.toContain('<textarea');
     expect(markup).not.toContain('contenteditable');
@@ -53,7 +61,7 @@ describe('the read-only project setup surface', () => {
     expect(render(snapshot)).toContain(long);
   });
 
-  it('names install inputs and outputs as chips, and says so plainly when there are none', () => {
+  it('shows nonempty installation details without empty rows', () => {
     const snapshot = setupSnapshot();
     snapshot.saved!.definition.install.inputs = ['package.json', 'bun.lock', 'apps/web/package.json'];
     snapshot.saved!.definition.install.outputs = [];
@@ -61,13 +69,16 @@ describe('the read-only project setup surface', () => {
     expect(markup).toContain(t('projectSetup.installInputs'));
     expect(markup).toContain('bun.lock');
     expect(markup).toContain('apps/web/package.json');
-    expect(markup).toContain(t('projectSetup.none'));
+    expect(markup).not.toContain(t('projectSetup.installOutputs'));
   });
 
-  it('says a step needs no command rather than drawing an empty code block', () => {
+  it('omits empty preparation and summarizes empty installation', () => {
     const snapshot = setupSnapshot();
     snapshot.saved!.definition.prepare = '';
-    expect(render(snapshot)).toContain(t('projectSetup.noCommand'));
+    snapshot.saved!.definition.install = { script: '', inputs: [], outputs: [] };
+    const markup = render(snapshot);
+    expect(markup).not.toContain(t('projectSetup.preparation'));
+    expect(markup).toContain(t('projectSetup.installSkipped'));
   });
 
   it('distinguishes the saved version from the last version verified by main', () => {
@@ -147,7 +158,7 @@ describe('the read-only project setup surface', () => {
   it('renders no dialog heading, so the modal around it keeps its own name', () => {
     const markup = renderToStaticMarkup(
       <Dialog isOpen isInline aria-label="Settings" onOpenChange={() => undefined}>
-        <ProjectSetupBody snapshot={setupSnapshot()} onAsk={() => undefined} />
+        <ProjectSetupBody snapshot={setupSnapshot()} onAsk={() => undefined} onSavePreviewUrl={savePreviewUrl} />
       </Dialog>,
     );
     expect(markup).toContain(t('projectSetup.state.unverified'));

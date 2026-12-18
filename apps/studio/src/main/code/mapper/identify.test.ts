@@ -2,12 +2,14 @@ import { afterEach, expect, it, mock } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { WebContents } from 'electron';
 import type { CodeIdentifyRequest, EvaluateResult } from '@studio/events';
+import type { GuestCommandDeps } from '../../canvas/cdp.js';
 import { resetLanesForTests } from './lane.js';
 
 let evaluations = 0;
+const evaluated: GuestCommandDeps[] = [];
 let evaluate = async (): Promise<EvaluateResult> => ({ ok: true, value: '{"ok":true,"boundaries":[]}' });
 mock.module('../../canvas/cdp.js', () => ({
-  evaluateInGuest: () => { evaluations += 1; return evaluate(); },
+  evaluateInGuest: (deps: GuestCommandDeps) => { evaluations += 1; evaluated.push(deps); return evaluate(); },
 }));
 
 const { identifyComponent, readComponentMap } = await import('./identify.js');
@@ -37,7 +39,25 @@ function holdReading() {
 afterEach(() => {
   resetLanesForTests();
   evaluations = 0;
+  evaluated.length = 0;
   evaluate = async () => ({ ok: true, value: '{"ok":true,"boundaries":[]}' });
+});
+
+it('keeps source identification and component maps behind the guest’s own-project gate', async () => {
+  const frame = guest();
+  const projectOwnsPage = (cwd: string, url: string): boolean => cwd === '/project-a' && new URL(url).origin === 'https://preview.example.test';
+  const guests = () => frame.contents;
+  const deps = { frameId: 'frame', webContentsId: 1, guests, projectOwnsPage };
+  try {
+    await identifyComponent(deps, request);
+    await readComponentMap(deps, 'first:1');
+    expect(evaluated).toHaveLength(2);
+    for (const evaluation of evaluated) {
+      expect(evaluation.localOnly).toBe(true);
+      expect(evaluation.guests).toBe(guests);
+      expect(evaluation.projectOwnsPage).toBe(projectOwnsPage);
+    }
+  } finally { frame.close(); }
 });
 
 it('component map wiring owns one load listener and removes it when its guest closes', async () => {

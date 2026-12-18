@@ -15,6 +15,7 @@ export interface FramePageCapture {
   html: string;
   findings: FramePagePrivacyFinding[];
   omissions: FramePageOmission[];
+  preview?: { width: number; height: number; noticeOffset: number };
 }
 
 class FramePageCaptureError extends Error {
@@ -56,7 +57,7 @@ const READ_PAGE = String.raw`(() => {
   const families = new Set();
   let budget = ${MAX_PAGE_TEXT};
   let visited = 0;
-  const result = { url: location.href, html: {}, body: {}, children: [], fonts: [], omissions: [] };
+  const result = { url: location.href, width: innerWidth, height: innerHeight, html: {}, body: {}, children: [], fonts: [], omissions: [] };
   if (!document.body || document.body.localName !== 'body' || document.documentElement?.namespaceURI !== htmlNamespace) return null;
   if (document.designMode.toLowerCase() === 'on' || document.documentElement.isContentEditable || document.body.isContentEditable) {
     result.omissions = ['editable-content'];
@@ -428,12 +429,17 @@ async function offlinePage(reading: Record<string, unknown>, note: string, asset
   }
   const notice = 'position:fixed;z-index:2147483647;inset:auto 8px 8px auto;max-width:calc(100% - 16px);' +
     'box-sizing:border-box;padding:6px 9px;border-radius:4px;background:#171717;color:#fff;font:12px/1.4 system-ui;pointer-events:none';
-  const html = `<!doctype html><html${htmlStyle}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}">` +
+  const page = `<!doctype html><html${htmlStyle}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${POLICY}">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">${fonts.length ? `<style>${fonts.join('')}</style>` : ''}` +
-    `</head><body${bodyStyle}>${children}<aside style="${notice}">${escapeHtml(note)}</aside></body></html>`;
+    `</head><body${bodyStyle}>${children}`;
+  const html = `${page}<aside style="${notice}">${escapeHtml(note)}</aside></body></html>`;
   const markup = html.replace(/data:(?:image\/png|font\/woff2?);base64,[\w+/=]+/g, '');
   const findings = privacyFindings(`${markup}\n${visibleText.join('')}\n${note}`);
-  return { html, findings, omissions: OMISSIONS.filter(omission => omissions.has(omission)) };
+  const { width, height } = reading;
+  const preview = typeof width === 'number' && Number.isSafeInteger(width) && width > 0 &&
+    typeof height === 'number' && Number.isSafeInteger(height) && height > 0
+    ? { width, height, noticeOffset: page.length } : undefined;
+  return { html, findings, omissions: OMISSIONS.filter(omission => omissions.has(omission)), preview };
 }
 
 function spanAttr(attribute: string, value: unknown): string {

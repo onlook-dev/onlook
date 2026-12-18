@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { agentNameOfSession, appOf, appOfSession, guideReaderOf, telemetrySessionId, kindOf, kindOfSession, sessionIdFor, sessionPolicy, shownInSession, telemetryKind, type ClientKind } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, clientVersionOf, guideReaderOf, telemetrySessionId, kindOf, kindOfSession, sessionIdFor, sessionPolicy, shownInSession, telemetryKind, type ClientKind } from './clients.js';
 
 it('names the kind of client from the name it introduced itself with, and any other as other', () => {
   expect(kindOf('claude-code')).toBe('claude-code');
@@ -37,6 +37,16 @@ it('reads back what the client was shown when its session began, and nothing fro
 it("reports Claude Desktop's folder mode to telemetry as Claude Desktop", () => {
   expect(telemetryKind('claude-desktop-folder')).toBe('claude-desktop');
   expect(telemetryKind('codex')).toBe('codex');
+});
+
+it('sends an app version only when it reads as a release or prerelease number, and nothing when the app gave none (ONL-3729)', () => {
+  expect(clientVersionOf('0.178.0')).toBe('0.178.0');
+  expect(clientVersionOf('0.179.0-alpha.5.1')).toBe('0.179.0-alpha.5.1');
+  expect(clientVersionOf('2.1.347+acme')).toBeUndefined();
+  expect(clientVersionOf('v1.0.0')).toBeUndefined();
+  expect(clientVersionOf('')).toBeUndefined();
+  expect(clientVersionOf(null)).toBeUndefined();
+  expect(clientVersionOf(undefined)).toBeUndefined();
 });
 
 it('names the apps whose MCP client names are known among those reported as other, and nothing else', () => {

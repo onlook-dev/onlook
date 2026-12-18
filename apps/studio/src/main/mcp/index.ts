@@ -8,10 +8,12 @@ import { flagOn, whenFlagOn } from '../flags/index.js';
 import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
+import { capabilities } from '../cloud/capabilities.js';
+import { SHOW_ONLOOK_URL } from '../telemetry/attribution-links.js';
 import type { OutsideAgentName } from '@studio/events';
 import type { OutsideAgentClientApp, OutsideAgentGuideReader } from '../telemetry/events.js';
 import { noteLocalSignIns, offerLocalStartup, reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, appOfSession, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryCallId, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, clientVersionOf, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryCallId, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -23,7 +25,7 @@ import { endAgentVisits } from './visit-telemetry.js';
 import { hostedExecutor } from './hosted.js';
 import { offerAgentRelay } from '../cloud/index.js';
 import { dialogParent } from '../window/host.js';
-import { appOfClient, createLocalAuth, type SignInAnswer } from './local-auth.js';
+import { alertMessage, appOfClient, createLocalAuth, type AskRequest, type SignInAnswer } from './local-auth.js';
 import { appKeyOf, appKeyOfApproval, appKeyOfClient, connectedAppsIn, createFirstReplies, type Arrival, type FirstReplies } from './first-connection.js';
 import { outsideAgentDisplayName } from '@studio/events';
 import { frontNow } from './tools.js';
@@ -80,7 +82,7 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
 let asking: Promise<unknown> = Promise.resolve();
 
 /** One dialog at a time, in front of everything: the person is in their agent app, waiting on this answer. */
-function askToConnect(request: { label: string; isSelfNamed: boolean; process: string; isWsl: boolean }, signal: AbortSignal): Promise<boolean> {
+function askToConnect(request: AskRequest, signal: AbortSignal): Promise<boolean> {
   const turn = asking.then(async () => {
     if (signal.aborted) return false;
     app.focus({ steal: true });
@@ -90,7 +92,7 @@ function askToConnect(request: { label: string; isSelfNamed: boolean; process: s
     const options: Electron.MessageBoxOptions = {
       type: 'question',
       title: t('app.name'),
-      message: t(request.isWsl ? 'onboarding.agentApps.approve.messageWsl' : request.isSelfNamed ? 'onboarding.agentApps.approve.messageSelfNamed' : 'onboarding.agentApps.approve.message', { app: request.label, process: request.process }),
+      message: alertMessage(request),
       detail: t('onboarding.agentApps.approve.detail'),
       buttons: [t('onboarding.agentApps.approve.approve'), t('onboarding.agentApps.approve.deny')],
       defaultId: 0,
@@ -130,7 +132,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     hearFollowChanges(revealProject);
   };
   const connectionFile = join(stateRoot(), 'mcp.json');
-  const localAuth = createLocalAuth({ store: join(stateRoot(), 'mcp-sign-ins.json'), ask: askToConnect, onAnswer: noteSignIn, onChange: () => noteLocalSignIns() });
+  const localAuth = createLocalAuth({ store: join(stateRoot(), 'mcp-sign-ins.json'), ask: askToConnect, onAnswer: noteSignIn, onChange: () => noteLocalSignIns(), ...(capabilities().links ? { openOnlookUrl: SHOW_ONLOOK_URL } : {}) });
   firstReplies = createFirstReplies(connectedAppsIn({ root: stateRoot(), connectionFile }, { approvals: () => localAuth.approvals(), hasOnboarded: () => readOnboardingState().hasOnboarded }), { front: frontNow });
   whenFlagOn('cloud-mcp', () => {
     hearFollow();
@@ -167,9 +169,10 @@ export async function startOutsideAgentServer(): Promise<void> {
       const approval = localAuth.approvalFor(authorization);
       const kind = kindOf(client.name);
       const clientApp = appOf(client.name);
-      logger.info('mcp client connected', { client: clientApp ?? telemetryKind(kind), version: /^\d[\d.]{0,20}(?:-(?:alpha|beta|rc|canary|dev|next|nightly|preview)(?:\.\d{1,12}){0,3})?$/.exec(client.version ?? '')?.[0] ?? 'none' });
+      const clientVersion = clientVersionOf(client.version);
+      logger.info('mcp client connected', { client: clientApp ?? telemetryKind(kind), version: clientVersion ?? 'none' });
       const arrival = firstReplies?.connected(sessionId, { key: approval === undefined ? appKeyOfClient(client.name) : appKeyOfApproval(approval), label: approval?.label ?? outsideAgentDisplayName(agentNameOfSession(sessionId)) ?? undefined }) ?? 'returning';
-      capture('outside_agent_connected', { client_kind: telemetryKind(kind), ...IS_FIRST_ON_MAC[arrival], ...appField(clientApp), auth: approval === undefined ? 'connection_file' : 'sign_in', ...sessionField(sessionId) });
+      capture('outside_agent_connected', { client_kind: telemetryKind(kind), ...IS_FIRST_ON_MAC[arrival], ...appField(clientApp), ...(clientVersion === undefined ? {} : { client_version: clientVersion }), auth: approval === undefined ? 'connection_file' : 'sign_in', ...sessionField(sessionId) });
       reportAgentAppActivity(kind, 'connected', 'local');
     },
   });

@@ -65,6 +65,7 @@ export const REORDER_PAGE_TOOL_NAME = 'reorder_page';
 export const MOVE_NODES_TO_PAGE_TOOL_NAME = 'move_nodes_to_page';
 export const DELETE_PAGE_TOOL_NAME = 'delete_page';
 export const SAVE_ATTACHMENT_TOOL_NAME = 'save_attachment';
+export const SEND_FEEDBACK_TOOL_NAME = 'send_feedback';
 
 /** `card-once-setup-verified` runs without a card while the project has no verified setup (ONL-2499). */
 type StudioToolApproval = 'auto' | 'card' | 'card-once-setup-verified';
@@ -104,6 +105,8 @@ export const STUDIO_TOOLS = {
   [READ_FRAME_TOOL_NAME]: { approval: 'auto', turnKind: 'frame_check', codexRow: true },
   [RENAME_PROJECT_TOOL_NAME]: { approval: 'auto', turnKind: 'other', codexRow: false },
   [SUGGEST_NEXT_TASKS_TOOL_NAME]: { approval: 'auto', turnKind: 'other', codexRow: false },
+  // The person's yes comes before the call, in the chat; a card would ask a second time (ONL-3737).
+  [SEND_FEEDBACK_TOOL_NAME]: { approval: 'auto', turnKind: 'other', codexRow: true },
   // Additive, like `create_frame`: creating a worktree touches nothing that exists.
   [CREATE_PROJECT_TAB_TOOL_NAME]: { approval: 'auto', turnKind: 'canvas_navigate', codexRow: false },
   [CREATE_TEXT_TOOL_NAME]: { approval: 'auto', turnKind: 'canvas_edit', codexRow: true },

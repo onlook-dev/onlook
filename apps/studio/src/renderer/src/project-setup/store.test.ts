@@ -287,7 +287,7 @@ describe('project setup connection', () => {
       onProjectSetupChanged: (listener) => { push = listener; return () => undefined; } });
     const stopping: ServerEntryState = { entryId: 'web', folderName: 'web', ownership: 'agent-started',
       status: 'stopping', everMeasuredLive: true,
-      ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'live', everLive: true }] };
+      ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port', port: 3000 }, measured: 'live', everLive: true }] };
     useServerStore.getState().apply({ entries: [stopping], pending: false });
     for (const terminalState of ['idle', 'failed', 'running'] as const) {
       useServerStore.getState().markStopPressed();

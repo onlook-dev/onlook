@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { runFeedback } from './runFeedbackStore.js';
 import {
-  localPort,
+  matchServerPort,
   type ServerBookState,
   type ServerEntryState,
 } from '@studio/events';
@@ -13,6 +13,8 @@ export type RunState = 'idle' | 'starting' | 'running' | 'stopping';
 
 interface DevServerStore {
   entries: ServerEntryState[];
+  blockedPorts?: number[];
+  blockedPreviewFrames?: string[];
   pending: boolean;
   starterSpawning: boolean;
   /** The one run-state fact the renderer owns: main cannot report `stopping` for a server that has not started. */
@@ -41,7 +43,7 @@ export const useServerStore = create<DevServerStore>()((set) => ({
         clearTimeout(stopPressedTimer);
         stopPressedTimer = undefined;
       }
-      return { entries: book.entries, pending: book.pending, starterSpawning: book.starterSpawning === true, stopPressed: keep };
+      return { entries: book.entries, blockedPorts: book.blockedPorts, blockedPreviewFrames: book.blockedPreviewFrames, pending: book.pending, starterSpawning: book.starterSpawning === true, stopPressed: keep };
     });
   },
   markStopPressed: (ttlMs = STOP_PRESSED_TTL_MS) => {
@@ -77,10 +79,7 @@ export function hasLiveEntry(entries: readonly ServerEntryState[]): boolean {
 }
 
 function claimsFrameUrl(entry: ServerEntryState, frameUrls: readonly string[]): boolean {
-  return frameUrls.some((url) => {
-    const port = localPort(url);
-    return port !== null && entry.ports.some((p) => p.port === port);
-  });
+  return frameUrls.some((url) => matchServerPort([entry], url) !== undefined);
 }
 
 /** A users-own entry never enters, live or dead: the agent cannot start a server in the user's checkout. */

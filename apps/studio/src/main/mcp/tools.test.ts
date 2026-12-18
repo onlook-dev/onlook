@@ -16,6 +16,7 @@ import { NOT_IN_PLACE } from './run-tools.js';
 import { setupGuide } from './setup-guide.js';
 import { noteServerStart, noteServerStop } from '../server/user-stop.js';
 import { blankProjectDeps, callEnd, frameHintFacts, registerTools, tabLimitText } from './tools.js';
+import { primeFlags, resetFlagsForTesting } from '../flags/index.js';
 
 type Listed = { name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean } };
 
@@ -36,6 +37,15 @@ async function listed(kind: ClientKind, via: Via | undefined): Promise<Listed[]>
 
 const RUN_TOOLS = ['get_project_setup', 'run_project_setup', 'save_project_setup', 'server_running'];
 const runToolsIn = (tools: Listed[]): string[] => tools.map((tool) => tool.name).filter((name) => RUN_TOOLS.includes(name)).sort();
+
+it('advertises Sample reads only to an explicit local MCP connection', async () => {
+  expect((await listed('codex', 'local')).find(({ name }) => name === 'read_sample')).toMatchObject({
+    inputSchema: { required: ['project', 'sampleId'] },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  });
+  expect((await listed('codex', 'cloud')).some(({ name }) => name === 'read_sample')).toBe(false);
+  expect((await listed('codex', undefined)).some(({ name }) => name === 'read_sample')).toBe(false);
+});
 
 describe('the run tools', () => {
   it('are listed to an agent on this Mac, each taking a project', async () => {
@@ -93,6 +103,34 @@ describe('the tools an outside agent lists', () => {
     const remove = (await listed('claude-code', 'local')).find((tool) => tool.name === 'delete_project_file');
     expect(remove?.annotations?.destructiveHint).toBe(true);
     expect(Object.keys(remove?.inputSchema.properties ?? {}).sort()).toEqual(['path', 'project']);
+  });
+});
+
+describe('send_feedback (ONL-3737)', () => {
+  const withFlag = (on: boolean) => {
+    resetFlagsForTesting();
+    primeFlags((key) => (key === 'agent-feedback' ? on : undefined));
+  };
+  afterAll(resetFlagsForTesting);
+
+  it('is listed to an agent on this computer with the flag on, takes no Project, and says it reaches outside', async () => {
+    withFlag(true);
+    const feedback = (await listed('codex', 'local')).find((tool) => tool.name === 'send_feedback');
+    expect(Object.keys(feedback?.inputSchema.properties ?? {}).sort()).toEqual(['about_tool', 'lane', 'message']);
+    expect(feedback?.inputSchema.required?.sort()).toEqual(['lane', 'message']);
+    expect((feedback?.annotations as { openWorldHint?: boolean } | undefined)?.openWorldHint).toBe(true);
+  });
+
+  it('is listed to no relayed agent and not in the hosted catalog', async () => {
+    withFlag(true);
+    for (const via of ['cloud', undefined] as const) {
+      expect((await listed('claude-code', via as Via)).some((tool) => tool.name === 'send_feedback')).toBe(false);
+    }
+  });
+
+  it('is listed to nobody with the flag off', async () => {
+    withFlag(false);
+    expect((await listed('claude-code', 'local')).some((tool) => tool.name === 'send_feedback')).toBe(false);
   });
 });
 

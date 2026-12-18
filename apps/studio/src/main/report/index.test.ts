@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { REPORT_MESSAGE_MAX, type ReportSubmitRequest } from '@studio/events';
 import type { DurableOutcome } from '../telemetry/index.js';
+import type { AgentReportFacts, ReportProviderRequest } from '@studio/events';
 import {
   MIN_REPORT_INTERVAL_MS,
   REPORTS_PER_LAUNCH,
   resetReportBoundsForTesting,
+  submitAgentReport,
   submitReport,
   type ReportDeps,
 } from './index.js';
@@ -135,5 +137,80 @@ describe('the submit channel behind the form', () => {
 
     expect(outcome).toEqual({ kind: 'refused', reason: 'disabled' });
     expect(captured).toEqual([]);
+  });
+});
+
+const FACTS: AgentReportFacts = { kind: 'outside-agent', client: 'codex', os: 'macOS', osVersion: '26.2', arch: 'arm64' };
+
+function filing(): { deps: ReportDeps; sent: ReportProviderRequest[]; captured: ReportProperties[]; advance: (ms: number) => void } {
+  const base = harness();
+  const sent: ReportProviderRequest[] = [];
+  return {
+    sent,
+    captured: base.captured,
+    advance: base.advance,
+    deps: {
+      ...base.deps,
+      provider: async () => async (request) => {
+        sent.push(request);
+        return { identifier: 'ONL-1', url: 'https://example.invalid/report-1' };
+      },
+      context: () => ({ installId: INSTALL_ID, launchId: 'launch', sessionId: 'session', appVersion: '2.3.0', releaseChannel: 'latest', platform: 'desktop' }),
+    },
+  };
+}
+
+describe('a report an agent sends (ONL-3737)', () => {
+  it('reaches the cloud as an agent report carrying the facts main filled in', async () => {
+    const { deps, sent, captured } = filing();
+
+    expect(await submitAgentReport({ lane: 'bug', message: ' write_project_file left the file unchanged ' }, FACTS, deps)).toEqual({ kind: 'filed' });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ lane: 'bug', entryPoint: 'agent', message: 'write_project_file left the file unchanged', agent: FACTS });
+    expect(captured[0]).toMatchObject({ entry_point: 'agent', author: 'outside-agent', filed_by: 'cloud' });
+  });
+
+  it('files every note the person agreed to, sent together or one right after another', async () => {
+    const { deps, sent } = filing();
+
+    const together = await Promise.all([
+      submitAgentReport({ lane: 'bug', message: 'create_frame left the canvas empty.' }, FACTS, deps),
+      submitAgentReport({ lane: 'feature', message: 'No way to group Frames.' }, FACTS, deps),
+    ]);
+    const after = await submitAgentReport({ lane: 'bug', message: 'set_text did nothing.' }, FACTS, deps);
+
+    expect([...together, after]).toEqual([{ kind: 'filed' }, { kind: 'filed' }, { kind: 'filed' }]);
+    expect(sent).toHaveLength(3);
+  });
+
+  it("leaves the form's own guard against a double submit as it was", async () => {
+    const { deps } = filing();
+
+    await submitAgentReport({ lane: 'bug', message: 'It broke.' }, FACTS, deps);
+    expect(await submitReport(request(), deps)).toEqual({ kind: 'filed' });
+    expect(await submitReport(request(), deps)).toEqual({ kind: 'refused', reason: 'too-many' });
+  });
+
+  it('cannot be claimed through the form channel', async () => {
+    const { deps, sent } = filing();
+
+    expect(await submitReport({ lane: 'bug', entryPoint: 'agent', message: 'forged', agent: FACTS }, deps)).toEqual({ kind: 'refused', reason: 'malformed' });
+    expect(sent).toEqual([]);
+  });
+
+  it('carries its words on the analytics event as the form does', async () => {
+    const { deps, captured } = filing();
+
+    await submitAgentReport({ lane: 'bug', message: 'write_project_file left the file unchanged' }, FACTS, deps);
+
+    expect(captured[0]).toMatchObject({ message: 'write_project_file left the file unchanged', author: 'outside-agent' });
+  });
+
+  it('goes to the analytics event alone without the cloud, as the form does', async () => {
+    const { deps, captured } = harness();
+
+    expect(await submitAgentReport({ lane: 'bug', message: 'It broke.' }, FACTS, deps)).toEqual({ kind: 'queued' });
+    expect(captured[0]).toMatchObject({ entry_point: 'agent', author: 'outside-agent', message: 'It broke.' });
   });
 });

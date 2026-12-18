@@ -66,6 +66,7 @@ export type ToolRowNode =
       failedCount: number;
       status: ToolRowStatus;
     }
+  | { kind: 'feedback'; key: string; message: string; status: ToolRowStatus }
   | { kind: 'answered'; key: string; questions: Question[]; answers: QuestionAnswers }
   | { kind: 'dismissed'; key: string; questions: Question[] };
 
@@ -185,6 +186,7 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
   }
 
   const written = toolLineFor(call, lines.nameOf);
+  if (written?.kind === 'feedback') return { kind: 'feedback', key, message: input(call, 'message') ?? '', status };
   if (written?.kind === 'line') {
     const status = rowStatus(call, written.id);
     return {
