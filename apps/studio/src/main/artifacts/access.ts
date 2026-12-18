@@ -41,6 +41,16 @@ const untrusted = (body: string): string =>
   '<artifact-reference>\n' + body.replace(/<\/?artifact-reference>/gi, '')
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '') + '\n</artifact-reference>';
 
+export async function readSampleReference(store: Pick<ArtifactStore, 'read' | 'readFiles'>, id: string): Promise<ArtifactToolResult> {
+  const read = await store.read(id);
+  if (read.outcome !== 'resolved') return refusal('That artifact is missing. Ask the designer to choose an existing one.');
+  const bundle = await store.readFiles(id);
+  if ('code' in bundle) return refusal(bundle.reason);
+  return { ok: true, value: { artifactId: id, title: read.manifest.title, readOnly: read.readOnly, pages: bundle.pages,
+    assets: bundle.files.filter((file) => file.path.startsWith('assets/')).map((file) => ({ path: file.path, byteLength: file.bytes.byteLength })),
+    files: bundle.files.filter((file) => file.path.startsWith('pages/')).map((file) => ({ path: file.path, content: untrusted(Buffer.from(file.bytes).toString('utf8')) })) } };
+}
+
 export function createArtifactAccess(deps: ArtifactAccessDeps): SampleToolReport {
   const made = new Set<string>();
   const madeEmpty = new Set<string>();
@@ -80,6 +90,7 @@ export function createArtifactAccess(deps: ArtifactAccessDeps): SampleToolReport
     if (!made.has(id) && !(await deps.givenIds()).includes(id)) {
       return refusal('Ask the designer to place or attach this artifact first. Knowing its id does not grant access.');
     }
+    if (verb === 'read') return readSampleReference(deps.store, id);
     const read = await deps.store.read(id);
     if (read.outcome !== 'resolved') return refusal('That artifact is missing. Ask the designer to choose an existing one.');
     if (verb === 'fork') {
@@ -90,13 +101,6 @@ export function createArtifactAccess(deps: ArtifactAccessDeps): SampleToolReport
       if ('code' in forked) return refusal(forked.reason);
       register(forked.id);
       return {ok: true, value: forked};
-    }
-    if (verb === 'read') {
-      const bundle = await deps.store.readFiles(id);
-      if ('code' in bundle) return refusal(bundle.reason);
-      return { ok: true, value: { artifactId: id, title: read.manifest.title, readOnly: read.readOnly, pages: bundle.pages,
-        assets: bundle.files.filter((file) => file.path.startsWith('assets/')).map((file) => ({ path: file.path, byteLength: file.bytes.byteLength })),
-        files: bundle.files.filter((file) => file.path.startsWith('pages/')).map((file) => ({ path: file.path, content: untrusted(Buffer.from(file.bytes).toString('utf8')) })) } };
     }
     if (verb === 'place') {
       const pagePath = manifestPagePath(read.manifest, input.pagePath);

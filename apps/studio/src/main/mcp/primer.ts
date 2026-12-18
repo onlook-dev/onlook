@@ -44,7 +44,7 @@ const PAGE_FILE_TOOLS_LINE = `- list_project_files, read_project_file, write_pro
 const PROJECT_FILE_TOOLS_LINE =
   "- list_project_files, read_project_file, write_project_file, edit_project_file and delete_project_file reach the files of any Project Onlook holds, except its git repository and, in a blank Project, Onlook's server.mjs. Use them when your own file tools can't reach the Project's folder, such as in the Claude desktop app's Code tab with no folder picked, or with a Project inside ~/Library, which the Code tab can't open. delete_project_file deletes one file, and none of them renames or runs anything.";
 
-const NOT_OFFERED = '- Project setup, Artifacts and renaming a Project are not offered to outside agents.';
+const NOT_OFFERED = '- Project setup and renaming a Project are not offered here.';
 
 const COPIES = (projectsFolder: string) =>
   `- Onlook's projects folder is ${projectsFolder}. It holds the Projects Onlook made: blank ones, and copies of a person's repository, each a linked git worktree with a branch of its own (a folder that is not a repository is copied as files). ` +
@@ -57,8 +57,7 @@ const RUN_DETAILS =
   "- In a Project in Onlook's projects folder, Onlook can run the app as its own Start does. get_project_setup reads its saved setup, the install and server commands kept outside the repository; save_project_setup saves a new one; run_project_setup starts, stops or restarts it as Onlook's own processes, which outlive your session and stop when the Project's last tab closes. " +
   "The person's Start and Stop drive the same setup, and a server they stopped stays stopped until they press Start. server_running tells Onlook about a server you started yourself, so it tracks it and retires its starter page.\n" +
   "- Changing how a Project installs or runs, such as a different command or package or a flag such as --ignore-scripts, is the person's call: ask them in your chat before you save it.\n" +
-  '- A folder shown in place has no setup: run its server yourself, tell Onlook its port with server_running, and show it with create_frame.\n' +
-  '- Artifacts and renaming a Project are not offered to outside agents.';
+  '- A folder shown in place has no setup: run its server yourself, tell Onlook its port with server_running, and show it with create_frame.';
 
 const whereYouAre = (mac: string): Record<ClientKind, string> => ({
   'claude-code':
@@ -95,7 +94,7 @@ export function primerFor(kind: ClientKind): string {
 export function guideText(kind: ClientKind, via: Via, projectsFolder: string): string {
   if (via === 'cloud') return `${primer(macFor('cloud'), false)}\n\nWhere you are:\n${relayedWhere(macFor('cloud'))}\n\n${details(PAGE_FILE_TOOLS_LINE)}\n${NOT_OFFERED}`;
   const tail = offersRunTools(kind, via) ? `${COPY_PERMISSION}\n${RUN_DETAILS}` : NOT_OFFERED;
-  return `${primerFor(kind)}\n\n${details(PROJECT_FILE_TOOLS_LINE)}\n${COPIES(projectsFolder)}\n${tail}`;
+  return `${primerFor(kind)}\n\n${details(PROJECT_FILE_TOOLS_LINE)}\n${COPIES(projectsFolder)}\n${tail}\n- Use read_sample with a sampleId from list_frames to read a Sample placed on that Project’s canvas.`;
 }
 
 const ONLOOK_FILE_TOOLS_REACH = "Onlook's file tools reach this folder from here.";

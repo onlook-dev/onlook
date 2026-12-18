@@ -38,6 +38,15 @@ async function listed(kind: ClientKind, via: Via | undefined): Promise<Listed[]>
 const RUN_TOOLS = ['get_project_setup', 'run_project_setup', 'save_project_setup', 'server_running'];
 const runToolsIn = (tools: Listed[]): string[] => tools.map((tool) => tool.name).filter((name) => RUN_TOOLS.includes(name)).sort();
 
+it('advertises Sample reads only to an explicit local MCP connection', async () => {
+  expect((await listed('codex', 'local')).find(({ name }) => name === 'read_sample')).toMatchObject({
+    inputSchema: { required: ['project', 'sampleId'] },
+    annotations: { readOnlyHint: true, destructiveHint: false },
+  });
+  expect((await listed('codex', 'cloud')).some(({ name }) => name === 'read_sample')).toBe(false);
+  expect((await listed('codex', undefined)).some(({ name }) => name === 'read_sample')).toBe(false);
+});
+
 describe('the run tools', () => {
   it('are listed to an agent on this Mac, each taking a project', async () => {
     const tools = await listed('claude-code', 'local');
