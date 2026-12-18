@@ -163,7 +163,7 @@ export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs:
 function spokenSubject(call: ToolCallView, lines: ToolLineContext, verbs: ChatStrings['toolVerbs']): { verb: string; target?: string } {
   const running: ToolCallView = { ...call, displayStatus: 'in_progress', fileActivity: undefined };
   const node = classifyToolCalls([running], lines)[0];
-  if (node === undefined || node.kind === 'answered' || node.kind === 'dismissed') return { verb: lines.strings.other.running };
+  if (node === undefined || node.kind === 'answered' || node.kind === 'dismissed' || node.kind === 'feedback') return { verb: lines.strings.other.running };
   if (node.kind === 'row') {
     const verb = node.sentence ?? verbs[node.verb].running;
     return node.target === undefined || node.target === '' ? { verb } : { verb, target: node.target };

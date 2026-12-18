@@ -217,6 +217,7 @@ import { agentStream } from '../diagnostics/gate.js';
 import { recordingQuery } from './recorded-stream.js';
 import { replayedQuery } from './replayed-stream.js';
 import type { StudioToolSinks } from './studio-tools.js';
+import { sendAgentFeedback } from '../report/agent.js';
 import { projectSetupService, resolveProjectPreview } from '../project-setup/service.js';
 import { finalTabClose } from './final-tab-close.js';
 import { harnessStoredAs, STORED_HARNESSES } from './harness.js';
@@ -1627,6 +1628,7 @@ export class AgentHost {
         return renameProjectByAgent(cwd, name);
       },
       onCreateProjectTab: () => createProjectTabByAgent(cwd),
+      onSendFeedback: (args, offered) => sendAgentFeedback(args, { kind: 'onlook-agent', harness: harness === 'appserver' ? 'codex' : 'claude' }, offered),
       onSuggestNextTasks: (tasks) => {
         const session = this.sessions.get(cwd);
         if (session === undefined) return;

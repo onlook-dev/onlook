@@ -39,6 +39,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
       dismissedOne: t('chat.question.dismissedOne'),
       dismissedMany: t('chat.question.dismissedMany'),
     },
+    feedbackSent: { running: t('chat.feedback.running'), done: t('chat.feedback.done'), failed: t('chat.feedback.failed') },
     toolAwaitingApproval: t('chat.tool.awaiting'),
     toolAwaitingAnswer: t('chat.tool.asking'),
     toolDenied: t('chat.tool.denied'),

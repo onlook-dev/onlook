@@ -4,6 +4,7 @@ import {
   REPORT_ENTRY_POINTS,
   REPORT_MESSAGE_MAX,
   verifiedSubject,
+  type AgentReportFacts,
   type ReportEntryPoint,
   type ReportRefusalReason,
   type StudioIdentity,
@@ -22,14 +23,17 @@ function isEntryPoint(value: unknown): value is ReportEntryPoint {
 
 // Trimmed and bounded, never inspected: the body is the user's own words, sent because they asked (ONL-2350).
 // Field by field, no spread: a spread lets a smuggled property cross the `telemetry/events.ts` guardrail.
+// Only main passes a `from` other than `form`, for a report an agent sent; the form's channel can never claim one (ONL-3737).
 export function composeReport(
   request: unknown,
   installId: string,
   identity: StudioIdentity | null = null,
+  from: 'form' | AgentReportFacts['kind'] = 'form',
 ): ReportComposition {
   if (!isRecord(request)) return { ok: false, reason: 'malformed' };
   const { lane, entryPoint, message } = request;
-  if (!isReportLane(lane) || !isEntryPoint(entryPoint) || typeof message !== 'string') {
+  const entryAllowed = from === 'form' ? isEntryPoint(entryPoint) : entryPoint === 'agent';
+  if (!isReportLane(lane) || !entryAllowed || typeof message !== 'string') {
     return { ok: false, reason: 'malformed' };
   }
   const trimmed = message.trim();
@@ -40,7 +44,8 @@ export function composeReport(
     ok: true,
     properties: {
       lane,
-      entry_point: entryPoint,
+      entry_point: entryPoint as ReportProperties['entry_point'],
+      ...(from === 'form' ? {} : { author: from }),
       install_id: installId,
       message: trimmed,
       ...(identity === null ? {} : { email: identity.email }),

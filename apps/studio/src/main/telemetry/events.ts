@@ -173,6 +173,7 @@ export type OutsideAgentTool =
   | 'get_project_setup'
   | 'save_project_setup'
   | 'run_project_setup'
+  | 'send_feedback'
   | 'server_running';
 
 /** Why Onlook did not do what an outside agent's call asked. Each value is set where the refusal is written; none is read back from its text. */
@@ -212,6 +213,8 @@ export type OutsideAgentErrorReason =
   | 'frame_on_other_page'
   /** The script the agent sent threw or couldn't return its result. */
   | 'script_error'
+  /** `send_feedback` reached Onlook's report path and it did not go out. */
+  | 'feedback_not_sent'
   | 'page_not_responding'
   | 'onlook_failed'
   /** A canvas tool other than evaluate, read and capture declined the change. */
@@ -1472,7 +1475,9 @@ export interface TelemetryEventMap {
   report_submitted: {
     filed_by?: 'cloud';
     lane: 'bug' | 'feature';
-    entry_point: 'menu' | 'canvas' | 'rail';
+    entry_point: 'menu' | 'canvas' | 'rail' | 'agent';
+    /** Only on a report an agent sent once the person agreed in its chat (ONL-3737). */
+    author?: 'onlook-agent' | 'outside-agent';
     install_id: string;
     message: string;
     email?: string;

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { NextTask } from '@studio/events';
 
 import {
@@ -10,6 +10,8 @@ import {
 } from './tools.js';
 import { studioToolDefinitions, type StudioToolSinks } from '../studio-tools.js';
 import { sampleTools } from '../sample-tools.js';
+import { sendFeedbackShape } from '../feedback-tool.js';
+import { OUTSIDE_TOOL_NAMES } from '../../mcp/offered.js';
 import {
   CAPTURE_FRAME_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
@@ -230,5 +232,48 @@ describe('results going back to codex', () => {
     const result = await runner(REMOVE_FRAME_TOOL_NAME, { frame_id: 'f1' });
     expect(result.success).toBe(false);
     expect(JSON.stringify(result.contentItems)).toContain('canvas is gone');
+  });
+});
+
+describe('send_feedback for the Onlook Agent (ONL-3737)', () => {
+  const held = process.env['STUDIO_FLAGS'];
+  afterEach(() => {
+    if (held === undefined) delete process.env['STUDIO_FLAGS'];
+    else process.env['STUDIO_FLAGS'] = held;
+  });
+  const names = (given: StudioToolSinks) => studioToolDefinitions(given).map((definition) => definition.name);
+
+  it('is offered on both harnesses with the flag on, runs without a card, and hands its call and the offered tools to the session', async () => {
+    process.env['STUDIO_FLAGS'] = 'agent-feedback';
+    const calls: { args: unknown; offered: readonly string[] }[] = [];
+    const configured = sinks({ onSendFeedback: async (args, offered) => {
+      calls.push({ args, offered });
+      return { ok: true, text: 'Sent to the Onlook team. Tell the person.' };
+    } });
+    expect(names(configured)).toContain('send_feedback');
+    expect(appServerToolSpecs(configured).map((spec) => spec.name)).toContain('send_feedback');
+    expect(APPSERVER_APPROVAL_TOOLS).not.toContain('send_feedback');
+
+    const result = await appServerToolRunner(configured)('send_feedback', { message: 'It broke.', lane: 'bug' });
+
+    expect(result.success).toBe(true);
+    expect(calls[0]?.args).toEqual({ message: 'It broke.', lane: 'bug' });
+    expect(calls[0]?.offered).toContain(RENAME_PROJECT_TOOL_NAME);
+  });
+
+  it('is not offered with the flag off, nor to a session that has nowhere to send it', () => {
+    process.env['STUDIO_FLAGS'] = '-agent-feedback';
+    expect(names(sinks({ onSendFeedback: async () => ({ ok: true, text: '' }) }))).not.toContain('send_feedback');
+    process.env['STUDIO_FLAGS'] = 'agent-feedback';
+    expect(names(sinks())).not.toContain('send_feedback');
+  });
+
+  it("gives as its example a tool both the Onlook Agent and an agent app are offered", () => {
+    process.env['STUDIO_FLAGS'] = 'agent-feedback';
+    const example = /such as (\w+)/.exec(sendFeedbackShape.about_tool.description ?? '')?.[1];
+
+    expect(example).toBeDefined();
+    expect(names(sinks({ onSendFeedback: async () => ({ ok: true, text: '' }) }))).toContain(example!);
+    expect(OUTSIDE_TOOL_NAMES).toContain(example!);
   });
 });
