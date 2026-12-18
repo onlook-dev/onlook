@@ -46,13 +46,17 @@ export function openLinkParams(searchParams: URLSearchParams): OpenLinkParams | 
 
 export type DeepLinkResult =
   | { kind: 'attribution'; params: URLSearchParams }
-  | { kind: 'open'; params: OpenLinkParams };
+  | { kind: 'open'; params: OpenLinkParams }
+  | { kind: 'show' };
+
+export const SHOW_ONLOOK_URL = 'onlook://show';
 
 export function parseDeepLink(raw: string): DeepLinkResult | undefined {
   if (raw.length > ATTRIBUTION_LIMIT) return undefined;
   try {
     const url = new URL(raw);
     if (url.protocol !== 'onlook:' || (url.pathname !== '' && url.pathname !== '/') || url.username || url.password || url.port || url.hash) return undefined;
+    if (url.hostname === 'show') return url.search === '' ? { kind: 'show' } : undefined;
     if (url.hostname === 'open') {
       const params = openLinkParams(url.searchParams);
       return params !== undefined ? { kind: 'open', params } : undefined;
@@ -84,19 +88,23 @@ export function registerAttributionLinks(
   receiveAttribution: (params: URLSearchParams) => void,
   receiveOpen: (params: OpenLinkParams, launch: 'cold' | 'warm') => void,
   argv: readonly string[] = process.argv,
+  receiveShow: () => void = () => {},
 ): void {
+  const route = (result: DeepLinkResult, launch: 'cold' | 'warm'): void => {
+    if (result.kind === 'attribution') receiveAttribution(result.params);
+    else if (result.kind === 'open') receiveOpen(result.params, launch);
+    else if (launch === 'warm') receiveShow();
+  };
   const receiveUrl = (raw: string, launch: 'cold' | 'warm'): void => {
     const result = parseDeepLink(raw);
-    if (result === undefined) return;
-    if (result.kind === 'attribution') receiveAttribution(result.params);
-    else receiveOpen(result.params, launch);
+    if (result !== undefined) route(result, launch);
   };
   app.on('open-url', (event, url) => {
     const result = parseDeepLink(url);
     if (result === undefined) return;
     event.preventDefault();
     if (result.kind === 'attribution') receiveAttribution(result.params);
-    else receiveOpen(result.params, app.isReady() ? 'warm' : 'cold');
+    else route(result, app.isReady() ? 'warm' : 'cold');
   });
   app.on('second-instance', (_event, args) => {
     for (const arg of args) receiveUrl(arg, 'warm');
