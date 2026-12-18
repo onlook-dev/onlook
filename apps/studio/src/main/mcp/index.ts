@@ -13,7 +13,7 @@ import { SHOW_ONLOOK_URL } from '../telemetry/attribution-links.js';
 import type { OutsideAgentName } from '@studio/events';
 import type { OutsideAgentClientApp, OutsideAgentGuideReader } from '../telemetry/events.js';
 import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, appOfSession, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryCallId, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, clientVersionOf, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryCallId, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -169,9 +169,10 @@ export async function startOutsideAgentServer(): Promise<void> {
       const approval = localAuth.approvalFor(authorization);
       const kind = kindOf(client.name);
       const clientApp = appOf(client.name);
-      logger.info('mcp client connected', { client: clientApp ?? telemetryKind(kind), version: /^\d[\d.]{0,20}(?:-(?:alpha|beta|rc|canary|dev|next|nightly|preview)(?:\.\d{1,12}){0,3})?$/.exec(client.version ?? '')?.[0] ?? 'none' });
+      const clientVersion = clientVersionOf(client.version);
+      logger.info('mcp client connected', { client: clientApp ?? telemetryKind(kind), version: clientVersion ?? 'none' });
       const arrival = firstReplies?.connected(sessionId, { key: approval === undefined ? appKeyOfClient(client.name) : appKeyOfApproval(approval), label: approval?.label ?? outsideAgentDisplayName(agentNameOfSession(sessionId)) ?? undefined }) ?? 'returning';
-      capture('outside_agent_connected', { client_kind: telemetryKind(kind), ...IS_FIRST_ON_MAC[arrival], ...appField(clientApp), auth: approval === undefined ? 'connection_file' : 'sign_in', ...sessionField(sessionId) });
+      capture('outside_agent_connected', { client_kind: telemetryKind(kind), ...IS_FIRST_ON_MAC[arrival], ...appField(clientApp), ...(clientVersion === undefined ? {} : { client_version: clientVersion }), auth: approval === undefined ? 'connection_file' : 'sign_in', ...sessionField(sessionId) });
       reportAgentAppActivity(kind, 'connected', 'local');
     },
   });

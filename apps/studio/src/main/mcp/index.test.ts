@@ -113,11 +113,13 @@ test('a guide read while telemetry is off is sent the next time that reader read
   expect(sentAs('outside_agent_setup_guide_read')).toEqual([{ reader: 'python' }]);
 });
 
-test('the log keeps a release or prerelease version, and no other text an agent gives as one', async () => {
+test('the log and the connection keep a release or prerelease version, and no other text an agent gives as one (ONL-3729)', async () => {
   recordLinesForTesting();
   for (const version of ['2.1.347', '0.172.0-alpha.1', '1.0.0-acme-rebrand', 'Acme rebrand']) await initialize('codex-mcp-client', {}, version);
   const logged = peekLinesForTesting().filter((line) => line.msg === 'mcp client connected');
   expect(logged.map((line) => (line as unknown as Record<string, unknown>)['version'])).toEqual(['2.1.347', '0.172.0-alpha.1', 'none', 'none']);
+  expect(sentAs('outside_agent_connected').map((connected) => connected['client_version'])).toEqual(['2.1.347', '0.172.0-alpha.1', undefined, undefined]);
+  expect(JSON.stringify(sent)).not.toContain('acme');
 });
 
 test("a call carries its session's app and id and how long it took, so it joins the connection it came through", async () => {

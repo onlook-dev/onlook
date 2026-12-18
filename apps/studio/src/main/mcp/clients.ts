@@ -45,6 +45,13 @@ export function appOf(name: string | undefined): OutsideAgentClientApp | undefin
   return Object.hasOwn(APP_NAMES, name) ? APP_NAMES[name] : undefined;
 }
 
+const VERSION_SHAPE = /^\d[\d.]{0,20}(?:-(?:alpha|beta|rc|canary|dev|next|nightly|preview)(?:\.\d{1,12}){0,3})?$/;
+
+/** Telemetry only: an app names its own version, so only a release or prerelease number is ever sent. */
+export function clientVersionOf(version: string | null | undefined): string | undefined {
+  return VERSION_SHAPE.exec(version ?? '')?.[0];
+}
+
 const READERS: readonly [RegExp, OutsideAgentGuideReader][] = [
   [/claude-code\//i, 'claude-code'],
   [/^Claude-User\b/i, 'claude'],
