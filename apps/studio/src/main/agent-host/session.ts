@@ -367,6 +367,7 @@ export class AgentSession {
   private stopLatch = 0;
 
   private readonly pending = new Map<string, Pending>();
+  private shareTurn?: AbortController;
   private readonly dismissing = new Set<string>();
   private readonly parked = new Set<string>();
   private previousTotalCostUsd = 0;
@@ -639,10 +640,16 @@ export class AgentSession {
       return { behavior: 'allow', updatedInput: input };
     }
 
-    const { signal, toolUseID, requestId, agentID, suggestions } = opts;
+    const { toolUseID, requestId, agentID, suggestions } = opts;
     const share = toolName === SHARE_CANVAS_ITEM_TOOL;
-    const runShare = share ? await this.opts.shareCanvasItem?.prepare(input['nodeId'], signal) : undefined;
-    if (share && !runShare) return { behavior: 'deny', message: 'Share is unavailable.' };
+    const canPropose = share && this.isTurnLive && !this.closed && !this.interrupting && !opts.signal.aborted;
+    const signal = canPropose
+      ? AbortSignal.any([opts.signal, (this.shareTurn ??= new AbortController()).signal])
+      : opts.signal;
+    const runShare = canPropose
+      ? await this.opts.shareCanvasItem?.prepare(input['nodeId'], signal).catch(() => undefined)
+      : undefined;
+    if (share && (!runShare || signal.aborted)) return { behavior: 'deny', message: 'Share is unavailable.' };
 
     // The request routinely beats the assistant's `tool_use` block; announce now so the approval UI has a row.
     this.parked.add(toolUseID);
@@ -675,7 +682,7 @@ export class AgentSession {
     this.emitState();
     // The SDK aborts the signal on interrupt; there is no park deadline.
     if (signal.aborted) entry.cancel();
-    else signal.addEventListener('abort', () => entry.cancel(), { once: true });
+    else signal.addEventListener('abort', entry.cancel, { once: true });
 
     const presentation = toolPresentation(toolName, input, this.cwd);
     const destructive = destructiveClassOf(toolName, input, this.opts.placement);
@@ -705,6 +712,7 @@ export class AgentSession {
     let response: string | undefined;
     try {
       ({ optionId, answers, response } = await answered);
+      if (share && signal.aborted) throw new Error('Tool use aborted');
     } catch {
       this.pending.delete(requestId);
       this.syncQuestionPark();
@@ -722,6 +730,8 @@ export class AgentSession {
       this.log.endTool(toolUseID, 'canceled', { errorMessage: 'Canceled' });
       // A throw, not a deny: a deny lets the model keep reasoning on a killed turn.
       throw new Error('Tool use aborted');
+    } finally {
+      signal.removeEventListener('abort', entry.cancel);
     }
 
     this.pending.delete(requestId);
@@ -754,7 +764,7 @@ export class AgentSession {
     if (outcome === 'deny') {
       this.log.endTool(toolUseID, 'denied', { errorMessage: 'Denied by user' });
       // The SDK also synthesizes a `tool_result`; the log's terminal-once rule drops it.
-      return { behavior: 'deny', message: 'User denied this action.' };
+      return { behavior: 'deny', message: share ? 'declined' : 'User denied this action.' };
     }
     if (runShare) {
       const approval = this.opts.shareCanvasItem?.approve(runShare, signal);
@@ -910,12 +920,18 @@ export class AgentSession {
   }
 
   private settleAll(): void {
+    this.withdrawShares();
     for (const entry of [...this.pending.values()]) entry.cancel();
     this.pending.clear();
     this.syncQuestionPark();
     // Every caller is a teardown: the turn is finishing, so a cleared question must not read as work resuming (ONL-2295).
     this.emitState(true);
     this.parked.clear();
+  }
+
+  private withdrawShares(): void {
+    this.shareTurn?.abort();
+    this.shareTurn = undefined;
   }
 
   private syncQuestionPark(): void {
@@ -1356,6 +1372,7 @@ export class AgentSession {
         }
 
         if (msg.type === 'result') {
+          this.withdrawShares();
           void planUsage?.refresh();
           this.retryEventsFrom = this.log.events.length;
           settleUndelivered(this.log, this.undelivered, 'delivered');

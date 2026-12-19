@@ -24,7 +24,8 @@ import { AppServerSession, type AppServerSessionOptions, type SessionTransport }
 import { inertToolSinks } from './tools.js';
 import { ONLOOK_ENTRY_OFF } from './onlook-entry.js';
 import type { TransportHandlers } from './transport.js';
-import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
+import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, SHARE_CANVAS_ITEM_TOOL_NAME, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
+import { createShareTool } from '../share-tool.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../../project-setup/state.js';
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
@@ -2393,6 +2394,53 @@ describe('AppServerSession — the setup card a project without a working setup 
     expect(ofType(emitted, 'permission.requested').map((e) => e.toolName)).toEqual([
       PROJECT_SETUP_TOOL_NAMES.save,
     ]);
+  });
+});
+
+describe('AppServerSession — share approval', () => {
+  async function proposal(prepare: Parameters<typeof createShareTool>[0]) {
+    const made = await liveSession({ tools: { ...inertToolSinks(), shareCanvasItem: createShareTool(prepare) } });
+    const ask = () => made.wire.ask('item/tool/call', 3713, {
+      threadId: 'thread-1', turnId: 'turn-1', callId: 'share', tool: SHARE_CANVAS_ITEM_TOOL_NAME,
+      arguments: { nodeId: 'sample' },
+    });
+    const finish = () => made.wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+    return { ...made, ask, finish };
+  }
+
+  test.each(['approve', 'decline', 'withdraw'] as const)('%s a waiting Sample share', async (decision) => {
+    const publish = jest.fn(async () => true);
+    const { ask, emitted, finish, session, wire } = await proposal(async () => Object.assign(publish, { title: 'Sample' }));
+    await ask();
+    const request = permissionRequested(emitted);
+    expect(request.description).toBe('Sample');
+    expect(request.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+    expect(publish).not.toHaveBeenCalled();
+    if (decision === 'withdraw') {
+      finish();
+      expect(ofType(emitted, 'permission.resolved')).toContainEqual(expect.objectContaining({ requestId: request.requestId, outcome: 'canceled' }));
+    } else {
+      expect(session.respond(request.requestId, decision === 'approve' ? 'allow_once' : 'reject_once')).toBe(true);
+      await until(() => wire.answered.length === 1);
+      expect(wire.answered[0]).toMatchObject({ result: {
+        success: decision === 'approve',
+        contentItems: [{ type: 'inputText', text: decision === 'approve' ? 'Shared.' : 'declined' }],
+      } });
+    }
+    expect(session.respond(request.requestId, 'allow_once')).toBe(false);
+    expect(publish).toHaveBeenCalledTimes(decision === 'approve' ? 1 : 0);
+  });
+
+  test('withdraws a Sample share that is still being prepared when the turn ends', async () => {
+    const prepared = Promise.withResolvers<() => Promise<boolean>>();
+    const publish = jest.fn(async () => true);
+    const { ask, emitted, finish, wire } = await proposal(() => prepared.promise);
+    await ask();
+    finish();
+    prepared.resolve(publish);
+    await until(() => wire.answered.length > 0 || ofType(emitted, 'permission.requested').length > 0);
+    expect(ofType(emitted, 'permission.requested')).toEqual([]);
+    expect(publish).not.toHaveBeenCalled();
   });
 });
 

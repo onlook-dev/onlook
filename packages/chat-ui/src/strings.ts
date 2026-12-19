@@ -159,6 +159,15 @@ export interface ChatStrings {
 
   /** Tool row. */
   toolAwaitingApproval: string;
+  shareRequest: {
+    namedQuestion: (name: string) => string;
+    question: string;
+    audience: string;
+    share: string;
+    decline: string;
+    notShared: string;
+    withdrawn: string;
+  };
   toolAwaitingAnswer: string;
   toolDenied: string;
   toolCanceled: string;

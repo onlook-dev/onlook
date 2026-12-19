@@ -5,6 +5,7 @@ import {
   RENAME_PROJECT_TOOL_NAME,
   renamedProjectName,
   SERVER_RUNNING_TOOL_NAME,
+  SHARE_CANVAS_ITEM_TOOL_NAME,
   STUDIO_TOOL_SERVER,
   SUGGEST_NEXT_TASKS_TOOL_NAME,
   type ToolCallView,
@@ -239,7 +240,7 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
   import_sample: (call) => line('artifactImport', { file: fileName(field(call, 'path')) ?? '' }),
   place_sample: (call, nameOf) => named('artifactPlace', 'artifactPlaceNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
   fork_sample: (call) => line('artifactFork', { name: field(call, 'title') ?? '' }),
-  share_canvas_item: () => line('other'),
+  [SHARE_CANVAS_ITEM_TOOL_NAME]: () => line('other'),
 };
 
 /** The Studio tools a line is written for, by their bare name; a test holds this against the tools main registers. */

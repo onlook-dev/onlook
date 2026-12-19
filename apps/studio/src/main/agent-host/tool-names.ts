@@ -5,6 +5,7 @@ import {
   PROJECT_SETUP_TOOL_NAMES,
   RENAME_PROJECT_TOOL_NAME,
   SERVER_RUNNING_TOOL_NAME,
+  SHARE_CANVAS_ITEM_TOOL_NAME,
   STUDIO_TOOL_SERVER,
   SUGGEST_NEXT_TASKS_TOOL_NAME,
 } from '@studio/events';
@@ -17,8 +18,8 @@ const named = (tool: string): string => `mcp__${STUDIO_MCP_SERVER}__${tool}`;
 
 export const DELETE_PROJECT_FILE_TOOL_NAME = 'delete_project_file';
 export const DELETE_PROJECT_FILE_TOOL = named(DELETE_PROJECT_FILE_TOOL_NAME);
-export const SHARE_CANVAS_ITEM_TOOL_NAME = 'share_canvas_item';
-export const SHARE_CANVAS_ITEM_TOOL = named(SHARE_CANVAS_ITEM_TOOL_NAME);
+export { SHARE_CANVAS_ITEM_TOOL } from '@studio/events';
+export { SHARE_CANVAS_ITEM_TOOL_NAME };
 
 export const ARTIFACT_TOOL_NAMES = {
   create: 'create_sample', read: 'read_sample', set: 'set_sample',

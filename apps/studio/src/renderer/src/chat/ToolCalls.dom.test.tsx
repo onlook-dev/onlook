@@ -16,6 +16,41 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
+test.each([
+  ['share_canvas_item', 'allow_once', 'reject_once'],
+  ['mcp__studio__share_canvas_item', 'allow', 'deny'],
+])('a %s request names the Sample and responds with the original option IDs', async (name, allow, deny) => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const call: ToolCallView = {
+    toolCallId: 'share', name, kind: 'other', title: name, status: 'in_progress', displayStatus: 'awaiting_approval',
+    startedAt: 0, input: { nodeId: 'internal-node-id' }, permission: {
+      requestId: 'request', description: 'Morning Sketch', options: [
+        { kind: 'allow_once', optionId: allow, label: 'Approve' },
+        { kind: 'reject_once', optionId: deny, label: 'Deny' },
+      ],
+    },
+  };
+  const responses: string[][] = [];
+  const draw = (entry: ToolCallView) => act(async () => root!.render(<ToolCalls calls={[entry]}
+    strings={chatStrings('ChatGPT', 'codex', false)} chevronIcon={ForwardIcon}
+    onRespond={(id, option) => { responses.push([id, option]); }} />));
+
+  await draw(call);
+  const card = container.querySelector('[data-testid="permission-request"]')!;
+  expect(card.textContent).toBe('Share Morning Sketch to a link?Anyone with the link can view it.Don’t shareShare');
+  expect(container.textContent).not.toContain('internal-node-id');
+  expect(container.textContent).not.toContain(name);
+  for (const button of card.querySelectorAll('button')) await act(async () => button.click());
+  expect(responses).toEqual([['request', deny], ['request', allow]]);
+
+  await draw({ ...call, permission: undefined, displayStatus: 'failed', status: 'failed', shareRequestOutcome: 'deny' });
+  expect(container.textContent).toBe('Not shared');
+  await draw({ ...call, permission: undefined, displayStatus: 'canceled', status: 'canceled', shareRequestOutcome: 'canceled' });
+  expect(container.textContent).toBe('Share request withdrawn');
+});
+
 test.each([1, 3])('expanded activity reports exactly %i failed commands', async (failed) => {
   container = document.createElement('div');
   document.body.appendChild(container);
