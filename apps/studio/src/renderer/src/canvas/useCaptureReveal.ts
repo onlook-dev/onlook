@@ -37,7 +37,7 @@ export function useCaptureReveal(options: {
       geometry: measureCaptureGeometry,
       busy: () => {
         const state = useCanvasStore.getState();
-        return useCameraMotion.getState().moving || presses.held() || state.isSpacePanning ||
+        return useCameraMotion.getState().moving || presses.held() || state.isSpacePanning || state.isMiddlePanning ||
           state.frameDraw !== null || Object.keys(state.gesture).length > 0;
       },
       settled: async (camera, limitMs) => {

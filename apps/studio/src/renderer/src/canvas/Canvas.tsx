@@ -96,6 +96,7 @@ import { isBlankWorkspace, useIsInPlace, useWorkspaceStore } from '../workspace/
 import { hasSavedAppFramesOnAnyPage, startControlShown } from './toolbarRunControl.js';
 import { useAppBeenUp } from './useAppBeenUp.js';
 import { useSpacePanHold } from './useSpacePanHold.js';
+import { useMiddlePanHold } from './useMiddlePanHold.js';
 import { useScrollKeyHold } from './frame/scrollKey.js';
 import { useZoomModifier } from './useZoomModifier.js';
 import { useNodeNudge } from './useNodeNudge.js';
@@ -487,6 +488,7 @@ export function Canvas({
   const viewportRequest = useCanvasStore((state) => state.viewportRequest);
   const restoredViewport = useCanvasStore((state) => state.restoredViewport);
   useSpacePanHold();
+  useMiddlePanHold();
   useScrollKeyHold();
   const isZoomHeld = useZoomModifier();
   useNodeNudge();
@@ -513,6 +515,9 @@ export function Canvas({
   const pasteFromMenu = useCanvasClipboard({ screenToFlowPosition, ingestImages });
   const onPaneClick = useInlineElementChat({ entry: inlineChatEntry });
   const isSpacePanning = useCanvasStore((state) => state.isSpacePanning);
+  const isMiddlePanning = useCanvasStore((state) => state.isMiddlePanning);
+  /** Either momentary pan: the cursors, the shield and the toolbar answer to both. */
+  const isPanHeld = isSpacePanning || isMiddlePanning;
 
   const serverEntries = useServerStore((state) => state.entries);
   const serverPending = useServerStore((state) => state.pending);
@@ -859,15 +864,16 @@ export function Canvas({
         selectionOnDrag={selectionGesture.selectionOnDrag}
         /* Partial: frames are large and run off screen, so a containment marquee may not fit the viewport. */
         selectionMode={SelectionMode.Partial}
-        panOnDrag={tool === 'pan'}
+        /* Button 1 pans in every tool, the way Figma's does; the hand tool adds button 0 (ONL-1864 keeps the press off a node drag). */
+        panOnDrag={tool === 'pan' ? true : [1]}
         /* False while panning: d3-drag stops the mousedown it accepts, so the pan never sees it (ONL-1864). */
-        nodesDraggable={tool !== 'pan' && !isSpacePanning}
+        nodesDraggable={tool !== 'pan' && !isPanHeld}
         /* Hidden (ONL-1814): `@xyflow/react` is MIT and its notice ships in the bundle's licence text; the panel is a request, not an obligation. */
         proOptions={PRO_OPTIONS}
         data-testid="canvas"
         data-perf-surface="canvas"
         /* The hand shows over the pane, a frame and a frame's shield: three subtrees reachable only from this root. */
-        data-space-panning={isSpacePanning ? 'true' : undefined}
+        data-space-panning={isPanHeld ? 'true' : undefined}
       >
         {/* No `<Background>`: it paints its own full-bleed fill over the container (ONL-1814). */}
         <SnapGuides />
@@ -925,7 +931,7 @@ export function Canvas({
           <CanvasNotice place="toolbar" />
           <CanvasToolbar
             /* Display only: `tool` stays untouched, so releasing Space restores the user's choice. */
-            tool={isSpacePanning ? 'pan' : tool}
+            tool={isPanHeld ? 'pan' : tool}
             onToolChange={onToolChange}
             onPlaceImage={openImagePicker}
             state={showsSetupPending && !hasSavedSetup ? 'starting' : runState}

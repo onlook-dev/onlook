@@ -66,7 +66,7 @@ export function isGestureInFlight(): boolean {
     // Any frame's resize, not this one's: a drag can end over a neighbour.
     isResizing: state.resizeInFlightId !== null,
     tool: state.tool,
-    isSpacePanning: state.isSpacePanning,
+    isSpacePanning: state.isSpacePanning || state.isMiddlePanning,
     isDrawingFrame: state.frameDraw !== null,
     isDuplicateDragging: state.duplicateDrag !== null,
   });
