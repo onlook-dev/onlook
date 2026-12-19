@@ -916,21 +916,25 @@ export class AppServerSession implements AgentBackend {
   }
 
   actOnConnector(id: string, project?: import('@studio/events').ProjectConnectorApproval): boolean {
+    if (!flagOn('connectors') || this.closed) return false;
     if (project !== undefined) {
-      const accepted = flagOn('connectors') && !this.closed && (this.projectConnectors?.approve(id, project) ?? false);
+      const accepted = this.projectConnectors?.approve(id, project) ?? false;
       if (accepted) void this.connectors?.revalidate();
       return accepted;
     }
-    if (flagOn('connectors') && !this.closed && this.projectConnectors?.owns(id)) {
+    if (this.projectConnectors?.owns(id)) {
       if (this.projectRuntimeState.phase === 'failed') {
         void this.stopProjectRuntime(true).then(() => this.publishProjectInventory());
         return true;
       }
-      const accepted = this.projectConnectors.retry(id);
-      if (accepted) void this.connectors?.revalidate();
-      return accepted;
+      if (this.projectConnectors.retry(id)) {
+        void this.connectors?.revalidate();
+        return true;
+      }
+      if (this.projectRuntimeState.phase !== 'active' || JSON.stringify(this.projectConfig) !== this.startedProjectConfig ||
+        !this.projectInventory().some((server) => server.id === id && server.project?.enabled)) return false;
     }
-    return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
+    return this.connectorSignIn?.act(id) ?? false;
   }
 
   async needsConnectorRestart(): Promise<boolean> {

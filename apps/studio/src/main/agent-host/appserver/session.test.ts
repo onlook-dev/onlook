@@ -545,6 +545,46 @@ describe('warm connector inventory', () => {
     for (const wire of [first.wire, second.wire, third.wire]) expect(wire.sent.some((sent) => sent.method.startsWith('config/'))).toBe(false);
   });
 
+  it.each(['sign-in', 'retry'] as const)('routes an approved running project connector to runtime %s', async (action) => {
+    const cwd = mkdtempSync(join(scratch, 'project-connector-action-'));
+    writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: { type: 'http', url: 'https://tools.example.test/mcp' } } }));
+    let approvedId: string | undefined;
+    let reloaded = false;
+    const open = () => {
+      const wire = fakeWire((method) => {
+        if (method === 'thread/resume') return { thread: { id: 'thread-1' } };
+        if (method === 'mcpServerStatus/list') return { data: approvedId === undefined ? [] : [{ name: approvedId, authStatus: action === 'sign-in' ? 'notLoggedIn' : 'unsupported', runtimeStatus: reloaded ? 'connected' : 'failed' }] };
+        if (method === 'config/mcpServer/reload') { reloaded = true; return {}; }
+        if (method === 'mcpServer/oauth/login') throw new Error('No browser needed for the routing test');
+        return HANDSHAKE(method);
+      });
+      const { onEvent, event } = observedEvents();
+      const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'project-action-capture-')), connect: wire.connect, onEvent, onState: () => undefined, onConnection: () => undefined });
+      cleanups.push(() => session.close());
+      session.open();
+      return { session, wire, event };
+    };
+    const first = open();
+    const discovered = await first.event((entry) => entry.type === 'session.settings' && entry.connectors?.servers[0]?.state === 'off');
+    if (discovered.type !== 'session.settings') throw new Error('Expected connector settings');
+    const row = discovered.connectors!.servers[0]!;
+    expect(first.session.actOnConnector(row.id)).toBe(false);
+    expect(first.session.actOnConnector(row.id, { fingerprint: row.project!.fingerprint, enabled: true })).toBe(true);
+    expect(await first.session.needsConnectorRestart()).toBe(true);
+    await first.session.close();
+    approvedId = row.id;
+    const second = open();
+    await second.event((entry) => entry.type === 'session.settings' && entry.connectors?.servers[0]?.state === (action === 'sign-in' ? 'needs-sign-in' : 'failed'));
+    expect(second.session.actOnConnector(row.id)).toBe(true);
+    if (action === 'sign-in') {
+      expect((await second.wire.next('mcpServer/oauth/login')).params).toMatchObject({ name: row.id, threadId: 'thread-1' });
+    } else {
+      await second.wire.next('config/mcpServer/reload');
+      await second.event((entry) => entry.type === 'session.settings' && entry.connectors?.servers[0]?.state === 'connected');
+    }
+    expect(second.wire.sent.some((entry) => entry.method === 'config/batchWrite')).toBe(false);
+  });
+
   it('keeps legacy SSE project servers off without offering approval', async () => {
     const cwd = mkdtempSync(join(scratch, 'sse-connectors-cwd-'));
     writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: { type: 'sse', url: 'https://tools.example.test/sse' } } }));

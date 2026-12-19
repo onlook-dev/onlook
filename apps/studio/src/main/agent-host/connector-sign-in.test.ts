@@ -22,20 +22,24 @@ function fixture(timeout = 120_000) {
 }
 
 describe('connector sign-in lifecycle', () => {
-  it('preserves the approved project definition after a successful retry', async () => {
+  it('preserves the project name and definition when retry settles through the monitor', async () => {
     const project: NonNullable<AgentConnector['project']> = { fingerprint: 'approved-definition', definition: { kind: 'command', command: 'node', args: ['tools.js'], environment: [] }, enabled: true, supported: true };
     const published: ConnectorInventory[] = [];
+    const row: AgentConnector = { id: 'project-palette', name: 'Palette', state: 'failed', project };
+    const settled = Promise.withResolvers<void>();
     const controller = new ConnectorSignIn({
       prepare: async () => ({ name: 'unused', connected: false }),
       authenticate: async () => {},
       retry: async (id) => ({ id, name: id, state: 'connected' }),
     }, (inventory) => published.push(inventory));
+    const monitor = new ConnectorMonitor(async () => [row], (inventory) => controller.update(inventory));
+    controller.whenSettled((server) => { monitor.settle(server); settled.resolve(); });
     try {
-      controller.update({ servers: [{ id: 'project-palette', name: 'Palette', state: 'failed', project }] });
-      expect(controller.act('project-palette')).toBe(true);
-      await tick();
-      expect(published.at(-1)?.servers).toEqual([{ id: 'project-palette', name: 'Palette', state: 'connected', project }]);
-    } finally { controller.close(); }
+      await monitor.refresh();
+      expect(controller.act(row.id)).toBe(true);
+      await settled.promise;
+      expect(published.at(-1)?.servers).toEqual([{ ...row, state: 'connected' }]);
+    } finally { monitor.close(); controller.close(); }
   });
 
   for (const action of ['sign-in', 'retry'] as const) {

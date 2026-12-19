@@ -250,7 +250,7 @@ export class ConnectorSignIn {
           ? { kind: 'succeeded', outcome: 'connected' }
           : { kind: 'failed', outcome: 'failed', failure: 'server' });
         this.emit();
-        this.settled(server);
+        this.settled(current);
         return;
       }
       const prepared = attempt.server ? { name: attempt.server.id, connected: false } : await this.adapter.prepare(attempt.featured!, signal);

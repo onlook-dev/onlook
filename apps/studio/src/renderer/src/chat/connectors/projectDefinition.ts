@@ -13,14 +13,9 @@ export function projectDefinition(definition: ProjectConnectorDefinition): { kin
   };
 }
 
-export type ProjectDetailsPhase = 'unreviewed-collapsed' | 'reviewing' | 'collapsed' | 'expanded';
+export type ProjectDetailsPhase = 'collapsed' | 'expanded';
 
 export function projectDetailsTransition(phase: ProjectDetailsPhase, event: 'toggle' | 'approved'): ProjectDetailsPhase {
   if (event === 'approved') return 'collapsed';
-  switch (phase) {
-    case 'unreviewed-collapsed': return 'reviewing';
-    case 'reviewing': return 'unreviewed-collapsed';
-    case 'collapsed': return 'expanded';
-    case 'expanded': return 'collapsed';
-  }
+  return phase === 'collapsed' ? 'expanded' : 'collapsed';
 }
