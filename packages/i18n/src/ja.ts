@@ -37,11 +37,12 @@ import tips from './locales/ja/tips.json' with { type: 'json' };
 import topbar from './locales/ja/topbar.json' with { type: 'json' };
 import tour from './locales/ja/tour.json' with { type: 'json' };
 import update from './locales/ja/update.json' with { type: 'json' };
+import visualReview from './locales/ja/visualReview.json' with { type: 'json' };
 import workspace from './locales/ja/workspace.json' with { type: 'json' };
 import { edition } from './edition/cloud.js';
 import type { StringKey } from './strings.js';
 
 export const ja: Readonly<Partial<Record<StringKey, string>>> = {
-  ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...workspace,
+  ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...visualReview, ...workspace,
   ...edition.ja,
 };

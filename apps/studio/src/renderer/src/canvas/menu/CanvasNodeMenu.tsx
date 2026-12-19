@@ -20,6 +20,7 @@ import { useSettingsStore } from '../../settings/store.js';
 import { capable } from '../../capabilities.js';
 import { useCanvasShareEnabled } from '../sample/SharePanel.js';
 import { useCanvasStore } from '../store.js';
+import { openVisualReview } from '../visual-review/state.js';
 import { correctedAnchorPoint } from './anchorPoint.js';
 import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
 import {
@@ -56,6 +57,9 @@ function runVerb(
   if (target === undefined) return;
   const store = useCanvasStore.getState();
   switch (verb) {
+    case 'visual-review':
+      openVisualReview(target.id);
+      return;
     case 'duplicate':
       store.duplicateSelectedFrame();
       return;

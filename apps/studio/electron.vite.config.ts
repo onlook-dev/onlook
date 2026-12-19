@@ -140,6 +140,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
         input: {
           index: resolve(import.meta.dirname, 'src/main/index.ts'),
           'transcript-worker': resolve(import.meta.dirname, 'src/main/agent-host/transcript-worker.ts'),
+          'compare-worker': resolve(import.meta.dirname, 'src/main/visual-review/compare-worker.ts'),
         },
       },
     },
