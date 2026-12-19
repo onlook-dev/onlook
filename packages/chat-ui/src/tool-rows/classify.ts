@@ -67,6 +67,7 @@ export type ToolRowNode =
       status: ToolRowStatus;
     }
   | { kind: 'feedback'; key: string; message: string; status: ToolRowStatus }
+  | { kind: 'share-decision'; key: string; outcome: 'deny' | 'canceled' }
   | { kind: 'answered'; key: string; questions: Question[]; answers: QuestionAnswers }
   | { kind: 'dismissed'; key: string; questions: Question[] };
 
@@ -349,6 +350,11 @@ export function classifyToolCalls(calls: ToolCallView[], lines: ToolLineContext)
     const call = typeof activity === 'object'
       ? { ...original, name: activity.name, target: activity.target, input: undefined }
       : original;
+    if (call.shareRequestOutcome === 'deny' || call.shareRequestOutcome === 'canceled') {
+      flush();
+      out.push({ kind: 'share-decision', key: call.toolCallId, outcome: call.shareRequestOutcome });
+      continue;
+    }
     if (call.answeredQuestions !== undefined || call.dismissedQuestions !== undefined) {
       flush();
       out.push(call.answeredQuestions !== undefined
