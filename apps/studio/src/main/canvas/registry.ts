@@ -12,6 +12,10 @@ const domain = defineDomain<CanvasRegistryState>({
   name: 'canvas-registry',
   version: 1,
   fallback: () => ({ documents: {} }),
+  readCurrent: (data) => {
+    const saved = data as Partial<CanvasRegistryState> | null | undefined;
+    return { ...saved, documents: saved?.documents ?? {} };
+  },
   root: workspaceRoot,
 });
 
