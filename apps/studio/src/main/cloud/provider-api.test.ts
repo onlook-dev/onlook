@@ -54,6 +54,8 @@ describe('provider API', () => {
       'GithubBackend',
       'GithubIdentity',
       'GithubPermission',
+      'GithubPullRequestInput',
+      'GithubPullRequestResult',
       'GithubPullRequests',
       'GithubReadFailure',
       'GithubReads',

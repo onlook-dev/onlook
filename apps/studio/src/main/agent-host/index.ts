@@ -217,6 +217,7 @@ import { agentStream } from '../diagnostics/gate.js';
 import { recordingQuery } from './recorded-stream.js';
 import { replayedQuery } from './replayed-stream.js';
 import type { StudioToolSinks } from './studio-tools.js';
+import { githubProjectService } from '../github-project/index.js';
 import { sendAgentFeedback } from '../report/agent.js';
 import { projectSetupService, resolveProjectPreview } from '../project-setup/service.js';
 import { finalTabClose } from './final-tab-close.js';
@@ -1553,6 +1554,7 @@ export class AgentHost {
     };
 
     const studioSinks: StudioToolSinks = {
+      onGithubProject: flagOn('github-import') ? (command, signal) => githubProjectService().run(cwd, command, signal) : undefined,
       projectSetup: respectServerStop(cwd, {
         read: () => projectSetupService().read(cwd),
         save: (definition, expectedRevision) => projectSetupService().save(cwd, definition, expectedRevision),

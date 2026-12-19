@@ -9,6 +9,7 @@ export function sessionBriefingContext(harness: HarnessId, cwd?: string): Briefi
   const language = agentLanguage();
   return {
     harness,
+    githubProject: flagOn('github-import'),
     ...(cwd !== undefined && projectHasNoHistory(cwd) ? { history: 'none' as const } : {}),
     ...(cwd !== undefined && projectShownInPlace(cwd) ? { placement: 'in-place' as const } : {}),
     blankFirstMoment: flagOn('blank-first-moment'),
