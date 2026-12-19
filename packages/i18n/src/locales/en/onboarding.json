@@ -208,6 +208,7 @@
   "onboarding.agentApps.status.signedOut.claude-code": "Type /reload-plugins then /mcp in Claude Code to sign in to onlook",
   "onboarding.agentApps.help": "Setup help",
   "onboarding.agentApps.status.failed": "Couldn’t read its settings",
+  "onboarding.agentApps.status.scopeConflict": "Remove the older Onlook setup for {folder} in Claude Code, then try again.",
   "onboarding.agentApps.status.accessKept": "Couldn’t remove its access",
   "onboarding.agentApps.status.taken": "Has another “onlook” server",
   "onboarding.agentApps.status.leftover": "Removes Onlook from its leftover settings",

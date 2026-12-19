@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { writeAtomicFile } from '../fs-atomic.js';
 
 export type JsonObject = Record<string, unknown>;
@@ -16,12 +17,33 @@ export function readJsonObject(path: string): JsonRead {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { ok: true, value: undefined } : { ok: false };
   }
+  return parseJsonObject(text);
+}
+
+function parseJsonObject(text: string): JsonRead {
   if (text.trim() === '') return { ok: true, value: undefined };
   try {
     const value: unknown = JSON.parse(text);
     return isJsonObject(value) ? { ok: true, value } : { ok: false };
   } catch {
     return { ok: false };
+  }
+}
+
+/** A project file is optional and may not be a regular file. Never wait on a pipe. */
+export async function readProjectMcp(path: string, signal: AbortSignal): Promise<JsonObject | undefined> {
+  try {
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size > 1024 * 1024 || signal.aborted) return undefined;
+      const read = parseJsonObject(await file.readFile({ encoding: 'utf8', signal }));
+      return read.ok ? read.value : undefined;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return undefined;
   }
 }
 

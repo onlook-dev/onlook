@@ -208,6 +208,7 @@
   "onboarding.agentApps.status.signedOut.claude-code": "在 Claude Code 中依次输入 /reload-plugins 和 /mcp 以登录 onlook",
   "onboarding.agentApps.help": "设置帮助",
   "onboarding.agentApps.status.failed": "无法读取其设置",
+  "onboarding.agentApps.status.scopeConflict": "请在 Claude Code 中移除 {folder} 的旧 Onlook 配置，然后重试。",
   "onboarding.agentApps.status.accessKept": "无法移除其访问权限",
   "onboarding.agentApps.status.taken": "已有另一个“onlook”服务器",
   "onboarding.agentApps.status.leftover": "从残留的设置中移除 Onlook",
