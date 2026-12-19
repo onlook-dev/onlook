@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import {
   bucketsIn,
   cleanupTempFixtures,
@@ -20,6 +20,7 @@ import { selectedHarness } from '../agent-host/appserver/index.js';
 import { prefetchProjectHarness, projectHarness } from '../agent-host/project-harness.js';
 import { gitStatusRowFor, resetGitStatusCache, writeGitStatusRow } from '../git-status/store.js';
 import { flushAllDomains } from '../state/store.js';
+import * as stateFiles from '../state/file.js';
 import { flushLocation, readWindows, resetLocationCache, setLocation, writeWindows } from '../location/state.js';
 import { workspaceHash } from '../lib/canonical-path.js';
 import { readCanvasCamera, writeCanvasCamera } from '../canvas/camera.js';
@@ -1172,6 +1173,26 @@ describe('the stores a Remove forgets', () => {
 });
 
 describe('a teardown step that rejects', () => {
+  it.each([false, true])('leaves the Project folder in place when Canvas registry data is missing (failed repair: %s)', async (repairFails) => {
+    const root = useOwnWorkspaceRoot('missing-canvas-registry-data');
+    const worktree = workspacePathFor('fixture/app', 'teal-skylark');
+    mkdirSync(worktree, { recursive: true });
+    remember({ workspacePath: worktree });
+    writeFileSync(join(root, 'canvas-registry.json'), JSON.stringify({ version: 1 }));
+    if (repairFails) {
+      const write = spyOn(stateFiles, 'writeStateFile').mockImplementationOnce(() => { throw new Error('write unavailable'); });
+      try {
+        expect(() => canvasDocIdFor(worktree)).toThrow('write unavailable');
+      } finally {
+        write.mockRestore();
+      }
+    }
+
+    expect(await teardownProject(worktree, recorder().deps)).toMatchObject({ ok: false, reason: 'folder-remains' });
+    expect(existsSync(worktree)).toBe(true);
+    expect(listWorkspaces().flatMap((group) => group.projects)).toHaveLength(1);
+  });
+
   it('reports a failure, and leaves the card its canvas so the project is whole', async () => {
     useOwnWorkspaceRoot('step-rejects');
     const worktree = workspacePathFor('fixture/app', 'teal-skylark');

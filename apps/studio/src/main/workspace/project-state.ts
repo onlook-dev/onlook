@@ -10,7 +10,7 @@ import { forgetProjectTranscripts, reopenProjectTranscripts } from '../agent-hos
 import { canForgetProjectTranscripts } from '../agent-host/transcript-storage.js';
 import { forgetCanvasCamera } from '../canvas/camera.js';
 import { canDeleteCanvasDocFiles, deleteCanvasDocFiles } from '../canvas/fs-backend.js';
-import { forgetCanvasDoc, knownCanvasDocId } from '../canvas/registry.js';
+import { forgetCanvasDoc, hasMissingCanvasDocuments, knownCanvasDocId } from '../canvas/registry.js';
 import { pathSpellings } from '../lib/canonical-path.js';
 import { forgetComposerDraft, reopenComposerDraft } from '../drafts/state.js';
 import { forgetGitStatusRow, reopenGitStatusRow } from '../git-status/store.js';
@@ -56,6 +56,7 @@ export function canForgetProjectState(cwd: string, spellings = pathSpellings(cwd
   try {
     if (!STATE_FILES.every(([name, version]) => canWriteStateFile(join(stateRoot(), `${name}.json`), version)) ||
       !WORKSPACE_FILES.every(([name, version]) => canWriteStateFile(join(workspaceRoot(), `${name}.json`), version))) return false;
+    if (hasMissingCanvasDocuments()) return false;
     const docId = knownCanvasDocId(cwd);
     return (docId === undefined || canDeleteCanvasDocFiles(docId)) && spellings.every((spelling) =>
       canForgetProjectTranscripts(stateRoot(), spelling) &&
