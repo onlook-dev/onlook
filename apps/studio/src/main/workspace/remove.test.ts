@@ -1173,25 +1173,28 @@ describe('the stores a Remove forgets', () => {
 });
 
 describe('a teardown step that rejects', () => {
-  it.each([false, true])('leaves the Project folder in place when Canvas registry data is missing (failed repair: %s)', async (repairFails) => {
-    const root = useOwnWorkspaceRoot('missing-canvas-registry-data');
-    const worktree = workspacePathFor('fixture/app', 'teal-skylark');
-    mkdirSync(worktree, { recursive: true });
-    remember({ workspacePath: worktree });
-    writeFileSync(join(root, 'canvas-registry.json'), JSON.stringify({ version: 1 }));
-    if (repairFails) {
-      const write = spyOn(stateFiles, 'writeStateFile').mockImplementationOnce(() => { throw new Error('write unavailable'); });
-      try {
-        expect(() => canvasDocIdFor(worktree)).toThrow('write unavailable');
-      } finally {
-        write.mockRestore();
+  for (const repairFails of [false, true]) {
+    const scenario = repairFails ? 'after a failed repair' : 'before any repair';
+    it(`leaves the Project folder in place when Canvas registry data is missing ${scenario}`, async () => {
+      const root = useOwnWorkspaceRoot('missing-canvas-registry-data');
+      const worktree = workspacePathFor('fixture/app', 'teal-skylark');
+      mkdirSync(worktree, { recursive: true });
+      remember({ workspacePath: worktree });
+      writeFileSync(join(root, 'canvas-registry.json'), JSON.stringify({ version: 1 }));
+      if (repairFails) {
+        const write = spyOn(stateFiles, 'writeStateFile').mockImplementationOnce(() => { throw new Error('write unavailable'); });
+        try {
+          expect(() => canvasDocIdFor(worktree)).toThrow('write unavailable');
+        } finally {
+          write.mockRestore();
+        }
       }
-    }
 
-    expect(await teardownProject(worktree, recorder().deps)).toMatchObject({ ok: false, reason: 'folder-remains' });
-    expect(existsSync(worktree)).toBe(true);
-    expect(listWorkspaces().flatMap((group) => group.projects)).toHaveLength(1);
-  });
+      expect(await teardownProject(worktree, recorder().deps)).toMatchObject({ ok: false, reason: 'folder-remains' });
+      expect(existsSync(worktree)).toBe(true);
+      expect(listWorkspaces().flatMap((group) => group.projects)).toHaveLength(1);
+    });
+  }
 
   it('reports a failure, and leaves the card its canvas so the project is whole', async () => {
     useOwnWorkspaceRoot('step-rejects');
