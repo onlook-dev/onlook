@@ -9,7 +9,7 @@ import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
 import { isOnlookSetup } from './clients.js';
 import { AUTH_PATHS, type LocalAuth } from './local-auth.js';
-import { SETUP_GUIDE_PATH } from '@studio/events';
+import { SETUP_GUIDE_PATH, type LocalAgentServerFailure } from '@studio/events';
 
 export const DEFAULT_MCP_PORT = 47820;
 export const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -269,7 +269,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
   await transport.handleRequest(req, res, body.value);
 }
 
-export function startMcpServer(options: McpServerOptions): Promise<RunningMcpServer | undefined> {
+type McpStartup = (RunningMcpServer & { phase: 'listening' }) | { phase: 'failed'; failure: LocalAgentServerFailure };
+
+export function startMcpServer(options: McpServerOptions): Promise<McpStartup> {
   const token = storedToken(options.connectionFile) ?? randomBytes(24).toString('base64url');
   let port = options.port;
   let listening: McpConnectionFile | undefined;
@@ -281,11 +283,15 @@ export function startMcpServer(options: McpServerOptions): Promise<RunningMcpSer
     });
   });
   return new Promise((resolve) => {
-    http.once('error', (error: NodeJS.ErrnoException) => {
+    const onListenError = (error: NodeJS.ErrnoException): void => {
       logger.warn('mcp server failed', { port: options.port, code: error.code ?? 'unknown' });
-      resolve(undefined);
-    });
+      const reason = error.code === 'EADDRINUSE' ? 'port-in-use' : error.code === 'EACCES' || error.code === 'EPERM' ? 'port-blocked' : 'other';
+      resolve({ phase: 'failed', failure: { port: options.port, reason } });
+    };
+    http.once('error', onListenError);
     http.listen(options.port, '127.0.0.1', () => {
+      http.off('error', onListenError);
+      http.on('error', (error: NodeJS.ErrnoException) => logger.warn('mcp server error', { port, code: error.code ?? 'unknown' }));
       port = (http.address() as AddressInfo).port;
       const connection: McpConnectionFile = {
         url: `http://127.0.0.1:${String(port)}/mcp`,
@@ -298,6 +304,7 @@ export function startMcpServer(options: McpServerOptions): Promise<RunningMcpSer
       writeConnectionFile(options.connectionFile, connection);
       logger.info('mcp server listening', { port });
       resolve({
+        phase: 'listening',
         port,
         token,
         connection,

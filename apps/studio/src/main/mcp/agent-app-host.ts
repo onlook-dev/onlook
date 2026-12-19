@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app, shell } from 'electron';
 import { spawn as spawnPty, type IPty } from 'node-pty';
-import { AGENT_APP_IDS, IPC_EMIT, IPC_INVOKE, isAgentAppId, type AgentAppId, type AgentAppSignInEndCause, type AgentSignIn } from '@studio/events';
+import { AGENT_APP_IDS, IPC_EMIT, IPC_INVOKE, isAgentAppId, type AgentAppId, type AgentAppSignInEndCause, type AgentSignIn, type LocalAgentServerFailure } from '@studio/events';
 import { claudeConfigLocation } from '../claude/config-dir.js';
 import { scrubStudioSession } from '../claude/env.js';
 import { envWithout, signalGroup } from '../env/child.js';
@@ -434,16 +434,29 @@ interface LocalServer {
   auth: LocalAuth;
 }
 
-let localServer: LocalServer | undefined;
+type LocalStartup = { phase: 'disabled' } | { phase: 'listening'; server: LocalServer } | { phase: 'failed'; failure: LocalAgentServerFailure };
+
+let localStartup: LocalStartup | { phase: 'starting'; result: Promise<LocalStartup> } = { phase: 'disabled' };
 let localSignInsChanged: () => void = () => undefined;
 
-export function offerLocalServer(server: LocalServer): void {
-  localServer = server;
-  localSignInsChanged();
+export function offerLocalStartup(startup: Promise<LocalStartup>): Promise<LocalStartup> {
+  const result = startup.then((settled) => {
+    if (localStartup.phase === 'starting' && localStartup.result === result) {
+      localStartup = settled;
+      if (settled.phase === 'listening') localSignInsChanged();
+    }
+    return settled;
+  });
+  localStartup = { phase: 'starting', result };
+  return result;
+}
+
+function localServerNow(): LocalServer | undefined {
+  return localStartup.phase === 'listening' ? localStartup.server : undefined;
 }
 
 export function hasLocalSignIns(): boolean {
-  return (localServer?.auth.approvals().length ?? 0) > 0;
+  return (localServerNow()?.auth.approvals().length ?? 0) > 0;
 }
 
 export function onLocalSignInsChanged(listener: () => void): void {
@@ -518,9 +531,12 @@ export function hasAgentApp(bundle: 'Antigravity.app', folders: readonly string[
   return installs === undefined ? folders.some((folder) => existsSync(join(folder, bundle))) : installs.antigravity !== undefined;
 }
 
-async function agentAppHost(): Promise<AgentAppHost> {
+async function agentAppHost(): Promise<AgentAppHost & { localServerFailure?: LocalAgentServerFailure }> {
   const isScratch = scratchHome() !== undefined;
   const { env, installs } = await hostEnvironment(hostPlatform(), isScratch);
+  while (localStartup.phase === 'starting') await localStartup.result;
+  const startup = localStartup;
+  const localServer = localServerNow();
   const places = placesFor(env);
   const folders = appFolders(places.home);
   const find = (bin: 'claude' | 'codex' | 'agy'): string | undefined => {
@@ -541,6 +557,7 @@ async function agentAppHost(): Promise<AgentAppHost> {
     places,
     hostedUrl: relayOf()?.serverUrl(),
     localUrl: localServer?.url,
+    ...(startup.phase === 'failed' ? { localServerFailure: startup.failure } : {}),
     signIns: localSignInsOf(localServer?.auth),
     hasTerminal: (id) => terminalSignIns(process.platform, devSwitches.noPty === '1').includes(id),
     find,
@@ -612,7 +629,7 @@ export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'ca
 
 export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUrl'> | undefined): void {
   relayOf = relay;
-  provideOnlookAddresses(() => [localServer?.url, relayOf()?.serverUrl()]);
+  provideOnlookAddresses(() => [localServerNow()?.url, relayOf()?.serverUrl()]);
   app.on('will-quit', () => {
     for (const id of AGENT_APP_IDS) stopSignIn(id);
   });
@@ -623,12 +640,13 @@ export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUr
       connectionFile: join(stateRoot(), 'mcp.json'),
       ...(host.hostedUrl === undefined ? {} : { hostedUrl: host.hostedUrl }),
       ...(host.localUrl === undefined ? {} : { localUrl: host.localUrl }),
+      ...(host.localServerFailure === undefined ? {} : { localServerFailure: host.localServerFailure }),
     };
   });
-  handle(IPC_INVOKE.agentSignInsList, () => agentSignIns(localServer?.auth));
+  handle(IPC_INVOKE.agentSignInsList, () => agentSignIns(localServerNow()?.auth));
   handle(IPC_INVOKE.agentSignInsRevoke, (_event, clientId) => {
     if (typeof clientId !== 'string') throw new Error('unknown sign-in');
-    const isRevoked = localServer?.auth.revoke(clientId) ?? false;
+    const isRevoked = localServerNow()?.auth.revoke(clientId) ?? false;
     logger.info('agent app access removed', { app: appOfClient(clientId) ?? 'other', ok: isRevoked });
     return isRevoked;
   });

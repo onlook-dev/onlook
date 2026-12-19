@@ -42,6 +42,11 @@ export interface AgentAppRow {
 /** By the app's own check; `pending` is a sign-in Onlook started that is still running. */
 export type AgentAppSignIn = 'signed-in' | 'signed-out' | 'pending' | 'unknown';
 
+export interface LocalAgentServerFailure {
+  port: number;
+  reason: 'port-in-use' | 'port-blocked' | 'other';
+}
+
 export interface AgentAppsSnapshot {
   rows: AgentAppRow[];
   connectionFile: string;
@@ -49,6 +54,7 @@ export interface AgentAppsSnapshot {
   hostedUrl?: string;
   /** The local server's address, with no token in it; absent while it isn't listening. */
   localUrl?: string;
+  localServerFailure?: LocalAgentServerFailure;
 }
 
 /** An app Onlook's local server approved on this computer. `app` is set for the apps that have a row. */

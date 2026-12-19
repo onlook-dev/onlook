@@ -96,7 +96,7 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
   };
   const auth = createLocalAuth(authOptions);
   const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: auth });
-  if (server === undefined) throw new Error('the server did not listen');
+  if (server.phase !== 'listening') throw new Error('the server did not listen');
   running.push(server);
   const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, requests, answers, called, addresses, clock, lookups, withWsl, read };
   rigs.set(made.base, made);
@@ -664,8 +664,9 @@ describe.if(process.platform === 'darwin')('on this Mac, with no stand-ins', () 
     const asked: string[] = [];
     const auth = createLocalAuth({ store: join(root, 's.json'), ask: (request) => { asked.push(request.process); return Promise.resolve(true); } });
     const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: auth });
-    running.push(server!);
-    const base = `http://127.0.0.1:${String(server!.port)}`;
+    if (server.phase !== 'listening') throw new Error('the server did not listen');
+    running.push(server);
+    const base = `http://127.0.0.1:${String(server.port)}`;
     try {
       const answer = await answerAt(await waitPath(base, authorizeUrl(base, CLAUDE_CODE_CLIENT, 's1', `http://localhost:${String(port)}/callback`)));
       expect(answer.status).toBe(200);

@@ -47,7 +47,7 @@ async function onlook(file: string, connected: string[] = [], sessions: Pick<Mcp
     },
     onConnect: (client) => connected.push(client.name),
   });
-  if (server === undefined) throw new Error('the server did not listen');
+  if (server.phase !== 'listening') throw new Error('the server did not listen');
   running.push(server);
   return server;
 }
@@ -279,7 +279,7 @@ describe('the stdio bridge', () => {
       sessionIdFor: () => 'claude-desktop.1',
       onSessionEnd: (sessionId) => ended.push(sessionId),
     });
-    if (server === undefined) throw new Error('the server did not listen');
+    if (server.phase !== 'listening') throw new Error('the server did not listen');
     running.push(server);
     const desktop = client(file);
     await desktop.initialize();
