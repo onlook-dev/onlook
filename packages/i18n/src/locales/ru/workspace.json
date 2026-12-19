@@ -1,0 +1,16 @@
+{
+  "workspace.create.missingFolder": "Папка проекта не была создана.\nПроверьте, что Git запускается, и повторите.\nВ Windows проверьте также PowerShell.",
+  "workspace.created.branch": "Ещё мы создали ветку {branch} на основе ветки {base} вашей кодовой базы",
+  "workspace.created.copiedNote": "Эта папка пока не отслеживается git. Onlook включит отслеживание в своей копии. Сама папка останется без изменений.",
+  "workspace.created.copy": "Мы сделали новую копию {repo} и назвали её {project}",
+  "workspace.refused.alreadyCopied.body": "Откройте {projectName} или выберите другую папку.",
+  "workspace.refused.alreadyCopied.title": "Эта папка уже есть в Onlook как {projectName}",
+  "workspace.refused.dismiss": "Закрыть",
+  "workspace.refused.nameUnavailable.body": "Чтобы освободить имя для копии, удалите неиспользуемую ветку Onlook и повторите попытку.",
+  "workspace.refused.nameUnavailable.title": "Onlook не смог подобрать имя для новой копии",
+  "workspace.refused.noBaseRef.body": "Укажите основную ветку в удалённом репозитории или, если его нет, создайте локальную основную ветку и повторите попытку.",
+  "workspace.refused.noBaseRef.title": "Onlook не смог определить, какая ветка основная",
+  "workspace.startFresh.body": "Создайте пустой проект, не копируя {folderName}.",
+  "workspace.startFresh.startBlank": "Создать пустой проект",
+  "workspace.startFresh.title": "В этой папке нет файлов проекта"
+}

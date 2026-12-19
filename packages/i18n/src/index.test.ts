@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { activeLocale, htmlLang, intlLocale, setLocale, t, translatedTable, type StringKey } from './index.js';
 import { ja } from './ja.js';
+import { ru } from './ru.js';
 import { en } from './strings.js';
 import { zhCN } from './zh-CN.js';
 
@@ -61,7 +62,7 @@ describe('t() with a chosen language', () => {
 
 describe('a language table built from its own catalog files', () => {
   // A file no table spreads reads English in that language with every check passing (ONL-3111).
-  const TABLES: Readonly<Record<string, Readonly<Partial<Record<StringKey, string>>>>> = { ja, 'zh-CN': zhCN };
+  const TABLES: Readonly<Record<string, Readonly<Partial<Record<StringKey, string>>>>> = { ja, 'zh-CN': zhCN, ru };
   const root = join(import.meta.dir, 'locales');
 
   const written = (language: string): string[] =>

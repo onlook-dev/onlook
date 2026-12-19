@@ -1,0 +1,17 @@
+{
+  "topbar.back": "Назад",
+  "topbar.folder": "Открыть другой проект",
+  "topbar.forward": "Вперёд",
+  "topbar.rail.left.hide": "Скрыть боковую панель",
+  "topbar.rail.left.show": "Показать боковую панель",
+  "topbar.rail.right.hide": "Скрыть панель чата",
+  "topbar.rail.right.show": "Показать панель чата",
+  "topbar.update.authorizationDenied": "Для обновления нужны права администратора. Нажмите, чтобы повторить.",
+  "topbar.update.available": "Найдено обновление",
+  "topbar.update.checking": "Проверяем обновления",
+  "topbar.update.diskFull": "Диск заполнен. Освободите место для обновления.",
+  "topbar.update.downloading": "Скачиваем обновление {percent}%",
+  "topbar.update.failed": "Не удалось обновить",
+  "topbar.update.ready": "Перезапустить и обновить",
+  "topbar.update.upToDate": "Последняя версия"
+}

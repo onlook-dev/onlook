@@ -1,0 +1,9 @@
+{
+  "reset.confirm.message": "Сбросить Onlook?",
+  "reset.confirm.detail": "Придётся снова пройти подготовку. Проекты сохранятся. Onlook перезапустится.",
+  "reset.confirm.confirm": "Сбросить",
+  "reset.confirm.cancel": "Отмена",
+  "reset.failed.message": "Не удалось сбросить Onlook.",
+  "reset.failed.detail": "Не удалось очистить данные подготовки:\n\n{failure}\n\nOnlook перезапустится.",
+  "reset.failed.dismiss": "ОК"
+}
