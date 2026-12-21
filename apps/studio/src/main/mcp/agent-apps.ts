@@ -250,7 +250,6 @@ export function codexOnlookTransport(text: string): 'none' | 'http' | 'stdio' | 
   if (mentions.length === 0) return 'none';
   const table = codexTable(lines.join('\n'));
   if (table === undefined) return 'unknown';
-  if (lines.some((line, at) => (at < table.start || at >= table.blockEnd) && ONLOOK_KEY.test(keyText(line)))) return 'unknown';
   const body = table.lines.slice(table.start + 1, table.end);
   if (body.some((line) => STDIO_KEY.test(line))) return 'stdio';
   if (mentions.some((line) => !ONLOOK_HTTP_HEADER.test(line))) return 'unknown';
@@ -567,6 +566,13 @@ async function restoreClaudeCode(host: AgentAppHost): Promise<boolean> {
   return true;
 }
 
+/** The direct write and Remove edit only the contiguous `onlook` block, so any `onlook` key elsewhere leaves the file to Codex. */
+function isDirectlyEditable(text: string): boolean {
+  if (codexOnlookTransport(text) === 'unknown') return false;
+  const table = codexTable(text);
+  return table === undefined || !table.lines.some((line, at) => (at < table.start || at >= table.blockEnd) && ONLOOK_KEY.test(keyText(line)));
+}
+
 /** The table `codex mcp add --url` writes, in place of any `onlook` table already there. */
 export function withCodexEntry(text: string, url: string): string {
   const table = codexTable(text);
@@ -639,7 +645,7 @@ async function connectCodex(host: AgentAppHost, url: string, replace: boolean): 
     if (!isAdded) {
       const now = readCodex(path);
       if (!now.ok) return failed(host, 'codex', 'unreadable');
-      if (codexOnlookTransport(now.text) === 'unknown') return failed(host, 'codex', 'cli-failed');
+      if (!isDirectlyEditable(now.text)) return failed(host, 'codex', 'cli-failed');
       host.signIns.expectConnect('codex');
       writeText(path, withCodexEntry(now.text, url), { secret: false });
     }
@@ -856,7 +862,7 @@ export async function removeAgentApp(host: AgentAppHost, id: AgentAppId, options
             const path = agentAppPaths(host.places).codexConfig;
             const now = readCodex(path);
             if (!now.ok) return failed(host, id, 'unreadable');
-            if (codexOnlookTransport(now.text) === 'unknown') return failed(host, id, 'cli-failed');
+            if (!isDirectlyEditable(now.text)) return failed(host, id, 'cli-failed');
             writeText(path, withoutCodexEntry(now.text), { secret: false });
           }
         }
