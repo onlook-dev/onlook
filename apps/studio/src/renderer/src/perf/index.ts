@@ -306,51 +306,57 @@ export async function initPerfTelemetry({
 
   const flush = (): void => {
     const began = performance.now();
-    recordInteractions(interactionObserver.takeRecords() as ObservedEntry[]);
-    const elapsed = began - openedAt;
-    const replayRecording = isReplayRecording();
-    if (typing.hasKeystrokes()) {
-      bridge.telemetryEvent({
-        event: 'chat_typing_measured',
-        properties: typing.summarize({
-          replayRecording,
-          loafCount: windowLoafCount,
-          loafBlockingMs: windowLoafBlockingMs,
-          interactionCount: (scope.interactionCount ?? 0) - interactionsAtOpen,
-          framesOnPage: framesOnPage(),
-          jsHeapMb: jsHeapMb(),
-          windowMs: elapsed,
-          instrumentMs: typingCostMs + (performance.now() - began),
-        }),
-      });
-    }
     // A gesture in flight keeps its window open until the next flush.
-    if (!pan.isOpen()) {
-      bestFrameMs = Math.min(bestFrameMs, pan.fastestInterval());
-      if (pan.hasGestures()) {
+    const panCloses = !pan.isOpen();
+    try {
+      recordInteractions(interactionObserver.takeRecords() as ObservedEntry[]);
+      const elapsed = began - openedAt;
+      const replayRecording = isReplayRecording();
+      if (typing.hasKeystrokes()) {
         bridge.telemetryEvent({
-          event: 'canvas_pan_measured',
-          properties: pan.summarize({
+          event: 'chat_typing_measured',
+          properties: typing.summarize({
             replayRecording,
-            windowMs: performance.now() - panOpenedAt,
-            instrumentMs: panCostMs,
-            bestFrameMs,
+            loafCount: windowLoafCount,
+            loafBlockingMs: windowLoafBlockingMs,
+            interactionCount: (scope.interactionCount ?? 0) - interactionsAtOpen,
+            framesOnPage: framesOnPage(),
+            jsHeapMb: jsHeapMb(),
+            windowMs: elapsed,
+            instrumentMs: typingCostMs + (performance.now() - began),
           }),
         });
       }
-      pan = createPanWindow();
-      panOpenedAt = performance.now();
-      panCostMs = 0;
+      if (panCloses) {
+        bestFrameMs = Math.min(bestFrameMs, pan.fastestInterval());
+        if (pan.hasGestures()) {
+          bridge.telemetryEvent({
+            event: 'canvas_pan_measured',
+            properties: pan.summarize({
+              replayRecording,
+              windowMs: performance.now() - panOpenedAt,
+              instrumentMs: panCostMs,
+              bestFrameMs,
+            }),
+          });
+        }
+      }
+    } finally {
+      if (panCloses) {
+        pan = createPanWindow();
+        panOpenedAt = performance.now();
+        panCostMs = 0;
+      }
+      typing = createTypingWindow();
+      openedAt = performance.now();
+      interactionsAtOpen = scope.interactionCount ?? 0;
+      windowLoafCount = 0;
+      windowLoafBlockingMs = 0;
+      typingCostMs = 0;
+      slowSent = 0;
+      slowReported.clear();
+      keystrokeCells.clear();
     }
-    typing = createTypingWindow();
-    openedAt = performance.now();
-    interactionsAtOpen = scope.interactionCount ?? 0;
-    windowLoafCount = 0;
-    windowLoafBlockingMs = 0;
-    typingCostMs = 0;
-    slowSent = 0;
-    slowReported.clear();
-    keystrokeCells.clear();
   };
 
   const interval = setInterval(flush, windowMs);
@@ -359,17 +365,20 @@ export async function initPerfTelemetry({
   };
   document.addEventListener('visibilitychange', onVisibility);
   recorderState = { phase: 'active', owner, recorder, dispose: () => {
-    pan.end();
-    flush();
-    clearInterval(interval);
-    if (frameHandle !== undefined) cancelAnimationFrame(frameHandle);
-    for (const observer of observers) observer.disconnect();
-    for (const name of dragEndEvents) window.removeEventListener(name, captureDragEnd, true);
-    dragState = { phase: 'idle' };
-    for (const name of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'click']) document.removeEventListener(name, captureInput, true);
-    document.removeEventListener('visibilitychange', onVisibility);
-    slowPending.clear();
-    inputCells.clear();
-    interactionCells.clear();
+    try {
+      pan.end();
+      flush();
+    } finally {
+      clearInterval(interval);
+      if (frameHandle !== undefined) cancelAnimationFrame(frameHandle);
+      for (const observer of observers) observer.disconnect();
+      for (const name of dragEndEvents) window.removeEventListener(name, captureDragEnd, true);
+      dragState = { phase: 'idle' };
+      for (const name of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'click']) document.removeEventListener(name, captureInput, true);
+      document.removeEventListener('visibilitychange', onVisibility);
+      slowPending.clear();
+      inputCells.clear();
+      interactionCells.clear();
+    }
   } };
 }
