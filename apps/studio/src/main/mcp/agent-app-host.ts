@@ -515,7 +515,7 @@ export async function hostEnvironment(platform: NodeJS.Platform, isScratch: bool
 }
 
 /** Where the CLI Onlook runs came from: the PATH, a vendor's own installer, a copy inside a desktop app, the Codex Store app, or a stand-in a scratch home names. */
-export type AgentCliSource = 'path' | 'installer' | 'desktop-app' | 'store-app' | 'stand-in';
+type AgentCliSource = 'path' | 'installer' | 'desktop-app' | 'store-app' | 'stand-in';
 
 export interface AgentCli {
   path: string;

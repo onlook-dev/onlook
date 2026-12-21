@@ -574,7 +574,7 @@ function isDirectlyEditable(text: string): boolean {
 }
 
 /** The table `codex mcp add --url` writes, in place of any `onlook` table already there. */
-export function withCodexEntry(text: string, url: string): string {
+function withCodexEntry(text: string, url: string): string {
   const table = codexTable(text);
   const rest = table === undefined ? text : [...table.lines.slice(0, table.start), ...table.lines.slice(table.blockEnd)].join('\n');
   const kept = rest === '' || rest.endsWith('\n') ? rest : `${rest}\n`;
