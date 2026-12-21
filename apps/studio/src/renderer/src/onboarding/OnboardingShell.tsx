@@ -50,6 +50,7 @@ export function OnboardingShell({
   'data-testid': testId,
 }: OnboardingShellProps): React.JSX.Element {
   const isInSplit = use(InSplit);
+  const isBesidePicture = aside !== undefined || isInSplit;
   const column = (
     <HStack
       width="100%"
@@ -59,7 +60,7 @@ export function OnboardingShell({
         flex: 1,
         minHeight: 0,
         minWidth: 0,
-        ...(aside !== undefined ? { paddingInline: 'clamp(24px, 4vw, 64px)' } : null),
+        ...(isBesidePicture ? { paddingInline: 'clamp(24px, 4vw, 64px)' } : null),
       }}
     >
       <VStack
@@ -70,7 +71,7 @@ export function OnboardingShell({
         className="onboarding-column"
         style={{
           maxWidth: COLUMN_WIDTH,
-          paddingTop: aside !== undefined ? 64 : COLUMN_INSET_TOP,
+          paddingTop: isBesidePicture ? 64 : COLUMN_INSET_TOP,
           paddingBottom: COLUMN_INSET_BOTTOM,
         }}
       >
@@ -81,7 +82,7 @@ export function OnboardingShell({
     </HStack>
   );
 
-  if (aside !== undefined && isInSplit) {
+  if (isInSplit) {
     return (
       <VStack width="100%" height="100%" style={{ background: COLUMN_GROUND }} data-testid={testId}>
         {column}
@@ -131,7 +132,7 @@ export function OnboardingShell({
             paddingBottom: COLUMN_INSET_BOTTOM,
           }}
         >
-          <WordmarkSlot />
+          <WordmarkSlot end={headerEnd} />
           {children}
         </VStack>
       </HStack>
