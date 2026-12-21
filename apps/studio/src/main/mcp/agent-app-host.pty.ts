@@ -122,6 +122,12 @@ describe('an agent app CLI Onlook runs', () => {
     assert.equal(run.error, 'ENOENT');
   });
 
+  it('keeps what the CLI printed to stderr when it fails', async () => {
+    const run = await runAgentCli(process.execPath, ['-e', 'process.stderr.write("MCP server onlook already exists"); process.exit(1)'], { cwd: tmpdir(), env, timeoutMs: 10_000 });
+    assert.equal(run.code, 1);
+    assert.equal(run.err, 'MCP server onlook already exists');
+  });
+
   it('is stopped once it outlives its bound, and answers as failed', async () => {
     const started = Date.now();
     const run = await runAgentCli(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { cwd: tmpdir(), env, timeoutMs: 200 });

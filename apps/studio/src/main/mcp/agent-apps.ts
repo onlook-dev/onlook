@@ -46,6 +46,8 @@ export interface AgentAppHost {
   /** Whether Onlook can run this app's sign-in in a terminal of its own and answer it there. */
   hasTerminal: (id: LocalAppId) => boolean;
   find: (bin: 'claude' | 'codex' | 'agy') => string | undefined;
+  /** False for a CLI that already failed to start this launch. */
+  canRun: (bin: 'claude' | 'codex') => boolean;
   /** How Connect names a CLI it runs: its bare name when the login shell's PATH finds it, else its full path. */
   shownCommand: (bin: 'claude' | 'codex', args: readonly string[]) => string[];
   hasApp: (bundle: 'Antigravity.app') => boolean;
@@ -181,7 +183,15 @@ function codexTable(text: string): CodexTable | undefined {
   const end = next(start + 1);
   let blockEnd = end;
   while (blockEnd < lines.length && CODEX_SUB_HEADER.test(lines[blockEnd]!)) blockEnd = next(blockEnd + 1);
-  return { lines, start, end, blockEnd };
+  return { lines, start, end, blockEnd: blockEnd < lines.length ? beforeLeadingComments(lines, blockEnd) : blockEnd };
+}
+
+/** Comments just above a table belong to it; only the blank lines before them go with the table above. */
+function beforeLeadingComments(lines: readonly string[], header: number): number {
+  let at = header;
+  while (at > 0 && /^\s*(#.*)?$/.test(lines[at - 1]!)) at--;
+  while (at < header && lines[at]!.trim() === '') at++;
+  return at;
 }
 
 function tomlValue(body: readonly string[], key: string): string | undefined {
@@ -240,6 +250,7 @@ export function codexOnlookTransport(text: string): 'none' | 'http' | 'stdio' | 
   if (mentions.length === 0) return 'none';
   const table = codexTable(lines.join('\n'));
   if (table === undefined) return 'unknown';
+  if (lines.some((line, at) => (at < table.start || at >= table.blockEnd) && ONLOOK_KEY.test(keyText(line)))) return 'unknown';
   const body = table.lines.slice(table.start + 1, table.end);
   if (body.some((line) => STDIO_KEY.test(line))) return 'stdio';
   if (mentions.some((line) => !ONLOOK_HTTP_HEADER.test(line))) return 'unknown';
@@ -396,9 +407,13 @@ function isInstalled(host: AgentAppHost, id: AgentAppId): boolean {
   }
 }
 
+/** Installed, but a copy Onlook does not start: it reads and writes the app's files itself instead. */
+const isUnrunnable = (host: Pick<AgentAppHost, 'find' | 'canRun'>, bin: 'claude' | 'codex'): boolean => host.find(bin) !== undefined && !host.canRun(bin);
+
 /** Antigravity signs in only from its own MCP servers list; Claude Code's sign-in needs a terminal Onlook answers. */
 function canSignIn(host: AgentAppHost, id: AgentAppId): boolean {
   if (id === 'claude-code') return host.hasTerminal('claude-code');
+  if (id === 'codex') return !isUnrunnable(host, 'codex');
   return id !== 'antigravity';
 }
 
@@ -425,6 +440,7 @@ function connectPlan(host: AgentAppHost, id: AgentAppId): AgentAppConnectPlan | 
     case 'claude-code':
       return { command: command('claude', claudeAdd(url)), files: [shownPath(host.places, paths.claudeSettings)], ...(host.hasTerminal('claude-code') ? { after: 'signs-in' as const } : {}) };
     case 'codex':
+      if (isUnrunnable(host, 'codex')) return { files: [shownPath(host.places, paths.codexConfig)] };
       return { command: command('codex', codexAdd(url)), files: [shownPath(host.places, paths.codexConfig)], after: 'opens-browser' };
     case 'claude-desktop':
     case 'antigravity':
@@ -551,6 +567,19 @@ async function restoreClaudeCode(host: AgentAppHost): Promise<boolean> {
   return true;
 }
 
+/** The table `codex mcp add --url` writes, in place of any `onlook` table already there. */
+export function withCodexEntry(text: string, url: string): string {
+  const table = codexTable(text);
+  const rest = table === undefined ? text : [...table.lines.slice(0, table.start), ...table.lines.slice(table.blockEnd)].join('\n');
+  const kept = rest === '' || rest.endsWith('\n') ? rest : `${rest}\n`;
+  return `${kept}${kept === '' ? '' : '\n'}[mcp_servers.${SERVER_NAME}]\nurl = ${JSON.stringify(url)}\n`;
+}
+
+function withoutCodexEntry(text: string): string {
+  const table = codexTable(text);
+  return table === undefined ? text : [...table.lines.slice(0, table.start), ...table.lines.slice(table.blockEnd)].join('\n');
+}
+
 function restoreCodex(host: AgentAppHost, path: string): void {
   const replaced = readRecord(host, 'codex').replaced;
   if (replaced === undefined || !('toml' in replaced)) return;
@@ -577,6 +606,21 @@ async function entryWritten(host: AgentAppHost, isWritten: () => boolean, exited
   return isWritten();
 }
 
+/** `codex mcp add` holds until the browser answers its sign-in, so this waits only for the entry; false when the entry was never written. */
+async function addThroughCodex(host: AgentAppHost, path: string, url: string, entry: AgentAppEntry): Promise<boolean> {
+  if (entry !== 'none' && (await host.run('codex', ['mcp', 'remove', SERVER_NAME])).code !== 0) return false;
+  host.signIns.expectConnect('codex');
+  const adding = host.startSignIn('codex', 'codex', codexAdd(url), { answers: false });
+  const isWritten = (): boolean => {
+    const now = readCodex(path);
+    return now.ok && codexEntry(now.text, url, host.hostedUrl) === 'current';
+  };
+  if (await entryWritten(host, isWritten, adding.exited)) return true;
+  host.stopSignIn('codex');
+  return false;
+}
+
+/** Where Onlook can't start Codex, it writes the entry `codex mcp add` would, and Codex signs in the first time it uses Onlook. */
 async function connectCodex(host: AgentAppHost, url: string, replace: boolean): Promise<AgentAppResult> {
   const path = agentAppPaths(host.places).codexConfig;
   const before = readCodex(path);
@@ -587,27 +631,25 @@ async function connectCodex(host: AgentAppHost, url: string, replace: boolean): 
   if (entry !== 'current') {
     const block = entry === 'foreign' ? codexBlock(before.text) : undefined;
     if (block !== undefined) updateRecord(host, 'codex', (record) => ({ ...record, replaced: { toml: block } }));
-    if (entry !== 'none' && (await host.run('codex', ['mcp', 'remove', SERVER_NAME])).code !== 0) {
-      if (block !== undefined) updateRecord(host, 'codex', dropReplaced);
-      return failed(host, 'codex', 'cli-failed');
-    }
-    host.signIns.expectConnect('codex');
-    const adding = host.startSignIn('codex', 'codex', codexAdd(url), { answers: false });
-    const isWritten = (): boolean => {
-      const now = readCodex(path);
-      return now.ok && codexEntry(now.text, url, host.hostedUrl) === 'current';
-    };
-    if (!(await entryWritten(host, isWritten, adding.exited))) {
-      host.stopSignIn('codex');
+    const isAdded = host.canRun('codex') && (await addThroughCodex(host, path, url, entry));
+    if (!isAdded && host.canRun('codex')) {
       if (block !== undefined) restoreCodex(host, path);
       return failed(host, 'codex', 'cli-failed');
+    }
+    if (!isAdded) {
+      const now = readCodex(path);
+      if (!now.ok) return failed(host, 'codex', 'unreadable');
+      if (codexOnlookTransport(now.text) === 'unknown') return failed(host, 'codex', 'cli-failed');
+      host.signIns.expectConnect('codex');
+      writeText(path, withCodexEntry(now.text, url), { secret: false });
     }
   }
   const written = readCodex(path);
   const approved = written.ok ? withCodexApproval(written.text) : undefined;
   if (!written.ok || approved === undefined) return failed(host, 'codex', 'not-kept');
   writeText(path, approved.text, { secret: false });
-  if ((await host.run('codex', ['mcp', 'get', SERVER_NAME, '--json'])).code !== 0) {
+  const isReadBack = !host.canRun('codex') || (await host.run('codex', ['mcp', 'get', SERVER_NAME, '--json'])).code === 0;
+  if (!isReadBack && host.canRun('codex')) {
     const now = readCodex(path);
     if (now.ok) writeText(path, withoutCodexApproval(now.text, approved.previous), { secret: false });
     return failed(host, 'codex', 'cli-failed');
@@ -664,6 +706,10 @@ export async function signInAgentApp(host: AgentAppHost, id: AgentAppId): Promis
   if (id === 'claude-desktop') return (await host.open(CLAUDE_CONNECTORS)) ? done(host, id) : failed(host, id, 'not-kept');
   if (host.find(id === 'codex' ? 'codex' : 'claude') === undefined) return failed(host, id, 'not-installed');
   if (id === 'codex') await host.run('codex', ['mcp', 'logout', SERVER_NAME]);
+  if (id === 'codex' && !host.canRun('codex')) {
+    host.signIns.expectConnect('codex');
+    return done(host, id);
+  }
   startLocalSignIn(host, id);
   return done(host, id);
 }
@@ -716,8 +762,10 @@ export async function checkAgentApp(host: AgentAppHost, id: AgentAppId, now = Da
     case 'claude-code':
       return claudeSignIn((await host.run('claude', ['mcp', 'get', SERVER_NAME])).out);
     case 'codex': {
+      if (isUnrunnable(host, 'codex')) return 'signed-in';
       const read = await host.run('codex', ['mcp', 'list', '--json']);
-      return read.code === 0 ? codexSignIn(read.out) : 'unknown';
+      if (read.code === 0) return codexSignIn(read.out);
+      return isUnrunnable(host, 'codex') ? 'signed-in' : 'unknown';
     }
     case 'claude-desktop':
       return readRecord(host, 'claude-desktop').connector === 'heard' ? 'signed-in' : 'signed-out';
@@ -801,8 +849,16 @@ export async function removeAgentApp(host: AgentAppHost, id: AgentAppId, options
       case 'codex': {
         if (isOurs(entry)) {
           if (host.find('codex') === undefined) return failed(host, id, 'not-installed');
-          if (entry === 'current') await host.run('codex', ['mcp', 'logout', SERVER_NAME]);
-          if ((await host.run('codex', ['mcp', 'remove', SERVER_NAME])).code !== 0) return failed(host, id, 'cli-failed');
+          if (entry === 'current' && host.canRun('codex')) await host.run('codex', ['mcp', 'logout', SERVER_NAME]);
+          const isRemoved = host.canRun('codex') && (await host.run('codex', ['mcp', 'remove', SERVER_NAME])).code === 0;
+          if (!isRemoved && host.canRun('codex')) return failed(host, id, 'cli-failed');
+          if (!isRemoved) {
+            const path = agentAppPaths(host.places).codexConfig;
+            const now = readCodex(path);
+            if (!now.ok) return failed(host, id, 'unreadable');
+            if (codexOnlookTransport(now.text) === 'unknown') return failed(host, id, 'cli-failed');
+            writeText(path, withoutCodexEntry(now.text), { secret: false });
+          }
         }
         restoreCodex(host, agentAppPaths(host.places).codexConfig);
         host.signIns.revoke(id);
