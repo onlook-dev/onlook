@@ -70,16 +70,27 @@ it('stores nothing for a capture that answers one flat colour', async () => {
   expect(shot.stored).toBeUndefined();
 });
 
-it('takes a picture at a later composited moment after a first capture had no ink in it', async () => {
+it('keeps trying on its own while the page has nothing in it yet, and stores the first picture with ink', async () => {
   const shot = fixture();
   shot.answer(async () => flat());
   shot.shots.take();
   await settled();
   expect(shot.stored).toBeUndefined();
   shot.answer(async () => inked());
-  shot.shots.takeIfNone();
+  await Bun.sleep(400);
   await settled();
+  expect(shot.captures).toBeGreaterThan(1);
   expect(shot.stored).toEqual({ url: 'http://localhost:3000/', picture: SHOT });
+});
+
+it('gives up after a bounded number of tries rather than retrying for the life of the page', async () => {
+  const shot = fixture();
+  shot.answer(async () => flat());
+  shot.shots.take();
+  await Bun.sleep(1200);
+  await settled();
+  expect(shot.stored).toBeUndefined();
+  expect(shot.captures).toBe(4);
 });
 
 it('stores nothing for a capture that resolves after the page navigated away', async () => {

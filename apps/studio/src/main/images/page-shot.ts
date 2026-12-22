@@ -57,6 +57,12 @@ export function pageShot(id: string): PageShotRecord | undefined {
 
 type Phase = 'waiting' | 'capturing' | 'judging' | 'kept' | 'idle';
 
+/** A page is loaded before it is painted, so the first capture of a freshly shown view is often still blank. */
+const SETTLE_TRIES = 4;
+const SETTLE_PAUSE = 300;
+
+const pause = async (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms); });
+
 /** Takes a page's picture only while `composited` answers that page: a hidden view answers one flat colour, or a promise that settles neither way (ONL-2987). */
 export class PageShots {
   private run: { id: symbol; phase: Phase } | undefined;
@@ -87,14 +93,22 @@ export class PageShots {
     this.run = run;
     const live = (): boolean => this.run?.id === run.id && run.phase !== 'idle' && this.composited() === page && page.getURL() === url;
     try {
-      if (!await whenPainted(page) || !live()) return;
-      run.phase = 'capturing';
-      const image = await within(page.capturePage(undefined, { stayHidden: true, stayAwake: true }), 1500);
-      if (image === null || image.isEmpty() || !live()) return;
-      run.phase = 'judging';
-      if (!hasInk(image)) return;
-      shots.set(this.id, { url, picture: cardShot(image) });
-      run.phase = 'kept';
+      for (let attempt = 0; attempt < SETTLE_TRIES; attempt += 1) {
+        if (attempt > 0) {
+          await pause(SETTLE_PAUSE);
+          if (!live()) return;
+          run.phase = 'waiting';
+        }
+        if (!await whenPainted(page) || !live()) return;
+        run.phase = 'capturing';
+        const image = await within(page.capturePage(undefined, { stayHidden: true, stayAwake: true }), 1500);
+        if (image === null || !live()) return;
+        run.phase = 'judging';
+        if (image.isEmpty() || !hasInk(image)) continue;
+        shots.set(this.id, { url, picture: cardShot(image) });
+        run.phase = 'kept';
+        return;
+      }
     } catch {
       return;
     } finally {
