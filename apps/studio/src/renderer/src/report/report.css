@@ -14,7 +14,13 @@
 
 /* One height for every state: an error line or the image pill takes rows from the message box, never height from the dialog. */
 .report-content {
+  --report-logs-leading: 18px;
+  --report-logs-height: calc(5 * var(--report-logs-leading) + 2 * var(--spacing-2) + 2 * var(--border-width));
   height: 216px;
+}
+/* Shown logs add their own height and the form's gap, so the message box keeps its size. */
+.report-content:has(.report-logs) {
+  height: calc(216px + var(--spacing-3) + var(--report-logs-height));
 }
 .report-content > [data-testid='report-form'] {
   height: 100%;
@@ -63,4 +69,47 @@
 }
 .report-message-box[data-has-image='true'] textarea {
   padding-top: calc(var(--studio-attachment-pill-height) + var(--spacing-2));
+}
+.report-logs {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  padding: var(--spacing-2);
+  border: var(--border-width) solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: var(--color-background-muted);
+}
+/* Five lines. A longer log scrolls, and its last line fades until the end is reached, as the app's other overflowing rows do. */
+.report-logs-lines {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(5 * var(--report-logs-leading));
+  overflow-y: auto;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font: var(--text-supporting-size) / var(--report-logs-leading) var(--font-family-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--report-logs-fade)), transparent);
+  animation: report-logs-fade auto linear both;
+  animation-timeline: scroll(self);
+}
+@property --report-logs-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes report-logs-fade {
+  from {
+    --report-logs-fade: var(--report-logs-leading);
+  }
+  to {
+    --report-logs-fade: 0px;
+  }
+}
+/* A long line wraps under its own text, so every line still starts at the edge. */
+.report-logs-line {
+  display: block;
+  padding-inline-start: 2ch;
+  text-indent: -2ch;
 }

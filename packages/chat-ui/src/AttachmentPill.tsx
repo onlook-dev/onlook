@@ -22,6 +22,8 @@ export interface AttachmentPillProps {
   flushLeading?: boolean;
   labelTitle?: string;
   ariaLabel?: string;
+  ariaExpanded?: boolean;
+  ariaControls?: string;
   maxWidth?: CSSProperties['maxWidth'];
   testId?: string;
   isStale?: boolean;
@@ -85,6 +87,8 @@ export function AttachmentPill({
   flushLeading = false,
   labelTitle,
   ariaLabel,
+  ariaExpanded,
+  ariaControls,
   maxWidth,
   testId,
   isStale = false,
@@ -140,6 +144,8 @@ export function AttachmentPill({
       data-testid={testId}
       data-stale={isStale ? 'true' : undefined}
       aria-label={ariaLabel}
+      aria-expanded={ariaExpanded}
+      aria-controls={ariaControls}
       style={{
         flex: '0 0 auto',
         height: 'var(--studio-attachment-pill-height)',

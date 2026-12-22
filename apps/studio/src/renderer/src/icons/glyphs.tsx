@@ -103,6 +103,7 @@ import { IconChainLink1 } from '@central-icons-react/round-outlined-radius-1-str
 import { IconGlobe } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconGlobe';
 import { IconCodeBrackets } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCodeBrackets';
 import { IconFiles } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconFiles';
+import { IconFileText } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconFileText';
 
 /**
  * Per-icon deep imports only, never the package root: the family's licence forbids shipping the complete set, and a root import bundles it.
@@ -312,6 +313,8 @@ export const SignOutIcon = glyph(IconArrowRightSquare, 'SignOutIcon');
 /** The two the mock draws, by its own import names. */
 export const GlyphFiles = IconFiles;
 export const FileGlyph = glyph(IconFiles, 'FileGlyph');
+/** A page of text lines: the report form's setup logs, where `FileGlyph`'s stacked pages read as Copy. */
+export const FileTextGlyph = glyph(IconFileText, 'FileTextGlyph');
 export const GlyphCode = IconCode;
 /** The machine checklist's developer-tools row. `IconCodeBrackets`, not `GlyphCode`: `IconCode` frames the `</>` in the rounded square the helper row's terminal already uses (ONL-3111). */
 export const CodeBracketsGlyph = IconCodeBrackets;

@@ -269,5 +269,7 @@
   "onboarding.agentApps.does.alsoChanges": "さらに {file} を変更し、Onlook のツールを毎回確認せずに実行できるようにします",
   "onboarding.agentApps.name.antigravity": "Antigravity",
   "onboarding.agentApps.does.signsIn": "その後、{app} を Onlook に自動でサインインさせます",
-  "onboarding.agentApps.does.opensBrowser": "このコマンドでブラウザーのタブが開き、{app} が自動で Onlook にサインインします"
+  "onboarding.agentApps.does.opensBrowser": "このコマンドでブラウザーのタブが開き、{app} が自動で Onlook にサインインします",
+  "onboarding.notWorking": "うまくいきませんか？{link}",
+  "onboarding.notWorking.link": "フィードバックを送る"
 }

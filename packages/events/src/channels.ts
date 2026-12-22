@@ -328,6 +328,7 @@ export const CHANNELS = {
     /** Reachable without the form, so main re-checks the lane, the trim, the length and the volume (ONL-2350). */
     reportSubmit: { name: 'report:submit', from: TAB, request: one<ReportSubmitRequest>(), response: of<ReportSubmitOutcome>(), tab: 'reportSubmit' },
     reportCapability: { name: 'report:capability', from: TAB, request: none, response: of<boolean>(), tab: 'reportCapability' },
+    reportSetupLogs: { name: 'report:setupLogs', from: TAB, request: none, response: of<string[]>(), tab: 'reportSetupLogs' },
     canvasSnapshot: { name: 'canvas:snapshot', from: TAB, scope: 'project', request: none, response: of<CanvasSnapshot>(), tab: 'canvasSnapshot' },
     /** Every page's durable camera, so a page first visited this session opens where it was left in the last one (ONL-2488). */
     canvasPageCameras: { name: 'canvas:pageCameras', from: TAB, scope: 'project', names: 'docId', request: one<CanvasPageCamerasRequest>(), response: of<CanvasPageCameras>(), tab: 'canvasPageCameras' },

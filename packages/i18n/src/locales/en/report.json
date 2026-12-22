@@ -24,5 +24,6 @@
   "report.refused.tooMany": "Too many reports have gone out in a short time. Try again in a few minutes.",
   "report.refused.lost": "The report could not be queued. Your message is still here — try again.",
   "report.refused.malformed": "The report could not be read. Try again.",
-  "report.refused.copy": "Copy my message"
+  "report.refused.copy": "Copy my message",
+  "report.logs.label": "Setup logs"
 }

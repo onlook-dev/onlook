@@ -9,7 +9,7 @@ export async function reportProvider(): Promise<OnlookClient['submitReport']> {
   if (proofSwitchOn('STUDIO_REPORT_PROOF')) {
     return async (request) => {
       proofSubmissions += 1;
-      log('report').info('proof received', { entryPoint: request.entryPoint, lane: request.lane, messageLength: request.message.length, ...request.agent });
+      log('report').info('proof received', { entryPoint: request.entryPoint, lane: request.lane, messageLength: request.message.length, logLines: request.logs?.length ?? 0, ...request.agent });
       if (proofSubmissions === 3) throw new ReportSubmissionError('delivery-unknown');
       return { identifier: 'REPORT-1', url: 'https://example.invalid/report-1', ...(proofSubmissions === 2 ? { partial: true } : {}) };
     };

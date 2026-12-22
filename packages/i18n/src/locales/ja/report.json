@@ -24,5 +24,6 @@
   "report.refused.tooMany": "短時間に送信されたレポートが多すぎます。数分後にもう一度お試しください。",
   "report.refused.lost": "レポートをキューに追加できませんでした。メッセージはそのまま残っています。もう一度お試しください。",
   "report.refused.malformed": "レポートを読み取れませんでした。もう一度お試しください。",
-  "report.refused.copy": "メッセージをコピー"
+  "report.refused.copy": "メッセージをコピー",
+  "report.logs.label": "セットアップのログ"
 }

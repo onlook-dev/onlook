@@ -1,6 +1,7 @@
 import {
   isRecord,
   isReportLane,
+  isReportLogs,
   REPORT_ENTRY_POINTS,
   REPORT_MESSAGE_MAX,
   verifiedSubject,
@@ -14,7 +15,7 @@ import type { TelemetryProperties } from '../telemetry/events.js';
 export type ReportProperties = TelemetryProperties<'report_submitted'>;
 
 export type ReportComposition =
-  | { ok: true; properties: ReportProperties }
+  | { ok: true; properties: ReportProperties; logs?: string[] }
   | { ok: false; reason: Extract<ReportRefusalReason, 'empty' | 'too-long' | 'malformed'> };
 
 function isEntryPoint(value: unknown): value is ReportEntryPoint {
@@ -31,13 +32,14 @@ export function composeReport(
   from: 'form' | AgentReportFacts['kind'] = 'form',
 ): ReportComposition {
   if (!isRecord(request)) return { ok: false, reason: 'malformed' };
-  const { lane, entryPoint, message } = request;
+  const { lane, entryPoint, message, logs } = request;
   const entryAllowed = from === 'form' ? isEntryPoint(entryPoint) : entryPoint === 'agent';
-  if (!isReportLane(lane) || !entryAllowed || typeof message !== 'string') {
+  const logsAllowed = logs === undefined || (from === 'form' && isReportLogs(logs));
+  if (!isReportLane(lane) || !entryAllowed || typeof message !== 'string' || !logsAllowed) {
     return { ok: false, reason: 'malformed' };
   }
   const trimmed = message.trim();
-  if (trimmed.length === 0) return { ok: false, reason: 'empty' };
+  if (trimmed.length === 0 && logs === undefined) return { ok: false, reason: 'empty' };
   if (trimmed.length > REPORT_MESSAGE_MAX) return { ok: false, reason: 'too-long' };
   const accountId = verifiedSubject(identity);
   return {
@@ -53,5 +55,6 @@ export function composeReport(
       $geoip_disable: true,
       $ip: null,
     },
+    ...(logs === undefined ? {} : { logs }),
   };
 }

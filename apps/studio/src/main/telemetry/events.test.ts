@@ -335,7 +335,7 @@ describe('what a registered event is allowed to declare (ONL-2486, ONL-2488, ONL
     expect(rows.map((row) => `${row.property}: ${row.type}`)).toEqual([
       "filed_by: 'cloud'",
       "lane: 'bug' | 'feature'",
-      "entry_point: 'menu' | 'canvas' | 'rail' | 'agent'",
+      "entry_point: 'menu' | 'canvas' | 'rail' | 'onboarding' | 'agent'",
       "author: 'onlook-agent' | 'outside-agent'",
       'install_id: string',
       'message: string',

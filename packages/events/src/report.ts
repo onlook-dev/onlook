@@ -2,8 +2,7 @@ export const REPORT_LANES = ['bug', 'feature'] as const;
 
 export type ReportLane = (typeof REPORT_LANES)[number];
 
-/** Three doors: the application menu, the canvas's floating control, and the rail's foot (ONL-2563). */
-export const REPORT_ENTRY_POINTS = ['menu', 'canvas', 'rail'] as const;
+export const REPORT_ENTRY_POINTS = ['menu', 'canvas', 'rail', 'onboarding'] as const;
 
 export type ReportEntryPoint = (typeof REPORT_ENTRY_POINTS)[number];
 
@@ -14,11 +13,20 @@ export function isReportLane(value: unknown): value is ReportLane {
 /** The one bound; main refuses past it whatever the form allowed (ONL-2350). */
 export const REPORT_MESSAGE_MAX = 5000;
 
+export const REPORT_LOG_LINES_MAX = 120;
+export const REPORT_LOG_LINE_MAX = 400;
+
+export function isReportLogs(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= REPORT_LOG_LINES_MAX
+    && value.every((line) => typeof line === 'string' && line.length <= REPORT_LOG_LINE_MAX);
+}
+
 export interface ReportSubmitRequest {
   lane: ReportLane;
   entryPoint: ReportEntryPoint;
   message: string;
   image?: ReportImage;
+  logs?: string[];
 }
 
 export interface ReportImage {

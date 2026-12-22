@@ -17,6 +17,7 @@ import {
 } from '@studio/onboarding-ui';
 import { CHATGPT_SETUP_FIXTURES, CLAUDE_SETUP_FIXTURES, CLAUDE_SETUP_VARIANTS, FIXTURE_EMAIL, claudeTile, codexTile } from '@studio/onboarding-ui/fixtures';
 import { ConnectStep, ConnectStepView, type ConnectFacts } from '../../agent-setup/ConnectStep.js';
+import { agentAppGlyph } from '../../agent/agentAppRows.js';
 import { CARD_GLYPHS, TILE_GLYPHS } from '../../agent-setup/glyphs.js';
 import { chatGptSetupState, claudeSetupState } from '../../agents/mapping.js';
 import { agentSetupStrings } from '../../agent-setup/strings.js';
@@ -203,7 +204,7 @@ function Window({ children, testId }: { children: React.ReactNode; testId: strin
   );
 }
 
-const CONNECT_FACTS: Record<'none' | 'both', ConnectFacts> = {
+const CONNECT_FACTS: Record<'none' | 'both' | 'failed', ConnectFacts> = {
   none: {
     claude: { status: 'idle', command: CLAUDE_LOGIN_COMMAND },
     claudeSettled: undefined,
@@ -217,6 +218,13 @@ const CONNECT_FACTS: Record<'none' | 'both', ConnectFacts> = {
     codex: { status: 'ready', email: FIXTURE_EMAIL, plan: 'plus' },
     codexSignInAttempted: false,
     touched: { claude: true, codex: true },
+  },
+  failed: {
+    claude: { status: 'failed', detail: 'took-too-long', command: CLAUDE_LOGIN_COMMAND },
+    claudeSettled: undefined,
+    codex: { status: 'idle' },
+    codexSignInAttempted: false,
+    touched: { claude: true, codex: false },
   },
 };
 
@@ -440,7 +448,9 @@ function FirstRunStill({ surface, state, isolated }: { surface: 'login' | 'role'
     {surface === 'login' ? <GettingStarted aside={aside} onSignIn={noop} onCancel={noop} {...(state === 'pending' ? { busy: 'google', step: 'browser' } as const : {})} {...(state === 'email-pending' ? { busy: 'email' } as const : {})} {...(state === 'error' ? { error: 'failed' } as const : {})} />
       : surface === 'role' ? <RoleStep aside={aside} onContinue={noop} {...(state === 'selected' ? { initial: { question: ROLE_QUESTION, answer: 'designer' } } : state === 'other' ? { initial: { question: ROLE_QUESTION, answer: 'other' } } : {})} />
       : surface === 'survey' ? <FoundUsStep aside={aside} onContinue={noop} onBack={noop} />
-      : surface === 'agents' ? <ConnectStepView aside={aside} facts={CONNECT_FACTS[state === 'selected' ? 'both' : 'none']} isContinueEnabled={state === 'selected'} onTap={noop} onContinue={noop} {...(state === 'selected' ? { preferred: 'codex', onMakePreferred: noop } as const : {})} />
+      : surface === 'agents' ? <ConnectStepView aside={aside} facts={CONNECT_FACTS[state === 'selected' ? 'both' : state === 'failed' ? 'failed' : 'none']} isContinueEnabled={state === 'selected'} onTap={noop} onContinue={noop} onNotWorking={noop}
+        agentApps={{ marks: (['claude-code', 'codex', 'claude-desktop'] as const).map((id) => ({ glyph: agentAppGlyph(id), isLive: false })), isConnected: false, onPress: noop }}
+        {...(state === 'selected' ? { preferred: 'codex', onMakePreferred: noop } as const : {})} />
       : state === 'switching' ? <ImportSourceChooser onPick={noop} onBack={noop} />
       : <ImportSourceChooser aside={aside} onPick={noop} onBack={noop} onCreateBlank={noop} onOpen={noop} />}
   </div>;
@@ -453,7 +463,7 @@ const firstRun: Category = {
     ['login', ['default', 'hover', 'focus', 'email-focus', 'email-hover', 'email-pending', 'pending', 'error']],
     ['role', ['default', 'selected', 'other']],
     ['survey', ['default', 'selected', 'other', 'hover', 'focus']],
-    ['agents', ['default', 'selected', 'hover', 'focus']],
+    ['agents', ['default', 'selected', 'failed', 'hover', 'focus']],
     /* `switching` is the same step inside a project, where only a codebase is on offer. */
     ['import', ['default', 'hover', 'focus', 'switching']],
   ] as const).flatMap(([surface, states]) => states.map((state) => ({

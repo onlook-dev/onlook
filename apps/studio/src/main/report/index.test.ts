@@ -214,3 +214,34 @@ describe('a report an agent sends (ONL-3737)', () => {
     expect(captured[0]).toMatchObject({ entry_point: 'agent', author: 'outside-agent', message: 'It broke.' });
   });
 });
+
+describe("a report from onboarding's Not working link", () => {
+  it('refuses setup logs on a build that files no further than analytics, so no empty report reaches it', async () => {
+    const { deps, captured } = harness();
+    const logs = ['09:12:01.004 warn [claude] sign-in did not finish'];
+
+    expect(await submitReport({ lane: 'bug', entryPoint: 'onboarding', message: '', logs }, deps)).toEqual({ kind: 'refused', reason: 'malformed' });
+    expect(await submitReport({ lane: 'bug', entryPoint: 'onboarding', message: 'stuck', logs }, deps)).toEqual({ kind: 'refused', reason: 'malformed' });
+    expect(captured).toEqual([]);
+  });
+
+  it('files the setup logs with the report and keeps them off the analytics event', async () => {
+    const { deps, sent, captured } = filing();
+    const logs = ['09:12:01.004 warn [claude] sign-in did not finish'];
+
+    expect(await submitReport({ lane: 'bug', entryPoint: 'onboarding', message: 'Claude never signs in', logs }, deps)).toEqual({ kind: 'filed' });
+
+    expect(sent[0]).toMatchObject({ entryPoint: 'onboarding', logs });
+    expect(captured[0]).toMatchObject({ entry_point: 'onboarding' });
+    expect(Object.keys(captured[0] ?? {})).not.toContain('logs');
+  });
+
+  it('files the setup logs with no words, where a report with neither is refused', async () => {
+    const { deps, sent } = filing();
+    const logs = ['09:12:01.004 warn [claude] sign-in did not finish'];
+
+    expect(await submitReport({ lane: 'bug', entryPoint: 'onboarding', message: '  ' }, deps)).toEqual({ kind: 'refused', reason: 'empty' });
+    expect(await submitReport({ lane: 'bug', entryPoint: 'onboarding', message: '', logs }, deps)).toEqual({ kind: 'filed' });
+    expect(sent[0]).toMatchObject({ message: '', logs });
+  });
+});

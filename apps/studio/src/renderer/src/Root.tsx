@@ -26,6 +26,7 @@ import { ProjectsScreen } from './projects/ProjectsScreen.js';
 import { primeProjects } from './projects/store.js';
 import { primeArtifactListing } from './canvas/sample/listing.js';
 import { ReportDialog } from './report/ReportDialog.js';
+import { openSetupReport } from './report/store.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
 import { openSettings, useSettingsDialogStore } from './settings/settingsDialogStore.js';
 import { primeSettings, useSettingsStore } from './settings/store.js';
@@ -308,6 +309,7 @@ export function Root(): React.JSX.Element {
           resumeHarness={screen.harness}
           aside={<LoginAside />}
           tryItScene={<TourSceneShot />}
+          onNotWorking={openSetupReport}
           onAgentAppReady={() => {
             agentAppCompletion.current = studio().onboardingComplete({}).catch(ignoreRefusal('onboarding', 'complete'));
           }}

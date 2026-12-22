@@ -29,9 +29,18 @@ interface FormProps {
   initialDraft?: string;
   initialLane?: ReportLane;
   attachment?: ReportAttachmentProps;
+  logs?: string[];
 }
 
-function Form({ status, initialDraft = '', initialLane = 'bug', attachment }: FormProps): React.JSX.Element {
+const SETUP_LOGS = [
+  '09:12:00.981 info [claude] sign-in started method=browser',
+  '09:12:01.004 info [claude] browser opened',
+  '09:13:31.122 warn [claude] sign-in did not finish reason=timeout elapsed_ms=90000',
+  '09:13:40.510 info [mcp] client connected app=codex',
+  '09:13:41.007 error [mcp] sign-in refused app=codex status=401',
+];
+
+function Form({ status, initialDraft = '', initialLane = 'bug', attachment, logs }: FormProps): React.JSX.Element {
   const lane = initialLane;
   const [draft, setDraft] = useState(initialDraft);
   return (
@@ -39,7 +48,8 @@ function Form({ status, initialDraft = '', initialLane = 'bug', attachment }: Fo
       status={status}
       lane={lane}
       draft={draft}
-      entryPoint="menu"
+      entryPoint={logs === undefined ? 'menu' : 'onboarding'}
+      {...(logs === undefined ? {} : { logs })}
       onDraftChange={setDraft}
       onSend={noop}
       onRetry={noop}
@@ -70,6 +80,8 @@ const CATEGORIES: Category[] = [
       story('image-sending', 'Sending image', 'Controls are disabled while filing.', () => <Form status={{ kind: 'sending' }} initialDraft={WORDS} attachment={SELECTED_ATTACHMENT} />),
       story('image-loading', 'Reading image', 'Send waits until validation completes.', () => <Form status={{ kind: 'composing' }} initialDraft={WORDS} attachment={{ ...EMPTY_ATTACHMENT, busy: true }} />),
       story('image-failed', 'Send failed', 'The draft and image stay in the form.', () => <Form status={{ kind: 'composing' }} initialDraft={WORDS} attachment={{ ...SELECTED_ATTACHMENT, sendError: 'send-failed' }} />),
+      story('setup-logs', 'Setup logs', 'Opened from onboarding: the setup logs ride along, and the pill shows them.', () => <Form status={{ kind: 'composing' }} attachment={EMPTY_ATTACHMENT} logs={SETUP_LOGS} />),
+      story('setup-logs-image', 'Setup logs and an image', 'Both pills sit in the box.', () => <Form status={{ kind: 'composing' }} initialDraft={WORDS} attachment={SELECTED_ATTACHMENT} logs={SETUP_LOGS} />),
       story('image-uncertain', 'Delivery unknown', 'The image and message remain, without claiming that no report exists.', () => <Form status={{ kind: 'composing' }} initialDraft={WORDS} attachment={{ ...SELECTED_ATTACHMENT, sendError: 'delivery-unknown' }} />),
     ],
   },

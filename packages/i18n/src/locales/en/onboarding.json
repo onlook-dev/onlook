@@ -269,5 +269,7 @@
   "onboarding.agentApps.does.alsoChanges": "Also changes {file} so Onlook’s tools run without asking you",
   "onboarding.agentApps.name.antigravity": "Antigravity",
   "onboarding.agentApps.does.signsIn": "Then signs {app} in to Onlook for you",
-  "onboarding.agentApps.does.opensBrowser": "The command opens a browser tab where {app} signs in to Onlook for you"
+  "onboarding.agentApps.does.opensBrowser": "The command opens a browser tab where {app} signs in to Onlook for you",
+  "onboarding.notWorking": "Not working? {link}",
+  "onboarding.notWorking.link": "Send us feedback."
 }
