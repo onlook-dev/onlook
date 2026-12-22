@@ -7,14 +7,16 @@ import type {
   GitSnapshotRow,
   GitStatusChange,
   GitStatusList,
+  GithubProjectResult,
   PenView,
   RendererLogLine,
   StudioEvent,
 } from '@studio/events';
-import { GIT_PILL_SHIPPED_DEFAULTS } from '@studio/events';
+import { GITHUB_PROJECT_TOOL_NAME, GIT_PILL_SHIPPED_DEFAULTS } from '@studio/events';
 import { MEASUREMENT_FIXTURES, measurement, row } from '@studio/git-ui/measurement-fixtures';
 import type { GitPillState } from '@studio/git-ui/state';
 import { useOnScreenStore } from '../tips/onScreen.js';
+import { publishingState } from './publishing.js';
 import {
   noteGitStatusAssignment,
   noteBrowserOpen,
@@ -22,6 +24,7 @@ import {
   noteOpenWorktree,
   pillStateOf,
   primeGitStatus,
+  publishingAction,
   queuedActionFor,
   resetGitStatusPrimeForTests,
   takeBackFor,
@@ -81,6 +84,7 @@ function fakeBridge(): {
             },
             telemetryException(): void {},
             onAgentEvent(listener: (event: StudioEvent) => void): () => void { agentListener = listener; return () => {}; },
+            onGithubProjectProgress(): () => void { return () => {}; },
             listGitStatus(): Promise<GitStatusList> {
               listCalls += 1;
               const p = new Promise<GitStatusList>((resolve, reject) => {
@@ -192,6 +196,96 @@ it('immediately retires an old account’s visible actions on invalidation', () 
   expect(next.failures[WT]).toBeUndefined();
 });
 
+it('tracks an agent GitHub push in the shared slot until turn-end measurement', async () => {
+  void primeGitStatus();
+  await bridge.releaseReads();
+  const store = useGitStatusStore.getState();
+  const facts = measurement({ connectionMeasured: true, ahead: 1 });
+  store.apply(change(row(facts, { measuredAt: at(0) })));
+  bridge.agentEvent({ type: 'permission.requested', toolName: GITHUB_PROJECT_TOOL_NAME, cwd: WT, ts: T0 + 1, seq: 1,
+    eventId: 'push-start', sessionId: 'session', toolCallId: 'push', requestId: 'approval', input: { operation: 'push' }, options: [] });
+  expect(useGitStatusStore.getState().working[WT]).toMatchObject({ route: 'agent', action: 'push' });
+  expect(store.startNative(WT, 'create-pr', 'native')).toBe(false);
+  store.apply(change(row(facts, { measuredAt: at(2), trigger: 'interval' })));
+  expect(useGitStatusStore.getState().working[WT]?.action).toBe('push');
+  store.apply(change(row(facts, { measuredAt: at(3), trigger: 'turn-end' })));
+  expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+});
+
+describe('agent GitHub outcome settlement', () => {
+  const facts = measurement({ connectionMeasured: true, ahead: 1 });
+  const event = (id: string, offset: number) => ({ cwd: WT, sessionId: 'session', toolCallId: id, eventId: `${id}-${offset}`, seq: offset, ts: T0 + offset });
+  const start = (id: string, offset: number, operation: string) => bridge.agentEvent({ ...event(id, offset), type: 'tool.start',
+    name: GITHUB_PROJECT_TOOL_NAME, title: 'GitHub', kind: 'other', input: { operation }, status: 'in_progress' });
+  const answer = (id: string, offset: number, result: GithubProjectResult, status: 'failed' | 'canceled' = 'failed') =>
+    bridge.agentEvent({ ...event(id, offset), type: 'tool.end', status, result: JSON.stringify(result) });
+  const measure = (offset: number, trigger: GitSnapshotRow['trigger'] = 'turn-end', requestIds?: string[], repoFacts = facts) =>
+    useGitStatusStore.getState().apply(change(row(repoFacts, { measuredAt: at(offset), trigger, requestIds })));
+  const button = () => {
+    const { rows, working, publishingRefusals } = useGitStatusStore.getState();
+    return publishingState(true, rows[WT], publishingAction(working[WT]), publishingRefusals[WT]);
+  };
+
+  beforeEach(async () => {
+    void primeGitStatus();
+    await bridge.releaseReads();
+    measure(0, 'interval');
+  });
+
+  it.each([
+    ['push', 'push', 'push_refused'],
+    ['pull', 'download-changes', 'sso_required'],
+    ['create-pr', 'create-pr', 'push_refused'],
+  ] as const)('shows agent and native refusal parity for %s after turn-end', (operation, action, code) => {
+    const result = { code, message: 'Review access on GitHub and try again.' };
+    start('agent', 1, operation);
+    answer('agent', 2, result);
+    measure(3, 'interval');
+    expect(button()).toEqual({ kind: 'working', action });
+    measure(4);
+    const agent = button();
+    expect(agent).toEqual({ kind: 'attention', action, message: result.message });
+    measure(5, 'interval');
+    expect(button()).toEqual(agent);
+    measure(1, 'interval', undefined, { ...facts, ahead: 0 });
+    expect(button()).toEqual(agent);
+    measure(6, 'interval', undefined, { ...facts, ahead: 2 });
+    expect(button().kind).not.toBe('attention');
+    const store = useGitStatusStore.getState();
+    expect(store.startNative(WT, action, 'native')).toBe(true);
+    expect(store.answerNative(WT, 'native', result)).toBe(true);
+    measure(7, 'turn-end', ['native']);
+    expect(button()).toEqual(agent);
+    start('retry', 8, operation);
+    expect(button()).toEqual({ kind: 'working', action });
+  });
+
+  it('ignores duplicate starts, superseded results and canceled outcomes', () => {
+    const result = { code: 'push_refused', message: 'Check branch rules.' } as const;
+    start('older', 1, 'push');
+    start('current', 2, 'push');
+    answer('older', 3, result);
+    answer('current', 4, result);
+    start('current', 5, 'push');
+    measure(6);
+    expect(button()).toMatchObject({ kind: 'attention', message: result.message });
+    start('canceled', 7, 'push');
+    answer('canceled', 8, result, 'canceled');
+    answer('canceled', 9, result);
+    measure(10);
+    expect(button().kind).not.toBe('attention');
+  });
+
+  it('does not attach a refusal to a replacement connection', () => {
+    start('old-connection', 1, 'push');
+    useGitStatusStore.getState().apply(change(row(facts, { measuredAt: at(2), trigger: 'interval', invalidated: true })));
+    answer('old-connection', 3, { code: 'sso_required', message: 'Authorize the connection.' });
+    measure(4, 'turn-end', undefined, { ...facts, connectionAccount: 'new-account' });
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(button().kind).not.toBe('attention');
+  });
+});
+
 it('the inert-press producer records the state without sending an agent prompt', () => {
   noteNoActionPress(WT, 'passive-state');
   expect(bridge.telemetry).toEqual([{
@@ -205,6 +299,156 @@ const pill = (): GitPillState => {
   const { rows, defaults, working } = useGitStatusStore.getState();
   return pillStateOf(rows[WT], defaults, working[WT]);
 };
+
+describe('native GitHub working entries', () => {
+  const result = { code: 'created', message: 'Created', number: 42, url: 'https://github.com/example/design/pull/42' } as const;
+  const measured = (id: string, patch: Partial<GitSnapshotRow> = {}): GitSnapshotRow => row(MEASUREMENT_FIXTURES['checks-running'], {
+    trigger: 'turn-end', measuredAt: at(1), requestIds: ['another-operation', id], ...patch,
+  });
+  const outcomes = () => bridge.telemetry.filter((event) => event.event === 'git_pill_outcome');
+  const phase = () => {
+    const entry = useGitStatusStore.getState().working[WT];
+    return entry?.route === 'native' ? entry.phase : undefined;
+  };
+
+  it('shows create progress only for its live request and retains it until settlement', () => {
+    const store = useGitStatusStore.getState();
+    const action = () => publishingAction(useGitStatusStore.getState().working[WT]);
+    const progress = { worktreePath: WT, id: 'owned', phase: 'creating' as const };
+    store.startNative(WT, 'create-pr', 'owned');
+    store.advanceNative({ ...progress, id: 'other' });
+    expect(action()).toBe('push');
+    store.advanceNative(progress);
+    expect(action()).toBe('create-pr');
+    store.apply(change(measured('owned')));
+    expect(action()).toBe('create-pr');
+    store.answerNative(WT, 'owned', result);
+    expect(action()).toBeUndefined();
+    store.startNative(WT, 'create-pr', 'new');
+    store.endNative(WT, 'new', 'cancelled');
+    store.advanceNative({ ...progress, id: 'new' });
+    expect(action()).toBeUndefined();
+  });
+
+  for (const order of ['reply-first', 'row-first']) it.each([
+    [result, 'advanced'],
+    [{ code: 'pushed', message: 'Pushed' }, 'advanced'],
+    [{ code: 'pulled', message: 'Pulled' }, 'advanced'],
+    [{ code: 'fetched', message: 'Fetched' }, 'advanced'],
+    [{ code: 'no_changes', message: 'No changes' }, 'unchanged'],
+    [{ code: 'forbidden', message: 'Refused' }, 'refused'],
+    [{ code: 'cancelled', message: 'Cancelled' }, 'cancelled'],
+  ] as const)(`settles exactly once on the owned row and reply (${order}): %j`, (reply, outcome) => {
+    const store = useGitStatusStore.getState();
+    expect(store.startNative(WT, 'create-pr', 'owned', 'create-pr')).toBe(true);
+    expect(phase()).toBe('running');
+    if (order === 'reply-first') {
+      expect(store.answerNative(WT, 'owned', reply)).toBe(true);
+      store.apply(change(measured('other')));
+      expect(phase()).toBe('answered');
+      expect(outcomes()).toEqual([]);
+      store.apply(change(measured('owned')));
+    } else {
+      store.apply(change(measured('owned')));
+      expect(phase()).toBe('measured');
+      store.apply(change(row(MEASUREMENT_FIXTURES['create-pr'], { measuredAt: at(2) })));
+      expect(outcomes()).toEqual([]);
+      expect(store.answerNative(WT, 'owned', reply)).toBe(true);
+    }
+    expect(phase()).toBeUndefined();
+    expect(outcomes()).toHaveLength(1);
+    expect(outcomes()[0]?.properties).toMatchObject({ route: 'native', action: 'create-pr', from_state: 'create-pr', to_state: 'checks-running', outcome });
+    if (order === 'row-first') expect(useGitStatusStore.getState().rows[WT]?.measuredAt).toBe(at(2));
+    expect(store.answerNative(WT, 'owned', result)).toBe(false);
+    store.apply(change(measured('owned')));
+    expect(outcomes()).toHaveLength(1);
+  });
+
+  it('does not notify for older unrelated rows but settles an owned row when a subscriber starts another press', () => {
+    const store = useGitStatusStore.getState();
+    store.startNative(WT, 'create-pr', 'owned');
+    store.answerNative(WT, 'owned', result);
+    store.apply(change(measured('other', { measuredAt: at(2) })));
+    const previous = useGitStatusStore.getState();
+    const changed = jest.fn(() => {
+      if (useGitStatusStore.getState().working[WT] === undefined) store.startNative(WT, 'push', 'replacement');
+    });
+    const unsubscribe = useGitStatusStore.subscribe(changed);
+    try {
+      store.apply(change(measured('other')));
+      expect(useGitStatusStore.getState()).toBe(previous);
+      expect(changed).not.toHaveBeenCalled();
+      store.apply(change(measured('owned')));
+      expect(changed).toHaveBeenCalled();
+      expect(useGitStatusStore.getState().rows).toBe(previous.rows);
+      expect(useGitStatusStore.getState().working[WT]).toMatchObject({ id: 'replacement', phase: 'running' });
+      expect(outcomes()).toHaveLength(1);
+      expect(outcomes()[0]?.properties['outcome']).toBe('advanced');
+    } finally { unsubscribe(); }
+  });
+
+  it('ignores unrelated rows, another Project, wrong triggers and duplicate replies', () => {
+    const store = useGitStatusStore.getState();
+    store.startNative(WT, 'create-pr', 'owned');
+    store.apply(change(measured('other')));
+    store.apply(change(measured('other', { invalidated: true })));
+    store.apply(change(measured('owned'), '/ws/other'));
+    store.apply(change(measured('owned', { trigger: 'focus' })));
+    store.apply(change(measured('owned', { requestIds: undefined })));
+    expect(phase()).toBe('running');
+    expect(store.answerNative(WT, 'other', result)).toBe(false);
+    expect(store.answerNative(WT, 'owned', result)).toBe(true);
+    expect(store.answerNative(WT, 'owned', result)).toBe(false);
+    expect(phase()).toBe('answered');
+    expect(outcomes()).toEqual([]);
+  });
+
+  it.each([{ stale: true }, { invalidated: true }, { measurement: measurement({ partial: true }) }])('never starts agent reconciliation for incomplete native facts: %j', (patch) => {
+    const timer = jest.spyOn(globalThis, 'setTimeout');
+    try {
+      const store = useGitStatusStore.getState();
+      store.startNative(WT, 'create-pr', 'owned');
+      store.apply(change(measured('owned', patch)));
+      expect(phase()).toBe('measured');
+      store.answerNative(WT, 'owned', result);
+      expect(phase()).toBeUndefined();
+      expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+      expect(outcomes()).toHaveLength(1);
+      if (patch.stale || patch.invalidated) expect(outcomes()[0]?.properties['outcome']).toBe('unchanged');
+      expect(timer).not.toHaveBeenCalled();
+    } finally { timer.mockRestore(); }
+  });
+
+  for (const outcome of ['cancelled', 'refused'] as const) it.each(['running', 'answered', 'measured'])(`ends %s as ${outcome} without letting stale ownership remove a newer press`, (before) => {
+    const store = useGitStatusStore.getState();
+    const end = outcome === 'cancelled' ? outcome : { code: 'provider_unavailable', message: 'Try again.' } as const;
+    store.startNative(WT, 'create-pr', 'old');
+    if (before === 'answered') store.answerNative(WT, 'old', result);
+    if (before === 'measured') store.apply(change(measured('old')));
+    expect(store.endNative(WT, 'old', end)).toBe(true);
+    expect(store.endNative(WT, 'old', end)).toBe(false);
+    expect(outcomes()).toHaveLength(1);
+    expect(outcomes()[0]?.properties['outcome']).toBe(outcome);
+    expect(store.startNative(WT, 'push', 'new')).toBe(true);
+    expect(store.answerNative(WT, 'old', result)).toBe(false);
+    expect(store.endNative(WT, 'old', end)).toBe(false);
+    store.apply(change(measured('old')));
+    expect(useGitStatusStore.getState().working[WT]).toMatchObject({ id: 'new', phase: 'running' });
+  });
+
+  it('keeps agent and native presses out of each other’s working slot', async () => {
+    const store = useGitStatusStore.getState();
+    const agent = store.click(WT, 'create-pr', 'Create a pull request');
+    expect(store.startNative(WT, 'push', 'native')).toBe(false);
+    bridge.answerCommand({ accepted: false });
+    await agent;
+    expect(store.startNative(WT, 'push', 'native')).toBe(true);
+    expect(store.startNative(WT, 'push', 'second')).toBe(false);
+    await store.click(WT, 'create-pr', 'Create a pull request');
+    expect(bridge.commands).toHaveLength(1);
+    expect(useGitStatusStore.getState().working[WT]).toMatchObject({ id: 'native', phase: 'running' });
+  });
+});
 
 describe('primeGitStatus', () => {
   it('records selected tab state changes in an unfocused window', async () => {

@@ -8,6 +8,7 @@ import { isBrowserNode, MAX_NEXT_TASK_LINE, MAX_NEXT_TASK_TITLE, MAX_NEXT_TASKS,
 import { z } from 'zod';
 import type { FramePicture, PictureMiss, PictureTarget } from '../canvas/clip.js';
 import { flagOn } from '../flags/index.js';
+import { githubProjectTool, type GithubProjectReport } from './github-project-tool.js';
 import { sendFeedbackTool, type SendFeedbackReport } from './feedback-tool.js';
 import {
   captureFrameTool,
@@ -55,6 +56,7 @@ import {
   CREATE_TEXT_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
+  GITHUB_PROJECT_TOOL_NAME,
   DUPLICATE_FRAMES_TOOL_NAME,
   EVALUATE_IN_FRAME_TOOL_NAME,
   FRAME_WORKING_TOOL_NAME,
@@ -661,6 +663,7 @@ export function suggestNextTasksWithSketchesTool(onSuggestNextTasks: NextTasksRe
 }
 
 export interface StudioToolSinks extends CanvasToolSinks {
+  onGithubProject?: GithubProjectReport;
   shareCanvasItem?: ShareTool;
   placement?: 'in-place';
   onDeleteProjectFile?: DeleteProjectFileReport;
@@ -692,6 +695,7 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
   const inPlace = sinks.placement === 'in-place';
   const share = sinks.shareCanvasItem;
   const offered: Record<StudioToolName, OfferedTool> = {
+    [GITHUB_PROJECT_TOOL_NAME]: flagOn('github-import') && sinks.onGithubProject ? githubProjectTool(sinks.onGithubProject) as never : undefined,
     [SHARE_CANVAS_ITEM_TOOL_NAME]: share ? (tool(
       SHARE_CANVAS_ITEM_TOOL_NAME,
       'Share one Frame or Sample on the canvas. The maker must approve this specific request.',

@@ -63,6 +63,7 @@ export interface GitSnapshotRow {
   /** Last successful fetch. */
   fetchedAt?: string;
   trigger: GitMeasureTrigger;
+  requestIds?: readonly string[];
   /** The measurement failed; `measurement` is the previous one. */
   stale: boolean;
 }

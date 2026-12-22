@@ -53,7 +53,7 @@ function credentialSocketRoot(): string {
 export async function withGitCredential<Result>(credential: Credential, work: (run: (args: string[], options?: {
   signal?: AbortSignal; onStderr?: (chunk: string) => void;
   stdin?: string; timeoutMs?: number;
-}) => Promise<CliResult>) => Promise<Result>): Promise<Result> {
+}) => Promise<CliResult>) => Promise<Result>, options: { objectDirectory?: string } = {}): Promise<Result> {
   const directory = await mkdtemp(join(credentialSocketRoot(), 'onlook-github-'));
   const nonce = randomUUID();
   const helper = join(directory, 'helper.conf');
@@ -103,6 +103,7 @@ export async function withGitCredential<Result>(credential: Credential, work: (r
     const env = {
       GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: noFile, GIT_TERMINAL_PROMPT: '0',
       GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_LFS_SKIP_SMUDGE: '1',
+      ...(options.objectDirectory === undefined ? {} : { GIT_OBJECT_DIRECTORY: options.objectDirectory }),
     };
     const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
     const helperCommand = `!credential() { if test "$1" = get; then ${quote(hostCurlPath())} --disable --config ${quote(helper.replaceAll('\\', '/'))} --data-binary @-; fi; }; credential`;
