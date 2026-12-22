@@ -74,6 +74,7 @@ import { frameWheelScroll, isScrollKeyOn as scrollKeyOnFrame, noteKeyScroll, poi
 import { useFrameScroll } from './useFrameScroll.js';
 import { useCameraMotion } from '../cameraMotion.js';
 import { isGestureInFlight, useFramePicker } from './useFramePicker.js';
+import { clickSendsPick, pickPressAfter, type PickPress } from './pickGesture.js';
 import { FrameRecovery, useRecoveryAsk } from './FrameRecovery.js';
 import { onFrameReloadRequest } from './reloadRequests.js';
 import { useServerStore } from '../../server/store.js';
@@ -367,10 +368,11 @@ export function FrameNode({
     });
   }, [isResizing, hasGuest, data.health, width, height, guestInstance]);
   const clearHover = picker.hoverAt;
+  const press = useRef<PickPress>('inert');
   useEffect(() => {
+    press.current = pickPressAfter(press.current, { kind: 'gate', canPick });
     if (!canPick) clearHover(null);
   }, [canPick, clearHover]);
-  const pickSuppressedRef = useRef(false);
 
   // Click only: a hover defers these two reads into its own frame (ONL-2455).
   const guestPoint = (event: React.PointerEvent | React.MouseEvent) =>
@@ -587,12 +589,11 @@ export function FrameNode({
                           ? 'live'
                           : 'rest'
               }
-              /* Neither handler cancels anything, so drag and pan pass through. */
+              /* No handler here cancels anything, so drag and pan pass through. */
               onPointerMove={
                 canPick
                   ? (event) => {
-                      // The ⌥-drag registers at React Flow's drag start, after the press.
-                      if (isGestureInFlight()) pickSuppressedRef.current = true;
+                      press.current = pickPressAfter(press.current, { kind: 'pointermove', gestureInFlight: isGestureInFlight() });
                       // The shield element, not the point: a raw sample costs this handler nothing (ONL-2455).
                       picker.hoverAt({
                         client: { x: event.clientX, y: event.clientY },
@@ -601,22 +602,36 @@ export function FrameNode({
                     }
                   : undefined
               }
-              onPointerLeave={canPick ? () => picker.hoverAt(null) : undefined}
-              // Also the reset: a gesture released elsewhere left no click here to clear the mark.
-              onPointerDown={
+              onPointerLeave={
                 canPick
                   ? () => {
-                      pickSuppressedRef.current = isGestureInFlight();
+                      press.current = pickPressAfter(press.current, { kind: 'pointerleave' });
+                      picker.hoverAt(null);
+                    }
+                  : undefined
+              }
+              onPointerCancel={
+                canPick
+                  ? () => {
+                      press.current = pickPressAfter(press.current, { kind: 'pointercancel' });
+                    }
+                  : undefined
+              }
+              onPointerDown={
+                canPick
+                  ? (event) => {
+                      press.current = pickPressAfter(press.current, { kind: 'pointerdown', isPrimary: event.button === 0 });
                     }
                   : undefined
               }
               onClick={
                 canPick
                   ? (event) => {
-                      const suppressed = pickSuppressedRef.current || isGestureInFlight();
-                      pickSuppressedRef.current = false;
+                      // Read at fire time, not latched at the press: the gesture starts and clears between the two (ONL-3698).
+                      const sendsPick = clickSendsPick(press.current, isGestureInFlight());
+                      press.current = pickPressAfter(press.current, { kind: 'click' });
                       // No `stopPropagation`: a suppressed release's click belongs to the gesture.
-                      if (suppressed) return;
+                      if (!sendsPick) return;
                       // Without the stop the pick would also reach React Flow and select the frame.
                       event.stopPropagation();
                       // The shield cancels the press, so a field elsewhere would keep focus and swallow Enter and Escape; the armed composer keeps it, since the pick lands there.
