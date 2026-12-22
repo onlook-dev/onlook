@@ -1,20 +1,24 @@
 import { describe, expect, it } from 'bun:test';
 
-import { clickSendsPick, pickPressAfter, type PickPress, type PickPressEvent } from './pickGesture.js';
+import { clickSendsPick, pickPressAfter, PICK_PRESS_TRAVEL, type PickPress, type PickPressEvent } from './pickGesture.js';
 
 const COLUMNS = ['inert', 'idle', 'pressed', 'suppressed'] as const satisfies readonly PickPress[];
+
+const STILL = { kind: 'pointermove', gestureInFlight: false, travel: 0 } as const satisfies PickPressEvent;
+const DRAGGED = { kind: 'pointermove', gestureInFlight: false, travel: PICK_PRESS_TRAVEL + 1 } as const satisfies PickPressEvent;
 
 /** One row per event case, one cell per phase in `COLUMNS` order. */
 const TABLE: readonly (readonly [string, PickPressEvent, readonly PickPress[]])[] = [
   ['this Frame may pick', { kind: 'gate', canPick: true }, ['idle', 'idle', 'pressed', 'suppressed']],
   ['the gate goes away', { kind: 'gate', canPick: false }, ['inert', 'inert', 'inert', 'inert']],
-  ['a primary press', { kind: 'pointerdown', isPrimary: true }, ['inert', 'pressed', 'pressed', 'suppressed']],
+  ['a primary press', { kind: 'pointerdown', isPrimary: true }, ['inert', 'pressed', 'pressed', 'pressed']],
   ['a press of another button', { kind: 'pointerdown', isPrimary: false }, ['inert', 'idle', 'pressed', 'suppressed']],
-  ['a move over a canvas gesture', { kind: 'pointermove', gestureInFlight: true }, ['inert', 'idle', 'suppressed', 'suppressed']],
-  ['a move over nothing', { kind: 'pointermove', gestureInFlight: false }, ['inert', 'idle', 'pressed', 'suppressed']],
+  ['a move over a canvas gesture', { kind: 'pointermove', gestureInFlight: true, travel: 0 }, ['inert', 'idle', 'suppressed', 'suppressed']],
+  ['a move that stayed put', STILL, ['inert', 'idle', 'pressed', 'suppressed']],
+  ['a move that dragged', DRAGGED, ['inert', 'idle', 'suppressed', 'suppressed']],
   ['a release', { kind: 'click' }, ['inert', 'idle', 'idle', 'idle']],
   ['a cancelled pointer', { kind: 'pointercancel' }, ['inert', 'idle', 'idle', 'idle']],
-  ['a pointer that left', { kind: 'pointerleave' }, ['inert', 'idle', 'idle', 'idle']],
+  ['a pointer that left', { kind: 'pointerleave' }, ['inert', 'idle', 'suppressed', 'suppressed']],
 ];
 
 describe('the shield press table', () => {
@@ -72,24 +76,37 @@ it('leaves the release of a press that moved over a canvas gesture to that gestu
   const moved = after('inert',
     { kind: 'gate', canPick: true },
     { kind: 'pointerdown', isPrimary: true },
-    { kind: 'pointermove', gestureInFlight: true },
+    { kind: 'pointermove', gestureInFlight: true, travel: 0 },
   );
   expect(moved).toBe('suppressed');
   expect(clickSendsPick(moved, false)).toBe(false);
 });
 
-it('keeps a press that moved over nothing on the pick', () => {
-  const moved = after('inert',
-    { kind: 'gate', canPick: true },
-    { kind: 'pointerdown', isPrimary: true },
-    { kind: 'pointermove', gestureInFlight: false },
-  );
+it('keeps a press that stayed put over nothing on the pick', () => {
+  const moved = after('inert', { kind: 'gate', canPick: true }, { kind: 'pointerdown', isPrimary: true }, STILL);
   expect(moved).toBe('pressed');
   expect(clickSendsPick(moved, false)).toBe(true);
 });
 
+// A plain Frame drag is nobody's gesture in flight, so travel is the only thing that tells it from a click (ONL-3698).
+it('leaves the release of a press that dragged over no gesture to the canvas', () => {
+  const dragged = after('inert', { kind: 'gate', canPick: true }, { kind: 'pointerdown', isPrimary: true }, DRAGGED);
+  expect(dragged).toBe('suppressed');
+  expect(clickSendsPick(dragged, false)).toBe(false);
+});
+
+it('keeps a press that travelled no further than the canvas lets a click travel', () => {
+  const nudged = after('inert',
+    { kind: 'gate', canPick: true },
+    { kind: 'pointerdown', isPrimary: true },
+    { kind: 'pointermove', gestureInFlight: false, travel: PICK_PRESS_TRAVEL },
+  );
+  expect(nudged).toBe('pressed');
+  expect(clickSendsPick(nudged, false)).toBe(true);
+});
+
 it('suppresses only a move made during a press', () => {
-  const idle = after('inert', { kind: 'gate', canPick: true }, { kind: 'pointermove', gestureInFlight: true });
+  const idle = after('inert', { kind: 'gate', canPick: true }, DRAGGED);
   expect(idle).toBe('idle');
   expect(clickSendsPick(idle, false)).toBe(true);
 });
@@ -97,7 +114,7 @@ it('suppresses only a move made during a press', () => {
 it.each([
   ['a release', { kind: 'click' }, 'idle'],
   ['a cancelled pointer', { kind: 'pointercancel' }, 'idle'],
-  ['a pointer that left', { kind: 'pointerleave' }, 'idle'],
+  ['a fresh press', { kind: 'pointerdown', isPrimary: true }, 'pressed'],
   ['the gate going away', { kind: 'gate', canPick: false }, 'inert'],
 ] as const satisfies readonly (readonly [string, PickPressEvent, PickPress])[])(
   'lets %s end a suppressed press',
@@ -105,7 +122,7 @@ it.each([
     const moved = after('inert',
       { kind: 'gate', canPick: true },
       { kind: 'pointerdown', isPrimary: true },
-      { kind: 'pointermove', gestureInFlight: true },
+      { kind: 'pointermove', gestureInFlight: true, travel: 0 },
     );
     expect(pickPressAfter(moved, event)).toBe(next);
   },
@@ -121,14 +138,18 @@ it('gives a cancelled press back to the next pick', () => {
   expect(clickSendsPick(cancelled, false)).toBe(true);
 });
 
-it('gives a press the pointer left without releasing back to the next pick', () => {
+// The mark outlives the leave, so a pointer that wandered off the shield and back cannot release as a pick (ONL-3698).
+it('refuses the release of a press the pointer left without releasing, and gives the next press its pick', () => {
   const left = after('inert',
     { kind: 'gate', canPick: true },
     { kind: 'pointerdown', isPrimary: true },
     { kind: 'pointerleave' },
   );
-  expect(left).toBe('idle');
-  expect(clickSendsPick(left, false)).toBe(true);
+  expect(left).toBe('suppressed');
+  expect(clickSendsPick(left, false)).toBe(false);
+  const pressedAgain = pickPressAfter(left, { kind: 'pointerdown', isPrimary: true });
+  expect(pressedAgain).toBe('pressed');
+  expect(clickSendsPick(pressedAgain, false)).toBe(true);
 });
 
 it('sends no pick for a press the gate abandoned, and takes the press no further', () => {

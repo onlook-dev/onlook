@@ -194,7 +194,7 @@ export interface RendererTelemetryEventMap {
 
   text_tool_armed: Record<string, never>;
 
-  /** `node_selected` is whether the anchor's own Object was already in the node selection, not what the pick found (ONL-3698). */
+  /** `node_selected` is whether the picked element's own Frame or Sample was already in the node selection, and rides the element anchor alone (ONL-3698). */
   inline_chat_opened: {
     worktreePath?: string;
     anchor?: InlineChatAnchor;

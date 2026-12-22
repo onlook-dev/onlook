@@ -170,6 +170,8 @@ async function mount(onCanvasClick?: () => void, withRunControl = true) {
   root = createRoot(surface);
   if (onCanvasClick) container.addEventListener('click', onCanvasClick);
   await act(async () => { root!.render(<ReactFlowProvider><Surface withRunControl={withRunControl} /></ReactFlowProvider>); });
+  // On screen at rest: a Frame the canvas has paused offers no pick, so a pane of its own is what a click test needs.
+  await act(async () => { flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 1] }); });
   return guests.at(-1)!;
 }
 
@@ -1596,8 +1598,8 @@ const leaveShield = async () => {
   await act(async () => { shield().dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })); });
 };
 
-const moveOverShield = async () => {
-  await act(async () => { shield().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 24, clientY: 30 })); });
+const moveOverShield = async (point = { x: 24, y: 30 }) => {
+  await act(async () => { shield().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: point.x, clientY: point.y })); });
 };
 
 const picksSent = (guest: (typeof guests)[number]) => guest.messages.filter((message) => message.type === 'pickAt');
@@ -1606,8 +1608,9 @@ const spacePan = async (held: boolean) => {
   await act(async () => { useCanvasStore.setState({ isSpacePanning: held }); });
 };
 
-it('picks on the first click into a Frame nobody selected', async () => {
-  const guest = await mount();
+it('picks on the first click into a Frame nobody selected, and keeps the click from the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
   await loaded(guest);
   const arm = guest.messages.filter((message) => message.type === 'arm').at(-1);
   expect(arm).toBeDefined();
@@ -1615,14 +1618,17 @@ it('picks on the first click into a Frame nobody selected', async () => {
   expect(shield().dataset.shield).toBe('live');
   await clickShield();
   expect(guest.messages.filter((message) => message.type === 'pickAt').at(-1)).toMatchObject({ type: 'pickAt', point: { x: 24, y: 30 }, shiftHeld: false, generation: arm!.generation });
+  expect(canvasClicks).toBe(0);
 });
 
-it('picks on a press released inside a Frame nobody selected', async () => {
-  const guest = await mount();
+it('picks on a press released inside a Frame nobody selected, and keeps the click from the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
   await loaded(guest);
   await pressShield();
   await clickShield();
   expect(picksSent(guest)).toHaveLength(1);
+  expect(canvasClicks).toBe(0);
 });
 
 it('leaves the release of a canvas gesture over a Frame to the canvas', async () => {
@@ -1650,13 +1656,46 @@ it('leaves the release of a press that moved over a canvas gesture to the canvas
   expect(canvasClicks).toBe(1);
 });
 
-it('picks on a press released after moving over no canvas gesture', async () => {
-  const guest = await mount();
+it('picks on a press released after moving over no canvas gesture, and keeps the click from the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
   await loaded(guest);
   await pressShield();
   await moveOverShield();
   await clickShield();
   expect(picksSent(guest)).toHaveLength(1);
+  expect(canvasClicks).toBe(0);
+});
+
+it('leaves the release of a press that dragged the Frame to the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await pressShield();
+  await moveOverShield({ x: 140, y: 96 });
+  await clickShield({ x: 140, y: 96 });
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
+});
+
+it('picks on a press that moved no further than the canvas lets a click travel', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  await pressShield();
+  await moveOverShield({ x: 26, y: 32 });
+  await clickShield({ x: 26, y: 32 });
+  expect(picksSent(guest)).toHaveLength(1);
+});
+
+it('leaves the release of a press that left the Frame and came back to the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await pressShield();
+  await leaveShield();
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
 });
 
 it('picks on the press after a pointer crossed the Frame during a canvas gesture', async () => {
@@ -1700,6 +1739,8 @@ it('leaves the next pick alone after a press the pointer left without releasing'
   await pressShield();
   await leaveShield();
   await spacePan(false);
+  // The next pick has a press of its own: a release off the shield leaves no click here to clear the mark.
+  await pressShield();
   await clickShield();
   expect(picksSent(guest)).toHaveLength(1);
 });
@@ -1730,7 +1771,8 @@ it('leaves a click on a Frame with no guest to pick in for the canvas', async ()
   expect(guest.messages.some((message) => message.type === 'pickAt')).toBe(false);
 });
 
-it('pauses a Frame the picker is live over until the user selects it', async () => {
+// A paused Frame's page is stopped, so a click that reached its guest would be swallowed and run later with no gesture behind it (ONL-3698).
+it('offers no pick in a Frame it has paused, and leaves the click to the canvas', async () => {
   const requests: boolean[] = [];
   window.studio = {
     ...window.studio,
@@ -1740,7 +1782,9 @@ it('pauses a Frame the picker is live over until the user selects it', async () 
     },
     framePicture: async () => 'data:image/png;base64,phone',
   };
-  await loaded(await mount());
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
   await resizeTo(390, 844);
   await act(async () => {
     flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
@@ -1748,10 +1792,15 @@ it('pauses a Frame the picker is live over until the user selects it', async () 
   });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
   expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
-  expect(shield().dataset.shield).toBe('live');
   expect(requests.at(-1)).toBe(true);
+  expect(shield().dataset.shield).toBe('rest');
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
+  // Selecting it is what the fallen-through click does, and the Frame wakes with a live picker for the next one.
   await act(async () => { useCanvasStore.getState().selectFrame(FRAME_ID, false); });
   expect(requests.at(-1)).toBe(false);
+  expect(shield().dataset.shield).toBe('live');
 });
 
 it('reseeds the replacement picker and accepts its picked element', async () => {

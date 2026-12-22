@@ -633,13 +633,14 @@ describe('whether the bubble’s anchor sat in a Frame already selected (ONL-369
     ).toEqual([{ anchor: 'element', node_selected: true }]);
   });
 
-  it('records the node chat Enter opens on the Frame the selection names', async () => {
+  // Enter reaches a node chat only on that node's own lone selection, so the fact has nothing to tell apart there.
+  it('records the node chat Enter opens on the Frame the selection names, without a selection fact', async () => {
     expect(
       await openings(() => {
         useCanvasStore.setState({ doc: DOC });
         useCanvasStore.getState().selectFrame('frame-1', false);
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       }),
-    ).toEqual([{ anchor: 'node', node_selected: true }]);
+    ).toEqual([{ anchor: 'node' }]);
   });
 });

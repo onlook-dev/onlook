@@ -318,7 +318,6 @@ export function FrameNode({
   const shows = useHeldCover(frameCover(shown, { hasLoaded: hasSettled, canAsk, startedBy: startUnderWay ?? 'agent' }));
   // Reload remounts the guest, which a server cover refuses, so the toolbar offers it only where it acts (ONL-3415).
   const needsRecovery = canMountGuest && (coversOn ? shows.kind === 'cover' && recoveryAction(shows.actions) !== undefined : older.recoverable);
-  const canPick = canPickInFrame({ tool, mode, isExportMode, hasQuote: quote !== undefined, hasGuest });
   const isScrollKeyOn = useScrollKeyStore((state) => scrollKeyOnFrame(state, id));
   const scroll = useFrameScroll(webviewRef, guestInstance,
     scrollbarEligible({ armed: isArmed, isScrollKeyOn, mode, exporting: isExportMode, hasGuest, health: data.health }));
@@ -347,6 +346,8 @@ export function FrameNode({
   const isHeldByUser = isPickerLive({ tool, mode, isExportMode }) && quote === undefined && (selected || isFocused);
   const canPause = !isActive && !isHeldByUser && !hasHeldElement && !isResizing &&
     !inlineChat && !data.working && data.health === 'live';
+  // A paused Frame's page is stopped, so there is nothing to pick in it and the click selects the Frame, which wakes it (ONL-3698).
+  const canPick = canPickInFrame({ tool, mode, isExportMode, hasQuote: quote !== undefined, hasGuest: hasGuest && !canPause });
   const { picture: thumbnail, pictureFailed } = useFrameIdle(webviewRef, { idle: canPause, instance: guestInstance, hasGuest, pictureKey: acrossRelease, seen: isOnScreen, loadPhase: data.loadPhase });
   // A resize does not reload, so without this the Frame wakes under a picture of its older shape (ONL-2987).
   const picturedShape = useRef<string | null>(null);
@@ -368,6 +369,7 @@ export function FrameNode({
   }, [isResizing, hasGuest, data.health, width, height, guestInstance]);
   const clearHover = picker.hoverAt;
   const press = useRef<PickPress>('inert');
+  const pressFrom = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     press.current = pickPressAfter(press.current, { kind: 'gate', canPick });
     if (!canPick) clearHover(null);
@@ -592,7 +594,12 @@ export function FrameNode({
               onPointerMove={
                 canPick
                   ? (event) => {
-                      press.current = pickPressAfter(press.current, { kind: 'pointermove', gestureInFlight: isGestureInFlight() });
+                      const from = pressFrom.current;
+                      press.current = pickPressAfter(press.current, {
+                        kind: 'pointermove',
+                        gestureInFlight: isGestureInFlight(),
+                        travel: from === null ? 0 : Math.hypot(event.clientX - from.x, event.clientY - from.y),
+                      });
                       // The shield element, not the point: a raw sample costs this handler nothing (ONL-2455).
                       picker.hoverAt({
                         client: { x: event.clientX, y: event.clientY },
@@ -619,6 +626,7 @@ export function FrameNode({
               onPointerDown={
                 canPick
                   ? (event) => {
+                      pressFrom.current = { x: event.clientX, y: event.clientY };
                       press.current = pickPressAfter(press.current, { kind: 'pointerdown', isPrimary: event.button === 0 });
                     }
                   : undefined

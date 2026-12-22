@@ -341,15 +341,12 @@ export function keepsNodeChat(record: InlineChatRecord | null, selectedNodeIds: 
   return selectedNodeIds.length === 1 && selectedNodeIds[0] === record.anchorId;
 }
 
-function openNodeChat(nodeId: string, selectedNodeIds: readonly string[]): void {
+// No `node_selected`: Enter reaches this only on the node's own lone selection, so the fact could not vary (ONL-3698).
+function openNodeChat(nodeId: string): void {
   dispatch({ type: 'openedOnNode', nodeId });
   studio().telemetryEvent({
     event: 'inline_chat_opened',
-    properties: {
-      ...telemetryProjectFields(),
-      anchor: 'node',
-      node_selected: selectedNodeIds.includes(nodeId),
-    },
+    properties: { ...telemetryProjectFields(), anchor: 'node' },
   });
 }
 
@@ -497,7 +494,7 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
         if (frame?.load.phase === 'gone' && frameServerCover(state.serverEntries, recoveryUrl) === undefined) {
           studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
           state.retargetFrame(recoveryUrl, target);
-        } else openNodeChat(target, state.selectedNodeIds);
+        } else openNodeChat(target);
         return;
       }
       if (!expandsOnKey({ ...key, record: shownRecord(state) })) return;
