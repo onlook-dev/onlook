@@ -4,7 +4,7 @@ import { outsideAgentDisplayName, type OutsideAgentName, type WindowControlsEdge
 import { t } from '@studio/i18n';
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
-import { usePanelCover } from '../panelCover.js';
+import { usePanelCover, type PanelCover } from '../panelCover.js';
 import { FOLLOW_CONTROL } from './personCamera.js';
 import { startFollowing, stopFollowing, useAgentCursorStore } from './store.js';
 
@@ -33,6 +33,27 @@ export function FollowOutline(): React.JSX.Element | null {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
   if (presence === null || presence.target === null) return null;
+  return (
+    <FollowOutlineSurface
+      agent={presence.agent}
+      isFollowing={isFollowing}
+      cover={cover}
+      corner={corner}
+      onToggle={() => (isFollowing ? stopFollowing('click') : startFollowing())}
+    />
+  );
+}
+
+export interface FollowOutlineSurfaceProps {
+  agent: OutsideAgentName | null;
+  isFollowing: boolean;
+  cover: PanelCover;
+  /** The window's corner radius, which the outline takes where no panel covers it. */
+  corner: number;
+  onToggle: () => void;
+}
+
+export function FollowOutlineSurface({ agent, isFollowing, cover, corner, onToggle }: FollowOutlineSurfaceProps): React.JSX.Element {
   return (
     <div
       data-accent="canvas"
@@ -64,9 +85,9 @@ export function FollowOutline(): React.JSX.Element | null {
         <Button
           size="sm"
           variant={isFollowing ? 'primary' : 'secondary'}
-          label={pillLabel(presence.agent, isFollowing)}
+          label={pillLabel(agent, isFollowing)}
           data-testid="follow-pill"
-          onClick={() => (isFollowing ? stopFollowing('click') : startFollowing())}
+          onClick={onToggle}
         />
       </div>
     </div>

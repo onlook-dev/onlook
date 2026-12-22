@@ -23,21 +23,33 @@ const SHIMMER_RULES = `
   background: radial-gradient(closest-side, rgba(255,255,255,.95), rgba(255,255,255,.35) 45%, transparent); }
 `;
 
-/** Over the left panel, or beside the canvas help button when the panel is hidden; under the guide’s backdrop, so it never appears or vanishes as the guide toggles. With no inset it sits in flow, as in the Left Rail foot. */
-export function TipsButton({
-  insetInlineStart,
-  bottom,
-  className,
-  ref,
-}: {
+export interface TipsPillProps {
   insetInlineStart?: string;
   bottom?: string;
   /** The seat's own class, which is how the corner hides the pill on a canvas with no room for it. */
   className?: string;
   /** The pill's own box, which the toast lane measures where the pill floats over the canvas (ONL-3182). */
   ref?: React.Ref<HTMLSpanElement>;
-}): React.JSX.Element {
+  /** Tips has been opened before, so the border stays still. */
+  hasOpened: boolean;
+  onPress: () => void;
+}
+
+/** Over the left panel, or beside the canvas help button when the panel is hidden; under the guide’s backdrop, so it never appears or vanishes as the guide toggles. With no inset it sits in flow, as in the Left Rail foot. */
+export function TipsButton(seat: Omit<TipsPillProps, 'hasOpened' | 'onPress'>): React.JSX.Element {
   const hasOpened = useTipsStore((s) => s.hasOpened);
+  return (
+    <TipsPill
+      {...seat}
+      hasOpened={hasOpened}
+      onPress={() => {
+        toggleTips('button');
+      }}
+    />
+  );
+}
+
+export function TipsPill({ insetInlineStart, bottom, className, ref, hasOpened, onPress }: TipsPillProps): React.JSX.Element {
   const visibilityRef = useAnimationVisibility<HTMLSpanElement>();
   const bloomRef = useRef<HTMLSpanElement | null>(null);
   const animationRef = useCallback((ring: HTMLSpanElement | null) => {
@@ -68,9 +80,7 @@ export function TipsButton({
         size="lg"
         label={t('tips.button')}
         icon={<GlyphTips mode="raw" size={16} />}
-        onClick={() => {
-          toggleTips('button');
-        }}
+        onClick={onPress}
         data-testid="canvas-tips"
         // The bulb is narrow inside its box: tighter on its side, so the gaps read even around glyph and word.
         style={{ borderRadius: 'var(--radius-full)', boxShadow: 'var(--shadow-med)', gap: 3, paddingInlineStart: 9, paddingInlineEnd: 14 }}

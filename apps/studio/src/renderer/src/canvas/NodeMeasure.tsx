@@ -31,33 +31,40 @@ export function NodeMeasure(): React.JSX.Element | null {
   const scale = frameRingScale(zoom);
   return (
     <ViewportPortal>
-      <div
-        data-testid="canvas-node-measure"
-        style={{ position: 'absolute', left: 0, top: 0, zIndex: LAYER.canvasOverlay, pointerEvents: 'none' }}
-      >
-        {measureBetween(from, to).map((measurement) => {
-          const { line, support, value } = measurement;
-          const key = `${String(line.x1)}-${String(line.y1)}-${String(line.x2)}-${String(line.y2)}`;
-          return (
-            <div key={key}>
-              <Line segment={line} scale={scale} isDashed={false} />
-              {support === undefined ? null : <Line segment={support} scale={scale} isDashed />}
-              <div
-                style={{
-                  ...MEASURE_TAG_STYLE,
-                  position: 'absolute',
-                  left: (line.x1 + line.x2) / 2,
-                  top: (line.y1 + line.y2) / 2,
-                  transform: `translate(-50%, -50%) scale(${String(scale)})`,
-                }}
-              >
-                {String(Math.round(value))}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <NodeMeasureMarks from={from} to={to} scale={scale} />
     </ViewportPortal>
+  );
+}
+
+/** The gaps between two boxes, in canvas units; `scale` holds the lines and tags at screen size. */
+export function NodeMeasureMarks({ from, to, scale }: { from: MeasureBox; to: MeasureBox; scale: number }): React.JSX.Element {
+  return (
+    <div
+      data-testid="canvas-node-measure"
+      style={{ position: 'absolute', left: 0, top: 0, zIndex: LAYER.canvasOverlay, pointerEvents: 'none' }}
+    >
+      {measureBetween(from, to).map((measurement) => {
+        const { line, support, value } = measurement;
+        const key = `${String(line.x1)}-${String(line.y1)}-${String(line.x2)}-${String(line.y2)}`;
+        return (
+          <div key={key}>
+            <Line segment={line} scale={scale} isDashed={false} />
+            {support === undefined ? null : <Line segment={support} scale={scale} isDashed />}
+            <div
+              style={{
+                ...MEASURE_TAG_STYLE,
+                position: 'absolute',
+                left: (line.x1 + line.x2) / 2,
+                top: (line.y1 + line.y2) / 2,
+                transform: `translate(-50%, -50%) scale(${String(scale)})`,
+              }}
+            >
+              {String(Math.round(value))}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

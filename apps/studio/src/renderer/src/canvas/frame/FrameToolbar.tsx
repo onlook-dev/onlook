@@ -19,7 +19,7 @@ import { shortcutGlyph } from '../../shortcuts/glyphs.js';
 import { normalizeDevUrl } from '@studio/events';
 import type { FrameNodeData } from '../model.js';
 import { useCanvasStore } from '../store.js';
-import { FRAME_PRESETS, presetDimensions } from './presets.js';
+import { FRAME_PRESETS, presetDimensions, type FramePreset } from './presets.js';
 import { CHROME_WRAP_HEIGHT, chromeBarHeight, labelAddress, leadingControlSurplus, restingLabel } from './geometry.js';
 import {
   BackIcon,
@@ -32,10 +32,8 @@ import {
 } from '../../icons/glyphs.js';
 import '../canvas.css';
 
-interface FrameToolbarProps {
-  frameId: string;
+interface FrameToolbarLook {
   data: FrameNodeData;
-  webviewRef: RefObject<WebviewTag | null>;
   isAddressOccluded: boolean;
   compact: boolean;
   prefersFrameName?: boolean;
@@ -48,9 +46,41 @@ interface FrameToolbarProps {
   /** A frame showing a recovery cover keeps Reload at every zoom: its cover runs out of room for a button of its own (ONL-3415). */
   needsRecovery: boolean;
   onRefresh: (bypassCache: boolean) => void;
+  refreshNonce: number;
+}
+
+interface FrameToolbarProps extends FrameToolbarLook {
+  frameId: string;
+  webviewRef: RefObject<WebviewTag | null>;
   /** Stable, or the memo below stops holding: the node keeps the bar while the address is open (ONL-3413). */
   onAddressEditChange: (isEditing: boolean) => void;
-  refreshNonce: number;
+}
+
+interface FrameMenuRowsProps {
+  hasPreview: boolean;
+  /** Closing the menu closes the flyout inside it. */
+  isMenuOpen: boolean;
+  onResize: (preset: FramePreset) => void;
+  onRefresh: (bypassCache: boolean) => void;
+  onOpenExternal: () => void;
+  onOpenPreview: () => void;
+  onOpenDevTools: () => void;
+  onRename: () => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}
+
+export interface FrameToolbarSurfaceProps extends FrameToolbarLook, Omit<FrameMenuRowsProps, 'isMenuOpen'> {
+  edit: AddressEdit;
+  isPointerOver: boolean;
+  onPointerOverChange: (isPointerOver: boolean) => void;
+  onBack: () => void;
+  onForward: () => void;
+  onEditBegin: () => void;
+  onDraftChange: (draft: string) => void;
+  onEditEnd: () => void;
+  onEditCommit: () => void;
+  onOpenInNewFrame: () => void;
 }
 
 const RESTING: AddressEdit = { phase: 'resting' };
@@ -83,20 +113,12 @@ const TOOLTIP_KEY = { color: 'var(--color-text-gray)' } as const;
 // The memo is load-bearing: `FrameNode` re-renders every frame on each zoom tick, and a prop rebuilt per render brings the crawl back.
 export const FrameToolbar = memo(function FrameToolbar({
   frameId,
-  data,
   webviewRef,
-  isAddressOccluded,
-  compact,
-  prefersFrameName = compact,
-  below,
-  wrapsName: wrapsNameWhenHeld,
-  isAccented,
-  hasControls,
-  needsRecovery,
-  onRefresh,
   onAddressEditChange,
-  refreshNonce,
+  ...look
 }: FrameToolbarProps): React.JSX.Element {
+  const { data } = look;
+  const name = shownName(look);
   const removeFrame = useCanvasStore((state) => state.removeFrame);
   const commitAddress = useCanvasStore((state) => state.commitAddress);
   const resizeFrame = useCanvasStore((state) => state.resizeFrame);
@@ -107,17 +129,9 @@ export const FrameToolbar = memo(function FrameToolbar({
 
   const [edit, setEdit] = useState<AddressEdit>(RESTING);
   const [isPointerOver, setIsPointerOver] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  const isEditing = edit.phase === 'editing';
   // The bar unmounts under the Frame it would cover, which abandons an edit nobody ended.
   useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
-  const fullLabel = restingLabel(data);
-  const restingText = prefersFrameName || below ? restingLabel(data, true) : fullLabel;
-  const wrapsName = wrapsNameWhenHeld ?? (compact && restingText !== '');
-  // A name needs no room held for a URL's front ellipsis, so a narrow Frame spends it on the name (ONL-3650).
-  const labelInset = prefersFrameName ? 'var(--spacing-1)' : URL_RESERVE;
-  const isHovered = isPointerOver && !isEditing;
 
   function withWebview(fn: (view: WebviewTag) => void): boolean {
     const view = webviewRef.current;
@@ -167,10 +181,54 @@ export const FrameToolbar = memo(function FrameToolbar({
 
   function openPreview(): void {
     withWebview(view => {
-      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: restingText || data.title || labelAddress(data.currentUrl) })
+      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: name || data.title || labelAddress(data.currentUrl) })
         .catch(ignoreRefusal('frame', 'openPreview'));
     });
   }
+
+  return (
+    <FrameToolbarSurface
+      {...look}
+      edit={edit}
+      isPointerOver={isPointerOver}
+      hasPreview={previewEnabled}
+      onPointerOverChange={setIsPointerOver}
+      onBack={() => { withWebview((view) => { view.goBack(); }); }}
+      onForward={() => { withWebview((view) => { view.goForward(); }); }}
+      onEditBegin={beginEdit}
+      onDraftChange={(draft) => { setEdit((previous) => previous.phase === 'editing' ? { phase: 'editing', draft } : previous); }}
+      onEditEnd={endEdit}
+      onEditCommit={commitEdit}
+      onOpenInNewFrame={commitToNewFrame}
+      onOpenExternal={openExternal}
+      onOpenPreview={openPreview}
+      onOpenDevTools={() => { withWebview((view) => { view.openDevTools(); }); }}
+      onResize={(preset) => { resizeFrame(frameId, preset.width, preset.height); }}
+      onRename={() => { beginRename(frameId); }}
+      onDuplicate={() => { duplicateFrame(frameId); }}
+      onRemove={() => { removeFrame(frameId); }}
+    />
+  );
+});
+
+function shownName({ data, compact, prefersFrameName = compact, below }: FrameToolbarLook): string {
+  return restingLabel(data, prefersFrameName || below === true);
+}
+
+export function FrameToolbarSurface(props: FrameToolbarSurfaceProps): React.JSX.Element {
+  const {
+    data, isAddressOccluded, compact, prefersFrameName = compact, isAccented, hasControls, needsRecovery, refreshNonce,
+    edit, isPointerOver, hasPreview,
+    onPointerOverChange, onBack, onForward, onRefresh, onEditBegin, onDraftChange, onEditEnd, onEditCommit, onOpenInNewFrame, onOpenExternal, onOpenPreview,
+    onOpenDevTools, onResize, onRename, onDuplicate, onRemove,
+  } = props;
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const isEditing = edit.phase === 'editing';
+  const restingText = shownName(props);
+  const wrapsName = props.wrapsName ?? (compact && restingText !== '');
+  // A name needs no room held for a URL's front ellipsis, so a narrow Frame spends it on the name (ONL-3650).
+  const labelInset = prefersFrameName ? 'var(--spacing-1)' : URL_RESERVE;
+  const isHovered = isPointerOver && !isEditing;
 
   return (
     <HStack
@@ -194,11 +252,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               style={NAV_CONTROL}
               icon={<Icon icon={BackIcon} size="sm" color="inherit" />}
               data-testid="frame-back"
-              onClick={() => {
-                withWebview((view) => {
-                  view.goBack();
-                });
-              }}
+              onClick={onBack}
             />
           )}
           {!compact && data.canGoForward && (
@@ -211,11 +265,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               style={NAV_CONTROL}
               icon={<Icon icon={ForwardIcon} size="sm" color="inherit" />}
               data-testid="frame-forward"
-              onClick={() => {
-                withWebview((view) => {
-                  view.goForward();
-                });
-              }}
+              onClick={onForward}
             />
           )}
           <Tooltip content={<HStack gap={2} vAlign="center"><span>{t('frame.nav.reload')}</span><span style={TOOLTIP_KEY}>{shortcutGlyph('canvas.reload-frames')}</span></HStack>}>
@@ -270,13 +320,13 @@ export const FrameToolbar = memo(function FrameToolbar({
           isAddressOccluded ? 'occluded' : isEditing ? 'editing' : isHovered ? 'hover' : 'default'
         }
         onMouseEnter={() => {
-          setIsPointerOver(true);
+          onPointerOverChange(true);
         }}
         onMouseLeave={() => {
-          setIsPointerOver(false);
+          onPointerOverChange(false);
         }}
         // One click falls through to React Flow and selects the frame; the second opens the field.
-        onDoubleClick={isEditing ? undefined : beginEdit}
+        onDoubleClick={isEditing ? undefined : onEditBegin}
       >
         {edit.phase === 'editing' ? (
           <>
@@ -287,16 +337,13 @@ export const FrameToolbar = memo(function FrameToolbar({
               autoFocus
               onFocus={(event) => event.currentTarget.select()}
               style={{ ...INPUT_STYLE, paddingInlineEnd: URL_RESERVE }}
-              onChange={(event) => {
-                const draft = event.target.value;
-                setEdit((previous) => previous.phase === 'editing' ? { phase: 'editing', draft } : previous);
-              }}
+              onChange={(event) => { onDraftChange(event.target.value); }}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') commitEdit();
-                if (event.key === 'Escape') endEdit();
+                if (event.key === 'Enter') onEditCommit();
+                if (event.key === 'Escape') onEditEnd();
               }}
               // Blur abandons, never commits: a commit on blur retargets the frame on a stray click elsewhere.
-              onBlur={endEdit}
+              onBlur={onEditEnd}
               data-testid="frame-url-input"
             />
             <IconButton
@@ -312,7 +359,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               onMouseDown={(event) => {
                 event.preventDefault();
               }}
-              onClick={commitToNewFrame}
+              onClick={onOpenInNewFrame}
             />
           </>
         ) : (
@@ -337,7 +384,7 @@ export const FrameToolbar = memo(function FrameToolbar({
                 ...(restingText === '' ? { direction: 'rtl' as const, textAlign: 'left' as const } : {}),
               }}
             >
-              <span title={fullLabel || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
+              <span title={restingLabel(data) || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
                 {restingText === '' ? labelAddress(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
@@ -354,7 +401,7 @@ export const FrameToolbar = memo(function FrameToolbar({
                 onClick={(event) => {
                   // The pill around this button opens the field on click (ONL-1898).
                   event.stopPropagation();
-                  openExternal();
+                  onOpenExternal();
                 }}
               />
             )}
@@ -364,9 +411,9 @@ export const FrameToolbar = memo(function FrameToolbar({
 
       {!compact && (
         <HStack className="nodrag" justify="end" style={{ flex: '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
-          {previewEnabled && <IconButton label={t('frame.preview.title')} tooltip={t('frame.preview.title')} variant="ghost" size="sm"
+          {hasPreview && <IconButton label={t('frame.preview.title')} tooltip={t('frame.preview.title')} variant="ghost" size="sm"
             className="frame-nav-control" style={NAV_CONTROL} data-testid="frame-preview"
-            icon={<Icon icon={PlayGlyph} size="sm" />} onClick={openPreview} />}
+            icon={<Icon icon={PlayGlyph} size="sm" />} onClick={onOpenPreview} />}
           <DropdownMenu
             hasChevron={false}
             style={MENU_SURFACE}
@@ -382,85 +429,96 @@ export const FrameToolbar = memo(function FrameToolbar({
               icon: <Icon icon={MoreIcon} size="sm" color="inherit" />,
             }}
           >
-            {FRAME_PRESETS.map((preset) => (
-              <DropdownMenuItem
-                key={preset.labelKey}
-                label={
-                  <HStack vAlign="center" gap={2}>
-                    <Text size="sm">{t(preset.labelKey)}</Text>
-                    <Text size="sm" color="disabled">
-                      {presetDimensions(preset)}
-                    </Text>
-                  </HStack>
-                }
-                endContent={<Icon icon={preset.icon} size="md" color="secondary" />}
-                onClick={() => {
-                  resizeFrame(frameId, preset.width, preset.height);
-                }}
-              />
-            ))}
-            <Divider isFullBleed />
-            <DropdownMenuItem
-              label={t('frame.menu.reload')}
-              onClick={() => {
-                onRefresh(false);
-              }}
-            />
-            <Divider isFullBleed />
-            <DropdownMenuItem label={t('frame.menu.openExternal')} onClick={openExternal} />
-            {previewEnabled && <DropdownMenuItem label={t('frame.preview.title')} onClick={openPreview} />}
-            <Submenu
-              label={t('frame.menu.devtools.group')}
-              isParentOpen={isMenuOpen}
-              row={
-                <DropdownMenuItem
-                  label={t('frame.menu.devtools.group')}
-                  endContent={<Icon icon={ForwardIcon} size="sm" color="secondary" />}
-                />
-              }
-            >
-              <DropdownMenuItem
-                label={t('frame.menu.devtools')}
-                onClick={() => {
-                  withWebview((view) => {
-                    view.openDevTools();
-                  });
-                }}
-              />
-              <DropdownMenuItem
-                label={t('frame.menu.hardReload')}
-                onClick={() => {
-                  onRefresh(true);
-                }}
-              />
-            </Submenu>
-            <Divider isFullBleed />
-            <DropdownMenuItem
-              label={t('frame.menu.rename')}
-              onClick={() => {
-                beginRename(frameId);
-              }}
-            />
-            <DropdownMenuItem
-              label={t('frame.menu.duplicate')}
-              endContent={<MenuKeyHint keys={shortcutGlyph('canvas.duplicate-frame')} />}
-              onClick={() => {
-                duplicateFrame(frameId);
-              }}
-            />
-            <DropdownMenuItem
-              label={t('frame.menu.remove')}
-              endContent={<MenuKeyHint keys="⌫" />}
-              onClick={() => {
-                removeFrame(frameId);
-              }}
+            {/* By name: a spread is a new object every render, so the compiler would redraw every row. */}
+            <FrameMenuRows
+              hasPreview={hasPreview}
+              isMenuOpen={isMenuOpen}
+              onResize={onResize}
+              onRefresh={onRefresh}
+              onOpenExternal={onOpenExternal}
+              onOpenPreview={onOpenPreview}
+              onOpenDevTools={onOpenDevTools}
+              onRename={onRename}
+              onDuplicate={onDuplicate}
+              onRemove={onRemove}
             />
           </DropdownMenu>
         </HStack>
       )}
     </HStack>
   );
-});
+}
+
+/** The ⋯ menu's rows alone, so they draw without a menu to open. */
+export function FrameMenuRows({ hasPreview, isMenuOpen, onResize, onRefresh, onOpenExternal, onOpenPreview, onOpenDevTools, onRename, onDuplicate, onRemove }: FrameMenuRowsProps): React.JSX.Element {
+  return (
+    <>
+      {FRAME_PRESETS.map((preset) => (
+        <DropdownMenuItem
+          key={preset.labelKey}
+          label={
+            <HStack vAlign="center" gap={2}>
+              <Text size="sm">{t(preset.labelKey)}</Text>
+              <Text size="sm" color="disabled">
+                {presetDimensions(preset)}
+              </Text>
+            </HStack>
+          }
+          endContent={<Icon icon={preset.icon} size="md" color="secondary" />}
+          onClick={() => {
+            onResize(preset);
+          }}
+        />
+      ))}
+      <Divider isFullBleed />
+      <DropdownMenuItem
+        label={t('frame.menu.reload')}
+        onClick={() => {
+          onRefresh(false);
+        }}
+      />
+      <Divider isFullBleed />
+      <DropdownMenuItem label={t('frame.menu.openExternal')} onClick={onOpenExternal} />
+      {hasPreview && <DropdownMenuItem label={t('frame.preview.title')} onClick={onOpenPreview} />}
+      <Submenu
+        label={t('frame.menu.devtools.group')}
+        isParentOpen={isMenuOpen}
+        row={
+          <DropdownMenuItem
+            label={t('frame.menu.devtools.group')}
+            endContent={<Icon icon={ForwardIcon} size="sm" color="secondary" />}
+          />
+        }
+      >
+        <DropdownMenuItem
+          label={t('frame.menu.devtools')}
+          onClick={onOpenDevTools}
+        />
+        <DropdownMenuItem
+          label={t('frame.menu.hardReload')}
+          onClick={() => {
+            onRefresh(true);
+          }}
+        />
+      </Submenu>
+      <Divider isFullBleed />
+      <DropdownMenuItem
+        label={t('frame.menu.rename')}
+        onClick={onRename}
+      />
+      <DropdownMenuItem
+        label={t('frame.menu.duplicate')}
+        endContent={<MenuKeyHint keys={shortcutGlyph('canvas.duplicate-frame')} />}
+        onClick={onDuplicate}
+      />
+      <DropdownMenuItem
+        label={t('frame.menu.remove')}
+        endContent={<MenuKeyHint keys="⌫" />}
+        onClick={onRemove}
+      />
+    </>
+  );
+}
 
 const OPEN_EXTERNAL_CONTROL: React.CSSProperties = {
   position: 'absolute',

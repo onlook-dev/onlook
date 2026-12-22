@@ -25,6 +25,7 @@ import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
 import {
   canvasMenuItems,
   menuSelectionFor,
+  type CanvasMenuItem,
   type CanvasMenuSelection,
   type CanvasMenuVerb,
 } from './items.js';
@@ -110,13 +111,14 @@ function moveToPage(selection: CanvasMenuSelection, pageId: CanvasPageId): void 
   );
 }
 
+/** Mounted only for a row that could offer Share: reading the account is a bridge call. */
 function ShareMenuItem(): React.JSX.Element | null {
   const enabled = useCanvasShareEnabled();
-  if (!enabled) return null;
-  return <DropdownMenuItem
-    label={t('canvas.menu.share')}
-    onClick={openExportPanel}
-  />;
+  return enabled ? <CanvasShareMenuRow onShare={openExportPanel} /> : null;
+}
+
+export function CanvasShareMenuRow({ onShare }: { onShare: () => void }): React.JSX.Element {
+  return <DropdownMenuItem label={t('canvas.menu.share')} onClick={onShare} />;
 }
 
 function CanvasNodeMenuItems({
@@ -154,7 +156,29 @@ function CanvasNodeMenuItems({
   );
   if (items.length === 0) return null;
   const target = selection.targets.length === 1 ? selection.targets[0] : undefined;
-  const share = capable('account') && (target?.kind === 'browser' || target?.kind === 'sample') ? target : undefined;
+  const isShareable = capable('account') && (target?.kind === 'browser' || target?.kind === 'sample');
+  return (
+    <CanvasNodeMenuRows
+      items={items}
+      isMenuOpen={isMenuOpen}
+      share={isShareable ? <ShareMenuItem /> : null}
+      onVerb={(verb) => { runVerb(verb, selection); }}
+      onMoveToPage={(pageId) => { moveToPage(selection, pageId); }}
+    />
+  );
+}
+
+interface CanvasNodeMenuRowsProps {
+  items: readonly CanvasMenuItem[];
+  /** Closing the menu closes the flyout inside it. */
+  isMenuOpen: boolean;
+  /** The Share row, which follows Export. */
+  share: React.ReactNode;
+  onVerb: (verb: CanvasMenuVerb) => void;
+  onMoveToPage: (pageId: CanvasPageId) => void;
+}
+
+export function CanvasNodeMenuRows({ items, isMenuOpen, share, onVerb, onMoveToPage }: CanvasNodeMenuRowsProps): React.JSX.Element {
   return (
     <>
       {items.map((item) => (
@@ -176,7 +200,7 @@ function CanvasNodeMenuItems({
                   key={page.id}
                   label={page.name}
                   onClick={() => {
-                    moveToPage(selection, page.id);
+                    onMoveToPage(page.id);
                   }}
                 />
               ))}
@@ -188,11 +212,11 @@ function CanvasNodeMenuItems({
                 ? {}
                 : { endContent: <MenuKeyHint keys={KEY_HINTS[item.verb] ?? ''} /> })}
               onClick={() => {
-                runVerb(item.verb, selection);
+                onVerb(item.verb);
               }}
             />
           )}
-          {item.verb === 'export-sample' && share && <ShareMenuItem />}
+          {item.verb === 'export-sample' && share}
         </Fragment>
       ))}
     </>

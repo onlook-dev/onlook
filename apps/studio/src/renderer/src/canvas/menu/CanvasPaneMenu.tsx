@@ -32,23 +32,21 @@ export function CanvasPaneMenu({ children, fitAll, paste }: {
     <ContextMenu label={t('canvas.menu.label')} data-testid="canvas-pane-menu" menuWidth={220} style={MENU_SURFACE} onOpenChange={setIsOpen}
       menuContent={<>
         {isOpen && <CanvasMenuDismissal />}
-        <DropdownMenuItem label={t('canvas.menu.paste')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys="⌘V" />}
-          onClick={() => {
+        <CanvasPaneMenuRows
+          hasDoc={hasDoc}
+          hasNodes={hasNodes}
+          canAdd={canAdd}
+          hasSections={hasSections}
+          onPaste={() => {
             noteCommand('paste');
             const anchor = { ...point.current };
             requestAnimationFrame(() => { surface.current?.focus({ preventScroll: true }); paste(anchor); });
-          }} />
-        <DropdownMenuItem label={t('canvas.menu.selectAll')} isDisabled={!hasNodes}
-          onClick={() => { noteCommand('select-all'); const store = useCanvasStore.getState(); store.onNodesChange(store.nodes.map((node) => ({ type: 'select', id: node.id, selected: true }))); }} />
-        {canAdd && <>
-          <Divider isFullBleed />
-          {hasSections && <DropdownMenuItem label={t('canvas.tool.section')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-section')} />}
-            onClick={() => { noteCommand('section'); useCanvasStore.getState().setTool('section'); }} />}
-          <DropdownMenuItem label={t('canvas.tool.text')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-text')} />}
-            onClick={() => { noteCommand('text'); useCanvasStore.getState().setTool('text'); }} />
-        </>}
-        <Divider isFullBleed />
-        <DropdownMenuItem label={t('canvas.menu.fit')} isDisabled={!hasNodes} onClick={() => { noteCommand('fit'); fitAll(); }} />
+          }}
+          onSelectAll={() => { noteCommand('select-all'); const store = useCanvasStore.getState(); store.onNodesChange(store.nodes.map((node) => ({ type: 'select', id: node.id, selected: true }))); }}
+          onAddSection={() => { noteCommand('section'); useCanvasStore.getState().setTool('section'); }}
+          onAddText={() => { noteCommand('text'); useCanvasStore.getState().setTool('text'); }}
+          onFit={() => { noteCommand('fit'); fitAll(); }}
+        />
       </>}>
       <div ref={surface} tabIndex={-1} style={{ height: '100%', outline: 'none' }} onContextMenu={(event) => {
         if (!(event.target instanceof Element) || !event.target.classList.contains('react-flow__pane')) {
@@ -59,4 +57,30 @@ export function CanvasPaneMenu({ children, fitAll, paste }: {
       }}>{children}</div>
     </ContextMenu>
   </div>;
+}
+
+interface CanvasPaneMenuRowsProps {
+  hasDoc: boolean;
+  hasNodes: boolean;
+  canAdd: boolean;
+  hasSections: boolean;
+  onPaste: () => void;
+  onSelectAll: () => void;
+  onAddSection: () => void;
+  onAddText: () => void;
+  onFit: () => void;
+}
+
+export function CanvasPaneMenuRows({ hasDoc, hasNodes, canAdd, hasSections, onPaste, onSelectAll, onAddSection, onAddText, onFit }: CanvasPaneMenuRowsProps): React.JSX.Element {
+  return <>
+    <DropdownMenuItem label={t('canvas.menu.paste')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys="⌘V" />} onClick={onPaste} />
+    <DropdownMenuItem label={t('canvas.menu.selectAll')} isDisabled={!hasNodes} onClick={onSelectAll} />
+    {canAdd && <>
+      <Divider isFullBleed />
+      {hasSections && <DropdownMenuItem label={t('canvas.tool.section')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-section')} />} onClick={onAddSection} />}
+      <DropdownMenuItem label={t('canvas.tool.text')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-text')} />} onClick={onAddText} />
+    </>}
+    <Divider isFullBleed />
+    <DropdownMenuItem label={t('canvas.menu.fit')} isDisabled={!hasNodes} onClick={onFit} />
+  </>;
 }
