@@ -12,6 +12,8 @@ interface Gesture {
   /** Which chip was in front at the press: the press's own selection of `id` is not a cancel (ONL-3777). */
   baseActiveId: string;
   phase: 'pressed' | 'armed';
+  /** The band is grown once per gesture, on its first move; a press that never moves grows nothing. */
+  hasClaimed: boolean;
 }
 
 export interface PreviewTearOff {
@@ -47,11 +49,9 @@ export function usePreviewTearOff(
   }, [expansion]);
 
   const begin = useCallback((tabId: string, event: { clientY: number }): void => {
-    live.current = { id: tabId, startY: event.clientY, baseActiveId: activeRef.current, phase: 'pressed' };
+    live.current = { id: tabId, startY: event.clientY, baseActiveId: activeRef.current, phase: 'pressed', hasClaimed: false };
     setArmedId(undefined);
-    // A vertical drag leaves the 36px band almost at once, so the page under the pointer has to be the whole window (ONL-3777).
-    void expansion.claim({ kind: 'full' });
-  }, [expansion]);
+  }, []);
 
   useEffect(() => {
     const onMove = (event: MouseEvent): void => {
@@ -61,6 +61,13 @@ export function usePreviewTearOff(
       if (event.buttons === 0) {
         rest();
         return;
+      }
+      if (!current.hasClaimed) {
+        current.hasClaimed = true;
+        // A vertical drag leaves the 36px band almost at once, so the page under the pointer has to be
+        // the whole window. The first move is early enough, and a press that never moves is not a drag:
+        // claiming on the press alone covered the window on every chip click (ONL-3777).
+        void expansion.claim({ kind: 'full' });
       }
       if (current.phase === 'armed' || Math.abs(event.clientY - current.startY) < TEAR_THRESHOLD) return;
       current.phase = 'armed';
@@ -81,7 +88,7 @@ export function usePreviewTearOff(
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [rest]);
+  }, [rest, expansion]);
 
   useEffect(() => {
     const current = live.current;

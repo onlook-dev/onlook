@@ -159,12 +159,32 @@ describe('tearing a Preview chip out of the band', () => {
 });
 
 describe('the chrome extent a tear-off gesture holds', () => {
-  it('claims the whole window on the press and gives it back on a plain release', async () => {
+  it('claims nothing for a press that never moves, so a plain chip click leaves the band alone', async () => {
     const { hook, extents } = await band();
     await hook.settle(() => hook.current.begin(PREVIEW, PRESS));
-    expect(extents).toEqual([{ kind: 'full' }]);
+    expect(extents).toEqual([]);
     await hook.settle(() => release(PRESS.clientY));
+    expect(extents).toEqual([]);
+    await hook.unmount();
+  });
+
+  it('claims the whole window on the first move and gives it back on release', async () => {
+    const { hook, extents } = await band();
+    await hook.settle(() => hook.current.begin(PREVIEW, PRESS));
+    await hook.settle(() => move(PRESS.clientY + 1));
+    expect(extents).toEqual([{ kind: 'full' }]);
+    await hook.settle(() => release(PRESS.clientY + 1));
     expect(extents).toEqual([{ kind: 'full' }, { kind: 'band' }]);
+    await hook.unmount();
+  });
+
+  it('claims the whole window once, however far the gesture travels', async () => {
+    const { hook, extents } = await band();
+    await hook.settle(() => hook.current.begin(PREVIEW, PRESS));
+    await hook.settle(() => move(PRESS.clientY + 1));
+    await hook.settle(() => move(DESK_Y));
+    await hook.settle(() => move(DESK_Y + 40));
+    expect(extents).toEqual([{ kind: 'full' }]);
     await hook.unmount();
   });
 
