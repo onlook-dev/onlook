@@ -13,9 +13,8 @@ import { MENU_SURFACE } from '../../menu/surface.js';
 import { REGION } from '../../layout.js';
 import { HAIRLINE, SURFACE } from '../../panels/rowGeometry.js';
 import { useShallow } from 'zustand/react/shallow';
-import { useLatestRef } from '../../useLatestRef.js';
 import { isRailHidden, useCanvasStore } from '../store.js';
-import { addExportFormat, closeExportPanel, compatibleExportFormats, exportOperations, EXPORT_FORMATS, IMAGE_FORMATS, exportPanelEpoch, removeExportFormat, replaceExportFormat, selectedExportNodes, selectedUnexportableKind, useExportPanel, type ExportTarget, type UnexportableKind } from './exportPanelState.js';
+import { addExportFormat, closeExportPanel, dismissExportPanel, compatibleExportFormats, exportOperations, EXPORT_FORMATS, IMAGE_FORMATS, exportPanelEpoch, removeExportFormat, replaceExportFormat, selectedExportNodes, selectedUnexportableKind, useExportPanel, type ExportTarget, type UnexportableKind } from './exportPanelState.js';
 import { useArtifactListing } from './listing.js';
 import { artifactPreviewDemand, type PreviewState } from './previewDemand.js';
 import { SampleLoading } from './SampleLoading.js';
@@ -148,12 +147,12 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
   const formats = compatibleExportFormats(chosenFormats, allowed);
   const records = useArtifactListing((state) => state.records);
   const isExportMode = useCanvasStore((state) => state.isExportMode);
+  const hasSelection = useCanvasStore((state) => state.selectedNodeIds.length > 0);
   const isRightRailHidden = useCanvasStore((state) => isRailHidden(state, 'right'));
   const [isExporting, setIsExporting] = useState(false);
   const running = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [savedName, setSavedName] = useState<string | null>(null);
-  const latestSelection = useLatestRef(selectedNodes);
   const targets = selectedNodes.flatMap<ExportTarget>((node) => {
     if (node.kind === 'browser') return [{ nodeId: node.id, title: node.name || t('sidebar.frame.untitled'), artifact: undefined }];
     const artifact = records?.find((record) => record.id === node.content.sampleId);
@@ -168,8 +167,10 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
 
   // Leaving the project or hiding the rail ends export mode too, or picking stays off with no panel to explain it (ONL-2593).
   useEffect(() => {
-    if (isOpen && (!isExportMode || isRightRailHidden)) closeExportPanel();
-  }, [isOpen, isExportMode, isRightRailHidden]);
+    if (!isOpen) return;
+    if (!isExportMode || isRightRailHidden) closeExportPanel();
+    else if (!hasSelection) dismissExportPanel();
+  }, [isOpen, isExportMode, isRightRailHidden, hasSelection]);
 
   useEffect(() => closeExportPanel, []);
 
@@ -195,7 +196,7 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
     if (running.current) return;
     running.current = true;
     const epoch = exportPanelEpoch;
-    const current = (): boolean => epoch === exportPanelEpoch && latestSelection.current === selectedNodes;
+    const current = (): boolean => epoch === exportPanelEpoch;
     const report = (outcome: ArtifactExportBatchOutcome): void => {
       studio().telemetryEvent({ event: 'artifact_export_batch', properties: { outcome, artifact_count: targets.length, format_count: formats.length } });
     };
