@@ -4,7 +4,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
-import { artifactSummaryPages, artifactTitleLabels, type ArtifactSummary } from '@studio/events';
+import { artifactSummaryPages, artifactTitleLabels, type ArtifactExportFormat, type ArtifactExportResult, type ArtifactSummary } from '@studio/events';
 import { PlusIcon } from '../../icons/glyphs.js';
 import { t } from '@studio/i18n';
 import { SamplePagePreview } from './SamplePagePreview.js';
@@ -64,26 +64,66 @@ const SampleCard = memo(function SampleCard({artifact: record, pagePath, pageNam
     try {await deleteListedArtifact(target.id, target.updatedAt);}
     finally {setDeleting(false);}
   };
+  return <SampleCardView ref={root} artifact={artifact} label={label} isLegacy={legacy} renameRequest={renameRequest}
+    exporting={exporting} result={result} deleting={deleting} deleteFailed={deleteFailed}
+    onReach={() => setControlsReady(true)}
+    isDraggable={!artifact.readOnly && onDrag !== undefined} onDragStart={(event) => {dragPreviewOnly(event); onDrag?.(event, artifact);}}
+    preview={<SamplePagePreview artifact={artifact} page={page} onInspect={() => onInspect(artifact.id, page.path)} showName={legacy}
+      actions={controlsReady ? <SampleCardActions artifact={artifact} exporting={exporting} deleting={deleting} onPlace={onPlace} onSave={(format) => {void save(format);}} onDelete={() => {setHasOpenedDelete(true); setAskDelete(artifact);}} onRename={() => setRenameRequest((count) => count + 1)} /> : undefined} />}
+    deleteDialog={hasOpenedDelete && <DeleteSampleDialog isOpen={askDelete !== null} title={label} onOpenChange={(open) => {if (!open) setAskDelete(null);}} onConfirm={() => {void remove();}} />} />;
+});
+
+export interface SampleCardActionsProps {
+  artifact: ArtifactSummary;
+  exporting: boolean;
+  deleting: boolean;
+  onPlace?: SampleListProps['onPlace'];
+  onSave(format: ArtifactExportFormat): void;
+  onDelete(): void;
+  onRename(): void;
+}
+
+export function SampleCardActions({artifact, exporting, deleting, onPlace, onSave, onDelete, onRename}: SampleCardActionsProps): React.JSX.Element {
   const stop = {onPointerDown: (event: React.PointerEvent) => event.stopPropagation(), onDragStart: (event: React.DragEvent) => {event.preventDefault(); event.stopPropagation();}};
-  const actions = <div className={onPlace ? 'artifact-page-actions artifact-page-row' : 'artifact-page-actions artifact-page-corner'} data-testid="artifact-page-actions" {...stop}>
+  return <div className={onPlace ? 'artifact-page-actions artifact-page-row' : 'artifact-page-actions artifact-page-corner'} data-testid="artifact-page-actions" {...stop}>
     {onPlace && <Button label={t('artifact.library.copy')} icon={<PlusIcon />} size="sm" variant="ghost" className="artifact-page-add" isDisabled={artifact.readOnly} onClick={() => onPlace(artifact)} />}
-    <SampleExportMenu artifact={artifact} exporting={exporting} deleting={deleting} onSave={(format) => {void save(format);}} onDelete={() => {setHasOpenedDelete(true); setAskDelete(artifact);}} onRename={() => setRenameRequest((count) => count + 1)} />
+    <SampleExportMenu artifact={artifact} exporting={exporting} deleting={deleting} onSave={onSave} onDelete={onDelete} onRename={onRename} />
   </div>;
-  const title = <HStack gap={2} vAlign="center">
+}
+
+export interface SampleCardViewProps {
+  artifact: ArtifactSummary;
+  label: string;
+  preview: React.ReactNode;
+  isLegacy?: boolean;
+  renameRequest?: number;
+  exporting?: boolean;
+  result?: ArtifactExportResult | null;
+  deleting?: boolean;
+  deleteFailed?: boolean;
+  deleteDialog?: React.ReactNode;
+  isDraggable?: boolean;
+  onDragStart?(event: React.DragEvent<HTMLElement>): void;
+  /** The pointer or focus reached the card. */
+  onReach?(): void;
+  ref?: React.Ref<HTMLDivElement>;
+}
+
+export function SampleCardView({artifact, label, preview, isLegacy = false, renameRequest, exporting = false, result = null, deleting = false, deleteFailed = false, deleteDialog, isDraggable = false, onDragStart, onReach, ref}: SampleCardViewProps): React.JSX.Element {
+  return <VStack ref={ref} gap={0.5} onPointerEnter={onReach} onFocusCapture={onReach} draggable={isDraggable} onDragStart={onDragStart} data-testid="artifact-library-record" data-artifact-id={artifact.id} style={{minWidth: 0}}>
+    {preview}
+    <HStack gap={2} vAlign="center">
       <span style={{minWidth: 0, flex: 1}}><MarqueeText><Text size="sm" weight="normal"><SampleTitle artifact={artifact} label={label} renameRequest={renameRequest} /></Text></MarqueeText></span>
-    </HStack>;
-  return <VStack ref={root} gap={0.5} onPointerEnter={() => setControlsReady(true)} onFocusCapture={() => setControlsReady(true)} draggable={!artifact.readOnly && onDrag !== undefined} onDragStart={(event) => {dragPreviewOnly(event); onDrag?.(event, artifact);}} data-testid="artifact-library-record" data-artifact-id={artifact.id} style={{minWidth: 0}}>
-    <SamplePagePreview artifact={artifact} page={page} onInspect={() => onInspect(artifact.id, page.path)} actions={controlsReady ? actions : undefined} showName={legacy} />
-    {title}
-    {legacy && <Text size="2xs" color="secondary">{t('artifact.library.legacy')}</Text>}
+    </HStack>
+    {isLegacy && <Text size="2xs" color="secondary">{t('artifact.library.legacy')}</Text>}
     {artifact.blockedDocuments !== undefined && <Text size="2xs" color="secondary">{t('artifact.library.legacyExtra', {count: artifact.blockedDocuments})}</Text>}
     <SampleExportStatus exporting={exporting} result={result} />
     {deleteFailed && <Text size="2xs" role="alert">{t('artifact.delete.failed')}</Text>}
     {deleting && <Text size="2xs" role="status">{t('artifact.delete.pending')}</Text>}
-    {hasOpenedDelete && <DeleteSampleDialog isOpen={askDelete !== null} title={label} onOpenChange={(open) => {if (!open) setAskDelete(null);}} onConfirm={() => {void remove();}} />}
-    {artifact.readOnly && !legacy && <Text size="2xs">{t('artifact.library.readOnly')}</Text>}
+    {deleteDialog}
+    {artifact.readOnly && !isLegacy && <Text size="2xs">{t('artifact.library.readOnly')}</Text>}
   </VStack>;
-});
+}
 
 export function SampleList({ records, error = false, onPlace, onDrag, isProjectsView = false, emptyMessage, deferControls = false }: SampleListProps): React.JSX.Element {
   const labels = useMemo(() => artifactTitleLabels(records ?? []), [records]);

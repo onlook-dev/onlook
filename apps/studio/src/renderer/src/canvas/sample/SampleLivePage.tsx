@@ -55,11 +55,24 @@ export function SampleLivePage({ artifact, pagePath, onNavigate }: { artifact: A
     };
     // The webview's key: each remount is a new element that needs its own listeners.
   }, [url, artifact.updatedAt, attempt]);
+  return <SampleLivePageView outcome={state.outcome} isLoading={loading} onRetry={() => setAttempt((value) => value + 1)}
+    page={url && <webview key={`${url}:${artifact.updatedAt}:${attempt}`} ref={guest} src={url} partition={ARTIFACTS_PARTITION} data-testid="artifact-viewer-webview" style={{ display: 'flex', width: '100%', height: '100%' }} />} />;
+}
+
+export interface SampleLivePageViewProps {
+  outcome: ArtifactPageState['outcome'] | 'reading';
+  isLoading?: boolean;
+  /** The page itself, once it has an address. */
+  page?: React.ReactNode;
+  onRetry: () => void;
+}
+
+export function SampleLivePageView({ outcome, isLoading = false, page, onRetry }: SampleLivePageViewProps): React.JSX.Element {
   return <div data-testid="artifact-live-page" style={{ position: 'relative', height: 'min(62vh, 700px)', minHeight: 160, width: '100%', overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)', borderRadius: 'var(--radius-container)', background: 'var(--color-background-muted)' }}>
-    {url && <webview key={`${url}:${artifact.updatedAt}:${attempt}`} ref={guest} src={url} partition={ARTIFACTS_PARTITION} data-testid="artifact-viewer-webview" style={{ display: 'flex', width: '100%', height: '100%' }} />}
-    {(!url || loading) && <div style={{ position: 'absolute', inset: 0, display: 'grid', placeContent: 'center', gap: 'var(--spacing-3)', pointerEvents: url ? 'none' : 'auto' }}>
-      <Text size="sm" color="secondary" role="status">{t(state.outcome === 'reading' || url ? 'artifact.preview.loading' : state.outcome === 'missing' ? 'artifact.preview.missing' : 'artifact.preview.unavailable')}</Text>
+    {page}
+    {(!page || isLoading) && <div style={{ position: 'absolute', inset: 0, display: 'grid', placeContent: 'center', gap: 'var(--spacing-3)', pointerEvents: page ? 'none' : 'auto' }}>
+      <Text size="sm" color="secondary" role="status">{t(outcome === 'reading' || page ? 'artifact.preview.loading' : outcome === 'missing' ? 'artifact.preview.missing' : 'artifact.preview.unavailable')}</Text>
     </div>}
-    {!url && state.outcome !== 'reading' && <div className="artifact-preview-retry"><Button label={t('artifact.preview.retry')} size="sm" variant="secondary" onClick={() => setAttempt((value) => value + 1)} /></div>}
+    {!page && outcome !== 'reading' && <div className="artifact-preview-retry"><Button label={t('artifact.preview.retry')} size="sm" variant="secondary" onClick={onRetry} /></div>}
   </div>;
 }

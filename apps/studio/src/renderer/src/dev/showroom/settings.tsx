@@ -36,7 +36,7 @@ import {
   type ReadinessFixtureId,
 } from '../../settings/fixtures.js';
 import type { Readiness } from '../../settings/readiness.js';
-import { AnalyticsRow, DefaultAgentRow, DefaultEffortRow, DefaultModelRow, SettingsSection } from '../../settings/rows.js';
+import { AnalyticsRow, DefaultAgentRow, DefaultEffortRow, DefaultModelRow, ResetTipsRow, SettingsSection } from '../../settings/rows.js';
 import { SETTINGS_CONTENT_WIDTH, SettingsPane } from '../../settings/SettingsPane.js';
 import { noop, type Category, type Gallery, type Story } from './Showroom.js';
 
@@ -371,6 +371,15 @@ const CATEGORIES: Category[] = [
   modalCategory('modal-nav-hover', 'Modal — nav hover', 'the area the pointer is over, not the one showing', { initial: 'global' }),
   modalCategory('modal-nav-focus', 'Modal — nav focus', 'the ring a keyboard leaves on an area', { initial: 'global' }),
   modalCategory('modal-setup-sheet', 'Modal — harness setup over Global', 'the sheet opens in place, over the modal that asked for it', { initial: 'global', sheet: true }),
+  {
+    id: 'tips',
+    title: 'Tips',
+    stories: (['idle', 'resetting', 'done', 'failed'] as const).map((state) => ({
+      id: `settings-tips-${state}`,
+      title: state,
+      render: () => <VStack style={BOX}><SettingsSection label={t('settings.tips.title')}><ResetTipsRow state={state} onReset={noop} /></SettingsSection></VStack>,
+    })),
+  },
 ];
 
 export const SETTINGS_GALLERY: Gallery = {

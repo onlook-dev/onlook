@@ -24,6 +24,15 @@ export interface TryItStepProps {
 /** Asks the person to ask their agent; the first tool call from any agent turns it into the way on. */
 export function TryItStep({ onBack, onDone }: TryItStepProps): React.JSX.Element {
   const doneTitle = useDoneTitle();
+  return <TryItStepView doneTitle={doneTitle} onBack={onBack} onDone={onDone} />;
+}
+
+export interface TryItStepViewProps extends TryItStepProps {
+  /** Set once an agent has called; the step waits without it. */
+  doneTitle?: string | undefined;
+}
+
+export function TryItStepView({ doneTitle, onBack, onDone }: TryItStepViewProps): React.JSX.Element {
   return (
     <OnboardingShell data-testid="onboarding-try-it" headerEnd={<OnboardingAccount />}>
       <VStack width="100%" gap={8} align="start" data-testid="try-it" data-state={doneTitle === undefined ? 'waiting' : 'done'}>
@@ -53,7 +62,10 @@ function Bubble({ children, isPerson }: { children: ReactNode; isPerson: boolean
 export function TryItAside({ scene }: { scene: ReactNode }): React.JSX.Element {
   const isDone = useAgentAppsStore((state) => state.hasAnyCalled);
   const firstCaller = useAgentAppsStore((state) => state.firstCaller);
-  const name = firstCaller === null ? undefined : agentAppName(firstCaller);
+  return <TryItAsideView scene={scene} isDone={isDone} name={firstCaller === null ? undefined : agentAppName(firstCaller)} />;
+}
+
+export function TryItAsideView({ scene, isDone, name }: { scene: ReactNode; isDone: boolean; name?: string | undefined }): React.JSX.Element {
   return (
     <div aria-hidden="true" data-testid="try-it-aside" data-done={isDone ? 'true' : 'false'} style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', background: 'linear-gradient(to top, #e4ebf3 0%, #1a1d22 100%)' }}>
       <div style={{ position: 'absolute', inset: 0 }}>{scene}</div>

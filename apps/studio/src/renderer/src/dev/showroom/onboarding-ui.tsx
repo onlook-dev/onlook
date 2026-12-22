@@ -32,6 +32,7 @@ import { LoginAside } from '../../login/LoginAside.js';
 import { t } from '@studio/i18n';
 import { CHAT_FIXTURE_STRINGS } from '../ChatFixture.js';
 import { Panel } from './chat.js';
+import { ONBOARDING_STEP_CATEGORIES } from './onboardingSteps.js';
 import { Focused, isTargeted, noop, type Category, type Gallery, type Story } from './Showroom.js';
 
 const STRINGS = onboardingUiStrings();
@@ -486,5 +487,5 @@ export const ONBOARDING_UI_GALLERY: Gallery = {
   id: 'onboarding-ui',
   title: 'Onboarding',
   subtitle: 'packages/onboarding-ui on the board’s fixtures; strings through the catalog',
-  categories: [...firstRun, rows, tiles, connect, dialogs, chat, browsers, failedChecks, failedCheckAliases, chatGptStartup, terminalFailure],
+  categories: [...firstRun, rows, tiles, connect, dialogs, chat, browsers, failedChecks, failedCheckAliases, chatGptStartup, terminalFailure, ...ONBOARDING_STEP_CATEGORIES],
 };

@@ -27,6 +27,7 @@ import { FrameChips } from '../../chat/FrameChips.js';
 import { restoredArtifactLabels } from '../../chat/draftRestore.js';
 import { t } from '@studio/i18n';
 import { Sidebar } from '../../sidebar/Sidebar.js';
+import { sampleCardCategories } from './sampleCards.js';
 import { Focused, noop, type Gallery } from './Showroom.js';
 import { studio } from '../../bridge.js';
 
@@ -401,5 +402,6 @@ export const ARTIFACTS_GALLERY: Gallery = {
         { id: 'menu', title: 'Artifact context menu', render: () => <Designs menu /> },
       ],
     },
+    ...sampleCardCategories(COVER_PAGE),
   ].flatMap((category) => category.stories.map((story) => ({ id: story.id, title: story.title, stories: [story] }))),
 };

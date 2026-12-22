@@ -60,6 +60,8 @@ import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { CHAT_FIXTURE_STRINGS as STRINGS, FIXTURE_MODELS, tool } from '../ChatFixture.js';
 import { QUESTION_SHEET_CATEGORY } from './questionSheet.js';
 import { CopyIcon, ReloadIcon, ForwardIcon, PaperclipIcon, SendArrowIcon, WindowGlyph } from '../../icons/glyphs.js';
+import { AgentChoiceNotice } from '../../chat/AgentChoiceNotice.js';
+import { ElementChipsView } from '../../chat/ElementChips.js';
 import { DRAWER_STYLE } from '../../chat/elementDrawer.js';
 import { NotificationInvitation } from '../../notifications/NotificationSurfaces.js';
 import { useNextTaskPictures } from '../../chat/NextTaskPicture.js';
@@ -1865,6 +1867,29 @@ const streamingScroll: Category = {
   })),
 };
 
+const HOLD = { harness: 'claude', reason: 'signed-out' } as const;
+
+const agentChoice: Category = {
+  id: 'agent-choice', title: 'Choosing an agent while a Project’s start is held',
+  stories: ([
+    ['chat-first', 'Chat first', { hasLocalAgentApp: false }],
+    ['app-connected', 'An agent app is connected', { hasLocalAgentApp: true }],
+    ['app-copied', 'Its prompt copied', { hasLocalAgentApp: true, isCopied: true }],
+    ['app-copy-pending', 'Its prompt being read', { hasLocalAgentApp: true, isCopyPending: true }],
+  ] as const).map(([id, title, { hasLocalAgentApp, ...copy }]) => ({
+    id: `agent-choice-${id}`, title,
+    render: () => <div style={{ width: 360 }}><AgentChoiceNotice startHold={{ ...HOLD, hasLocalAgentApp }} isCopied={false} isCopyPending={false} onSetUpChat={noop} onConnectApp={noop} onCopyPrompt={noop} {...copy} /></div>,
+  })),
+};
+
+const elementChips: Category = {
+  id: 'element-chips', title: 'Element chips',
+  stories: [{
+    id: 'element-chips-locked', title: 'The chat’s own element stays, beside one that can go and a stale one',
+    render: () => <div style={{ display: 'flex', gap: 'var(--spacing-1)' }}><ElementChipsView selections={[selected('h1'), selected('p'), selected('button', true)]} lockedId="el-h1" onRemove={noop} /></div>,
+  }],
+};
+
 export const CHAT_GALLERY: Gallery = {
   id: 'chat',
   cover: 'touched-file-preview-image',
@@ -1883,7 +1908,7 @@ export const CHAT_GALLERY: Gallery = {
         strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop}
       />,
     })),
-  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, deletionApproval, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, stickyOpening, scrollIndicator],
+  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, deletionApproval, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, stickyOpening, scrollIndicator, agentChoice, elementChips],
   frame: (children) => (
     <div className="chat-gallery-still">
       <style href="chat-gallery-still" precedence="high">

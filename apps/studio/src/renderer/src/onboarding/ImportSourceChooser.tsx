@@ -44,6 +44,33 @@ export function ImportSourceChooser({
   }, [onPick]);
 
   return (
+    <ImportSourceChooserView
+      isCreatingBlank={isCreatingBlank}
+      onPickFolder={() => { void pickFolder(); }}
+      onBack={onBack}
+      onSkip={onSkip}
+      onCreateBlank={onCreateBlank}
+      aside={aside}
+      onOpen={onOpen}
+    />
+  );
+}
+
+export interface ImportSourceChooserViewProps extends Pick<ImportSourceChooserProps, 'onBack' | 'onSkip' | 'onCreateBlank' | 'aside' | 'onOpen'> {
+  isCreatingBlank?: boolean;
+  onPickFolder: () => void;
+}
+
+export function ImportSourceChooserView({
+  isCreatingBlank = false,
+  onPickFolder,
+  onBack,
+  onSkip,
+  onCreateBlank,
+  aside,
+  onOpen,
+}: ImportSourceChooserViewProps): React.JSX.Element {
+  return (
     <OnboardingShell data-testid="onboarding-import" aside={aside} headerEnd={aside === undefined ? undefined : <OnboardingAccount />}>
       <VStack width="100%" gap={8} align="start">
         {aside === undefined
@@ -58,7 +85,7 @@ export function ImportSourceChooser({
               entryPoint="onboarding"
               presentation="card"
               isBusy={isCreatingBlank}
-              onFolder={() => { void pickFolder(); }}
+              onFolder={onPickFolder}
               {...(onOpen ? { onOpen } : {})}
             />
           </div>
