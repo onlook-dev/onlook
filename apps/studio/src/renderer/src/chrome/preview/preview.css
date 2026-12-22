@@ -28,7 +28,6 @@
   color: var(--color-text-secondary);
   font: inherit;
 }
-.preview-address:hover { background: var(--color-background-gray); }
 .preview-address:focus {
   outline: 2px solid var(--color-border-blue);
   outline-offset: -2px;
@@ -64,3 +63,12 @@
 .preview-error h1 { margin: 0; font-size: var(--text-body-size); font-weight: var(--font-weight-medium); }
 .preview-error p { margin: 0; color: var(--color-text-secondary); }
 .preview-error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--spacing-2); }
+
+/* Overrides Astryx's not-allowed cursor and half-opacity fade, so a spent arrow dims as the band's own does (ONL-3777). */
+@layer app {
+  .preview-toolbar button:disabled {
+    cursor: default;
+    opacity: 1;
+    color: var(--color-icon-disabled);
+  }
+}
