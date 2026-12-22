@@ -27,6 +27,17 @@ export function isPickerLive(frame: {
   return frame.mode === 'design' && frame.tool === 'select' && frame.isExportMode !== true;
 }
 
+/** No selection term: a click picks in the Frame it lands in, selected or not, and `hasGuest` is the one input a cover, a discard or a crash takes away (ONL-3698). */
+export function canPickInFrame(frame: {
+  tool: CanvasTool;
+  mode: 'design' | 'interact';
+  isExportMode: boolean;
+  hasQuote: boolean;
+  hasGuest: boolean;
+}): boolean {
+  return isPickerLive(frame) && frame.hasGuest && !frame.hasQuote;
+}
+
 export function isPickSuppressed(gesture: {
   isResizing: boolean;
   tool: CanvasTool;

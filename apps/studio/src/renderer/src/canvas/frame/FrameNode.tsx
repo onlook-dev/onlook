@@ -42,6 +42,7 @@ import { useFlag } from '../../flags/store.js';
 import { canSubmitPrompt, useAgentStore } from '../../agent/store.js';
 import { useIsInPlace } from '../../workspace/store.js';
 import {
+  canPickInFrame,
   CHROME_GAP,
   chromeBarHeight,
   chromeScale,
@@ -315,7 +316,7 @@ export function FrameNode({
   const shows = useHeldCover(frameCover(shown, { hasLoaded: hasSettled, canAsk, startedBy: startUnderWay ?? 'agent' }));
   // Reload remounts the guest, which a server cover refuses, so the toolbar offers it only where it acts (ONL-3415).
   const needsRecovery = canMountGuest && (coversOn ? shows.kind === 'cover' && recoveryAction(shows.actions) !== undefined : older.recoverable);
-  const pickerLive = isPickerLive({ tool, mode, isExportMode }) && (selected || isFocused) && quote === undefined;
+  const canPick = canPickInFrame({ tool, mode, isExportMode, hasQuote: quote !== undefined, hasGuest });
   const isScrollKeyOn = useScrollKeyStore((state) => scrollKeyOnFrame(state, id));
   const scroll = useFrameScroll(webviewRef, guestInstance,
     scrollbarEligible({ armed: isArmed, isScrollKeyOn, mode, exporting: isExportMode, hasGuest, health: data.health }));
@@ -340,7 +341,9 @@ export function FrameNode({
       { width: state.width, height: state.height, transform: state.transform },
     ),
   );
-  const canPause = !isActive && !pickerLive && !hasHeldElement && !isResizing &&
+  // The picker conditions without the guest term: a Frame the user holds stays awake whether or not there is a page to pick in (ONL-3698).
+  const isHeldByUser = isPickerLive({ tool, mode, isExportMode }) && quote === undefined && (selected || isFocused);
+  const canPause = !isActive && !isHeldByUser && !hasHeldElement && !isResizing &&
     !inlineChat && !data.working && data.health === 'live';
   const { picture: thumbnail, pictureFailed } = useFrameIdle(webviewRef, { idle: canPause, instance: guestInstance, hasGuest, pictureKey: acrossRelease, seen: isOnScreen, loadPhase: data.loadPhase });
   // A resize does not reload, so without this the Frame wakes under a picture of its older shape (ONL-2987).
@@ -363,8 +366,8 @@ export function FrameNode({
   }, [isResizing, hasGuest, data.health, width, height, guestInstance]);
   const clearHover = picker.hoverAt;
   useEffect(() => {
-    if (!pickerLive) clearHover(null);
-  }, [pickerLive, clearHover]);
+    if (!canPick) clearHover(null);
+  }, [canPick, clearHover]);
   const pickSuppressedRef = useRef(false);
 
   // Click only: a hover defers these two reads into its own frame (ONL-2455).
@@ -578,13 +581,13 @@ export function FrameNode({
                       ? 'space'
                       : isPicking
                         ? 'picking'
-                        : pickerLive
+                        : canPick
                           ? 'live'
                           : 'rest'
               }
               /* Neither handler cancels anything, so drag and pan pass through. */
               onPointerMove={
-                pickerLive
+                canPick
                   ? (event) => {
                       // The ⌥-drag registers at React Flow's drag start, after the press.
                       if (isGestureInFlight()) pickSuppressedRef.current = true;
@@ -596,17 +599,17 @@ export function FrameNode({
                     }
                   : undefined
               }
-              onPointerLeave={pickerLive ? () => picker.hoverAt(null) : undefined}
+              onPointerLeave={canPick ? () => picker.hoverAt(null) : undefined}
               // Also the reset: a gesture released elsewhere left no click here to clear the mark.
               onPointerDown={
-                pickerLive
+                canPick
                   ? () => {
                       pickSuppressedRef.current = isGestureInFlight();
                     }
                   : undefined
               }
               onClick={
-                pickerLive
+                canPick
                   ? (event) => {
                       const suppressed = pickSuppressedRef.current || isGestureInFlight();
                       pickSuppressedRef.current = false;

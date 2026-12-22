@@ -1573,6 +1573,62 @@ it('restores load and navigation listeners on replacement guests and ignores the
   expect(frameHealth()).toBe('unreachable');
 });
 
+const shield = () => container.querySelector<HTMLElement>('[data-testid="frame-shield"]')!;
+
+const clickShield = async (point = { x: 24, y: 30 }) => {
+  await act(async () => {
+    shield().dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: point.x, clientY: point.y }));
+  });
+};
+
+it('picks on the first click into a Frame nobody selected', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  const arm = guest.messages.filter((message) => message.type === 'arm').at(-1);
+  expect(arm).toBeDefined();
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(shield().dataset.shield).toBe('live');
+  await clickShield();
+  expect(guest.messages.filter((message) => message.type === 'pickAt').at(-1)).toMatchObject({ type: 'pickAt', point: { x: 24, y: 30 }, shiftHeld: false, generation: arm!.generation });
+});
+
+it('leaves a click on a Frame with no guest to pick in for the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await act(async () => { useCanvasStore.getState().selectFrame(FRAME_ID, false); });
+  await discard(true);
+  expect(container.querySelector('webview')).toBeNull();
+  expect(shield().dataset.shield).toBe('rest');
+  await clickShield();
+  expect(canvasClicks).toBe(1);
+  expect(guest.messages.some((message) => message.type === 'pickAt')).toBe(false);
+});
+
+it('pauses a Frame the picker is live over until the user selects it', async () => {
+  const requests: boolean[] = [];
+  window.studio = {
+    ...window.studio,
+    frameIdle: async ({ idle }) => {
+      requests.push(idle);
+      return { paused: idle, thumbnail: idle ? 'data:image/png;base64,phone' : undefined };
+    },
+    framePicture: async () => 'data:image/png;base64,phone',
+  };
+  await loaded(await mount());
+  await resizeTo(390, 844);
+  await act(async () => {
+    flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
+    settleFrameLoad();
+  });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(shield().dataset.shield).toBe('live');
+  expect(requests.at(-1)).toBe(true);
+  await act(async () => { useCanvasStore.getState().selectFrame(FRAME_ID, false); });
+  expect(requests.at(-1)).toBe(false);
+});
+
 it('reseeds the replacement picker and accepts its picked element', async () => {
   const original = await mount();
   await loaded(original);
@@ -1583,9 +1639,6 @@ it('reseeds the replacement picker and accepts its picked element', async () => 
   const arm = restored.messages.filter((message) => message.type === 'arm').at(-1);
   expect(arm).toBeDefined();
   expect(restored.messages.some((message) => message.type === 'seedSelections')).toBe(true);
-  await act(async () => {
-    useCanvasStore.getState().selectFrame(FRAME_ID, false);
-  });
   await act(async () => {
     container.querySelector('[data-testid="frame-shield"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 24, clientY: 30 }));
   });

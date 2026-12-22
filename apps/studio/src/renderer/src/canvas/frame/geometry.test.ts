@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  canPickInFrame,
   CHROME_MIN_ZOOM,
   frameLocalFromGuest,
   isChromeCompact,
@@ -122,6 +123,33 @@ describe('the live picker (ONL-2455)', () => {
     const live = row({ space: true, resizing: true });
     expect(isGuestShielded(live), 'the shield covers this gesture').toBe(true);
     expect(isPickerLive(live)).toBe(true);
+  });
+});
+
+describe('a Frame that may pick (ONL-3698)', () => {
+  const pickable = {
+    tool: 'select' as CanvasTool,
+    mode: 'design' as const,
+    isExportMode: false,
+    hasQuote: false,
+    hasGuest: true,
+  };
+
+  it('answers true in Design with the select tool and a guest, with nothing selected anywhere in its inputs', () => {
+    expect(canPickInFrame(pickable)).toBe(true);
+  });
+
+  it('answers false while exporting, under a quote, and with no guest to pick in', () => {
+    expect(canPickInFrame({ ...pickable, isExportMode: true })).toBe(false);
+    expect(canPickInFrame({ ...pickable, hasQuote: true })).toBe(false);
+    expect(canPickInFrame({ ...pickable, hasGuest: false })).toBe(false);
+  });
+
+  it('answers false wherever the picker itself is not live', () => {
+    expect(canPickInFrame({ ...pickable, mode: 'interact' })).toBe(false);
+    for (const tool of ['pan', 'frame', 'text'] as const) {
+      expect(canPickInFrame({ ...pickable, tool }), tool).toBe(false);
+    }
   });
 });
 
