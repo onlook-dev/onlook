@@ -314,12 +314,15 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     return false;
   }
 
+  /** The one way a seat stops: `monitor.stop(false)` announces nothing, so a wait on it only ends here (ONL-3720). */
+  function releaseSeat(seat: Seat): void {
+    seat.monitor.stop(false);
+    for (const observer of seat.observers) observer({ kind: 'released' });
+    seat.observers.clear();
+  }
+
   function teardownSlot(seats: SeatsByEntry): void {
-    for (const seat of seats.values()) {
-      seat.monitor.stop(false);
-      for (const observer of seat.observers) observer({ kind: 'released' });
-      seat.observers.clear();
-    }
+    for (const seat of seats.values()) releaseSeat(seat);
     seats.clear();
   }
 
@@ -354,7 +357,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     if (entry !== undefined) {
       // Seat first: a monitor on a removed entry re-emits a phantom on its next transition.
       const seats = seatsFor(worktreePath);
-      seats?.get(entry.id)?.monitor.stop(false);
+      const seat = seats?.get(entry.id);
+      if (seat !== undefined) releaseSeat(seat);
       seats?.delete(entry.id);
       recordMeasurement(worktreePath, entry.id, starterPort, 'dead');
     }
@@ -798,7 +802,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       const wait = runningWait(worktreePath, port, folder);
       logger.info('readiness wait opened', { port, phase: wait.phase, bound_ms: boundMs });
       if (wait.phase === 'confirmed') return Promise.resolve(settledRunningWait(port, 'running'));
-      // Answered now, not at the bound: nothing in this project measures the port, so no later observation could change it (ONL-3720).
+      // Answered now, not at the bound: only the folder that reported may answer, and nothing is watching its claim (ONL-3720).
       if (wait.phase === 'unwatched') return Promise.resolve(settledRunningWait(port, 'timed-out'));
       const { seat } = wait;
       return new Promise<AwaitRunningOutcome>((resolve) => {

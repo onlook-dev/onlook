@@ -1965,9 +1965,10 @@ describe('readiness waits on the folder that reported (ONL-3720)', () => {
     return { world, machine: { listeners: new Map() }, app };
   }
 
-  function hostHolding(world: World, machine: Machine): ServerHost {
+  function hostHolding(world: World, machine: Machine, overrides: Partial<ServerHostDeps> = {}): ServerHost {
     return makeHost(world, machine, {
       delay: (ms) => ms === BOUND ? new Promise<void>(() => undefined) : immediately(),
+      ...overrides,
     }).host;
   }
 
@@ -2002,6 +2003,19 @@ describe('readiness waits on the folder that reported (ONL-3720)', () => {
     await host.report(world.worktree, world.worktree, 4322);
     const waiting = host.awaitRunning(world.worktree, 4322, BOUND, world.worktree);
     await host.closeWorkspace(world.worktree);
+
+    expect(await waiting).toBe('timed-out');
+    host.dispose();
+  });
+
+  it('ends a wait when the starter it followed is retired for another port', async () => {
+    const world = makeWorld('starter-retired-mid-wait');
+    const machine: Machine = { listeners: new Map() };
+    const host = hostHolding(world, machine, { starter: makeStarter(machine, new Map([[world.worktree, 4323]])) });
+    await host.openProject(world.worktree);
+    await host.report(world.worktree, world.worktree, 4323);
+    const waiting = host.awaitRunning(world.worktree, 4323, BOUND, world.worktree);
+    await host.report(world.worktree, world.worktree, 4324);
 
     expect(await waiting).toBe('timed-out');
     host.dispose();
