@@ -20,7 +20,7 @@ function revealChatPlace(place: StatusWaiting): void {
 
 export function AgentStatusFoot(): React.JSX.Element {
   const lines = useStatusLines();
-  const flyToFrame = useCanvasStore((state) => state.flyToFrame);
+  const goToNode = useCanvasStore((state) => state.goToNode);
   const showToast = useToast();
   const open = useCallback(
     (line: StatusLine) => {
@@ -38,9 +38,9 @@ export function AgentStatusFoot(): React.JSX.Element {
         revealChatPlace(line.target.place);
         return;
       }
-      if (!flyToFrame(line.target.frameId)) showToast({ body: t('chat.frameLink.gone'), type: 'info' });
+      if (!goToNode(line.target.frameId)) showToast({ body: t('chat.frameLink.gone'), type: 'info' });
     },
-    [lines, flyToFrame, showToast],
+    [lines, goToNode, showToast],
   );
   const expand = useCallback(() => {
     studio().telemetryEvent({ event: 'agent_status_expanded', properties: { ...telemetryProjectFields(), line_count: lines.length } });
