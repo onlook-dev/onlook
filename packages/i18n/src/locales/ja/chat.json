@@ -62,6 +62,7 @@
   "chat.composer.send": "送信",
   "chat.composer.stop": "停止",
   "chat.turn.resumed": "作業を再開しました",
+  "chat.turn.stopped": "作業を停止しました",
   "chat.nextTasks.label": "次のタスクの候補",
   "chat.welcome.blank.title": "何を検討していますか？",
   "chat.welcome.blank.screens": "アイデアを画面にする",

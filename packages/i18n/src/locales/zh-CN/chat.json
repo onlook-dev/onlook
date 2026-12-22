@@ -62,6 +62,7 @@
   "chat.composer.send": "发送",
   "chat.composer.stop": "停止",
   "chat.turn.resumed": "已继续工作",
+  "chat.turn.stopped": "已停止工作",
   "chat.nextTasks.label": "建议的后续任务",
   "chat.welcome.blank.title": "在琢磨什么？",
   "chat.welcome.blank.screens": "把想法变成界面",

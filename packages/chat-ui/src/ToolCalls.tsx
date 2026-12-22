@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import type { IconType } from '@astryxdesign/core/Icon';
-import type { AgentConnector, ToolCallView } from '@studio/events';
+import type { AgentConnector, ToolCallView, ToolTurnPhase } from '@studio/events';
 import { ApprovalRequest, isAwaitingApproval, type RespondToPermission } from './ToolApproval.js';
 import { classifyToolCalls, type ToolLineContext } from './tool-rows/classify.js';
 import { isHiddenLine, type CanvasNameOf } from './tool-rows/lines.js';
@@ -24,7 +24,7 @@ import type { ToolFrameLinks } from './tool-rows/types.js';
 
 export interface ToolCallsProps {
   calls: ToolCallView[];
-  turnSucceeded?: boolean;
+  turnPhase?: ToolTurnPhase;
   strings: ChatStrings;
   chevronIcon: IconType;
   onRespond: RespondToPermission;
@@ -47,7 +47,7 @@ export function toolLineContext(strings: ChatStrings, canvasNameOf: CanvasNameOf
 
 export function ToolCalls({
   calls,
-  turnSucceeded,
+  turnPhase = 'running',
   strings,
   chevronIcon,
   onRespond,
@@ -126,13 +126,14 @@ export function ToolCalls({
     /* A single step keeps its own sentence, with the row's own suffix: the summaries have no singular form.
        `stepsDone` counts the rows on screen, and the summaries the steps behind them (ONL-3453). */
     const hasFailureCount = failed > 0 && tried > 1;
-    const showFailureCount = hasFailureCount && (isRunning || !turnSucceeded);
+    /* Only a turn that ended badly owns a failure count: a running turn's count is one the ending withdraws (ONL-3626). */
+    const showFailureCount = hasFailureCount && turnPhase === 'failed';
     const headline = showFailureCount
       ? { verb: fill(isRunning ? rowStrings.stepsRunningFailed : rowStrings.stepsFailed, { count: tried, failed }) }
-      : hasFailureCount
-      ? { verb: fill(rowStrings.stepsDone, { count: tried }) }
       : isRunning && current !== undefined
       ? headlineOf(current)
+      : hasFailureCount
+      ? { verb: fill(rowStrings.stepsDone, { count: tried }) }
       : steps.length === 1 ? headlineOf(steps[0]!) : { verb: fill(rowStrings.stepsDone, { count: steps.length }) };
     const suffix = tried === 1 && 'status' in first ? suffixFor(first.status, rowStrings) : undefined;
     return (

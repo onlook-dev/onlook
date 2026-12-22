@@ -736,6 +736,9 @@ export interface ToolCallView {
   };
 }
 
+/** How the turn that owns a group of steps ended; `running` until it does, which is also what an absent phase means (ONL-3626). */
+export type ToolTurnPhase = 'running' | 'succeeded' | 'failed';
+
 export type TranscriptItem =
   /** An ordinary row; it is first because the host pushes it first. */
   | { kind: 'welcome'; id: string; workspace: WelcomeProject }
@@ -768,7 +771,7 @@ export type TranscriptItem =
       text: string;
       isStreaming: boolean;
     }
-  | { kind: 'tools'; id: string; calls: ToolCallView[]; turnSucceeded?: true }
+  | { kind: 'tools'; id: string; calls: ToolCallView[]; turnPhase?: ToolTurnPhase }
   | { kind: 'boundary'; id: string; message: string }
   | {
       kind: 'error';

@@ -31,12 +31,12 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     loads.track(clips);
     await cache.resolve({ id: 'clip-a' });
     await Promise.resolve();
-    const oldUrl = loads.read('clip-a');
+    const oldUrl = loads.clips().read('clip-a');
     expect(oldUrl).toStartWith('blob:');
     const beforeClear = heard;
     cache.clear();
     expect(heard).toBe(beforeClear + 1);
-    expect(loads.read('clip-a')).toBeUndefined();
+    expect(loads.clips().read('clip-a')).toBeUndefined();
     await expect(fetch(oldUrl!)).rejects.toThrow();
     loads.track([{ id: 'clip-b', ended: true }]);
     await cache.resolve({ id: 'clip-b' });
@@ -44,7 +44,7 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     loads.track(clips);
     await cache.resolve({ id: 'clip-a' });
     await Promise.resolve();
-    const url = loads.read('clip-a');
+    const url = loads.clips().read('clip-a');
     expect(url).toStartWith('blob:');
     expect(url).not.toBe(oldUrl);
     expect((await fetch(url!)).ok).toBe(true);
@@ -70,11 +70,11 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     timers[0]!();
     answers[0]!('blob:old');
     await Promise.resolve();
-    expect(loads.read('clip')).toBeUndefined();
+    expect(loads.clips().read('clip')).toBeUndefined();
     expect(owners).toBe(1);
     answers[1]!('blob:new');
     await Promise.resolve();
-    expect(loads.read('clip')).toBe('blob:new');
+    expect(loads.clips().read('clip')).toBe('blob:new');
     loads.track([]);
     expect(owners).toBe(0);
   });
@@ -93,9 +93,9 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     loads.track([{ id: 'second', ended: true }]);
     expect(owners).toBe(1);
     timers[0]!();
-    expect(loads.read('second')).toBeUndefined();
+    expect(loads.clips().read('second')).toBeUndefined();
     timers[1]!();
-    expect(loads.read('second')).toBeNull();
+    expect(loads.clips().read('second')).toBeNull();
     expect(owners).toBe(0);
   });
 
@@ -104,7 +104,7 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     loads.track([{ id: 'c1', ended: false }]);
     loads.track([{ id: 'c1', ended: false }]);
     expect(asked).toEqual(['c1']);
-    expect(loads.read('c1')).toBeUndefined();
+    expect(loads.clips().read('c1')).toBeUndefined();
     expect(timers).toEqual([]);
   });
 
@@ -113,8 +113,8 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     loads.track([{ id: 'c1', ended: true }, { id: 'c2', ended: true }]);
     await answer('c1', 'blob:c1');
     await answer('c2', null);
-    expect(loads.read('c1')).toBe('blob:c1');
-    expect(loads.read('c2')).toBeNull();
+    expect(loads.clips().read('c1')).toBe('blob:c1');
+    expect(loads.clips().read('c2')).toBeNull();
   });
 
   test('gives a clip up for text a bounded wait past the turn’s end, and keeps it text when the bytes come later', async () => {
@@ -123,27 +123,32 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     loads.track([{ id: 'c1', ended: true }]);
     expect(timers.map((timer) => timer.ms)).toEqual([PICTURE_WAIT_MS]);
     timers[0]!.run();
-    expect(loads.read('c1')).toBeNull();
+    expect(loads.clips().read('c1')).toBeNull();
     await answer('c1', 'blob:c1');
-    expect(loads.read('c1')).toBeNull();
+    expect(loads.clips().read('c1')).toBeNull();
   });
 
   test('reads a clip already loaded elsewhere at once, so a card drawn again never waits', () => {
     const { loads, asked, timers } = harness({ c1: 'blob:c1' });
-    expect(loads.read('c1')).toBe('blob:c1');
+    expect(loads.clips().read('c1')).toBe('blob:c1');
     loads.track([{ id: 'c1', ended: true }]);
     expect(asked).toEqual([]);
     expect(timers).toEqual([]);
   });
 
-  test('tells its readers each time a clip settles', async () => {
+  test('tells its readers each time a clip settles, and hands each a value of its own (ONL-3771)', async () => {
     const { loads, timers, answer } = harness();
     let heard = 0;
     loads.subscribe(() => (heard += 1));
+    const first = loads.clips();
     loads.track([{ id: 'c1', ended: true }, { id: 'c2', ended: true }]);
+    expect(loads.clips()).toBe(first);
     await answer('c1', 'blob:c1');
+    const second = loads.clips();
     timers[1]!.run();
     expect(heard).toBe(2);
-    expect(loads.version()).toBe(2);
+    expect(new Set([first, second, loads.clips()]).size).toBe(3);
+    // The reader goes with it: a view memoized on `read` alone would otherwise hold the answer it first read.
+    expect(new Set([first.read, second.read, loads.clips().read]).size).toBe(3);
   });
 });

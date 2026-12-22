@@ -28,6 +28,7 @@
 - From `chat.tool.line.deleteFileIncomplete.done`: Say the file was not deleted. This can appear with “failed” or “stopped”, or on its own in a collapsed step.
 - From `chat.setup.running`: The setup prompt's row in Project Chat. `{repo}` is the folder's name, drawn as a chip.
 - From `chat.turn.waitingSkip`: `{skip}` is the link `chat.turn.skip`, already translated; place it where the sentence needs it.
+- From `chat.turn.stopped`: The last row of a turn the person stopped, and the counterpart of `chat.turn.resumed`: the two read as a pair. It states what happened and blames nobody; the button beside it already offers to resume.
 - From `chat.composer.modelEffort`: The composer's model button: the model's name and the reasoning level chosen for it, one of the `chat.composer.effort.*` words, which Japanese renders as single characters such as 低, 中 and 高. Side by side, 「Opus 5.5 中」 reads as "inside Opus 5.5" or "Opus 5.5 in progress", so the Japanese cannot keep the English shape: it marks the level as the model's setting, as in {model}（{effort}）.
 - From `chat.codex.notRunning`: The row above already shows the `discarded` chip, so this one gives only the cause.
 - From `chat.codex.cannotContinue`: Sits under the restored messages, which stay on screen: it marks where ChatGPT's memory of them ends.

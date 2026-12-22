@@ -56,6 +56,8 @@ interface Fake {
   /** Apps whose sign-in command is still running. */
   live: Set<AgentAppId>;
   failing: Set<string>;
+  /** CLIs Onlook finds but does not start, as a Codex Store app copy or one that failed to start. */
+  unrunnable: Set<'claude' | 'codex'>;
   /** Apps the local server has no approval for. */
   unapproved: Set<LocalAppId>;
   revoked: LocalAppId[];
@@ -69,7 +71,7 @@ function fake(options: { hostedUrl?: string | undefined; localUrl?: string | und
   const home = mkdtempSync(join(tmpdir(), 'agent-apps-'));
   homes.push(home);
   const paths = agentAppPaths({ home });
-  const state: Fake = { host: undefined as never, paths, calls: [], signIns: [], opened: [], installed: new Set(['claude', 'codex', 'agy', 'Antigravity.app']), signedIn: new Set(), live: new Set(), failing: new Set(), unapproved: new Set(), revoked: [], expected: [], shownAs: {} };
+  const state: Fake = { host: undefined as never, paths, calls: [], signIns: [], opened: [], installed: new Set(['claude', 'codex', 'agy', 'Antigravity.app']), signedIn: new Set(), live: new Set(), failing: new Set(), unrunnable: new Set(), unapproved: new Set(), revoked: [], expected: [], shownAs: {} };
   const claude = (args: readonly string[]): { code: number; out: string } => {
     const file = agentAppPaths({ home }).claudeJson;
     const root = existsSync(file) ? json(file) : {};
@@ -122,6 +124,7 @@ function fake(options: { hostedUrl?: string | undefined; localUrl?: string | und
     },
     hasTerminal: (id) => (typeof options.hasTerminal === 'object' ? options.hasTerminal.includes(id) : (options.hasTerminal ?? true)),
     find: (bin) => (state.installed.has(bin) ? `/bin/${bin}` : undefined),
+    canRun: (bin) => state.installed.has(bin) && !state.unrunnable.has(bin),
     hasApp: (bundle) => state.installed.has(bundle),
     shownCommand: (bin, args) => [state.shownAs[bin] ?? bin, ...args],
     records: join(home, '.onlook-records'),
@@ -345,6 +348,100 @@ describe('Codex', () => {
     const host: AgentAppHost = { ...app.host, run: (bin, args) => (args[1] === 'get' ? Promise.resolve({ code: 1, out: '' }) : app.host.run(bin, args)) };
     expect(await connectAgentApp(host, { id: 'codex' })).toMatchObject({ ok: false, failure: 'cli-failed' });
     expect(readFileSync(app.paths.codexConfig, 'utf8')).not.toContain(CODEX_APPROVAL_LINE);
+  });
+
+  test('where Onlook can’t run Codex, connect writes the entry Codex’s own add writes, approves its tools and runs no CLI', async () => {
+    const app = fake();
+    app.unrunnable.add('codex');
+    write(app.paths.codexConfig, `model = "gpt-5"\n\n[mcp_servers.onlook]\nurl = "${LOCAL_URL}"\n\n[mcp_servers.onlook.http_headers]\nX = "1"\n\n[mcp_servers.other]\ncommand = "x"\n`);
+    expect(await connectAgentApp(app.host, { id: 'codex' })).toMatchObject({ ok: true, row: { entry: 'current', canSignIn: false, connects: { files: ['~/.codex/config.toml'] } } });
+    const text = readFileSync(app.paths.codexConfig, 'utf8');
+    expect(codexTableOf(text)).toBe(`[mcp_servers.onlook]\n${CODEX_APPROVAL_LINE}\nurl = "${LOCAL}"\n`);
+    expect(text).toContain('[mcp_servers.other]\ncommand = "x"');
+    expect(text).not.toContain('http_headers');
+    expect([...app.calls, ...app.signIns]).toEqual([]);
+    expect(app.expected).toEqual(['codex']);
+  });
+
+  test('a Codex that fails to start during connect gets the entry written by Onlook instead', async () => {
+    const app = fake();
+    const host: AgentAppHost = {
+      ...app.host,
+      startSignIn: () => {
+        app.unrunnable.add('codex');
+        return { exited: Promise.resolve(127) };
+      },
+    };
+    expect((await connectAgentApp(host, { id: 'codex' })).ok).toBe(true);
+    expect(codexTableOf(readFileSync(app.paths.codexConfig, 'utf8'))).toBe(`[mcp_servers.onlook]\n${CODEX_APPROVAL_LINE}\nurl = "${LOCAL}"\n`);
+  });
+
+  test('a Codex that fails to start leaves an `onlook` entry written in another form as it was', async () => {
+    const app = fake();
+    app.unrunnable.add('codex');
+    const kept = `[mcp_servers]\nonlook = { url = "${LOCAL}" }\n`;
+    mkdirSync(dirname(app.paths.codexConfig), { recursive: true });
+    writeFileSync(app.paths.codexConfig, kept);
+    expect((await connectAgentApp(app.host, { id: 'codex' })).ok).toBe(false);
+    expect(readFileSync(app.paths.codexConfig, 'utf8')).toBe(kept);
+  });
+
+  test('where Onlook can’t run Codex, remove leaves alone an `onlook` table split around another server', async () => {
+    const app = fake();
+    app.unrunnable.add('codex');
+    const kept = `[mcp_servers.onlook]\nurl = "${LOCAL}"\n\n[mcp_servers.other]\ncommand = "x"\n\n[mcp_servers.onlook.tools.read]\napproval_mode = "approve"\n`;
+    mkdirSync(dirname(app.paths.codexConfig), { recursive: true });
+    writeFileSync(app.paths.codexConfig, kept);
+    expect((await removeAgentApp(app.host, 'codex')).ok).toBe(false);
+    expect(readFileSync(app.paths.codexConfig, 'utf8')).toBe(kept);
+  });
+
+  test('where Onlook can’t run Codex, remove keeps the comment above the next server', async () => {
+    const app = fake();
+    app.unrunnable.add('codex');
+    mkdirSync(dirname(app.paths.codexConfig), { recursive: true });
+    writeFileSync(app.paths.codexConfig, `[mcp_servers.onlook]\nurl = "${LOCAL}"\n\n# my other server\n[mcp_servers.other]\ncommand = "x"\n`);
+    expect((await removeAgentApp(app.host, 'codex')).ok).toBe(true);
+    expect(readFileSync(app.paths.codexConfig, 'utf8')).toBe('# my other server\n[mcp_servers.other]\ncommand = "x"\n');
+  });
+
+  test('a Codex that fails to start on the first call of a press still signs in and removes in that press', async () => {
+    for (const press of ['sign in', 'remove'] as const) {
+      const app = fake();
+      await connectAgentApp(app.host, { id: 'codex' });
+      app.calls.length = 0;
+      app.signIns.length = 0;
+      app.expected.length = 0;
+      const host: AgentAppHost = {
+        ...app.host,
+        run: (bin, args) => {
+          app.calls.push([bin, ...args.slice(0, 2)].join(' '));
+          app.unrunnable.add('codex');
+          return Promise.resolve({ code: 127, out: '' });
+        },
+      };
+      if (press === 'sign in') {
+        expect((await signInAgentApp(host, 'codex')).ok).toBe(true);
+        expect(app.signIns).toEqual([]);
+        expect(app.expected).toEqual(['codex']);
+      } else {
+        expect((await removeAgentApp(host, 'codex')).ok).toBe(true);
+        expect(readFileSync(app.paths.codexConfig, 'utf8')).not.toContain('onlook');
+      }
+      expect(app.calls).toEqual(['codex mcp logout']);
+    }
+  });
+
+  test('where Onlook can’t run Codex, its approval of Codex is the sign-in, and remove takes out the table without a CLI', async () => {
+    const app = fake();
+    app.unrunnable.add('codex');
+    await connectAgentApp(app.host, { id: 'codex' });
+    expect(await checkAgentApp(app.host, 'codex')).toBe('signed-in');
+    app.unapproved.add('codex');
+    expect(await checkAgentApp(app.host, 'codex')).toBe('signed-out');
+    expect((await removeAgentApp(app.host, 'codex')).ok).toBe(true);
+    expect(readFileSync(app.paths.codexConfig, 'utf8')).not.toContain('onlook');
+    expect(app.calls).toEqual([]);
   });
 
   test('a connected Codex with its approval reads current without a CLI call', async () => {

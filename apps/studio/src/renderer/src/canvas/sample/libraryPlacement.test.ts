@@ -1,5 +1,5 @@
 import {expect, it} from 'bun:test';
-import type {ArtifactSummary, CanvasDoc, CanvasOpRequest, RendererTelemetryEvent} from '@studio/events';
+import type {ArtifactSummary, CanvasDoc, CanvasNode, CanvasOpRequest, RendererTelemetryEvent} from '@studio/events';
 import {ARTIFACT_PLACEMENT_TYPE, dragLibraryArtifact, dropLibraryArtifact, libraryArtifactPlacement, placeLibraryArtifact} from './libraryPlacement.js';
 import {CANVAS_CLIPBOARD_TYPE} from '../clipboard/clipboard.js';
 import {resetCanvasStoreForTests, useCanvasStore} from '../store.js';
@@ -127,6 +127,38 @@ it('Add without a drop point lands beside what is already placed, never over the
     expect(useCanvasStore.getState().flyTo).toMatchObject({id: op.node.id, reveal: true});
   } finally {
     seatCanvasTransport(null);
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+it('a reveal landing after the person has picked something else moves the view and leaves their pick (ONL-3693)', () => {
+  const calls: CanvasOpRequest[] = [];
+  const unused = (): never => {throw new Error('Unexpected canvas transport call');};
+  seatCanvasTransport({
+    canvasOp: (request) => {calls.push(request);},
+    canvasSnapshot: async () => unused(), canvasPageCameras: async () => unused(),
+    canvasUndo: unused, canvasRedo: unused, onCanvasUpdate: unused, onCanvasRejected: unused,
+    canvasViewport: unused, canvasCurrentPage: unused, canvasFrames: unused, onAgentWorkingFrames: unused, onCanvasFrameQuotes: unused,
+  });
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {configurable: true, value: {studio: {telemetryEvent: () => {}}}});
+  const frame: CanvasNode = {id: 'frame', kind: 'browser', pageId: 'main', name: 'Checkout', x: 0, y: 0, width: 480, height: 640, order: 0, content: {homeUrl: 'http://localhost:3000/'}};
+  try {
+    resetCanvasStoreForTests();
+    useCanvasStore.setState({doc: {...doc, nodes: {frame}}, currentPageId: 'main', nodes: []});
+    expect(placeLibraryArtifact(artifact)).toBe(true);
+    const op = calls[0]?.op;
+    if (op?.type !== 'create') throw new Error('Expected artifact creation');
+    useCanvasStore.getState().selectFrame('frame', false);
+
+    useCanvasStore.setState({doc: {...doc, nodes: {frame, [op.node.id]: op.node}}});
+
+    expect(useCanvasStore.getState().flyTo).toMatchObject({id: op.node.id, reveal: true});
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['frame']);
+  } finally {
+    seatCanvasTransport(null);
+    resetCanvasStoreForTests();
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
     else Reflect.deleteProperty(globalThis, 'window');
   }

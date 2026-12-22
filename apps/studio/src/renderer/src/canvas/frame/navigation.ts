@@ -177,9 +177,7 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
       get().addFrame(wanted);
       return;
     }
-    // The fly first: it may switch page, and a switch drops the selection.
-    get().flyToFrame(match.id);
-    get().selectFrame(match.id, false);
+    get().goToNode(match.id);
   },
 
   retargetFrame: (url, frameId) => {
