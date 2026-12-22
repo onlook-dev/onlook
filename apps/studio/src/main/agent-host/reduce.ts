@@ -357,6 +357,7 @@ const CODE_BY_TERMINAL_REASON = {
   aborted_tools: null,
   tool_deferred: null,
   background_requested: null,
+  conversation_ended: null,
   completed: null,
   five_hour_line_reached: null,
 } satisfies Record<TerminalReason, SessionErrorCode | null>;

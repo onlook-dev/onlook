@@ -1,11 +1,11 @@
 [
   {
     "name": "@anthropic-ai/claude-agent-sdk-darwin-arm64",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
     "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/0.3.345",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/0.3.353",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -22,11 +22,11 @@
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk-darwin-x64",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/0.3.345",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.345/LICENSE.md",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-x64/0.3.353",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.353/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -35,18 +35,18 @@
     ],
     "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-ZabDmqeus88KVJP0UKNfeumK0+jyLpy9N8kl0oQkUIb6znMVCqzDh6PMPv/aJVPtgdIOJYcHJQpHXkwcgFRQzQ==",
+    "integrity": "sha512-HAikHkZy0gjDn+70ivuB1PipiUOvdbIG3nRZ5yn69fcinG2b+++UOFs6DE9BcLfSLRHRUILP1kFgVwiiVMDx5w==",
     "surfaces": [
       "platform-sdk"
     ]
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/0.3.345",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.345/LICENSE.md",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64-musl/0.3.353",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.353/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -55,18 +55,18 @@
     ],
     "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-2EyU8n805lm/szt77TRV7D3ReR37wRERxdrlPsW9fPwbywkf9WqtsK7JAUMlRRbBvRDoM6d1woSLx5JlM3Xpvg==",
+    "integrity": "sha512-1Zdt+d5+pcHVR10cjx1EU0HydXZCm6e50dP89lJU9oF0/IFUK/6+As0CgL90ivKuicnpbyZjesXYDDrXldIOtg==",
     "surfaces": [
       "platform-sdk"
     ]
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk-linux-arm64",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/0.3.345",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.345/LICENSE.md",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-arm64/0.3.353",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.353/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -75,18 +75,18 @@
     ],
     "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-dvNxISOB/ILtQ7hx4gTDJE+o/bcawKn7joTfoycf0Hxpg90wffWQoDRglktJjYXlZG+Jh0h4t+ELczFQ4pzelQ==",
+    "integrity": "sha512-H0/BS6MeTSNRFuza4Pd1fw5X7L5zyz+vP6P6fpI+FTXN2oS8lpGVecwblvet7oy7hx5VZ1TpGCYrq7GhtuaTkw==",
     "surfaces": [
       "platform-sdk"
     ]
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/0.3.345",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.345/LICENSE.md",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64-musl/0.3.353",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.353/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -95,18 +95,18 @@
     ],
     "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-pVsJ3tq/DZ8o1D3/n94uq8prU58pEURQqtkPYKqQ/T4FzsLJJLjxuKT37bLacZA5RLNbnC7Xtxt9GnToR8+8Uw==",
+    "integrity": "sha512-8tZv/e2Z76SZPXGBFglnVD1Fir4Z1cz4EggXgFdiMIhP1w3D+aK8AIqkRq7xYUfRMnpKWOo2EtBA9hOIX18H3g==",
     "surfaces": [
       "platform-sdk"
     ]
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk-linux-x64",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/0.3.345",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-x64@0.3.345/LICENSE.md",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-linux-x64/0.3.353",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-linux-x64@0.3.353/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -115,18 +115,18 @@
     ],
     "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-FWVNBftMT4ffiMJM5EcpUV/h/Z0bCEwr+1+cZqlqwFbwIwSJ0eA28GaA+bjXq4HEGlKdP/r1Wwru6nJmN5B5SQ==",
+    "integrity": "sha512-AF7R6OtP+8PDb9+NomBUjWR32hPpbZyKaSDd5ZKqEbtfV8K8SAxZvKqyeOE7bfO+G9TwkNmjZDhuLjqzllS5Mw==",
     "surfaces": [
       "platform-sdk"
     ]
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk-win32-arm64",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/0.3.345",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.345/LICENSE.md",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-arm64/0.3.353",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.353/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -135,18 +135,18 @@
     ],
     "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-qubRgJnMcQgyYXbmo6p6XQiiWypVk/lP1ziqyUfmdGfzoO+R/EH0ublVJqLunPEANYnOyMlo9Tq4kjCohbPJ3A==",
+    "integrity": "sha512-GX0IrLl78Lo94tTu9fmob4rLa2VMKsv16/RAFJ2CukwcVPAhgMYp4FdBeaFmz6VMiQGmQrnhT+pbM4BV/YEITw==",
     "surfaces": [
       "platform-sdk"
     ]
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk-win32-x64",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/0.3.345",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-win32-x64@0.3.345/LICENSE.md",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/0.3.353",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-win32-x64@0.3.353/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
@@ -155,18 +155,18 @@
     ],
     "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-u5bfSe1d80X06hpOSx8rpyLHlmkgynfyOJ6oAqTUbOHwCoit+pAv5AVxx49Wm5fQv/K/yzVUlNaiFFU889EzVg==",
+    "integrity": "sha512-7+i/KMr108ITvmdzM/+lSqwkvkorcXYPsL001VAxZkkIH6v+7x2H3eHJ3O5mUgm7vGPKt8DB64ARl+Tp8xev8Q==",
     "surfaces": [
       "platform-sdk"
     ]
   },
   {
     "name": "@anthropic-ai/claude-agent-sdk",
-    "version": "0.3.345",
+    "version": "0.3.353",
     "license": "SEE LICENSE IN README.md",
     "flag": "custom-or-compound-review",
     "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/0.3.345",
+    "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/0.3.353",
     "texts": [
       {
         "file": "LICENSE.md",
