@@ -1936,7 +1936,7 @@ it('with frame covers on, the ask sends the person’s words and hides what Stud
     await act(async () => useAgentStore.setState({ hasSession: true, connection: { status: 'ok' } }));
     unregisterChat = registerChatSubmit({ submit: async (request) => {
       requests.push({ text: request.text, ...(request.context === undefined ? {} : { context: request.context }) });
-      return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [] } };
+      return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [], objectIds: [] } };
     } });
     useServerStore.setState({ entries, pending: false });
     await act(async () => useCanvasStore.getState().applyServerBook(entries));
@@ -1966,7 +1966,7 @@ it('with frame covers on, a refused ask says so on the cover until the next pres
     await act(async () => useAgentStore.setState({ hasSession: true, connection: { status: 'ok' } }));
     unregisterChat = registerChatSubmit({ submit: async (request) => outcome === 'rejected'
       ? { outcome: 'rejected' }
-      : { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [] } } });
+      : { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [], objectIds: [] } } });
     useServerStore.setState({ entries, pending: false });
     await act(async () => useCanvasStore.getState().applyServerBook(entries));
     const cover = () => container.querySelector('[data-testid="frame-cover"]')!;
@@ -2193,7 +2193,7 @@ it('recovers the page the guest reached, not a target it already finished loadin
   useAgentStore.setState({ hasSession: true, connection: { status: 'ok' } });
   unregisterChat = registerChatSubmit({ submit: async (request) => {
     prompts.push(request.text);
-    return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [] } };
+    return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [], objectIds: [] } };
   } });
   const running = [entry('server-a', 3000, 'live'), entry('server-b', 3001, 'live')];
   useServerStore.setState({ entries: running, pending: false });
@@ -2228,7 +2228,7 @@ it('retries the page whose navigation failed, not the one the guest is still sho
   useAgentStore.setState({ hasSession: true, connection: { status: 'ok' } });
   unregisterChat = registerChatSubmit({ submit: async (request) => {
     prompts.push(request.text);
-    return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [] } };
+    return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [], objectIds: [] } };
   } });
   const original = await mount();
   await loaded(original);

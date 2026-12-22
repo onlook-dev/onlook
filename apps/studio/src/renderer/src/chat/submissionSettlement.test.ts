@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { shouldClearComposerText, shouldClearElementPicks } from './submissionSettlement.js';
+import { pickSettlement, shouldClearComposerText } from './submissionSettlement.js';
 
 describe('shouldClearComposerText', () => {
   it('clears only when the controlled composer has not changed since submit', () => {
@@ -8,12 +8,12 @@ describe('shouldClearComposerText', () => {
   });
 });
 
-describe('shouldClearElementPicks', () => {
-  it('keeps the picks for a held prompt, whose take restores only its images', () => {
-    expect(shouldClearElementPicks(true)).toBe(false);
+describe('pickSettlement', () => {
+  it('holds the picks for a held prompt, whose take restores only its images', () => {
+    expect(pickSettlement(true)).toBe('hold');
   });
 
-  it('clears them for a prompt that actually went', () => {
-    expect(shouldClearElementPicks(false)).toBe(true);
+  it('releases them for a prompt that actually went', () => {
+    expect(pickSettlement(false)).toBe('release');
   });
 });
