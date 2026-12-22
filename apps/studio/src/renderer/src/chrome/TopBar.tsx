@@ -98,6 +98,7 @@ export interface TopBarProps {
   onReloadTab: (id: string) => void;
   onPreviewTab?: (id: string) => Promise<TabPreview>;
   onPreviewMenu?: (id: string) => void;
+  onPreviewTearOff?: (id: string) => void;
   canCreate: boolean;
   isHome: boolean;
   isWindowFocused?: boolean;
@@ -311,7 +312,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 }
 
 export function TopBarView({
-  tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab, onPreviewMenu,
+  tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab, onPreviewMenu, onPreviewTearOff,
   onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
   appMenu = null,
 }: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
@@ -389,6 +390,7 @@ export function TopBarView({
             onReload={onReloadTab}
             {...(onPreviewTab ? { onPreview: onPreviewTab } : {})}
             {...(onPreviewMenu ? { onPreviewMenu } : {})}
+            {...(onPreviewTearOff ? { onPreviewTearOff } : {})}
             onTabTooltipOpenChange={onTabTooltipOpenChange}
           />
         </Stack>}

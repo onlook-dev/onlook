@@ -13,6 +13,7 @@ import { setupState } from '../project-setup/state.js';
 import { shownStartHold } from '../project-setup/start-holds.js';
 import { serverHost } from '../server/index.js';
 import { capture } from '../telemetry/index.js';
+import { boundsAtDrop } from '../window/bounds.js';
 import { appViewPreferences } from '../window/preferences.js';
 import { auxiliaryWindowOptions, showAuxiliaryWindow } from '../window/auxiliary.js';
 import { markAuxiliaryWindow, protectAppContents } from '../window/host.js';
@@ -23,6 +24,11 @@ import { loadAuxiliaryPage } from './load.js';
 import { previewRecovery } from './preview-recovery.js';
 import { placePreview, PreviewNavigation, type Placement, type PlacementEvent, type PreviewSurface } from './preview-state.js';
 import type { TabWindow } from './window.js';
+
+const PREVIEW_WINDOW = { width: 1100, height: 760 } as const;
+
+/** Set and taken inside one synchronous detach: a `PreviewAction` carries no drop point, because the preview's own view can send one (ONL-3777). */
+let tornId: string | undefined;
 
 export class PreviewViews implements PreviewSurface {
   private readonly toolbar: WebContentsView;
@@ -186,13 +192,15 @@ export class PreviewViews implements PreviewSurface {
 
   detach(): void {
     if (this.position.kind !== 'tab') return;
-    const window = new electron.BaseWindow({ width: 1100, height: 760, minWidth: 480, minHeight: 320, title: this.name, ...auxiliaryWindowOptions(PREVIEW_TAB_HEIGHT) });
+    const torn = tornId === this.id;
+    const dropped = torn ? boundsAtDrop(electron.screen.getCursorScreenPoint(), PREVIEW_WINDOW, electron.screen.getAllDisplays().map(display => display.workArea)) : undefined;
+    const window = new electron.BaseWindow({ ...PREVIEW_WINDOW, ...dropped, minWidth: 480, minHeight: 320, title: this.name, ...auxiliaryWindowOptions(PREVIEW_TAB_HEIGHT) });
     markAuxiliaryWindow(window);
     window.on('resize', () => this.layout());
     window.once('closed', () => { if (this.position.kind === 'window' && this.position.window === window) this.closed(); });
     this.move({ kind: 'detach', window });
     showAuxiliaryWindow(window);
-    capture('preview_window_changed', { placement: 'window' });
+    capture('preview_window_changed', { placement: 'window', by: torn ? 'drag' : 'control' });
   }
 
   attach(): void {
@@ -201,7 +209,7 @@ export class PreviewViews implements PreviewSurface {
     this.move({ kind: 'attach' });
     if (!previous.isDestroyed()) previous.close();
     showAuxiliaryWindow(this.primary.window);
-    capture('preview_window_changed', { placement: 'tab' });
+    capture('preview_window_changed', { placement: 'tab', by: 'control' });
   }
 
   focus(): void { const owner = this.owner; if (owner === undefined) return; showAuxiliaryWindow(owner); this.page.webContents.focus(); }
@@ -230,4 +238,10 @@ export function openPreview(book: TabBook, activation: TabActivation, sender: El
   activation.openPreview(source.id, guest.id, request.name.trim() || t('frame.preview.title'), url, source.workspacePath);
   capture('preview_opened', {});
   return true;
+}
+
+export function tearOffPreview(book: TabBook, activation: TabActivation, id: string): void {
+  if (!flagOn('preview-window') || book.previews.get(id)?.surface.placement !== 'attached') return;
+  tornId = id;
+  try { activation.actOnPreview(id, { kind: 'detach' }); } finally { tornId = undefined; }
 }

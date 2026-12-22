@@ -19,7 +19,7 @@ import {
   type PreviewOpenRequest,
   type PreviewState,
 } from '@studio/events';
-import { openPreview } from './preview.js';
+import { openPreview, tearOffPreview } from './preview.js';
 import { seatTabFreezer, type TabFreeze } from '../canvas/capture-view.js';
 import { seatTabDrawing } from '../canvas/not-drawing.js';
 import { hiddenViewsDraw } from '../env/headless.js';
@@ -168,6 +168,7 @@ export class TabHost {
 
   openPreview(sender: WebContents, request: PreviewOpenRequest): boolean { return openPreview(this.pieces.book, this.pieces.activation, sender, request); }
   isAttachedPreview(id: string): boolean { return this.pieces.book.previews.get(id)?.surface.placement === 'attached'; }
+  tearOffPreview(id: string): void { tearOffPreview(this.pieces.book, this.pieces.activation, id); }
   actOnPreview(id: string, action: PreviewAction): void { this.pieces.activation.actOnPreview(id, action); }
   previewState(senderId: number): PreviewState | null { return [...this.pieces.book.previews.values()].find(record => record.surface.senderId === senderId)?.surface.state() ?? null; }
   previewAction(senderId: number, action: PreviewAction): void {

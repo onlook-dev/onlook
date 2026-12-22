@@ -37,6 +37,10 @@ export function registerTabIpc(host: TabHost): void {
       { label: t('frame.preview.close'), click: () => host.actOnPreview(request.tabId, { kind: 'close' }) },
     ]).popup({ window: host.window });
   });
+  on(IPC_SEND.previewTearOff, (event, request) => {
+    if (event.sender !== host.chromeContents) return;
+    host.tearOffPreview(request?.tabId);
+  });
   handle(IPC_INVOKE.tabsPreview, (event, req: { tabId: string }): TabPreview =>
     event.sender.id !== host.chromeContents.id ? {} : host.previewOf(req.tabId),
   );
