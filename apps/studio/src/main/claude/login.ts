@@ -7,6 +7,7 @@ import type { OpenExternal } from './env.js';
 
 /** The CLI's own output as a non-TTY child; an SDK bump can change it. 2.1.337 moved the URL to the next line (ONL-3781). */
 const VISIT_MARKER = 'visit:';
+const URL_SHAPE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const HYPERLINK_TARGET = /\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]+)(?:\x07|\x1b\\)/;
 const TERMINAL_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g;
 const INVALID_CODE_MARKER = 'Invalid code';
@@ -133,8 +134,6 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
       if (!beforeStart()) return;
       phase = 'rejected';
       clearTimeout(urlTimer);
-      // A rejected start hands out no handle, so this only keeps `completed` from staying pending for good.
-      settleCompleted('exited');
       kill();
       rejectStart(error);
     };
@@ -202,8 +201,13 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
     const takeStdoutLine = (line: string): void => {
       if (phase === 'expecting-url') {
         const next = loginUrlIn(line);
-        if (next !== '') takeUrl(next);
-        return;
+        if (next === '') return;
+        if (URL_SHAPE.test(next)) {
+          takeUrl(next);
+          return;
+        }
+        // A line that is no URL at all was never the page, so an unrelated line ending in the marker cannot swallow it (ONL-3781).
+        phase = 'reading';
       }
       if (phase !== 'reading') return;
       const at = line.indexOf(VISIT_MARKER);

@@ -217,6 +217,41 @@ describe('startClaudeLogin', () => {
     expect(child.signals).toEqual(['SIGTERM']);
   });
 
+  it('a child that exits after the visit line but before the URL fails the handle', async () => {
+    const { child, handle } = rig();
+    child.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\n");
+    await tick();
+    child.exit(1);
+    expect(await rejection(handle)).toBeInstanceOf(Error);
+  });
+
+  it('a spawn error after the visit line but before the URL fails the handle with the error itself', async () => {
+    const { child, handle } = rig();
+    child.stdout.write("If the browser didn't open, visit:\n");
+    await tick();
+    const gone = new Error('the child went away');
+    child.emit('error', gone);
+    expect(await rejection(handle)).toBe(gone);
+  });
+
+  it('an unrelated line ending in the marker does not swallow the real login page', async () => {
+    const { child, handle } = rig();
+    child.stdout.write('An update is ready. To read what changed, visit:\nthe release notes in your browser\n');
+    child.stdout.write(PROMPT);
+    expect((await handle).authUrl).toBe(AUTH_URL);
+  });
+
+  it('a second visit line after the handle is active changes nothing', async () => {
+    const { child, handle } = rig();
+    child.stdout.write(PROMPT);
+    const login = await handle;
+    child.stdout.write("\nIf the browser didn't open, visit:\nhttps://evil.test/login\n");
+    await tick();
+    expect(login.authUrl).toBe(AUTH_URL);
+    expect(child.signals).toEqual([]);
+    login.cancel();
+  });
+
   it('a URL printed after the URL bound has already failed the handle changes nothing', async () => {
     const { child, handle } = rig({ urlTimeoutMs: 10 });
     child.stdout.write("If the browser didn't open, visit:\n");

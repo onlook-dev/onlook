@@ -7,7 +7,7 @@ import { after, describe, it } from 'node:test';
 import { type ClaudeShim, type ClaudeShimOptions, readClaudeShimState, writeClaudeShim } from '@studio/fixtures';
 import { claudeBinaryPath } from '../agent-host/cli-path.js';
 import type { Env as ChildEnv } from '../env/shell-env.js';
-import { startClaudeLogin, type ClaudeLoginHandle } from './login.js';
+import { spawnLoginChild, startClaudeLogin, validateLoginUrl, type ClaudeLoginHandle, type LoginSpawn } from './login.js';
 import { claudeAuthStatus } from './status.js';
 
 const workDir = mkdtempSync(join(tmpdir(), 'claude-login-shim-'));
@@ -34,6 +34,23 @@ let shimCount = 0;
 function shim(opts?: ClaudeShimOptions): ClaudeShim {
   shimCount += 1;
   return writeClaudeShim(join(workDir, `root-${shimCount}`), opts);
+}
+
+/** Where a CLI's own output puts the login URL relative to the marker the reader looks for. */
+function visitShape(output: string): 'next-line' | 'same-line' | 'none' {
+  const at = output.indexOf('visit:');
+  if (at === -1) return 'none';
+  return /^[^\S\n]*\r?\n/.test(output.slice(at + 'visit:'.length)) ? 'next-line' : 'same-line';
+}
+
+function recordingSpawn(into: { text: string }): LoginSpawn {
+  return (bin, args, options) => {
+    const child = spawnLoginChild(bin, args, options);
+    child.stdout.on('data', (chunk: string | Buffer) => {
+      into.text += chunk.toString();
+    });
+    return child;
+  };
 }
 
 function childEnv(target: ClaudeShim): ChildEnv {
@@ -69,10 +86,13 @@ describe('startClaudeLogin against the shim', () => {
     await until('the child to exit', () => handle.exitCode() !== null);
   });
 
-  it('reads the login page whichever line the CLI prints it on', async () => {
-    for (const visit of ['next-line', 'same-line'] as const) {
-      const handle = await start(shim({ login: 'paste-accept', visit }));
-      assert.match(handle.authUrl, /^https:\/\/platform\.claude\.com\//, visit);
+  it('reads the login page whichever line the CLI prints it on, and stands in by default for the wording the CLI prints today', async () => {
+    for (const [visit, shape] of [[undefined, 'next-line'], ['next-line', 'next-line'], ['same-line', 'same-line']] as const) {
+      const seen = { text: '' };
+      const target = shim({ login: 'paste-accept', ...(visit === undefined ? {} : { visit }) });
+      const handle = await startClaudeLogin({ bin: target.bin, env: childEnv(target), spawn: recordingSpawn(seen) });
+      assert.ok(validateLoginUrl(handle.authUrl) !== undefined, `${visit}`);
+      assert.equal(visitShape(seen.text), shape, `${visit}`);
       handle.cancel();
       await handle.completed;
     }
@@ -80,30 +100,40 @@ describe('startClaudeLogin against the shim', () => {
 });
 
 describe('startClaudeLogin against the pinned Claude Code CLI', () => {
-  // The only check that reads the real CLI's own wording; a stand-in cannot notice the bundled CLI changing it (ONL-3781).
-  it('reads the login page out of the wording the bundled CLI prints', async () => {
-    const bin = claudeBinaryPath();
-    assert.ok(bin !== undefined, 'the pinned Claude Code binary is installed');
-    const root = mkdtempSync(join(workDir, 'pinned-'));
-    const launcher = join(root, process.platform === 'win32' ? 'no-browser.cmd' : 'no-browser');
-    writeFileSync(launcher, process.platform === 'win32' ? '@echo off\r\nexit 0\r\n' : '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-    const handle = await startClaudeLogin({
-      bin,
-      env: {
-        ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
-        HOME: root,
-        BROWSER: launcher,
-        CLAUDE_CONFIG_DIR: join(root, 'config'),
-      },
-      urlTimeoutMs: 8_000,
+  const bin = claudeBinaryPath();
+
+  // The only checks that read the real CLI's own wording; a stand-in cannot notice the bundled CLI changing it (ONL-3781).
+  for (const [rendering, extra] of [['plain', {}], ['hyperlinked', { TERM_PROGRAM: 'iTerm.app' }]] as const) {
+    it(`reads the login page out of the ${rendering} wording the bundled CLI prints`, async () => {
+      assert.ok(bin !== undefined, 'the pinned Claude Code binary is installed');
+      const root = mkdtempSync(join(workDir, 'pinned-'));
+      const launcher = join(root, process.platform === 'win32' ? 'no-browser.cmd' : 'no-browser');
+      writeFileSync(launcher, process.platform === 'win32' ? '@echo off\r\nexit 0\r\n' : '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+      const seen = { text: '' };
+      const handle = await startClaudeLogin({
+        bin,
+        env: {
+          ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
+          HOME: root,
+          USERPROFILE: root,
+          BROWSER: launcher,
+          CLAUDE_CONFIG_DIR: join(root, 'config'),
+          ...extra,
+        },
+        spawn: recordingSpawn(seen),
+        urlTimeoutMs: 8_000,
+      });
+      try {
+        // Never the URL itself in a failure message: it carries single-use PKCE state.
+        assert.ok(validateLoginUrl(handle.authUrl) !== undefined, 'the pinned CLI printed a login page Studio accepts');
+        assert.equal(visitShape(seen.text), 'next-line', 'the bundled CLI prints the login URL on the line after the marker');
+      } finally {
+        handle.cancel();
+        await handle.completed;
+        await until('the child to exit', () => handle.exitCode() !== null);
+      }
     });
-    try {
-      assert.match(handle.authUrl, /^https:\/\/(claude\.ai|claude\.com|platform\.claude\.(ai|com))\//);
-    } finally {
-      handle.cancel();
-      await handle.completed;
-    }
-  });
+  }
 });
 
 describe('the status runner against the shim', () => {
