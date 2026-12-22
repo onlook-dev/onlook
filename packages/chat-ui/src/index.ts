@@ -63,6 +63,9 @@ export type { ChatFailureLineStrings, ChatFailureStrings, ChatStrings, InlineEle
 export { isComposerConnected } from './composerSubmission.js';
 export { connectionSurface, connectionVerdict, isSignInShaped, signInLineTurn, signInPlacement, type SignInPlacement } from './connectionSurface.js';
 
+export { FADE, ONE_LINE } from './oneLineFade.js';
+export { useOverflows } from './useOverflows.js';
+
 export { fill, sentenceParts, type SentencePart } from './fill.js';
 export { GlyphSlot } from './GlyphSlot.js';
 export { ChatScrollButton } from './ChatScrollButton.js';

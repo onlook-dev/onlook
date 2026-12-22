@@ -209,6 +209,8 @@ export const CHANNELS = {
     canvasExportImage: { name: 'canvas:export-image', from: TAB, scope: 'project', request: one<import('./artifacts.js').CanvasImageExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'canvasExportImage' },
     canvasShare: { name: 'canvas:share', from: TAB, scope: 'project', request: one<{ nodeId: string; requestId: string }>(), response: of<import('./canvas-share.js').CanvasShareView | null>(), tab: 'canvasShare' },
     canvasShareCommand: { name: 'canvas:share-command', from: TAB, scope: 'project', request: one<{ requestId: string; command: import('./canvas-share.js').ShareCommand | 'close' | 'copy' | 'refresh' }>(), response: of<boolean>(), tab: 'canvasShareCommand' },
+    /** One Copy link gesture, which opens no run: a Share panel open for the same node keeps answering its own commands (ONL-3776). */
+    canvasShareCopy: { name: 'canvas:share-copy', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<import('./canvas-share.js').ShareCopyAnswer>(), tab: 'canvasShareCopy' },
     canvasShareSignIn: { name: 'canvas:share-sign-in', from: TAB, scope: 'project', request: one<{ requestId: string; method: OnlookSignInMethod }>(), response: of<OnlookActionResult>(), tab: 'canvasShareSignIn' },
     canvasCapturePage: { name: 'canvas:capture-page', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<import('./canvas.js').CapturedFramePage | null>(), tab: 'canvasCapturePage' },
     canvasFrameAttach: { name: 'canvas:frame-attach', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<{ url: string } | null>(), tab: 'canvasFrameAttach' },

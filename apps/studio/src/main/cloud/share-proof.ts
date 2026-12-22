@@ -22,6 +22,8 @@ export function shareFixture(): Share | undefined {
     disableLink: () => disableLink?.(),
   };
   const shares = new Map<string, ShareSnapshot>();
+  /** As long as a real one, so what the panel does with a link that outgrows its box is what a proof sees (ONL-3776). */
+  const link = (count: number): string => `https://example.test/s/spring-catalog-seasonal-lookbook/r/8f21c4a9d7e3b6/pages/overview-${String(count)}`;
   let nextLink = 0;
   return async ({ kind, nodeId, docId }, signal, source) => {
     signal.throwIfAborted();
@@ -45,7 +47,7 @@ export function shareFixture(): Share | undefined {
         publish(previous ? { ...previous, issue: 'update' } : { phase: 'failed', issue: 'publish' });
         return;
       }
-      publish({ phase: 'shared', url: previous?.url ?? `https://example.test/s/${++nextLink}`, publishedRevision: capture.revision });
+      publish({ phase: 'shared', url: previous?.url ?? link(++nextLink), publishedRevision: capture.revision });
       publishedPreview = { count: (publishedPreview?.count ?? 0) + 1, revision: capture.revision, ...(capture.previewJpeg ? { jpeg: capture.previewJpeg } : {}) };
     };
     disableLink = () => {

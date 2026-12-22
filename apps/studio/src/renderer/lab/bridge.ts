@@ -236,6 +236,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   canvasExportImage: async () => ({ outcome: 'cancelled' }),
   canvasShare: async () => null,
   canvasShareCommand: async () => false,
+  canvasShareCopy: async () => ({ outcome: 'refused' }),
   canvasShareSignIn: async () => ({ ok: false, code: 'superseded' }),
   onCanvasShareState: () => () => {},
   canvasCapturePage: async () => null,

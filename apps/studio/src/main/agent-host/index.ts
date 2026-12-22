@@ -1800,8 +1800,13 @@ export class AgentHost {
           (node.kind !== 'browser' || frameBindings.guest(view, docId, node) !== undefined));
         return sender ? canvasShareSource(sender, project, docId, node, signal) : undefined;
       } });
-      studioSinks.shareCanvasItem = createShareTool((nodeId, signal) => prepare(cwd, nodeId, signal, () =>
-        own.current !== undefined && this.sessions.get(cwd) === own.current && !this.superseded.has(own.current)));
+      studioSinks.shareCanvasItem = createShareTool(async (nodeId, signal) => {
+        const prepared = await prepare(cwd, nodeId, signal, () =>
+          own.current !== undefined && this.sessions.get(cwd) === own.current && !this.superseded.has(own.current));
+        if (prepared === undefined) return undefined;
+        const run = async (): Promise<boolean> => (await prepared()).outcome === 'shared';
+        return prepared.title === undefined ? run : Object.assign(run, { title: prepared.title });
+      });
     }
     const publishState = this.makeEmitState(cwd, sessionId, sessionWorkingFrames);
     const emitState = (state: BackendState): void => {

@@ -1,6 +1,6 @@
 # @studio/chat-ui
 
-Astryx components for the chat: `@studio/events` types in, JSX out.
+Astryx components for the chat: `@studio/events` types in, JSX out. It also holds the one-line text helpers (`ONE_LINE`, `FADE`, `useOverflows`), which the renderer shares rather than copying the fade a fifth time.
 
 ## Rules
 

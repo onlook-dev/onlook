@@ -30,7 +30,7 @@ import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session
 import { withheldSetupTool } from '../../project-setup/approval.js';
 import { validateDeleteProjectFiles } from '../delete-project-file.js';
 import { DELETE_PROJECT_FILE_TOOL_NAME, SHARE_CANVAS_ITEM_TOOL_NAME } from '../tool-names.js';
-import type { PreparedShare } from '../../canvas/share.js';
+import type { ShareToolRun } from '../share-tool.js';
 
 import { briefing, type StarterBriefing } from '../../../instructions/context.js';
 import { sessionBriefingContext } from '../briefing-context.js';
@@ -185,7 +185,7 @@ export class AppServerSession implements AgentBackend {
   private readonly opts: AppServerSessionOptions;
   private readonly registry = new ChangeRegistry();
   private readonly pendingApprovals = new Map<string, PendingApproval>();
-  private readonly pendingToolCalls = new Map<string, HostToolCall & { share?: { run: PreparedShare; signal: AbortSignal } }>();
+  private readonly pendingToolCalls = new Map<string, HostToolCall & { share?: { run: ShareToolRun; signal: AbortSignal } }>();
   private readonly pendingQuestions = new Map<
     string,
     { wireRequestId: string | number; itemId: string; idByText: Map<string, string> }
@@ -1318,7 +1318,7 @@ export class AppServerSession implements AgentBackend {
   }
 
   private async onHostTool(call: HostToolCall): Promise<void> {
-    let share: { run: PreparedShare; signal: AbortSignal } | undefined;
+    let share: { run: ShareToolRun; signal: AbortSignal } | undefined;
     if (call.tool === SHARE_CANVAS_ITEM_TOOL_NAME) {
       const signal = this.isTurnLive && !this.interruptPending
         ? AbortSignal.any([this.toolCancels.signal, (this.shareTurn ??= new AbortController()).signal])
