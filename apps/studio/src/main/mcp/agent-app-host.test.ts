@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, findAgentCli, hasAgentApp, hasLocalSignIns, hostEnvironment, installedOffPath, localSignInsOf, offerLocalServer, onLocalSignInsChanged, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
+import { agentCliFacts, agentSignIns, canRunAgentCli, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, findAgentCli, hasAgentApp, hasLocalSignIns, hostEnvironment, installedOffPath, isRefusedStart, locateAgentCli, localSignInsOf, offerLocalServer, onLocalSignInsChanged, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
 import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval, type LocalAuth } from './local-auth.js';
 
 describe('a sign-in that waits on the browser', () => {
@@ -167,6 +167,19 @@ describe('the sign-ins Onlook started', () => {
       await book.start('claude-code', child, 'mcp login');
       const line = peekLinesForTesting().find((item) => item.msg === 'agent app sign-in ended');
       expect(line?.['stdout']).toBe('Opening the browser / Authorization timed out');
+    } finally {
+      resetLogForTesting();
+    }
+  });
+
+  test('one that could not start says which kind of CLI it was', async () => {
+    recordLinesForTesting();
+    try {
+      const book = signInBook(() => {}, { home: '' });
+      const facts = { cli: 'store-app', cli_place: 'store-package', cli_type: 'exe', cli_package: '26.1212.5555.0' } as const;
+      await book.start('codex', failedSignIn(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })), 'mcp add', undefined, undefined, facts);
+      const line = peekLinesForTesting().find((item) => item.msg === 'agent app sign-in ended');
+      expect(line).toMatchObject({ code: 127, ...facts });
     } finally {
       resetLogForTesting();
     }
@@ -447,5 +460,70 @@ describe('agent apps a Windows host finds through the registry', () => {
     started.length = 0;
     for (const platform of ['darwin', 'linux'] as const) expect(await hostEnvironment(platform, false, reads)).toEqual({ env: { PATH: 'C:\\launch' }, installs: undefined });
     expect(started).toEqual([]);
+  });
+});
+
+describe('what the log says about the CLI Onlook ran', () => {
+  const places = { home: 'C:\\Users\\Ana', appData: 'C:\\Users\\Ana\\AppData\\Roaming', localAppData: 'C:\\Users\\Ana\\AppData\\Local' };
+  const env = { ProgramFiles: 'C:\\Program Files' };
+
+  test('names the Codex Store app and its package version, and no path', () => {
+    const facts = agentCliFacts({ path: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1212.5555.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe', source: 'store-app' }, places, env, 'win32');
+    expect(facts).toStrictEqual({ cli: 'store-app', cli_place: 'store-package', cli_type: 'exe', cli_package: '26.1212.5555.0' });
+    expect(JSON.stringify(facts)).not.toContain('Ana');
+  });
+
+  test('tells a Store alias, an npm shim, a vendor install and a home folder apart, whatever the case of the path', () => {
+    const at = (path: string, source: 'path' | 'installer' = 'path') => agentCliFacts({ path, source }, places, env, 'win32');
+    expect(at('c:\\users\\ana\\appdata\\local\\Microsoft\\WindowsApps\\codex.exe').cli_place).toBe('store-alias');
+    expect(at('C:\\Users\\Ana\\AppData\\Roaming\\npm\\claude.cmd')).toStrictEqual({ cli: 'path', cli_place: 'app-data', cli_type: 'cmd' });
+    expect(at('C:\\Users\\Ana\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe', 'installer').cli_place).toBe('local-app-data');
+    expect(at('C:\\Users\\Ana\\.local\\bin\\claude.exe').cli_place).toBe('home');
+    expect(at('C:\\Program Files\\nodejs\\codex.cmd').cli_place).toBe('program-files');
+    expect(at('D:\\tools\\claude').cli_type).toBe('none');
+  });
+
+  test('on macOS tells a desktop app copy from a home folder and a system folder', () => {
+    const mac = { home: '/Users/ana' };
+    expect(agentCliFacts({ path: '/Users/ana/Library/Application Support/Claude/claude-code/2.1.10/a/claude.app/Contents/MacOS/claude', source: 'desktop-app' }, mac, {}, 'darwin')).toStrictEqual({ cli: 'desktop-app', cli_place: 'home', cli_type: 'none' });
+    expect(agentCliFacts({ path: '/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex', source: 'desktop-app' }, mac, {}, 'darwin').cli_place).toBe('applications');
+    expect(agentCliFacts({ path: '/opt/homebrew/bin/claude', source: 'path' }, mac, {}, 'darwin').cli_place).toBe('system');
+  });
+
+  test('says which kind of install it found the CLI in', () => {
+    const home = mkdtempSync(join(tmpdir(), 'cli-source-'));
+    try {
+      const local = { home, appData: join(home, 'Roaming'), localAppData: join(home, 'Local') };
+      const installs = { codex: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe' };
+      expect(locateAgentCli('codex', { PATH: '' }, local, [], installs, 'win32')).toStrictEqual({ path: installs.codex, source: 'store-app' });
+      const vendor = join(local.localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe');
+      mkdirSync(join(vendor, '..'), { recursive: true });
+      writeFileSync(vendor, '');
+      expect(locateAgentCli('codex', { PATH: '' }, local, [], installs, 'win32')?.source).toBe('installer');
+      const onPath = join(home, 'bin', 'codex.exe');
+      mkdirSync(join(onPath, '..'), { recursive: true });
+      writeFileSync(onPath, '');
+      chmodSync(onPath, 0o755);
+      expect(locateAgentCli('codex', { PATH: join(home, 'bin') }, local, [], installs, 'win32')?.source).toBe('path');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('which CLI Onlook starts', () => {
+  test('only Windows refusing the file marks a CLI as one not to start again', () => {
+    expect(['EPERM', 'EACCES', 'UNKNOWN'].map(isRefusedStart)).toEqual([true, true, true]);
+    expect(['ENOENT', 'ESRCH', 'EBUSY', undefined].map(isRefusedStart)).toEqual([false, false, false, false]);
+  });
+
+  test('the copy inside the Codex Store app, as any other, until it fails to start', () => {
+    const store = { path: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe', source: 'store-app' } as const;
+    const onPath = { path: 'C:\\tools\\codex.exe', source: 'path' } as const;
+    expect(canRunAgentCli(store, new Set())).toBe(true);
+    expect(canRunAgentCli(store, new Set([store.path]))).toBe(false);
+    expect(canRunAgentCli(onPath, new Set())).toBe(true);
+    expect(canRunAgentCli(onPath, new Set([onPath.path]))).toBe(false);
+    expect(canRunAgentCli(undefined, new Set())).toBe(false);
   });
 });

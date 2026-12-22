@@ -7,6 +7,7 @@ import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { htmlLang, t, type StringKey } from '@studio/i18n';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
+import { kindOf, telemetryKind } from './clients.js';
 import { isListener, ownListener, type Listener, type NoListener } from './listener.js';
 import { signInPageHtml, type SignInPage } from './sign-in-page.js';
 
@@ -447,6 +448,9 @@ export function appOfClient(clientId: string): 'claude-code' | 'codex' | undefin
 /** One app is one key: a hold, an open dialog and a Connect apply to the app, whichever of its ids it signs in under. */
 const keyOf = (clientId: string): string => appOfClient(clientId) ?? clientId;
 
+/** The kind of app asking, for the log: an enumerated id, never the name an app gave itself. */
+const clientKindOf = (clientId: string, label: string | undefined): string => appOfClient(clientId) ?? telemetryKind(kindOf(label));
+
 const portOf = (redirectUri: string): number => Number(new URL(redirectUri).port);
 
 /** The process waiting for the answer looks like the app the request names; a name an app gave itself, or a Linux program in WSL, never does. */
@@ -558,19 +562,19 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
     return undefined;
   };
 
-  type Refusal = { ok: false; reason: string; errorTo?: Pick<AuthorizeRequest, 'label' | 'redirectUri'>; errorAt?: string };
+  type Refusal = { ok: false; reason: string; client?: string; redirect?: 'not-loopback' | 'unregistered'; errorTo?: Pick<AuthorizeRequest, 'label' | 'redirectUri'>; errorAt?: string };
 
   /** A metadata document is read only for a request Onlook could answer; an OAuth error (`errorAt`) goes back only to an app Onlook knows. */
   const parseAuthorize = async (url: URL, issuer: string): Promise<{ ok: true; request: AuthorizeRequest } | Refusal> => {
     const q = url.searchParams;
     const clientId = q.get('client_id') ?? '';
     const redirectUri = q.get('redirect_uri') ?? '';
-    if (!isLoopback(redirectUri)) return { ok: false, reason: 'redirect' };
+    if (!isLoopback(redirectUri)) return { ok: false, reason: 'redirect', redirect: 'not-loopback', client: clientKindOf(clientId, undefined) };
     const problem = problemWith(q, issuer);
     const client = await clientOf(clientId, issuer, problem === undefined);
     if (client === undefined) return { ok: false, reason: problem?.reason ?? 'unknown-client' };
     const redirectOk = client.redirectUris === undefined || client.redirectUris.some((uri) => sameLoopbackTarget(uri, redirectUri));
-    if (!redirectOk) return { ok: false, reason: 'redirect' };
+    if (!redirectOk) return { ok: false, reason: 'redirect', redirect: 'unregistered', client: clientKindOf(clientId, client.label) };
     const state = q.get('state') ?? undefined;
     if (problem !== undefined) {
       if (client.isSelfNamed) return { ok: false, reason: problem.reason };
@@ -715,7 +719,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
     prune();
     const parsed = await parseAuthorize(url, base);
     if (!parsed.ok) {
-      logger.warn('mcp sign-in refused', { reason: parsed.reason });
+      logger.warn('mcp sign-in refused', { reason: parsed.reason, ...(parsed.client === undefined ? {} : { client: parsed.client }), ...(parsed.redirect === undefined ? {} : { redirect: parsed.redirect }) });
       if (parsed.errorAt !== undefined && parsed.errorTo !== undefined) {
         const listener = await findListener(portOf(parsed.errorTo.redirectUri), { withWsl: false });
         if (isListener(listener) && isItself({ label: parsed.errorTo.label, isSelfNamed: false }, listener)) {
@@ -745,7 +749,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
     if (!isConnecting(request.clientId) && refuseCheaply()) return;
     const listener = await findListener(portOf(request.redirectUri));
     if (!isListener(listener)) {
-      logger.warn('mcp sign-in refused', { reason: 'listener', listener: listener.refused });
+      logger.warn('mcp sign-in refused', { reason: 'listener', listener: listener.refused, client: clientKindOf(request.clientId, request.label) });
       return page(res, 403, 'refused', '');
     }
     if (isItself(request, listener) && takeConnect(request.clientId)) {
