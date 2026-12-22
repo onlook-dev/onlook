@@ -65,7 +65,7 @@ describe('briefing() carries the voice', () => {
 
 describe('the talking lines (ONL-3695)', () => {
   const ASKS_FOR_A_LINE = 'Before your first tool call in a turn';
-  const BOUNDS_IT = 'the only step you announce';
+  const BOUNDS_IT = 'announce no step of your own checking';
 
   it('bounds the first-line rule in every voice the agent is given', () => {
     const voices = [
@@ -82,11 +82,18 @@ describe('the talking lines (ONL-3695)', () => {
     }
   });
 
-  it('keeps the agent’s read of Onlook out of the chat and points a real failure at the page', () => {
-    const talking = briefing(workspace, { harness: 'claude' });
-    expect(talking).toContain(BOUNDS_IT);
-    expect(talking).toContain('Keep your read of Onlook’s own workings out of the chat');
-    expect(talking).toContain('say what is wrong with the page');
+  it('bounds the agent’s own checking without claiming to be the only line it owes', () => {
+    const text = voice({ ask: askMethod('claude') });
+    expect(text).not.toContain('the only step you announce');
+    expect(text).toContain('say which app you will start');
+    expect(text).toContain('say what you found');
+  });
+
+  it('carries the bound and the still-failing carve-out into a briefing the snapshots do not lock', () => {
+    const assembled = briefing(workspace, { harness: 'codex', placement: 'in-place' });
+    expect(assembled).toContain(BOUNDS_IT);
+    expect(assembled).toContain('Keep your read of Onlook’s own workings out of the chat');
+    expect(assembled).toContain('still fails after you have retried');
   });
 });
 
