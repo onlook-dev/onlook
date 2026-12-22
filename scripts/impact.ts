@@ -148,10 +148,21 @@ export function goneSince(captures: readonly Pick<Capture, 'gallery' | 'before' 
 
 const REPORT_ENTRIES = ['before', 'after', 'sheet.png', 'view.html', 'report.json'];
 
+/** Other tools write a report.json too, so ours says whose it is. */
+export const REPORT_MARK = { writtenBy: 'bun run impact' };
+
+function isOurReport(file: string): boolean {
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as Partial<typeof REPORT_MARK>).writtenBy === REPORT_MARK.writtenBy;
+  } catch {
+    return false;
+  }
+}
+
 /** A folder `impact` may write over: an empty one, or one that holds an earlier report and nothing else. */
 export function isReportFolder(dir: string): boolean {
-  const held = existsSync(dir) ? readdirSync(dir).filter((name) => !name.startsWith('.')) : [];
-  return held.length === 0 || (held.includes('report.json') && held.every((name) => REPORT_ENTRIES.includes(name)));
+  const held = existsSync(dir) ? readdirSync(dir).filter((name) => name !== '.DS_Store') : [];
+  return held.length === 0 || (held.every((name) => REPORT_ENTRIES.includes(name)) && isOurReport(join(dir, 'report.json')));
 }
 
 function readSaved(dir: string, only: readonly string[] | undefined): Map<string, Shots> {
@@ -258,7 +269,7 @@ async function run(options: Options): Promise<number> {
 
     mkdirSync(out, { recursive: true });
     // First, so a run cut short leaves a folder the next one still knows for its own.
-    writeFileSync(join(out, 'report.json'), '{}\n');
+    writeFileSync(join(out, 'report.json'), `${JSON.stringify(REPORT_MARK)}\n`);
     for (const side of ['before', 'after']) {
       rmSync(join(out, side), { recursive: true, force: true });
       mkdirSync(join(out, side), { recursive: true });
@@ -302,7 +313,7 @@ async function run(options: Options): Promise<number> {
       view,
       shots: out,
     };
-    writeFileSync(join(out, 'report.json'), `${JSON.stringify({ ...report, differences: changed.map((sample) => ({ gallery: sample.gallery, id: sample.id, ...sample.difference })) }, null, 2)}\n`);
+    writeFileSync(join(out, 'report.json'), `${JSON.stringify({ ...REPORT_MARK, ...report, differences: changed.map((sample) => ({ gallery: sample.gallery, id: sample.id, ...sample.difference })) }, null, 2)}\n`);
     console.log(JSON.stringify(report, null, 2));
     return 0;
   } finally {

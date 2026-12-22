@@ -14,10 +14,15 @@ interface Size {
   height: number;
 }
 
-function fit(room: Size, inset: number, sample: Size): { x: number; y: number; scale: number } {
-  const inner = { width: room.width - inset * 2, height: room.height - inset * 2 };
-  const scale = Math.min(1, inner.width / sample.width, inner.height / sample.height);
-  return { x: inset + (inner.width - sample.width * scale) / 2, y: inset + (inner.height - sample.height * scale) / 2, scale };
+/** Where a sample goes so that what it draws sits in the middle of the box. */
+function fitDrawn(room: HTMLElement, inset: number, drawn: Copy['drawn']): { x: number; y: number; scale: number } {
+  const inner = { width: room.clientWidth - inset * 2, height: room.clientHeight - inset * 2 };
+  const scale = Math.min(1, inner.width / drawn.width, inner.height / drawn.height);
+  return {
+    x: inset + (inner.width - drawn.width * scale) / 2 - drawn.x * scale,
+    y: inset + (inner.height - drawn.height * scale) / 2 - drawn.y * scale,
+    scale,
+  };
 }
 
 /** A story mounted again and shrunk to fit a 4:3 box. */
@@ -29,14 +34,13 @@ export function ShowroomThumb({ gallery, story, inset }: { gallery: Gallery; sto
   useLayoutEffect(() => {
     const place = (): void => {
       if (!box.current || !sample.current) return;
-      const { offsetWidth: width, offsetHeight: height } = sample.current;
-      if (width === 0 || height === 0) return;
-      setPlacement(fit({ width: box.current.clientWidth, height: box.current.clientHeight }, inset, { width, height }));
+      if (sample.current.offsetWidth === 0 || sample.current.offsetHeight === 0) return;
+      setPlacement(fitDrawn(box.current, inset, drawnIn(sample.current)));
     };
     place();
     const observer = new ResizeObserver(place);
     if (box.current) observer.observe(box.current);
-    if (sample.current) observer.observe(sample.current);
+    if (sample.current) for (const each of [sample.current, ...sample.current.children]) observer.observe(each);
     return () => observer.disconnect();
   }, [inset]);
 
@@ -70,15 +74,29 @@ interface Copy extends Size {
   drawn: Size & { x: number; y: number };
 }
 
+/** The boxes at the top of a sample, looking through any element that has none of its own. */
+function boxesIn(parent: Element): DOMRect[] {
+  return [...parent.children].flatMap((each) => {
+    const rect = each.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 ? [rect] : boxesIn(each);
+  });
+}
+
 function drawnIn(sample: HTMLElement): Copy['drawn'] {
+  // Not a Range over the contents: that also counts what a scroll area hides.
+  const boxes = boxesIn(sample);
+  if (boxes.length === 0) return { x: 0, y: 0, width: sample.offsetWidth, height: sample.offsetHeight };
   const whole = sample.getBoundingClientRect();
-  const range = document.createRange();
-  range.selectNodeContents(sample);
-  const drawn = range.getBoundingClientRect();
   // The canvas scales its samples; offsetWidth is the size before that.
   const zoom = whole.width / sample.offsetWidth;
-  if (drawn.width === 0 || drawn.height === 0) return { x: 0, y: 0, width: sample.offsetWidth, height: sample.offsetHeight };
-  return { x: (drawn.left - whole.left) / zoom, y: (drawn.top - whole.top) / zoom, width: drawn.width / zoom, height: drawn.height / zoom };
+  const left = Math.min(...boxes.map((each) => each.left));
+  const top = Math.min(...boxes.map((each) => each.top));
+  return {
+    x: (left - whole.left) / zoom,
+    y: (top - whole.top) / zoom,
+    width: (Math.max(...boxes.map((each) => each.right)) - left) / zoom,
+    height: (Math.max(...boxes.map((each) => each.bottom)) - top) / zoom,
+  };
 }
 
 /** Kept past the sample's own life, so the index still shows a story the page has since narrowed away from. */
@@ -87,14 +105,17 @@ const keyOf = (gallery: string, story: string): string => `${gallery}/${story}`;
 
 function copyOf(gallery: string, story: string): Copy | undefined {
   const page = document.querySelector(`[data-testid="showroom-${CSS.escape(gallery)}"]`);
-  const sample = page?.querySelector<HTMLElement>(`[data-showroom-sample="${CSS.escape(story)}"]`);
-  if (!sample || sample.offsetWidth === 0 || sample.offsetHeight === 0) return copies.get(keyOf(gallery, story));
+  const kept = copies.get(keyOf(gallery, story));
+  const standIn = kept ? null : page?.querySelector<HTMLElement>(`[data-showroom-alone="${CSS.escape(story)}"]`);
+  const sample = page?.querySelector<HTMLElement>(`[data-showroom-sample="${CSS.escape(story)}"]`) ?? standIn;
+  if (!sample || sample.offsetWidth === 0 || sample.offsetHeight === 0) return kept;
   const elements = sample.cloneNode(true) as HTMLElement;
   // A copy answers no lookup the page makes for the sample itself: not by id, test id or sample name.
-  for (const each of [elements, ...elements.querySelectorAll<HTMLElement>('[id], [data-testid], [data-showroom-sample]')]) {
+  for (const each of [elements, ...elements.querySelectorAll<HTMLElement>('[id], [data-testid], [data-showroom-sample], [data-showroom-alone]')]) {
     if (!each.closest('svg')) each.removeAttribute('id');
     each.removeAttribute('data-testid');
     each.removeAttribute('data-showroom-sample');
+    each.removeAttribute('data-showroom-alone');
   }
   const copy = { elements, width: sample.offsetWidth, height: sample.offsetHeight, drawn: drawnIn(sample) };
   copies.set(keyOf(gallery, story), copy);
@@ -125,8 +146,8 @@ export function ShowroomPicture({ gallery, story, inset, style }: { gallery: str
       if (!copy) return;
       host.style.width = `${copy.width}px`;
       host.style.height = `${copy.height}px`;
-      const { x, y, scale } = fit({ width: room.clientWidth, height: room.clientHeight }, inset, copy.drawn);
-      host.style.transform = `translate(${x - copy.drawn.x * scale}px, ${y - copy.drawn.y * scale}px) scale(${scale})`;
+      const { x, y, scale } = fitDrawn(room, inset, copy.drawn);
+      host.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
       host.replaceChildren(copy.elements);
     };
     let settled: number | undefined;

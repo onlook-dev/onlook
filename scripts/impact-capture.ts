@@ -53,7 +53,7 @@ const PAGE_LOAD_MS = 800;
 /** A lab that has just started bundles its dependencies during the first load. */
 const FIRST_LOAD_MS = 90_000;
 /** The tour's moving picture of the app, which never lands on the same frame twice. */
-const HIDE_TOUR_SCENE = '[data-showroom-sample] .ts { opacity: 0 !important; }';
+const HIDE_TOUR_SCENE = '[data-showroom-sample] :is(.ts, .login-tour-shot > div) { opacity: 0 !important; }';
 const SLOWDOWN_MS_PER_SAMPLE = 1.1;
 
 async function freePort(): Promise<number> {
@@ -138,11 +138,15 @@ export async function survey(browser: Browser, base: string, property: string): 
 
 async function shoot(page: Page, only?: readonly string[]): Promise<{ shots: Shots; empty: string[] }> {
   const boxes = await page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>('[data-showroom-sample]')].map((sample) => {
-      const rect = sample.getBoundingClientRect();
-      const x = Math.floor(rect.left + window.scrollX);
-      const y = Math.floor(rect.top + window.scrollY);
-      return { id: sample.dataset['showroomSample'] ?? '', x, y, width: Math.ceil(rect.right + window.scrollX) - x, height: Math.ceil(rect.bottom + window.scrollY) - y };
+    [...document.querySelectorAll<HTMLElement>('[data-showroom-sample]')].map((sample, _, { length }) => {
+      // A dialog or menu can open outside its sample's box. Beside other samples, that room is theirs.
+      const opened = length === 1 ? sample.querySelectorAll(':modal, :popover-open') : [];
+      const rects = [sample, ...opened].map((each) => each.getBoundingClientRect()).filter((rect, index) => index === 0 || rect.width > 0);
+      const x = Math.floor(Math.min(...rects.map((rect) => rect.left)) + window.scrollX);
+      const y = Math.floor(Math.min(...rects.map((rect) => rect.top)) + window.scrollY);
+      const right = Math.ceil(Math.max(...rects.map((rect) => rect.right)) + window.scrollX);
+      const bottom = Math.ceil(Math.max(...rects.map((rect) => rect.bottom)) + window.scrollY);
+      return { id: sample.dataset['showroomSample'] ?? '', x, y, width: right - x, height: bottom - y };
     }),
   );
   const shots: Shots = new Map();
@@ -190,12 +194,21 @@ async function capturePage(page: Page, gallery: string, trial: Trial | undefined
   return { gallery, before: first.shots, after: after.shots, unsteady: either(differing(after.shots, held.shots), differing(first.shots, back.shots)), empty: first.empty, words };
 }
 
-/** What a gallery's page leaves out: stories that draw only at an address of their own. */
+/** What a gallery's page leaves out: stories that draw, or open, only at an address of their own. */
 const aloneOn = (page: Page, gallery: string): Promise<string[]> =>
   page.evaluate((id) => [...document.querySelectorAll<HTMLElement>('[data-showroom-alone]')].map((story) => {
     const category = story.closest('[id^="category-"]')?.id.slice('category-'.length) ?? '';
     return `${id}/${category}/${story.dataset['showroomAlone'] ?? ''}`;
   }), gallery);
+
+/** Alone stories no capture holds, so an address the showroom could not open is an error and not a gap. */
+export function notCaptured(alone: readonly string[], captures: readonly Pick<Capture, 'gallery' | 'after' | 'empty'>[]): string[] {
+  const held = new Set(captures.flatMap(({ gallery, after, empty }) => [...after.keys(), ...empty].map((id) => `${gallery}/${id}`)));
+  return alone.filter((address) => {
+    const parts = address.split('/');
+    return !held.has(`${parts[0]}/${parts[parts.length - 1]}`);
+  });
+}
 
 async function inSlots<T, R>(items: readonly T[], slots: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = [];
@@ -244,6 +257,8 @@ export async function captureShowroom({ browser, base, galleries, jobs, trial, s
   const split = await inSlots(addresses, jobs, ({ gallery, address }) =>
     visit(browser, base, gallery, address, (page) => capturePage(page, gallery, trial, saved?.get(gallery))),
   );
+  const missing = notCaptured(whole.flatMap(({ alone }) => alone), split);
+  if (missing.length > 0) throw new Error(`the showroom did not draw ${missing.join(', ')} when opened at that address.`);
   return galleries.flatMap((gallery, index) => {
     const capture = whole[index]?.capture;
     return [...(capture === undefined ? [] : [capture]), ...split.filter((part) => part.gallery === gallery)];

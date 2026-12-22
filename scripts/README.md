@@ -129,7 +129,7 @@ The design lab: the app's chrome in a browser on `http://localhost:5273`, or the
 
 ### `impact`
 
-Shows which showroom samples a styling change reaches. It renders every sample in a headless browser on the design lab, which it starts itself unless `--url` names one that is running. A sample the showroom draws only on its own page is opened there. The browser is Playwright's own: `bunx playwright install chromium` downloads it once.
+Shows which showroom samples a styling change reaches. It renders every sample in a headless browser on the design lab, which it starts itself unless `--url` names one that is running. A sample the showroom draws, or opens, only on its own page is captured there. The browser is Playwright's own: `bunx playwright install chromium` downloads it once.
 
 - `impact try <property> <value>` sets a custom property on the showroom's root element and compares each sample with and without it. Nothing in the tree changes.
 - `impact save <name>` keeps a shot of every sample as the tree is now, and `impact against <name>` compares the tree with those shots. This pair covers a change a custom property can't express: a theme edit, a component change, a dependency bump. Saving under a name again replaces everything kept there, even when `--only` names fewer galleries.

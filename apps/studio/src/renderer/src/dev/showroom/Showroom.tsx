@@ -18,6 +18,8 @@ export interface Story {
   wide?: boolean;
   /** Drawn only when opened on its own, because it writes a store its neighbours read. */
   isAlone?: boolean;
+  /** Drawn at rest in its gallery, and in the state it is named for only when opened on its own. */
+  isOpenedAlone?: boolean;
   render: (context?: { isIsolated: boolean }) => React.ReactNode;
 }
 
@@ -139,15 +141,16 @@ function StoryFrame({ story, isIsolated, isStacked }: { story: Story; isIsolated
       )}
     </VStack>
   );
-  const frame = story.isAlone === true && !isIsolated ? (
-    <div data-showroom-alone={story.id}>
-      <Text size="sm" color="secondary">
-        Open this one to see it.
-      </Text>
-    </div>
-  ) : (
-    <HStack gap={3} vAlign="center" data-showroom-sample={story.id} style={{ flexWrap: 'wrap' }}>
-      {story.render({ isIsolated })}
+  const isStandIn = !isIsolated && (story.isAlone === true || story.isOpenedAlone === true);
+  const frame = (
+    <HStack gap={3} vAlign="center" {...(isStandIn ? { 'data-showroom-alone': story.id } : { 'data-showroom-sample': story.id })} style={{ flexWrap: 'wrap' }}>
+      {isStandIn && story.isAlone === true ? (
+        <Text size="sm" color="secondary">
+          Open this one to see it.
+        </Text>
+      ) : (
+        story.render({ isIsolated })
+      )}
     </HStack>
   );
   const props = { id: story.id, 'data-testid': story.id, style: { scrollMarginTop: 'var(--spacing-6)' } };

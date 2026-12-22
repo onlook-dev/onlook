@@ -85,7 +85,7 @@ const browsers: Category = {
   id: 'browsers',
   title: 'Claude sign-in and bundled runtime recovery',
   stories: [...(['chat', 'dialog'] as const).flatMap((host) => ['default', 'hover', 'focus', 'open', 'single', 'disabled', ...(host === 'dialog' ? ['unavailable'] : [])].map((mode) => ({
-    id: `claude-browser-${host}-${mode}`, title: `${host} · ${mode}`, render: () => <BrowserSignInStill host={host} mode={mode} />,
+    id: `claude-browser-${host}-${mode}`, title: `${host} · ${mode}`, isOpenedAlone: mode === 'open', render: () => <BrowserSignInStill host={host} mode={mode} />,
   }))), { id: 'claude-runtime-chat-card', title: 'Project Chat · bundled runtime unavailable', render: () => <div style={{ width: 380 }}><NoConnection connection={{ status: 'cli_missing', harness: 'claude' }} strings={{ ...CHAT_FIXTURE_STRINGS, connectionMissingTitle: STRINGS.runtimeMissingTitle, connectionMissingBody: STRINGS.runtimeMissingBody }} /></div> }],
 };
 

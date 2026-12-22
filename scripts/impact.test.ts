@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileOf, goneSince, groupByGallery, isReportFolder, parseArgs, sampleOf, USAGE, type Changed } from './impact.js';
-import { splitsByCategory, type Difference } from './impact-capture.js';
+import { fileOf, goneSince, groupByGallery, isReportFolder, parseArgs, REPORT_MARK, sampleOf, USAGE, type Changed } from './impact.js';
+import { notCaptured, splitsByCategory, type Difference } from './impact-capture.js';
 import { findSamples } from './impact-find.js';
 import { cropOf, pickPairs } from './impact-sheet.js';
 import { viewPage } from './impact-view.js';
@@ -39,6 +39,7 @@ describe('parseArgs', () => {
     expect(parseArgs(['save', 'x', '--pears', '3'])).toContain("unknown option '--pears'");
     expect(parseArgs(['save', 'x', '--jobs', '0'])).toContain('whole number above zero');
     expect(parseArgs(['save', 'x', '--out', 'here'])).toContain('takes no --out');
+    expect(parseArgs(['find', 'x', 'words', '--out', 'here'])).toContain('takes no --out');
     expect(parseArgs(['compare'])).toContain("unknown command 'compare'");
   });
 
@@ -87,13 +88,24 @@ test('isReportFolder is false for a folder that holds something else', () => {
     expect(isReportFolder(dir)).toBe(true);
     mkdirSync(join(dir, 'before'));
     expect(isReportFolder(dir)).toBe(false);
-    writeFileSync(join(dir, 'report.json'), '{}');
+    for (const theirs of ['{}', 'null', 'not json', '{"writtenBy":"another tool"}']) {
+      writeFileSync(join(dir, 'report.json'), theirs);
+      expect(isReportFolder(dir)).toBe(false);
+    }
+    writeFileSync(join(dir, 'report.json'), JSON.stringify(REPORT_MARK));
     expect(isReportFolder(dir)).toBe(true);
     writeFileSync(join(dir, 'notes.txt'), '');
     expect(isReportFolder(dir)).toBe(false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('notCaptured names the alone stories no capture holds, and counts one that drew nothing as held', () => {
+  const part = (gallery: string, drawn: string[], empty: string[] = []): { gallery: string; after: Map<string, Buffer>; empty: string[] } => ({ gallery, after: new Map(drawn.map((id) => [id, Buffer.from(id)])), empty });
+  const alone = ['usage/panel/calm', 'usage/panel/warn', 'chat/panel/calm'];
+  expect(notCaptured(alone, [part('usage', ['calm']), part('usage', [], ['warn'])])).toEqual(['chat/panel/calm']);
+  expect(notCaptured(alone, [])).toEqual(alone);
 });
 
 test('groupByGallery keeps each gallery’s ids in order', () => {

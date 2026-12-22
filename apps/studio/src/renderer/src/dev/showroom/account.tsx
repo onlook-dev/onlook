@@ -42,7 +42,7 @@ function MenuStill({ still }: { still: Still }): React.JSX.Element {
     const trigger = root.current?.querySelector<HTMLButtonElement>('[data-testid="onlook-account-trigger"], [data-testid="onlook-sign-in"]');
     if (still.id === 'focus') trigger?.focus();
     // Clicked, not forced open: only the library's own handler puts the popover in the top layer.
-    if (still.open === true && isTargeted(still.id)) trigger?.click();
+    if (still.open === true && (isTargeted(still.id) || isTargeted(storyIdOf(still)))) trigger?.click();
   }, [still.id, still.open]);
   const account = (
     <AccountMenu variant={variant} state={still.state} busy={still.busy ?? false}
@@ -144,6 +144,8 @@ export function accountGallery(): Gallery {
   };
 }
 
+const storyIdOf = (still: Still): string => `account-${still.id}`;
+
 function story(still: Still): Story {
-  return { id: `account-${still.id}`, title: still.title, render: () => <MenuStill still={still} /> };
+  return { id: storyIdOf(still), title: still.title, isOpenedAlone: still.open === true, render: () => <MenuStill still={still} /> };
 }

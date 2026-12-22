@@ -69,6 +69,19 @@ describe('a story that draws only on its own', () => {
     expect(markup).toContain('drawn open');
     expect(markup).not.toContain('drawn closed');
   });
+
+  it('is drawn at rest beside its neighbours when it only opens on its own, and is no sample there', () => {
+    const opening: Gallery[] = [{ id: 'usage', title: 'Usage', categories: [{
+      id: 'panel', title: 'Panel', stories: [{ id: 'calm', title: 'Calm', isOpenedAlone: true, render: (context) => <div>{context?.isIsolated ? 'panel open' : 'ring at rest'}</div> }],
+    }] }];
+    const beside = renderToStaticMarkup(<Showroom galleries={opening} initial="usage" />);
+    expect(beside).toContain('ring at rest');
+    expect(beside).toContain('data-showroom-alone="calm"');
+    expect(beside).not.toContain('data-showroom-sample');
+    const own = renderToStaticMarkup(<Showroom galleries={opening} initial="usage/panel/calm" />);
+    expect(own).toContain('panel open');
+    expect(own).toContain('data-showroom-sample="calm"');
+  });
 });
 
 describe('the Showroom home', () => {
