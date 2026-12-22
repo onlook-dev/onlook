@@ -8,9 +8,22 @@ export interface Rect {
   height: number;
 }
 
-interface WindowState {
+export interface WindowState {
   bounds?: Rect;
   isMaximized?: boolean;
+  isFullScreen?: boolean;
+}
+
+export interface WindowSnapshot {
+  bounds: Rect;
+  isMaximized: boolean;
+  isFullScreen: boolean;
+}
+
+export interface PresentableWindow {
+  maximize(): void;
+  show(): void;
+  setFullScreen(flag: boolean): void;
 }
 
 export const DEFAULT_SIZE = { width: 1440, height: 900 } as const;
@@ -51,14 +64,28 @@ export function restoreWindowOptions(displays: readonly Rect[]): Rect | typeof D
   return chooseBounds(domain.read().bounds, displays) ?? DEFAULT_SIZE;
 }
 
-export function wasMaximized(): boolean {
-  return domain.read().isMaximized === true;
+export function nextWindowState(current: WindowState, snapshot: WindowSnapshot): WindowState {
+  // Maximized and fullscreen bounds match the screen; keep the last normal rectangle.
+  return {
+    bounds: snapshot.isMaximized || snapshot.isFullScreen ? current.bounds : snapshot.bounds,
+    isMaximized: snapshot.isFullScreen ? current.isMaximized : snapshot.isMaximized,
+    isFullScreen: snapshot.isFullScreen,
+  };
 }
 
-export function rememberWindow(state: { bounds: Rect; isMaximized: boolean }): void {
-  // A maximized window's bounds are the screen; keep the last normal rectangle.
-  domain.update((current) => ({
-    bounds: state.isMaximized ? current.bounds : state.bounds,
-    isMaximized: state.isMaximized,
-  }));
+export function presentWindow(
+  window: PresentableWindow,
+  state: Pick<WindowState, 'isMaximized' | 'isFullScreen'> = domain.read(),
+): void {
+  if (state.isFullScreen === true) {
+    window.show();
+    window.setFullScreen(true);
+    return;
+  }
+  if (state.isMaximized === true) window.maximize();
+  window.show();
+}
+
+export function rememberWindow(state: WindowSnapshot): void {
+  domain.update((current) => nextWindowState(current, state));
 }
