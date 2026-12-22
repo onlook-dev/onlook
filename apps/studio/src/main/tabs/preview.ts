@@ -1,11 +1,12 @@
 import { join } from 'node:path';
-import electron, { type BaseWindow, type WebContentsView } from 'electron';
+import electron, { type BaseWindow, type WebContents, type WebContentsView } from 'electron';
 import { IPC_EMIT, PREVIEW_TAB_HEIGHT, PREVIEW_TOOLBAR_HEIGHT, previewUrl, type PreviewAction, type PreviewOpenRequest, type PreviewState } from '@studio/events';
 import { t } from '@studio/i18n';
 import { flagOn } from '../flags/index.js';
 import { framesSession } from '../frames/partition.js';
 import { hardenGuestPreferences } from '../frames/guest-policy.js';
 import { previewPageAllows, registerPreviewPage } from '../frames/preview-access.js';
+import { PageShots } from '../images/page-shot.js';
 import { registerViewSender } from '../ipc/roles.js';
 import { projectKey } from '../project/key.js';
 import { setupState } from '../project-setup/state.js';
@@ -27,11 +28,13 @@ export class PreviewViews implements PreviewSurface {
   private readonly toolbar: WebContentsView;
   private readonly page: WebContentsView;
   private readonly navigation: PreviewNavigation;
+  private readonly shots: PageShots;
   private position: Placement<BaseWindow> = { kind: 'tab', shown: false };
   private revision = 0;
 
   constructor(private readonly id: string, private readonly name: string, url: string, private readonly worktreePath: string, private readonly primary: TabWindow, private readonly closed: () => void) {
     this.navigation = new PreviewNavigation(url);
+    this.shots = new PageShots(id, () => this.compositedPage());
     this.toolbar = new electron.WebContentsView({ webPreferences: appViewPreferences(join(import.meta.dirname, '../preload/preview.cjs')) });
     this.toolbar.setBackgroundColor('#0a0a0a');
     registerViewSender(this.toolbar.webContents, 'preview');
@@ -51,6 +54,7 @@ export class PreviewViews implements PreviewSurface {
     this.page.webContents.setWindowOpenHandler(({ url: target }) => { this.navigate(target); return { action: 'deny' }; });
     this.page.webContents.on('did-start-navigation', (_event, target, inPlace, mainFrame) => {
       if (!mainFrame || inPlace || !previewPageAllows(this.page.webContents, target)) return;
+      this.shots.forget();
       this.navigation.started(target);
       this.refresh();
     });
@@ -59,6 +63,7 @@ export class PreviewViews implements PreviewSurface {
     });
     this.page.webContents.on('did-finish-load', () => {
       if (this.navigation.loaded(this.page.webContents.getURL())) this.refresh();
+      this.shots.take();
     });
     this.page.webContents.on('did-fail-load', (_event, code, _description, target, mainFrame) => {
       const current = this.navigation.state;
@@ -135,16 +140,25 @@ export class PreviewViews implements PreviewSurface {
     else if (action.kind === 'forward' && history.canGoForward()) history.goForward();
   }
 
+  /** Read before `placePreview`, which answers the same state for a `show` that was already shown, and which `raiseChrome()` re-enters for a freeze cover (ONL-3777). */
   show(): void {
+    const wasShown = this.position.kind === 'window' || (this.position.kind === 'tab' && this.position.shown);
     this.position = placePreview(this.position, { kind: 'show' });
     const owner = this.owner;
     if (owner === undefined || owner.isDestroyed()) return;
     owner.contentView.addChildView(this.page);
     owner.contentView.addChildView(this.toolbar);
     this.layout();
+    if (wasShown) this.shots.takeIfNone(); else this.shots.take();
   }
 
   hide(): void { this.position = placePreview(this.position, { kind: 'hide' }); this.layout(); }
+
+  private compositedPage(): WebContents | undefined {
+    if (this.position.kind === 'disposed' || this.page.webContents.isDestroyed()) return undefined;
+    const shown = this.position.kind === 'window' || this.position.shown;
+    return shown && this.navigation.state.phase !== 'failed' ? this.page.webContents : undefined;
+  }
 
   layout(): void {
     const owner = this.owner;
@@ -197,6 +211,7 @@ export class PreviewViews implements PreviewSurface {
     if (previous.kind === 'disposed') return;
     const owner = this.owner;
     this.position = placePreview(previous, { kind: 'dispose' });
+    this.shots.forget();
     this.navigation.close();
     if (owner !== undefined && !owner.isDestroyed()) { owner.contentView.removeChildView(this.page); owner.contentView.removeChildView(this.toolbar); }
     if (!this.page.webContents.isDestroyed()) this.page.webContents.close();
