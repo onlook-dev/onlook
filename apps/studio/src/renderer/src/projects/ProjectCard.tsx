@@ -131,10 +131,10 @@ export interface ProjectCardProps {
   gitPill?: GitPillState;
 }
 
-/** The fade belongs to the URL that LOADED — `loading="lazy"` means mount and paint are no
- * longer the same moment, and a re-render with the same URL must not replay it. */
-export function thumbnailFadeFor(previewSrc: string, loadedSrc: string | undefined): 'true' | undefined {
-  return loadedSrc === previewSrc ? 'true' : undefined;
+/** The fade belongs to the card's first picture, not to each URL: a refresh while the card is on
+ * screen would otherwise blank it to the base `opacity: 0` until the new bytes decode (ONL-3770). */
+export function thumbnailFadeFor(loadedSrc: string | undefined): 'true' | undefined {
+  return loadedSrc === undefined ? undefined : 'true';
 }
 
 export function openLabelFor(name: string, gitState: GitCardStateId, gitPill: GitPillState | undefined): string {
@@ -199,7 +199,7 @@ export function ProjectCard({
               className={THUMBNAIL_CLASS}
               data-testid="project-card-thumbnail"
               {...{ [REPLAY_BLOCK_ATTRIBUTE]: '' }}
-              data-loaded={thumbnailFadeFor(previewSrc, loadedSrc)}
+              data-loaded={thumbnailFadeFor(loadedSrc)}
               loading="lazy"
               decoding="async"
               onLoad={() => setLoadedSrc(previewSrc)}

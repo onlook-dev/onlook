@@ -111,10 +111,11 @@ describe('the card\'s thumbnail slot (ONL-2471)', () => {
     }
   });
 
-  it('hangs the fade on the URL that loaded, so a re-render with the same one does not replay it', () => {
-    expect(thumbnailFadeFor(THUMB, undefined)).toBeUndefined();
-    expect(thumbnailFadeFor(THUMB, THUMB)).toBe('true');
-    expect(thumbnailFadeFor('studio-thumb://canvas/red-skylark?v=8', THUMB)).toBeUndefined();
+  it('fades once the card has a picture, and holds it through a refresh rather than blanking', () => {
+    expect(thumbnailFadeFor(undefined)).toBeUndefined();
+    expect(thumbnailFadeFor(THUMB)).toBe('true');
+    // The attribute does not change across the swap, so the fade neither replays nor drops out.
+    expect(thumbnailFadeFor('studio-thumb://canvas/red-skylark?v=8')).toBe('true');
   });
 
   it('carries its own clock and the reduced-motion escape', () => {

@@ -76,13 +76,6 @@ export interface ThumbnailCaptureInput {
   deadlineMs: number;
 }
 
-export interface ThumbnailWriteNotice {
-  docId: CanvasDocId;
-  trigger: ThumbnailTrigger;
-  frames: number;
-  mtimeMs: number;
-}
-
 type ThumbnailCaptureResult<S> = { ok: true; image: S } | { ok: false; reason: string };
 
 export interface ThumbnailServiceDeps<S> {
@@ -100,7 +93,7 @@ export interface ThumbnailServiceDeps<S> {
     docId: CanvasDocId,
     png: Buffer,
   ) => { ok: true; mtimeMs: number } | { ok: false; reason: 'too-large' };
-  notifyWritten?: (notice: ThumbnailWriteNotice) => void;
+  notifyWritten?: () => void;
 }
 
 export interface ThumbnailService {
@@ -204,7 +197,7 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
     let outcome: ThumbnailOutcome;
     // The catch returns an outcome too, so every exit reaches the settle below.
     try {
-      outcome = await attemptCapture(docId, state, trigger);
+      outcome = await attemptCapture(docId, trigger);
     } catch {
       outcome = failed(trigger, 'run_failed', 0, 0);
     }
@@ -221,7 +214,6 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
 
   async function attemptCapture(
     docId: CanvasDocId,
-    state: DocState,
     trigger: ThumbnailTrigger,
   ): Promise<ThumbnailOutcome> {
     const startedAt = now();
@@ -384,14 +376,13 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
         elapsedMs: elapsed(),
         mtimeMs: written.mtimeMs,
       };
-      // A leave waiting on this run is what the notice reports; the outcome still carries what started it.
-      deps.notifyWritten?.({
-        docId,
-        trigger: state.leaveJoined === true ? 'leave' : trigger,
-        frames: drawn,
-        mtimeMs: written.mtimeMs,
-      });
-      for (const listener of listeners) listener(outcome);
+      // The png is already on disk, so neither of these may report this run as a failed capture (ONL-3770).
+      try {
+        deps.notifyWritten?.();
+        for (const listener of listeners) listener(outcome);
+      } catch {
+        logger.warn('reporting a written thumbnail failed', { reason: 'report_failed' });
+      }
       return outcome;
     } catch {
       return failed(trigger, 'run_failed', drawn, elapsed());
@@ -476,6 +467,11 @@ export function thumbnailCaptureEvent(outcome: ThumbnailOutcome): TelemetryEvent
   };
 }
 
+/** Every write changes what a card draws, and an open Projects Screen is told by nothing else (ONL-3770). */
+export function announceThumbnailWritten(): void {
+  broadcastWorkspacesChanged();
+}
+
 let service: ThumbnailService | undefined;
 
 // Injected: the canvas host imports this module, so reaching back for its snapshot closes a cycle.
@@ -524,10 +520,7 @@ export function thumbnailService(): ThumbnailService {
       return renderThumbnailText(placements, deadline, wanted);
     },
     write: writeThumbnail,
-    // A cooldown write repaints a hidden grid; the next list derives its reference anyway (ONL-2471).
-    notifyWritten: (notice) => {
-      if (notice.trigger === 'leave') broadcastWorkspacesChanged();
-    },
+    notifyWritten: announceThumbnailWritten,
   });
   // Registered with the service, not on every lookup: both doors call this accessor on every edit.
   built.onOutcome((outcome) => capture('canvas_thumbnail_captured', thumbnailCaptureEvent(outcome)));
