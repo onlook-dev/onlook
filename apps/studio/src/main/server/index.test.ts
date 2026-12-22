@@ -1856,6 +1856,77 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     host.dispose();
   });
 
+  it('a Start press on a running starter shows it, asking no agent and spawning nothing (ONL-3283)', async () => {
+    const world = makeWorld('starter-press-already-running');
+    const machine: Machine = {
+      listeners: new Map([[4310, { pid: 90, cwd: world.worktree }]]),
+    };
+    const starter = makeStarter(machine, new Map([[world.worktree, 4310]]));
+    const { host, emitted } = makeHost(world, machine, { starter });
+    const intents: string[] = [];
+    observeStartIntent((worktree) => { intents.push(worktree); });
+    try {
+      await host.openProject(world.worktree);
+      await host.report(world.worktree, world.worktree, 4310);
+      await waitFor(() => lastEntry(emitted)?.status === 'running', 'the starter to verify');
+      const entryId = lastEntry(emitted)?.entryId ?? '';
+      const spawnsBefore = starter.calls.length;
+
+      host.press({ press: 'start' });
+      await immediately();
+
+      expect(intents).toEqual([]);
+      expect(starter.calls.slice(spawnsBefore)).toEqual([]);
+      expect(emitted.at(-1)?.pending ?? false).toBe(false);
+      expect(lastEntry(emitted)?.status).toBe('running');
+      expect(lastEntry(emitted)?.ownership).toBe('studio-started');
+      expect(serverBookEntries(world.worktree)).toHaveLength(1);
+
+      recordPortMeasurement(world.worktree, entryId, 4310, 'unverified');
+      host.press({ press: 'start' });
+      await waitFor(() => lastEntry(emitted)?.ports[0]?.measured === 'live', 'the stale book to measure the starter again');
+
+      expect(intents).toEqual([]);
+      expect(starter.calls.slice(spawnsBefore)).toEqual([]);
+      expect(emitted.at(-1)?.pending ?? false).toBe(false);
+      expect(serverBookEntries(world.worktree)).toHaveLength(1);
+    } finally {
+      observeStartIntent(() => undefined);
+      host.dispose();
+    }
+  });
+
+  it('a Start naming another server leaves the running starter alone and still asks the agent (ONL-3283)', async () => {
+    const world = makeWorld('starter-press-names-other');
+    const machine: Machine = {
+      listeners: new Map([[4310, { pid: 90, cwd: world.worktree }]]),
+    };
+    const starter = makeStarter(machine, new Map([[world.worktree, 4310]]));
+    const { host, emitted } = makeHost(world, machine, { starter });
+    const intents: string[] = [];
+    observeStartIntent((worktree) => { intents.push(worktree); });
+    try {
+      await host.openProject(world.worktree);
+      await host.report(world.worktree, world.worktree, 4310);
+      await waitFor(() => lastEntry(emitted)?.status === 'running', 'the starter to verify');
+      const api = join(world.worktree, 'api');
+      mkdirSync(api, { recursive: true });
+      const other = createServerEntry(world.worktree, { folder: api, port: 4000, ownership: 'agent-started' });
+      const spawnsBefore = starter.calls.length;
+
+      host.press({ press: 'start', entryIds: [other.id] });
+      await immediately();
+
+      expect(intents).toHaveLength(1);
+      expect(emitted.at(-1)?.pending).toBe(true);
+      expect(starter.calls.slice(spawnsBefore)).toEqual([]);
+      expect(starter.portFor(world.worktree)).toBe(4310);
+    } finally {
+      observeStartIntent(() => undefined);
+      host.dispose();
+    }
+  });
+
   it('a Start press with server.mjs present but no `studio-started` entry is a prompt, never a spawn', async () => {
     const world = makeWorld('starter-press-no-entry');
     const machine: Machine = { listeners: new Map() };
