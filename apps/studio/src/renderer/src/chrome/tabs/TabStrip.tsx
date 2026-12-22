@@ -11,6 +11,7 @@ import { PlusIcon } from '../../icons/glyphs.js';
 import { t } from '@studio/i18n';
 import { Tab, type StudioTab } from './Tab.js';
 import { useTabDrag } from './useTabDrag.js';
+import { usePreviewTearOff } from './usePreviewTearOff.js';
 import { useSlideOnReorder } from './useSlideOnReorder.js';
 import { useStripHover } from './useStripHover.js';
 import { resumeExpansion, suspendExpansion, useChromeExpansion } from '../expansion.js';
@@ -52,6 +53,8 @@ export interface TabStripProps {
   isChordHintHeld?: boolean;
   /** `toIndex` counts the tabs this strip was given; main maps it onto its own order (ONL-2364). */
   onReorder?: (tabId: string, toIndex: number) => void;
+  /** A Preview chip dragged out of the band and released, which carries no drop point: main reads the pointer itself (ONL-3777). */
+  onPreviewTearOff?: (tabId: string) => void;
   /** The band quiets its own controls; the strip cannot reach them (ONL-2364). */
   onDragActive?: (isActive: boolean) => void;
   /** The `+`'s own hover layer reports here, so the band grows to hold it. No tab opens one. */
@@ -174,6 +177,7 @@ export function TabStrip({
   editingTabId,
   isChordHintHeld = false,
   onReorder,
+  onPreviewTearOff,
   onDragActive,
   onTabTooltipOpenChange,
   onPreview,
@@ -201,6 +205,7 @@ export function TabStrip({
     const order = tabs.filter(tab => tab.id !== tabId);
     onReorder?.(tabId, order.slice(0, toIndex).filter(tab => !tab.isPreview).length);
   });
+  const tearOff = usePreviewTearOff(ids, activeTabId, onPreviewTearOff);
   const byId = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab])), [tabs]);
   const shown = useMemo(() => {
     const ordered = drag.order.flatMap((id) => { const tab = byId.get(id); return tab ? [tab] : []; });
@@ -371,10 +376,11 @@ export function TabStrip({
             isHovered={tab.id === hoveredId}
             isEditing={tab.id === editingId}
             dragOffset={drag.draggingId === tab.id ? drag.offset : 0}
-            isDragging={drag.draggingId === tab.id}
-            onDragBegin={tab.isPreview ? undefined : (event) => {
+            isDragging={drag.draggingId === tab.id || tearOff.armedId === tab.id}
+            onDragBegin={(event) => {
               setPressedId(tab.id);
-              begin(tab.id, event);
+              if (tab.isPreview === true) tearOff.begin(tab.id, event);
+              else begin(tab.id, event);
             }}
             {...(isChordHintHeld && chordFor(index) !== undefined ? { chord: chordFor(index) } : {})}
             onSelect={() => {
