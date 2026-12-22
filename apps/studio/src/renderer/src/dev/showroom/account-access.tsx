@@ -66,7 +66,7 @@ export function accountAccessGallery(): Gallery {
     render: () => frame(<SettingsStill {...props} />, `settings-${id}`),
   });
   return {
-    id: 'account-access', title: t('account.gallery.title'),
+    id: 'account-access', cover: 'account-access-start-verification', title: t('account.gallery.title'),
     frame: (children) => <>
       <style>{`
         [data-account-access-still='start-hover'] [data-testid^='account-continue-'],

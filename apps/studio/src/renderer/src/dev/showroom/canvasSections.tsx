@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { Text } from '@astryxdesign/core/Text';
 import type { CanvasDoc } from '@studio/events';
 import { Canvas } from '../../canvas/Canvas.js';
 import { seedFlags } from '../../flags/store.js';
@@ -117,18 +116,16 @@ function SectionZoomScene({ band }: { band: (typeof ZOOM_BANDS)[number] }): Reac
   </div>;
 }
 
-const elsewhere = <Text size="sm" color="secondary">Open this state from the sidebar.</Text>;
-
 export const CANVAS_SECTIONS: Category = {
   id: 'sections', title: 'Sections and Canvas commands',
   stories: [
     ...(['default', 'selected', 'nested', 'name-focus', 'renaming', 'menu-empty', 'menu-populated', 'node-menu', 'tool-focus', 'tool-hover', 'surfaces', 'flag-off'] as const).map((state) => ({
-      id: `canvas-sections-${state}`, title: String(state), wide: true,
-      render: (context?: { isIsolated: boolean }) => context?.isIsolated ? <SectionScene state={state} /> : elsewhere,
+      id: `canvas-sections-${state}`, title: String(state), wide: true, isAlone: true,
+      render: () => <SectionScene state={state} />,
     })),
     ...ZOOM_BANDS.map((band) => ({
-      id: `canvas-sections-zoom-${band.id}`, title: String(band.title), wide: true,
-      render: (context?: { isIsolated: boolean }) => context?.isIsolated ? <SectionZoomScene band={band} /> : elsewhere,
+      id: `canvas-sections-zoom-${band.id}`, title: String(band.title), wide: true, isAlone: true,
+      render: () => <SectionZoomScene band={band} />,
     })),
   ],
 };

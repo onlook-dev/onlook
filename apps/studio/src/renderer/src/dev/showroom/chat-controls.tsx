@@ -75,7 +75,7 @@ function Composer({ mode }: { mode: string }): React.JSX.Element {
 }
 
 export const CHAT_CONTROLS_GALLERY: Gallery = {
-  id: 'chat-controls', title: 'Project Chat controls', categories: [AGENT_SWITCHING_CATEGORY, REASONING_MENU_CATEGORY,
+  id: 'chat-controls', cover: 'controls-composer-typed', title: 'Project Chat controls', categories: [AGENT_SWITCHING_CATEGORY, REASONING_MENU_CATEGORY,
     { id: 'skills', title: 'Slash-menu skill names', stories: ['default', 'filtered', 'selected', 'no-match', 'empty', 'loading', 'unavailable'].map((mode) => ({ id: `controls-skills-${mode}`, title: mode, render: () => <Skills mode={mode} /> })) },
     ...['resume', 'typed', 'finished', 'running', 'steering', 'settling', 'stopped', 'focus', 'resumed', 'restoring'].map((mode) => ({ id: `composer-${mode}`, title: `Composer · ${mode}`, stories: [{ id: `controls-composer-${mode}`, title: mode, render: () => <Composer mode={mode} /> }] })),
     ...['max', 'api-key', 'bedrock', 'custom-endpoint'].map((plan) => ({ id: `billing-${plan}`, title: 'Claude billing', stories: [{ id: `controls-billing-${plan}`, title: plan, render: () => <VStack gap={5} style={{ width: 510 }}><SignInCard state={{ harness: 'claude', state: 'signed-in', plan: claudeBillingLabel(plan, agentSetupStrings()) }} host="dialog" strings={onboardingUiStrings()} glyphs={CARD_GLYPHS} /><SettingsSection label="Default agent"><DefaultAgentRow value="claude" readiness={{ claude: 'ready', codex: 'ready' }} onChange={noop} onSetUp={noop} billingLabel={claudeBillingLabel(plan, agentSetupStrings())} /></SettingsSection></VStack> }] })),

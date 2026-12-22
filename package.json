@@ -26,6 +26,7 @@
     "showroom": "bun scripts/showroom.ts",
     "scenario": "bun scripts/scenario.ts",
     "dev:lab": "bun run --cwd apps/studio dev:lab",
+    "impact": "bun scripts/impact.ts",
     "build": "turbo run build",
     "//build:dmg": "Builds macOS installers: decides the signing tier, maps the namespaced notary credentials into the builder child alone, verifies the artifact with spctl, and says which tier it produced.",
     "build:dmg": "bun scripts/cut-dmg.ts",
