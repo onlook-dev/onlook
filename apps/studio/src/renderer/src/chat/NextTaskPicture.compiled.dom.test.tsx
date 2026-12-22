@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { takeComplaints } from '../testing/dom.js';
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -7,21 +8,20 @@ import { act, memo, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { nextTaskPicturesLine, SUGGEST_NEXT_TASKS_TOOL, type ToolCallView, type TranscriptItem } from '@studio/events';
 import { isAwaitingPictures, placeNextTasks, type NextTaskPictures } from '@studio/chat-ui';
-import { takeComplaints } from '../testing/dom.js';
 import { createPictureLoads, PICTURE_WAIT_MS, type PictureLoads } from './nextTaskPictures.js';
 
 type Hook = (loads: PictureLoads, items: readonly TranscriptItem[], isStreaming: boolean) => NextTaskPictures;
 
 const SOURCE = join(import.meta.dirname, 'NextTaskPicture.tsx');
-/** Beside the source: the compiled module keeps the original's relative imports. */
-const COMPILED = join(import.meta.dirname, `NextTaskPicture.compiled-${String(process.pid)}.tsx`);
+/** Beside the source: the compiled module keeps the original's relative imports. `.scratch.` so a killed run leaves nothing Git can see. */
+const COMPILED = join(import.meta.dirname, `NextTaskPicture.compiled-${String(process.pid)}.scratch.tsx`);
 
 let compiled: Promise<Hook> | undefined;
 
 /** The hook as the renderer build ships it: the compiler infers its own dependencies, and a hand-written one the body never reads is dropped (ONL-3771). */
 function compiledHook(): Promise<Hook> {
   compiled ??= (async () => {
-    const resolve = createRequire(join(import.meta.dirname, '../../../../package.json'));
+    const resolve = createRequire(import.meta.url);
     const source = await Bun.file(SOURCE).text();
     const out = await transformAsync(source, {
       filename: SOURCE,
@@ -30,7 +30,10 @@ function compiledHook(): Promise<Hook> {
       parserOpts: { plugins: ['jsx', 'typescript'] },
       plugins: [[resolve('babel-plugin-react-compiler') as never, { target: '19' }]],
     });
-    writeFileSync(COMPILED, out?.code ?? '');
+    const code = out?.code ?? '';
+    // A hook the compiler bailed out of keeps its hand-written dependencies, and every case below would pass on it (ONL-3771).
+    expect(code).toMatch(/function useNextTaskPictures\([^)]*\) \{\s*const \$ = _c\(/);
+    writeFileSync(COMPILED, code);
     try {
       return ((await import(COMPILED)) as { useNextTaskPictures: Hook }).useNextTaskPictures;
     } finally {
@@ -120,7 +123,7 @@ test('shows the card as text once the wait for a clip that never arrives runs ou
   expect(card()).toBe('shown');
 });
 
-test('hides a shown card again when its clip is cleared, and its late bytes leave it hidden (ONL-3771)', async () => {
+test('loads the clip again when a project switch clears it, and its old bytes leave the card alone (ONL-3771)', async () => {
   const answers: ((url: string | null) => void)[] = [];
   let clear: () => void = () => undefined;
   const loads = createPictureLoads({
@@ -140,6 +143,11 @@ test('hides a shown card again when its clip is cleared, and its late bytes leav
   await act(async () => clear());
   expect(card()).toBe('waiting');
 
+  // The clip is asked for again only because the clear reaches the tracking effect; without that the card waits for bytes nobody fetches.
+  expect(answers).toHaveLength(2);
+  await act(async () => answers[1]?.('blob:again'));
+  expect(card()).toBe('shown');
+
   await act(async () => answers[0]?.('blob:clip'));
-  expect(card()).toBe('waiting');
+  expect(card()).toBe('shown');
 });

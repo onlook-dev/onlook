@@ -148,5 +148,7 @@ describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
     timers[1]!.run();
     expect(heard).toBe(2);
     expect(new Set([first, second, loads.clips()]).size).toBe(3);
+    // The reader goes with it: a view memoized on `read` alone would otherwise hold the answer it first read.
+    expect(new Set([first.read, second.read, loads.clips().read]).size).toBe(3);
   });
 });

@@ -20,12 +20,12 @@ export function clipsToTrack(cards: ReadonlyMap<string, NextTasksCardData>): Cli
 }
 
 export interface Clips {
-  /** The clip's object URL, `null` where the card shows text, `undefined` while it is still loading. */
+  /** The clip's object URL, `null` where the card shows text, `undefined` while it is still loading. New with its `Clips`, so a view memoized on it reads the answer of the moment. */
   read: (id: string) => string | null | undefined;
 }
 
 export interface PictureLoads {
-  track: (clips: readonly ClipToTrack[]) => void;
+  track: (toTrack: readonly ClipToTrack[]) => void;
   /** The clips as they read now, a new value each time one settles, so a view memoized on it redraws. A version number the view had to name instead did not survive the React Compiler (ONL-3771). */
   clips: () => Clips;
   subscribe: (listener: () => void) => () => void;
@@ -49,14 +49,16 @@ export function createPictureLoads({ resolve, peek, retain, subscribeClear, sche
   type Load = { state: Phase; release?: () => void };
   const loads = new Map<string, Load>();
   const listeners = new Set<() => void>();
-  const read = (id: string): string | null | undefined => {
-    const load = loads.get(id);
-    if (load === undefined) return peek({ id });
-    return load.state.phase === 'ready' ? load.state.url : undefined;
-  };
-  let clips: Clips = { read };
+  const reading = (): Clips => ({
+    read: (id) => {
+      const load = loads.get(id);
+      if (load === undefined) return peek({ id });
+      return load.state.phase === 'ready' ? load.state.url : undefined;
+    },
+  });
+  let clips = reading();
   const notify = (): void => {
-    clips = { read };
+    clips = reading();
     for (const listener of listeners) listener();
   };
   const settle = (id: string, load: Load, url: string | null): void => {
@@ -80,14 +82,14 @@ export function createPictureLoads({ resolve, peek, retain, subscribeClear, sche
   });
 
   return {
-    track(tracked) {
-      const wanted = new Set(tracked.map(({ id }) => id));
+    track(toTrack) {
+      const wanted = new Set(toTrack.map(({ id }) => id));
       for (const [id, load] of loads) {
         if (wanted.has(id)) continue;
         loads.delete(id);
         clear(load);
       }
-      for (const { id, ended } of tracked) {
+      for (const { id, ended } of toTrack) {
         let load = loads.get(id);
         if (load === undefined) {
           const release = retain?.({ id });
