@@ -1,4 +1,4 @@
-import { shareCommands, type CanvasShareView, type ShareCommand, type ShareFinding, type ShareSnapshot, type StudioEvent } from '@studio/events';
+import { shareCommands, shareLink, type CanvasShareView, type ShareCommand, type ShareFinding, type ShareSnapshot, type StudioEvent } from '@studio/events';
 import { createStore } from 'zustand/vanilla';
 import type { ShareMemory, ShareMemoryKey } from './shareMemory.js';
 
@@ -6,9 +6,25 @@ export const SHARE_COPIED_FOR_MS = 2_000;
 export const SHARE_NOTICE_FOR_MS = 4_000;
 export const SHARE_STOP_DEADLINE_MS = 5_000;
 export const SHARE_POLL_MS = 4_000;
+export const SHARE_CLICK_TRAVEL_PX = 4;
 
 export type ShareNotice = 'still-shared';
-export type SharePress = ShareCommand | 'copy' | 'resume';
+type ShareSend = ShareCommand | 'copy' | 'copy-url';
+export type SharePress = ShareSend | 'resume';
+
+export interface ShareUrlPress {
+  x: number;
+  y: number;
+  dragged: boolean;
+}
+
+export function shareUrlDragged(press: ShareUrlPress, point: { x: number; y: number }): boolean {
+  return press.dragged || Math.hypot(point.x - press.x, point.y - press.y) > SHARE_CLICK_TRAVEL_PX;
+}
+
+export function shareUrlCopies(press: ShareUrlPress | null, selected: boolean): boolean {
+  return press !== null && !press.dragged && !selected;
+}
 
 type ShareFixState =
   | { phase: 'idle' }
@@ -19,7 +35,7 @@ interface ShareBase {
   nodeId: string;
   requestId: string;
   owner: number;
-  sending: { command: ShareCommand | 'copy'; allowed: boolean } | null;
+  sending: { command: ShareSend; allowed: boolean } | null;
   copied: number;
   staleRevision: string | null;
   fix: ShareFixState;
@@ -38,7 +54,7 @@ type ShareEvent =
   | { type: 'resolved'; view: CanvasShareView | null }
   | { type: 'emitted'; view: CanvasShareView }
   | { type: 'retired' }
-  | { type: 'commanded'; command: ShareCommand | 'copy' }
+  | { type: 'commanded'; command: ShareSend }
   | { type: 'answered'; owner: number; ok: boolean }
   | { type: 'stopped' }
   | { type: 'resumed' }
@@ -58,13 +74,22 @@ function base(state: ShareState): ShareBase {
   return { nodeId: state.nodeId, requestId: state.requestId, owner: state.owner, sending: state.sending, copied: state.copied, staleRevision: state.staleRevision, fix: state.fix };
 }
 
-function allows(snapshot: ShareSnapshot, command: ShareCommand | 'copy'): boolean {
-  return shareCommands(snapshot.phase).some((value) => value === command);
+function sent(command: ShareSend): ShareCommand | 'copy' {
+  return command === 'copy-url' ? 'copy' : command;
+}
+
+function allows(snapshot: ShareSnapshot, command: ShareSend): boolean {
+  return shareCommands(snapshot.phase).some((value) => value === sent(command));
 }
 
 function settleStop(state: ShareState & { phase: 'stopping' }, snapshot: ShareSnapshot): ShareState {
   const gone = snapshot.phase === 'taken-down' || snapshot.phase === 'disabled' || snapshot.phase === 'not-shared';
-  return { ...base(state), sending: null, phase: 'settled', snapshot, notice: gone || state.desired ? null : 'still-shared' };
+  const live = shareLink(state.confirmed);
+  /** A failed stop carries no link, so the card would say the link is still shared and show none; the confirmed one is the link still live (ONL-3776). */
+  const settled: ShareSnapshot = snapshot.phase === 'failed' && snapshot.issue === 'stop' && live !== undefined
+    ? { phase: 'shared', ...live, issue: 'stop' }
+    : snapshot;
+  return { ...base(state), sending: null, phase: 'settled', snapshot: settled, notice: gone || state.desired ? null : 'still-shared' };
 }
 
 function shareReducer(state: ShareState, event: ShareEvent): ShareState {
@@ -88,7 +113,7 @@ function shareReducer(state: ShareState, event: ShareEvent): ShareState {
     case 'commanded': {
       if (state.phase !== 'settled' || state.sending !== null) return state;
       const allowed = allows(state.snapshot, event.command);
-      if (!allowed && event.command !== 'copy') return state;
+      if (!allowed && sent(event.command) !== 'copy') return state;
       return { ...state, owner: state.owner + 1, copied: 0, sending: { command: event.command, allowed } };
     }
     case 'answered': {
@@ -200,13 +225,14 @@ export interface ShareController {
   refresh(): Promise<void>;
 }
 
-export function createShareController({ key, memory, runner, fixPrompt, onFixDone, onViewChat }: {
+export function createShareController({ key, memory, runner, fixPrompt, onFixDone, onViewChat, onUrlCopied }: {
   key(): ShareMemoryKey;
   memory: ShareMemory;
   runner: ShareRunner;
   fixPrompt(findings: readonly ShareFinding[]): string;
   onFixDone(): void;
   onViewChat(): void;
+  onUrlCopied(): void;
 }): ShareController {
   const store = createStore<ShareState>()(() => shareInitialState(key().nodeId, runner.requestId(), memory.peek(key())));
   const timers: Partial<Record<'copied' | 'notice' | 'deadline', ReturnType<typeof setTimeout>>> = {};
@@ -265,9 +291,13 @@ export function createShareController({ key, memory, runner, fixPrompt, onFixDon
     });
   }
 
-  async function send(command: ShareCommand | 'copy', owner: number): Promise<void> {
-    const ok = await runner.command({ requestId: store.getState().requestId, command }).catch(() => false);
-    if (running) dispatch({ type: 'answered', owner, ok });
+  async function send(command: ShareSend, owner: number): Promise<void> {
+    const ok = await runner.command({ requestId: store.getState().requestId, command: sent(command) }).catch(() => false);
+    if (!running) return;
+    const before = store.getState();
+    const held = before.owner === owner && before.sending?.command === command;
+    dispatch({ type: 'answered', owner, ok });
+    if (ok && held && command === 'copy-url') onUrlCopied();
   }
 
   async function command(press: SharePress): Promise<void> {

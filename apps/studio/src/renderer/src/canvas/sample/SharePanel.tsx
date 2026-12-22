@@ -8,6 +8,7 @@ import { VStack, HStack } from '@astryxdesign/core/Layout';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
+import { useToast } from '@astryxdesign/core/Toast';
 import { FADE, ONE_LINE, useOverflows } from '@studio/chat-ui';
 import { shareCommands, shareLink, type ShareCommand, type ShareFinding, type ShareIssue, type ShareSnapshot } from '@studio/events';
 import { t } from '@studio/i18n';
@@ -18,7 +19,7 @@ import { ignoreRefusal } from '../../refusal.js';
 import { ShareSignIn } from '../../app/shareSignIn.js';
 import { OpenExternalIcon, ReloadIcon, ShareAudienceIcon, ShareChatIcon, ShareLinkIcon } from '../../icons/glyphs.js';
 import { useCanvasStore } from '../store.js';
-import { createShareController, pollWhileVisible, shareView, SHARE_POLL_MS, type SharePress, type ShareNotice } from './shareMachine.js';
+import { createShareController, pollWhileVisible, shareUrlCopies, shareUrlDragged, shareView, SHARE_POLL_MS, type SharePress, type ShareNotice, type ShareUrlPress } from './shareMachine.js';
 import { shareMemory, shareSessionIdentity } from './shareMemory.js';
 import { shareHandoffMemory } from './shareHandoff.js';
 import './sharePanel.css';
@@ -79,12 +80,28 @@ export function shareUrlStyle(overflows: boolean): React.CSSProperties {
   return overflows ? { ...ONE_LINE, ...FADE } : ONE_LINE;
 }
 
-function ShareLink({ url, interactive }: { url: string; interactive: boolean }): React.JSX.Element {
+export function ShareLink({ url, interactive, copy }: { url: string; interactive: boolean; copy(): void }): React.JSX.Element {
   const shown = url.slice('https://'.length);
   const [line, overflows] = useOverflows<HTMLElement>(shown);
+  const press = useRef<ShareUrlPress | null>(null);
+  {/* The line stays text to a screen reader, which reads the URL out; the Copy link button is the named control (ONL-3776). */}
+  const gesture = !interactive ? {} : {
+    onPointerDown: (event: React.PointerEvent) => { press.current = { x: event.clientX, y: event.clientY, dragged: false }; },
+    onPointerMove: (event: React.PointerEvent) => {
+      const held = press.current;
+      if (held !== null) held.dragged = shareUrlDragged(held, { x: event.clientX, y: event.clientY });
+    },
+    onClick: () => {
+      const held = press.current;
+      press.current = null;
+      const selection = document.getSelection();
+      if (shareUrlCopies(held, selection !== null && !selection.isCollapsed)) copy();
+    },
+  };
   return <div className="canvas-share-link">
-    <Text ref={line} display="block" size="sm" color="secondary" data-testid="canvas-share-url"
-      className="canvas-share-link-text studio-selectable" style={shareUrlStyle(overflows)}>{shown}</Text>
+    <Text ref={line} display="block" size="sm" color="secondary" data-testid="canvas-share-url" {...gesture}
+      className={interactive ? 'canvas-share-link-text studio-selectable canvas-share-link-copies' : 'canvas-share-link-text studio-selectable'}
+      style={shareUrlStyle(overflows)}>{shown}</Text>
     <IconButton label={t('canvas.share.open')} size="sm" variant="ghost" isDisabled={!interactive} className="canvas-share-open"
       icon={<Icon icon={OpenExternalIcon} size="sm" color="inherit" />} onClick={() => { window.open(url, '_blank', 'noopener'); }} />
   </div>;
@@ -143,7 +160,7 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
     <ShareBody card>
       <div className="canvas-share-url">
         <AnimatePresence initial={false} mode="popLayout">
-        {link ? <ShareFade key={link.url}><ShareLink url={link.url} interactive={interactive} /></ShareFade>
+        {link ? <ShareFade key={link.url}><ShareLink url={link.url} interactive={interactive} copy={() => command('copy-url')} /></ShareFade>
           : moving ? <ShareFade key="progress"><span aria-hidden="true" className="canvas-share-progress" /></ShareFade> : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
         </AnimatePresence>
       </div>
@@ -186,7 +203,8 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
   const docId = useCanvasStore(canvas => canvas.doc?.docId ?? '');
   const session = shareSessionIdentity(state);
   const requestSignIn = useContext(ShareSignIn);
-  const latest = useLatestRef({ onViewChat, onFixDone, submitFix, docId, session });
+  const showToast = useToast();
+  const latest = useLatestRef({ onViewChat, onFixDone, submitFix, docId, session, showToast });
   const [controller] = useState(() => createShareController({
     key: () => ({ docId: latest.current.docId, nodeId, session: latest.current.session }),
     memory: shareHandoffMemory(shareMemory),
@@ -201,6 +219,7 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
     fixPrompt: findings => t('canvas.share.fixPrompt', { findings: findings.map(finding => t(FINDING_KEYS[finding])).join(' ') }),
     onFixDone: () => latest.current.onFixDone(),
     onViewChat: () => latest.current.onViewChat(),
+    onUrlCopied: () => { latest.current.showToast({ body: t('canvas.share.copied'), type: 'info', uniqueID: 'canvas-share-copied' }); },
   }));
   const machine = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const view = shareView(machine);

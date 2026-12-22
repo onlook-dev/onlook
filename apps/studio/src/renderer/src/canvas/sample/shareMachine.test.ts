@@ -1,10 +1,11 @@
 import '../../testing/dom.js';
 import { afterEach, expect, jest, test } from 'bun:test';
-import type { CanvasShareView, ShareCommand, ShareSnapshot } from '@studio/events';
+import type { CanvasShareView, ShareSnapshot } from '@studio/events';
 import { createShareMemory, type ShareMemory, type ShareMemoryKey } from './shareMemory.js';
 import {
-  createShareController, pollWhileVisible, shareView, SHARE_COPIED_FOR_MS, SHARE_NOTICE_FOR_MS, SHARE_STOP_DEADLINE_MS,
-  type ShareController, type ShareRunner,
+  createShareController, pollWhileVisible, shareUrlCopies, shareUrlDragged, shareView,
+  SHARE_CLICK_TRAVEL_PX, SHARE_COPIED_FOR_MS, SHARE_NOTICE_FOR_MS, SHARE_STOP_DEADLINE_MS,
+  type ShareController, type SharePress, type ShareRunner,
 } from './shareMachine.js';
 
 const KEY: ShareMemoryKey = { docId: 'doc-a', nodeId: 'node-1', session: 'signed-in:1' };
@@ -17,11 +18,12 @@ interface Sent { command: string; settle(ok: boolean): void }
 
 function harness(remembered?: ShareSnapshot): {
   controller: ShareController; memory: ShareMemory; sent: Sent[]; emit(snapshot: ShareSnapshot, over?: Partial<CanvasShareView>): void;
-  open(view: CanvasShareView | null): Promise<void>; requestId(): string; stop(): void;
+  open(view: CanvasShareView | null): Promise<void>; requestId(): string; stop(): void; toasts(): number;
 } {
   const memory = createShareMemory();
   if (remembered !== undefined) memory.confirm(KEY, remembered);
   const sent: Sent[] = [];
+  let toasts = 0;
   const emitters = new Set<(view: CanvasShareView) => void>();
   const opens: ((view: CanvasShareView | null) => void)[] = [];
   let ids = 0;
@@ -35,10 +37,14 @@ function harness(remembered?: ShareSnapshot): {
     onAgentEvent: () => () => {},
     submitFix: () => settled(true),
   };
-  const controller = createShareController({ key: () => KEY, memory, runner, fixPrompt: () => 'fix it', onFixDone: () => {}, onViewChat: () => {} });
+  const controller = createShareController({
+    key: () => KEY, memory, runner, fixPrompt: () => 'fix it', onFixDone: () => {}, onViewChat: () => {},
+    onUrlCopied: () => { toasts += 1; },
+  });
   const stop = controller.start();
   return {
     controller, memory, sent, stop,
+    toasts: () => toasts,
     requestId: () => controller.getSnapshot().requestId,
     emit(snapshot, over = {}) {
       const view: CanvasShareView = { requestId: controller.getSnapshot().requestId, nodeId: KEY.nodeId, snapshot, outOfDate: false, ...over };
@@ -51,7 +57,7 @@ function harness(remembered?: ShareSnapshot): {
   };
 }
 
-const pressed = (controller: ShareController, command: ShareCommand | 'copy' | 'resume'): Promise<void> => controller.command(command);
+const pressed = (controller: ShareController, command: SharePress): Promise<void> => controller.command(command);
 
 afterEach(() => {
   jest.useRealTimers();
@@ -132,6 +138,72 @@ test('a copy the run confirms reads as copied for its own duration, then stops',
   run.stop();
 });
 
+test('a copy from the link line writes the same clipboard and confirms once, without taking the control over', async () => {
+  const run = harness();
+  run.emit(LIVE);
+  void pressed(run.controller, 'copy-url');
+  expect(run.sent.map((call) => call.command)).toEqual(['copy']);
+  run.sent.shift()!.settle(true);
+  await flush();
+  expect(run.toasts()).toBe(1);
+  expect(shareView(run.controller.getSnapshot()).copied).toBe(false);
+  run.stop();
+});
+
+test('a copy from the control confirms on the control alone', async () => {
+  const run = harness();
+  run.emit(LIVE);
+  void pressed(run.controller, 'copy');
+  run.sent.shift()!.settle(true);
+  await flush();
+  expect(run.toasts()).toBe(0);
+  expect(shareView(run.controller.getSnapshot()).copied).toBe(true);
+  run.stop();
+});
+
+test('a copy from the link line the run refuses confirms nothing', async () => {
+  const run = harness();
+  run.emit(LIVE);
+  void pressed(run.controller, 'copy-url');
+  run.sent.shift()!.settle(false);
+  await flush();
+  expect(run.toasts()).toBe(0);
+  expect(shareView(run.controller.getSnapshot()).copied).toBe(false);
+  run.stop();
+});
+
+test('a copy that answers after its run was retired or reopened confirms nothing', async () => {
+  const retired = harness();
+  retired.emit(LIVE);
+  void pressed(retired.controller, 'copy-url');
+  retired.emit({ phase: 'not-shared' }, { retired: true });
+  retired.sent.shift()!.settle(true);
+  await flush();
+  expect(retired.toasts()).toBe(0);
+  retired.stop();
+
+  const reopened = harness();
+  reopened.emit(LIVE);
+  void pressed(reopened.controller, 'copy-url');
+  reopened.controller.reopen();
+  reopened.sent.find((call) => call.command === 'copy')!.settle(true);
+  await flush();
+  expect(reopened.toasts()).toBe(0);
+  reopened.stop();
+});
+
+test('a press that stays put copies, and one that travels or ends in a selection does not', () => {
+  const press = { x: 100, y: 50, dragged: false };
+  expect(shareUrlDragged(press, { x: 100 + SHARE_CLICK_TRAVEL_PX, y: 50 })).toBe(false);
+  expect(shareUrlDragged(press, { x: 100 + SHARE_CLICK_TRAVEL_PX + 1, y: 50 })).toBe(true);
+  expect(shareUrlDragged({ ...press, dragged: true }, { x: 100, y: 50 })).toBe(true);
+
+  expect(shareUrlCopies(press, false)).toBe(true);
+  expect(shareUrlCopies(press, true)).toBe(false);
+  expect(shareUrlCopies({ ...press, dragged: true }, false)).toBe(false);
+  expect(shareUrlCopies(null, false)).toBe(false);
+});
+
 test('a page change already observed survives the next snapshot for the same published revision', async () => {
   const run = harness();
   run.emit(LIVE);
@@ -204,15 +276,15 @@ test('a moderated Sample ends the takedown with its own reason and no notice', a
   run.stop();
 });
 
-test('every takedown that leaves the link live brings the card back and says so', async () => {
+test('every takedown that leaves the link live brings the card back with that link and says so', async () => {
   for (const outcome of [{ ...LIVE, issue: 'stop' } as const, LIVE, { phase: 'failed', issue: 'stop' } as const]) {
     const run = harness();
     run.emit(LIVE);
     void pressed(run.controller, 'stop');
     run.emit(outcome);
     const view = shareView(run.controller.getSnapshot());
-    expect(view.snapshot).toEqual(outcome);
     expect(view.notice).toBe('still-shared');
+    expect(view.snapshot).toMatchObject(LINK);
     run.stop();
   }
 });

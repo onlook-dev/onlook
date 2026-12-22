@@ -1,12 +1,14 @@
 import '../../testing/dom.js';
 import { expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { IconChainLink3 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChainLink3';
 import { FADE } from '@studio/chat-ui';
 import { t } from '@studio/i18n';
 import type { ShareSnapshot } from '@studio/events';
-import { SharePanelSurface, shareUrlStyle } from './SharePanel.js';
-import type { ShareNotice } from './shareMachine.js';
+import { ShareLink, SharePanelSurface, shareUrlStyle } from './SharePanel.js';
+import { SHARE_CLICK_TRAVEL_PX, type ShareNotice } from './shareMachine.js';
 
 const LINK = { url: 'https://example.test/s/one', publishedRevision: 'r1' };
 const LIVE: ShareSnapshot = { phase: 'shared', ...LINK };
@@ -190,6 +192,93 @@ test('the audience line carries one glyph and no menu affordance', () => {
   const row = surface({ snapshot: LIVE }).querySelector('.canvas-share-audience')!;
   expect(row.textContent).toBe(t('canvas.share.audience'));
   expect(row.querySelectorAll('svg')).toHaveLength(1);
+});
+
+test('the link line stays text, so a screen reader reads the URL rather than a control name', () => {
+  const url = line(surface({ snapshot: LIVE }));
+  expect(url.getAttribute('role')).toBeNull();
+  expect(url.getAttribute('tabindex')).toBeNull();
+  expect(url.getAttribute('aria-label')).toBeNull();
+  expect(url.textContent).toBe(LIVE.url.slice('https://'.length));
+  expect(url.className).toContain('canvas-share-link-copies');
+  expect(url.closest('button')).toBeNull();
+  expect(url.querySelector('button,[role="button"],[tabindex]')).toBeNull();
+});
+
+test('the link line offers no copy affordance while the panel is still checking', () => {
+  const url = line(surface({ snapshot: LIVE, interactive: false }));
+  expect(url.className).not.toContain('canvas-share-link-copies');
+});
+
+const pointer = (type: string, point: { x: number; y: number }): MouseEvent =>
+  new MouseEvent(type, { bubbles: true, clientX: point.x, clientY: point.y });
+
+/** happy-dom carries no font loader, and the one-line measurement awaits `document.fonts.ready`. */
+function measurable(collapsed: boolean): () => void {
+  const fonts = document as unknown as { fonts?: unknown };
+  const ownFonts = fonts.fonts;
+  const ownSelection = document.getSelection;
+  fonts.fonts = { ready: Promise.resolve() };
+  document.getSelection = () => ({ isCollapsed: collapsed }) as Selection;
+  return () => {
+    fonts.fonts = ownFonts;
+    document.getSelection = ownSelection;
+  };
+}
+
+async function pressing(gesture: (url: HTMLElement) => void, over: { interactive?: boolean; collapsed?: boolean } = {}): Promise<number> {
+  const { interactive = true, collapsed = true } = over;
+  const restore = measurable(collapsed);
+  let copies = 0;
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<ShareLink url={LINK.url} interactive={interactive} copy={() => { copies += 1; }} />));
+    await act(async () => gesture(line(host)));
+    return copies;
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    restore();
+  }
+}
+
+const at = { x: 40, y: 12 };
+
+test('a click that stayed where it started copies the link once', async () => {
+  expect(await pressing((url) => {
+    url.dispatchEvent(pointer('pointerdown', at));
+    url.dispatchEvent(pointer('pointermove', { x: at.x + SHARE_CLICK_TRAVEL_PX, y: at.y }));
+    url.dispatchEvent(pointer('click', at));
+  })).toBe(1);
+});
+
+test('a drag that selected part of the link copies nothing', async () => {
+  expect(await pressing((url) => {
+    url.dispatchEvent(pointer('pointerdown', at));
+    url.dispatchEvent(pointer('pointermove', { x: at.x + 60, y: at.y }));
+    url.dispatchEvent(pointer('click', { x: at.x + 60, y: at.y }));
+  }, { collapsed: false })).toBe(0);
+});
+
+test('a press that travelled and came back copies nothing, selection or not', async () => {
+  expect(await pressing((url) => {
+    url.dispatchEvent(pointer('pointerdown', at));
+    url.dispatchEvent(pointer('pointermove', { x: at.x + SHARE_CLICK_TRAVEL_PX + 1, y: at.y }));
+    url.dispatchEvent(pointer('click', at));
+  })).toBe(0);
+});
+
+test('a click with no press behind it copies nothing', async () => {
+  expect(await pressing((url) => { url.dispatchEvent(pointer('click', at)); })).toBe(0);
+});
+
+test('the link line copies nothing while the panel is still checking', async () => {
+  expect(await pressing((url) => {
+    url.dispatchEvent(pointer('pointerdown', at));
+    url.dispatchEvent(pointer('click', at));
+  }, { interactive: false })).toBe(0);
 });
 
 test('the copy control carries the chain-link-3 glyph', () => {
