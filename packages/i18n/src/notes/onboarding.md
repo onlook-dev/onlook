@@ -44,3 +44,4 @@
 - From `onboarding.agentApps.signInPage.waiting.picture`: Screen-reader text for the drawing. `{message}` is the alert's own message, inserted as is.
 - From `onboarding.agentApps.signInPage.busy.title`: The browser page when Onlook is already waiting on several other apps' alerts and asks this one to start again later.
 - From `onboarding.agentApps.signInPage.asking.title`: The browser page when the same app started a second sign-in while Onlook's alert about it is still open; Onlook refused this one, so the person answers the open alert and, if needed, starts again from the app. `{app}` is the app's name.
+- From `onboarding.notWorking`: A quiet line under the options on the two agent setup steps, shown once setup may not be working. `{link}` is `onboarding.notWorking.link`, the only part that is a link; it opens the report form with the setup logs attached. A short question, then the link.

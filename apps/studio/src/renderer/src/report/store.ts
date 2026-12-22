@@ -16,6 +16,7 @@ import {
 import { log } from '../log.js';
 import { matchesHotkey, parseHotkey, type KeyStroke } from '../shortcuts/matchHotkey.js';
 import { studio } from '../bridge.js';
+import { ignoreRefusal } from '../refusal.js';
 
 export type ReportStatus =
   | { kind: 'closed' }
@@ -33,6 +34,7 @@ export interface ReportState {
   imageError?: ReportImageError;
   imageBusy?: boolean;
   sendError?: ReportRefusalReason;
+  logs?: string[];
 }
 
 const INITIAL: ReportState = {
@@ -44,8 +46,9 @@ const INITIAL: ReportState = {
 
 export const useReportStore = create<ReportState>()(() => INITIAL);
 
-export function canSend(draft: string): boolean {
-  return draft.trim().length > 0 && draft.length <= REPORT_MESSAGE_MAX;
+/** Attached setup logs are a report on their own, so the words become optional. */
+export function canSend(draft: string, hasLogs = false): boolean {
+  return (hasLogs || draft.trim().length > 0) && draft.length <= REPORT_MESSAGE_MAX;
 }
 
 export function charactersLeft(draft: string): number {
@@ -79,9 +82,16 @@ export function sendsOnKey(event: KeyStroke & { isComposing: boolean }): boolean
   return !event.isComposing && matchesHotkey(event, SEND_CHORD);
 }
 
+/** Logs go only where they are seen: the form shows them only on a build that files through the cloud. */
+export function attachedLogs(state: Pick<ReportState, 'logs' | 'imageCapable'>): string[] | undefined {
+  return state.imageCapable === true && state.logs !== undefined && state.logs.length > 0 ? state.logs : undefined;
+}
+
 export function reportPayload(state: ReportState): ReportSubmitRequest {
+  const logs = attachedLogs(state);
   return { lane: state.lane, entryPoint: state.entryPoint, message: state.draft.trim(),
-    ...(state.image === undefined ? {} : { image: { bytes: state.image.bytes, contentType: state.image.contentType } }) };
+    ...(state.image === undefined ? {} : { image: { bytes: state.image.bytes, contentType: state.image.contentType } }),
+    ...(logs === undefined ? {} : { logs }) };
 }
 
 let selection = 0;
@@ -130,13 +140,23 @@ function settleReport(outcome: ReportSubmitOutcome): Pick<ReportState, 'status'>
     : { status: { kind: 'closed' }, draft: '' };
 }
 
+let opening = 0;
+
 export function openReport(entryPoint: ReportEntryPoint, lane: ReportLane): void {
+  opening += 1;
   const { status } = useReportStore.getState();
-  useReportStore.setState({
-    status: status.kind === 'sending' ? status : { kind: 'composing' },
-    lane,
-    entryPoint,
-  });
+  const isSending = status.kind === 'sending';
+  useReportStore.setState({ status: isSending ? status : { kind: 'composing' }, lane, entryPoint, ...(isSending ? {} : { logs: undefined }) });
+}
+
+/** The onboarding steps' way out: the form opens at once, and the setup logs join it when main answers. */
+export function openSetupReport(): void {
+  if (useReportStore.getState().status.kind === 'sending') return;
+  openReport('onboarding', 'bug');
+  const own = opening;
+  void studio().reportSetupLogs().then((logs) => {
+    if (own === opening && useReportStore.getState().status.kind !== 'closed') useReportStore.setState({ logs });
+  }, ignoreRefusal('report', 'read setup logs'));
 }
 
 export function setReportDraft(draft: string): void {
@@ -155,7 +175,7 @@ export function sendReport(): void {
   const state = useReportStore.getState();
   // A refused form keeps its words on screen, so Send and Cmd+Enter retry from it as Try again does.
   if (state.status.kind !== 'composing' && state.status.kind !== 'refused') return;
-  if (!canSend(state.draft) || state.imageBusy) return;
+  if (!canSend(state.draft, attachedLogs(state) !== undefined) || state.imageBusy) return;
   useReportStore.setState({ status: { kind: 'sending' }, sendError: undefined });
   void studio().reportSubmit(reportPayload(state)).then(
     (outcome) => {

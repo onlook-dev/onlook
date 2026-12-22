@@ -1478,7 +1478,7 @@ export interface TelemetryEventMap {
   report_submitted: {
     filed_by?: 'cloud';
     lane: 'bug' | 'feature';
-    entry_point: 'menu' | 'canvas' | 'rail' | 'agent';
+    entry_point: 'menu' | 'canvas' | 'rail' | 'onboarding' | 'agent';
     /** Only on a report an agent sent once the person agreed in its chat (ONL-3737). */
     author?: 'onlook-agent' | 'outside-agent';
     install_id: string;

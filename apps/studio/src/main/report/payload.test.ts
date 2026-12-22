@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { REPORT_MESSAGE_MAX, type ReportSubmitRequest, type StudioIdentity } from '@studio/events';
+import { REPORT_LOG_LINES_MAX, REPORT_MESSAGE_MAX, type ReportSubmitRequest, type StudioIdentity } from '@studio/events';
 import { composeReport } from './payload.js';
 
 const INSTALL_ID = '11111111-2222-3333-4444-555555555555';
@@ -126,6 +126,10 @@ describe('the report a user sends', () => {
       { ...request(), lane: 'crash' },
       { ...request(), entryPoint: 'terminal' },
       { ...request(), message: 42 },
+      { ...request(), logs: 'claude sign-in failed' },
+      { ...request(), logs: [42] },
+      { ...request(), logs: [] },
+      { ...request(), logs: Array.from({ length: REPORT_LOG_LINES_MAX + 1 }, () => 'line') },
       undefined,
       'the canvas froze',
     ];

@@ -123,7 +123,7 @@ function AgentAppsStill({ scene, isIsolated }: { scene: Scene; isIsolated: boole
           <SettingsDialogView isOpen isInline area="global" hasProject={false} onClose={noop} onArea={noop} />
         </div>
       ) : (
-        <AgentAppsStep aside={<LoginAside />} onBack={noop} onContinue={noop} />
+        <AgentAppsStep aside={<LoginAside />} onBack={noop} onContinue={noop} onNotWorking={noop} />
       )}
     </div>
   );

@@ -24,5 +24,6 @@
   "report.refused.tooMany": "短时间内发送的报告过多，请过几分钟再试。",
   "report.refused.lost": "报告未能加入发送队列。消息仍保留在这里，请重试。",
   "report.refused.malformed": "无法读取报告，请重试。",
-  "report.refused.copy": "拷贝我的消息"
+  "report.refused.copy": "拷贝我的消息",
+  "report.logs.label": "设置日志"
 }

@@ -5,6 +5,7 @@ import {
   COUNTER_SHOWS_WITHIN,
   dismissReport,
   openReport,
+  openSetupReport,
   reportMessageRows,
   reportPayload,
   resetReportForTesting,
@@ -34,6 +35,7 @@ function fakeBridge(): FakeBridge {
   const facts = { subscriptions: 0 };
 
   const bridge = {
+    reportSetupLogs: async (): Promise<string[]> => ['09:12:01.004 warn [claude] sign-in did not finish'],
     reportSubmit: (request: ReportSubmitRequest): Promise<ReportSubmitOutcome> => {
       submits.push(request);
       if (refuses) return Promise.reject(new Error('bridge refused'));
@@ -258,5 +260,55 @@ describe('what the form gives back so its last line stays above the footer', () 
 
     expect(withPicker).toBeLessThan(plain);
     expect(refused).toBeLessThan(withPicker);
+  });
+});
+
+describe("onboarding's Not working link", () => {
+  it('opens the form from onboarding and sends the setup logs it shows', async () => {
+    useReportStore.setState({ imageCapable: true });
+    openSetupReport();
+    await bridge.settle();
+    setReportDraft('Claude never signs in');
+
+    sendReport();
+
+    expect(bridge.submits[0]).toMatchObject({ entryPoint: 'onboarding', lane: 'bug', message: 'Claude never signs in',
+      logs: ['09:12:01.004 warn [claude] sign-in did not finish'] });
+  });
+
+  it('sends the setup logs with nothing typed, and holds an empty report with no logs', async () => {
+    expect(canSend('', false)).toBe(false);
+    useReportStore.setState({ imageCapable: true });
+    openSetupReport();
+    await bridge.settle();
+
+    sendReport();
+
+    expect(bridge.submits[0]).toMatchObject({ entryPoint: 'onboarding', message: '', logs: ['09:12:01.004 warn [claude] sign-in did not finish'] });
+  });
+
+  it('attaches no logs on a build that cannot file through the cloud, where the form shows none', async () => {
+    useReportStore.setState({ imageCapable: false });
+    openSetupReport();
+    await bridge.settle();
+    setReportDraft('stuck');
+
+    sendReport();
+
+    expect(bridge.submits[0]?.logs).toBeUndefined();
+  });
+
+  it('leaves the logs behind when another door opens the form next', async () => {
+    useReportStore.setState({ imageCapable: true });
+    openSetupReport();
+    await bridge.settle();
+    dismissReport();
+
+    openReport('menu', 'bug');
+    setReportDraft('something else');
+    sendReport();
+
+    expect(bridge.submits[0]?.entryPoint).toBe('menu');
+    expect(bridge.submits[0]?.logs).toBeUndefined();
   });
 });

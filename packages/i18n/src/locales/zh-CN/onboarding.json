@@ -269,5 +269,7 @@
   "onboarding.agentApps.does.alsoChanges": "还会修改 {file}，让 Onlook 的工具无需每次询问即可运行",
   "onboarding.agentApps.name.antigravity": "Antigravity",
   "onboarding.agentApps.does.signsIn": "然后自动让 {app} 登录 Onlook",
-  "onboarding.agentApps.does.opensBrowser": "该命令会打开浏览器标签页，让 {app} 自动登录 Onlook"
+  "onboarding.agentApps.does.opensBrowser": "该命令会打开浏览器标签页，让 {app} 自动登录 Onlook",
+  "onboarding.notWorking": "遇到问题？{link}",
+  "onboarding.notWorking.link": "向我们发送反馈。"
 }

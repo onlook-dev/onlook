@@ -67,6 +67,8 @@ let stderr: NodeJS.WriteStream = process.stderr;
 let stderrFailed = false;
 let lines: LogLine[] = [];
 let recording = false;
+const RECENT_KEPT = 1000;
+let recent: LogLine[] = [];
 // `logFile().append`, not `writeLine`: a line through `writeLine` joins the next batch and every batch after carries it.
 const exporter = createLogExporter({
   intervalMs: EXPORT_INTERVAL_MS,
@@ -227,6 +229,8 @@ export function writeLine(process: LogLine['process'], level: LogLevel, subsyste
       ...scrubFields(fields),
     };
     if (recording) lines.push(line);
+    recent.push(line);
+    if (recent.length > RECENT_KEPT * 2) recent = recent.slice(-RECENT_KEPT);
     logFile().append(`${JSON.stringify(line)}\n`);
     exporter.push(exportRecord(line));
     if (mirrorToStderr) process_stderr(humanLine(line));
@@ -274,6 +278,10 @@ export function flushLogSync(): void {
   file?.flushSync();
 }
 
+export function recentLines(): readonly LogLine[] {
+  return recent.slice(-RECENT_KEPT);
+}
+
 export function recordLinesForTesting(): void {
   recording = true;
   lines = [];
@@ -293,5 +301,6 @@ export function resetLogForTesting(): void {
   mirrorToStderr = false;
   lines = [];
   recording = false;
+  recent = [];
   exporter.dispose();
 }

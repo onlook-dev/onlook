@@ -4,8 +4,8 @@ import type { HarnessId, SetupEntryPoint } from '@studio/events';
 import { AgentAppsSection, HarnessTile, type AgentAppsSectionProps } from '@studio/onboarding-ui';
 import { Text } from '@astryxdesign/core/Text';
 import { t } from '@studio/i18n';
-import { markFor } from '@studio/onboarding-ui/state';
-import { OnboardingAccount, OnboardingDisplayHeading, OnboardingFooter, OnboardingHeading } from '../onboarding/OnboardingParts.js';
+import { markFor, type HarnessTileState } from '@studio/onboarding-ui/state';
+import { OnboardingAccount, OnboardingDisplayHeading, OnboardingFooter, OnboardingHeading, OnboardingNotWorking, type SetupProgress } from '../onboarding/OnboardingParts.js';
 import { OnboardingShell } from '../onboarding/OnboardingShell.js';
 import { canContinue, skipsDetectedSetup } from './gate.js';
 import { sendTelemetry } from '../canvas/telemetry.js';
@@ -27,6 +27,7 @@ interface ConnectFooterProps {
   hasBack?: boolean;
   onBack?: () => void;
   onSkip?: () => void;
+  onNotWorking?: () => void;
 }
 
 export interface ConnectStepViewProps extends ConnectFooterProps {
@@ -41,11 +42,18 @@ export interface ConnectStepViewProps extends ConnectFooterProps {
   agentApps?: Omit<AgentAppsSectionProps, 'title' | 'buttonLabel'>;
 }
 
+export function connectProgress(tiles: readonly HarnessTileState[]): SetupProgress {
+  const marks = tiles.map((tile) => ({ tile, mark: markFor(tile) }));
+  if (marks.some(({ mark }) => mark === 'attention')) return 'failed';
+  if (marks.some(({ tile, mark }) => tile.kind === 'harness' && tile.state !== 'idle' && mark !== 'connected')) return 'started';
+  return marks.some(({ mark }) => mark === 'connected') ? 'done' : 'clean';
+}
+
 function SectionLabel({ children }: { children: string }): React.JSX.Element {
   return <Text type="supporting" weight="medium" color="secondary">{children}</Text>;
 }
 
-export function ConnectStepView({ facts, isContinueEnabled: enabled, onTap, onContinue, hasBack = false, onBack, onSkip, aside, preferred, onMakePreferred, agentApps }: ConnectStepViewProps): React.JSX.Element {
+export function ConnectStepView({ facts, isContinueEnabled: enabled, onTap, onContinue, hasBack = false, onBack, onSkip, onNotWorking, aside, preferred, onMakePreferred, agentApps }: ConnectStepViewProps): React.JSX.Element {
   const strings = setupStrings().ui;
   const split = aside !== undefined;
   const claudeTile = claudeTileState(facts);
@@ -83,6 +91,7 @@ export function ConnectStepView({ facts, isContinueEnabled: enabled, onTap, onCo
             <HarnessTile tile={{ kind: 'coming-soon', id: 'other' }} strings={strings} glyphs={TILE_GLYPHS} layout={split ? 'row' : 'tile'} hasDivider={split} testId="onboarding-tile-coming-soon-other" />
           </HStack>
         )}
+        {onNotWorking === undefined ? null : <OnboardingNotWorking progress={connectProgress([claudeTile, codexTile])} onPress={onNotWorking} />}
       </VStack>
       <OnboardingFooter
         hasBack={hasBack}
@@ -103,7 +112,7 @@ export interface ConnectStepProps extends ConnectFooterProps {
   onOpenAgentApps?: (preferred?: HarnessId) => void;
 }
 
-export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, aside, onOpenAgentApps }: ConnectStepProps): React.JSX.Element {
+export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, onNotWorking, aside, onOpenAgentApps }: ConnectStepProps): React.JSX.Element {
   const claude = useAgentSetupStore((s) => s.claude);
   const claudeSettled = useAgentSetupStore((s) => s.claudeSettled);
   const codex = useAgentSetupStore((s) => s.codex);
@@ -164,6 +173,7 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
         {...(hasBack === undefined ? {} : { hasBack })}
         {...(onBack === undefined ? {} : { onBack })}
         {...(onSkip === undefined ? {} : { onSkip })}
+        {...(onNotWorking === undefined ? {} : { onNotWorking })}
         {...(agentApps === undefined ? {} : { agentApps })}
       />
       {open === null ? null : (

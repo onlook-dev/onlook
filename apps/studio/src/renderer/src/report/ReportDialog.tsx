@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '../overlay/Dialog.js';
 import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
@@ -13,11 +13,12 @@ import {
 import { AttachmentPill, ImagePreview } from '@studio/chat-ui';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { CloseIcon, WarningTriangleIcon } from '../icons/glyphs.js';
+import { CloseIcon, FileTextGlyph, WarningTriangleIcon } from '../icons/glyphs.js';
 import { t, type StringKey } from '@studio/i18n';
 import { ignoreRefusal } from '../refusal.js';
 import { pasteReportImage } from './paste.js';
 import {
+  attachedLogs,
   canSend,
   chooseReportImage,
   removeReportImage,
@@ -53,6 +54,8 @@ const REPORT_TESTIDS = {
   preview: 'report-image-preview',
   removeImage: 'report-remove-image',
   imageError: 'report-image-error',
+  logs: 'report-logs',
+  logsLines: 'report-logs-lines',
 } as const;
 
 /** The door names the form: the lane is chosen before it opens, so the form has no selector. */
@@ -94,6 +97,7 @@ export function ReportDialog(): React.JSX.Element {
   const imageError = useReportStore((s) => s.imageError);
   const imageBusy = useReportStore((s) => s.imageBusy);
   const sendError = useReportStore((s) => s.sendError);
+  const logs = useReportStore((s) => attachedLogs(s));
 
   useEffect(subscribeToReportOpen, []);
   const isOpen = status.kind !== 'closed';
@@ -112,6 +116,7 @@ export function ReportDialog(): React.JSX.Element {
       lane={lane}
       draft={draft}
       entryPoint={entryPoint}
+      {...(logs === undefined ? {} : { logs })}
       attachment={imageCapable ? { image, error: imageError, busy: imageBusy, sendError, onImage: chooseReportImage, onRemove: removeReportImage } : undefined}
       onDraftChange={setReportDraft}
       onSend={sendReport}
@@ -138,6 +143,7 @@ export interface ReportDialogViewProps {
   onCopy: (message: string) => void;
   /** Showroom only: renders without `showModal()` and its focus trap. */
   isInline?: boolean;
+  logs?: string[];
 }
 
 export function ReportDialogView({
@@ -152,11 +158,12 @@ export function ReportDialogView({
   onCopy,
   isInline,
   attachment,
+  logs,
 }: ReportDialogViewProps): React.JSX.Element {
   const payload = reportPayload({ status, lane, draft, entryPoint });
   // Once, not per consumer: the draft is up to REPORT_MESSAGE_MAX characters and this runs on every keystroke.
   // A rejected image attaches nothing, so its error line informs and never holds Send.
-  const isSendable = canSend(draft) && !attachment?.busy;
+  const isSendable = canSend(draft, logs !== undefined) && !attachment?.busy;
   return (
     <Dialog
       isOpen={status.kind !== 'closed'}
@@ -190,6 +197,7 @@ export function ReportDialogView({
                 onCopy={onCopy}
                 isInline={isInline}
                 attachment={attachment}
+                logs={logs}
               />
             </LayoutContent>
           }
@@ -222,9 +230,10 @@ interface BodyProps {
   onSend: () => void;
   onCopy: (message: string) => void;
   isInline?: boolean;
+  logs?: string[] | undefined;
 }
 
-function Body({ status, lane, draft, isSendable, onDraftChange, onSend, isInline, attachment }: BodyProps): React.JSX.Element {
+function Body({ status, lane, draft, isSendable, onDraftChange, onSend, isInline, attachment, logs }: BodyProps): React.JSX.Element {
   return (
     <ComposingBody
       refusal={status.kind === 'refused' ? status.reason : undefined}
@@ -236,6 +245,7 @@ function Body({ status, lane, draft, isSendable, onDraftChange, onSend, isInline
       onSend={onSend}
       isInline={isInline}
       attachment={attachment}
+      logs={logs}
     />
   );
 }
@@ -265,6 +275,7 @@ interface ComposingBodyProps {
   onDraftChange: (draft: string) => void;
   onSend: () => void;
   isInline?: boolean;
+  logs?: string[] | undefined;
 }
 
 function ComposingBody({
@@ -277,7 +288,11 @@ function ComposingBody({
   onSend,
   isInline,
   attachment,
+  logs,
 }: ComposingBodyProps): React.JSX.Element {
+  const [isLogsOpen, setLogsOpen] = useState(false);
+  const logsId = useId();
+  const hasPills = attachment?.image !== undefined || logs !== undefined;
   const isOverBound = charactersLeft(draft) < 0;
   const form = { hasPicker: attachment !== undefined, hasSendError: attachment?.sendError !== undefined };
   // A refusal line only reaches a form that has the picker, and the two together are what crowd the footer (ONL-2644).
@@ -307,17 +322,24 @@ function ComposingBody({
     >
       {/* With an image, the label is drawn here and the pill sits inside the box's top edge, as in the chat input. */}
       <VStack gap={2} className="report-message-group">
-      {attachment?.image !== undefined && <Text type="label" aria-hidden="true">{t('report.message.label')}</Text>}
-      <div className="report-message-box" {...(attachment?.image !== undefined ? { 'data-has-image': 'true' } : {})}>
-      {attachment?.image !== undefined && (
-        <div className="report-message-pill">
-          <ImagePill image={attachment.image} disabled={isSending} onRemove={attachment.onRemove} />
-        </div>
+      {hasPills && <Text type="label" aria-hidden="true">{t('report.message.label')}</Text>}
+      <div className="report-message-box" {...(hasPills ? { 'data-has-image': 'true' } : {})}>
+      {hasPills && (
+        <HStack gap={1} className="report-message-pill">
+          {attachment?.image !== undefined && <ImagePill image={attachment.image} disabled={isSending} onRemove={attachment.onRemove} />}
+          {logs !== undefined && (
+            <AttachmentPill state="unsubmitted" label={t('report.logs.label')} flushLeading maxWidth={240} testId={REPORT_TESTIDS.logs}
+              onActivate={() => setLogsOpen((open) => !open)} ariaExpanded={isLogsOpen} ariaControls={logsId}
+              leading={<HStack hAlign="center" vAlign="center" style={{ width: 'var(--studio-attachment-pill-height)', height: 'var(--studio-attachment-pill-height)' }}>
+                <Icon icon={FileTextGlyph} size="sm" color="inherit" />
+              </HStack>} />
+          )}
+        </HStack>
       )}
       {/* Dialog's own initial focus, not React's `autoFocus`; off inline, where no trap holds it. */}
       <TextArea
         label={t('report.message.label')}
-        isLabelHidden={attachment?.image !== undefined}
+        isLabelHidden={hasPills}
         value={draft}
         onChange={(value) => {
           onDraftChange(value);
@@ -339,6 +361,13 @@ function ComposingBody({
       />
       </div>
       </VStack>
+      {logs !== undefined && isLogsOpen && (
+        <section className="report-logs" id={logsId} aria-label={t('report.logs.label')}>
+          <pre className="report-logs-lines" data-testid={REPORT_TESTIDS.logsLines}>
+            {logs.map((line, index) => <span key={index} className="report-logs-line">{line}</span>)}
+          </pre>
+        </section>
+      )}
       <ErrorLine reason={refusal ?? attachment?.sendError ?? attachment?.error} />
     </VStack>
   );

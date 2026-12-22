@@ -5,7 +5,8 @@ import { AgentAppsPanel } from '../agent/AgentAppsPanel.js';
 import { useAgentSetupSurface, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
 import { hasAgentApp, useAgentAppsStore } from '../agent/agentApps.js';
 import { useFlag } from '../flags/store.js';
-import { OnboardingAccount, OnboardingDisplayHeading, OnboardingFooter } from './OnboardingParts.js';
+import { OnboardingAccount, OnboardingDisplayHeading, OnboardingFooter, OnboardingNotWorking } from './OnboardingParts.js';
+import { agentAppsProgress } from './notWorking.js';
 import { OnboardingShell } from './OnboardingShell.js';
 
 /** Focus-ring room on each side, added back to the width so the list's edges meet the footer's. */
@@ -42,6 +43,7 @@ function placeBlock(column: HTMLElement): void {
   const footer = shell?.querySelector('[data-testid="onboarding-footer"]');
   const heading = column.querySelector('[data-testid="onboarding-heading"]');
   const list = column.querySelector('[data-testid="agent-app-list"]');
+  const end = column.querySelector('[data-testid="onboarding-not-working"]') ?? list;
   const room = column.querySelector('.agent-apps-room [data-open]');
   if (!wordmark || !footer || !heading || !list) return;
   const box = column.getBoundingClientRect();
@@ -49,7 +51,7 @@ function placeBlock(column: HTMLElement): void {
   const space = box.bottom - RING_ROOM - innerTop;
   const growth = promptGrowth(room);
   const gapNow = Number.parseFloat(getComputedStyle(column).rowGap) || 0;
-  const bare = list.getBoundingClientRect().bottom - heading.getBoundingClientRect().top - promptGrowth(list.querySelector('[data-open="true"]')) - gapNow;
+  const bare = (end ?? list).getBoundingClientRect().bottom - heading.getBoundingClientRect().top - promptGrowth(list.querySelector('[data-open="true"]')) - gapNow;
   const isCompact = window.matchMedia(COMPACT).matches;
   const isTight = !isCompact && bare + GAP + growth > space;
   if (column.dataset['tight'] !== String(isTight)) column.dataset['tight'] = String(isTight);
@@ -103,14 +105,16 @@ export interface AgentAppsStepProps {
   aside?: React.ReactNode;
   onBack: () => void;
   onContinue: () => void;
+  onNotWorking?: () => void;
 }
 
 /** Centred like its neighbours where the open prompt still fits below, else top-anchored and scrolling on its own. */
-export function AgentAppsStep({ aside, onBack, onContinue }: AgentAppsStepProps): React.JSX.Element {
+export function AgentAppsStep({ aside, onBack, onContinue, onNotWorking }: AgentAppsStepProps): React.JSX.Element {
   useAgentSetupSurface('onboarding');
   const isCloudOn = useFlag('cloudMcp');
   const hasApp = useAgentAppsStore((state) => hasAgentApp({ ...state, isCloudOn }));
   const isServerMissing = useServerMissing();
+  const progress = useAgentAppsStore((state) => agentAppsProgress({ ...state, isCloudOn }));
   const column = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = column.current;
@@ -133,12 +137,19 @@ export function AgentAppsStep({ aside, onBack, onContinue }: AgentAppsStepProps)
       mark();
     });
     opened.observe(node, { subtree: true, attributes: true, attributeFilter: ['data-open'] });
+    const joined = new MutationObserver((changes) => {
+      for (const change of changes) for (const child of change.addedNodes) if (child instanceof Element) sized.observe(child);
+      placeBlock(node);
+      mark();
+    });
+    joined.observe(node, { childList: true });
     node.addEventListener('scroll', mark, { passive: true });
     placeBlock(node);
     mark();
     return () => {
       sized.disconnect();
       opened.disconnect();
+      joined.disconnect();
       node.removeEventListener('scroll', mark);
     };
   }, []);
@@ -148,6 +159,7 @@ export function AgentAppsStep({ aside, onBack, onContinue }: AgentAppsStepProps)
       <VStack ref={column} gap={8} align="start" className="agent-apps-column" style={{ position: 'relative', width: `calc(100% + ${RING_ROOM * 2}px)`, flex: 1, minHeight: 0, overflowY: 'auto', padding: RING_ROOM, paddingTop: `calc(${String(RING_ROOM)}px + var(${DROP}, 0px))`, marginInline: -RING_ROOM, marginTop: 'var(--spacing-5)', marginBottom: 'var(--spacing-4)' }}>
         <OnboardingDisplayHeading title="onboarding.agentApps.heading" />
         <AgentAppsPanel density="onboarding" />
+        {onNotWorking === undefined ? null : <OnboardingNotWorking progress={progress} onPress={onNotWorking} />}
         {isServerMissing ? null : <PromptRoom />}
       </VStack>
       <OnboardingFooter hasBack onBack={onBack} isContinueEnabled={hasApp || isServerMissing} onContinue={onContinue} />

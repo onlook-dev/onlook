@@ -51,9 +51,10 @@ export interface OnboardingFlowProps {
   onSkipToProjects?: () => void;
   /** The picture behind the agent app on "Try it". */
   tryItScene?: React.ReactNode;
+  onNotWorking?: () => void;
 }
 
-export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resumeHarness, onOpenExisting, onAgentAppReady, onSkipToProjects, tryItScene }: OnboardingFlowProps): React.JSX.Element {
+export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resumeHarness, onOpenExisting, onAgentAppReady, onSkipToProjects, tryItScene, onNotWorking }: OnboardingFlowProps): React.JSX.Element {
   const asksSurvey = capable('survey');
   const first: Step = asksSurvey ? startAt ?? 'role' : startAt === undefined || startAt === 'role' || startAt === 'found' ? 'agent' : startAt;
   // The checks run from here, behind the agents screen, so a quiet machine is never waited on; off they do not run, and the refresh is what knows it (ONL-3111).
@@ -194,6 +195,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
       aside={aside}
       {...(asksSurvey ? { hasBack: true, onBack: () => { setStep('found'); } } : {})}
       entryPoint="onboarding"
+      {...(onNotWorking === undefined ? {} : { onNotWorking })}
       onContinue={(preferred) => {
         reportPassed('agent');
         continueToImport(preferred);
@@ -208,6 +210,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     <AgentAppsStep
       aside={aside}
       onBack={() => { setStep('agent'); }}
+      {...(onNotWorking === undefined ? {} : { onNotWorking })}
       onContinue={() => {
         reportPassed('agent-apps');
         continueToImport(preferredHarness.current);

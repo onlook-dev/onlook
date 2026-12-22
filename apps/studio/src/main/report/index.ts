@@ -6,6 +6,7 @@ import { readIdentity } from '../identity/store.js';
 import { captureDurable, correlation, type DurableOutcome } from '../telemetry/index.js';
 import { composeReport, type ReportProperties } from './payload.js';
 import { reportProvider } from './provider.js';
+import { setupLogs } from './setup-logs.js';
 import { electronImageOps } from '../canvas/thumbnail/compose.js';
 import { requireStudioTabSender } from '../tabs/sender.js';
 import { everyRenderer } from '../window/host.js';
@@ -75,6 +76,7 @@ async function submit(request: unknown, deps: ReportDeps, agent?: AgentReportFac
   if (taken >= REPORTS_PER_LAUNCH || (spaced && lastTakenAt !== undefined && now - lastTakenAt < MIN_REPORT_INTERVAL_MS)) {
     return { kind: 'refused', reason: 'too-many' };
   }
+  if (composed.logs !== undefined && provider === undefined) return { kind: 'refused', reason: 'malformed' };
   let image: ReportImage | undefined;
   if (submitted.image !== undefined) {
     if (provider === undefined) return { kind: 'refused', reason: 'malformed' };
@@ -98,7 +100,8 @@ async function submit(request: unknown, deps: ReportDeps, agent?: AgentReportFac
       const context = deps.context?.();
       if (context === undefined) throw new Error('report context unavailable');
       const result = await provider({ ...context, lane: composed.properties.lane, entryPoint: composed.properties.entry_point,
-        message: composed.properties.message, ...(image === undefined ? {} : { image }), ...(agent === undefined ? {} : { agent }) });
+        message: composed.properties.message, ...(image === undefined ? {} : { image }), ...(composed.logs === undefined ? {} : { logs: composed.logs }),
+        ...(agent === undefined ? {} : { agent }) });
       if (typeof result?.identifier !== 'string' || result.identifier.length === 0 || typeof result.url !== 'string'
         || !URL.canParse(result.url) || new URL(result.url).protocol !== 'https:') {
         throw new ReportSubmissionError('delivery-unknown');
@@ -132,6 +135,10 @@ export function registerReportHandlers(): void {
   handle(IPC_INVOKE.reportCapability, async (event) => {
     requireStudioTabSender(event, everyRenderer());
     return (await reportProvider()) !== undefined;
+  });
+  handle(IPC_INVOKE.reportSetupLogs, (event) => {
+    requireStudioTabSender(event, everyRenderer());
+    return setupLogs();
   });
   handle(IPC_INVOKE.reportSubmit, (event, request: unknown): Promise<ReportSubmitOutcome> => {
     requireStudioTabSender(event, everyRenderer());

@@ -2,11 +2,15 @@ import { accountSlot } from '../cloud/slot.js';
 import { Button } from '@astryxdesign/core/Button';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
 
 import { t } from '@studio/i18n';
 import type { StringKey } from '@studio/i18n';
 import { oneLine } from '@studio/i18n/lines';
+import { sentenceParts } from '@studio/chat-ui';
+import { useNotWorkingShown, type SetupProgress } from './notWorking.js';
+import './OnboardingParts.css';
 
 // The design's leading; Astryx emits it at no theme setting, and a theme change moves every heading.
 const DESIGN_LEADING = 1.4;
@@ -60,6 +64,22 @@ export function OnboardingDisplayHeading({ title, subtitle, isHero = false }: On
         </Text>
       )}
     </VStack>
+  );
+}
+
+export type { SetupProgress };
+
+export function OnboardingNotWorking({ progress, onPress }: { progress: SetupProgress; onPress: () => void }): React.JSX.Element | null {
+  const isShown = useNotWorkingShown(progress);
+  if (!isShown) return null;
+  return (
+    <Text type="supporting" color="secondary" data-testid="onboarding-not-working">
+      {sentenceParts(t('onboarding.notWorking'), ['link']).map((part, index) => ('text' in part ? part.text : (
+        <Link key={index} type="supporting" color="primary" hasUnderline={false} onClick={onPress} className="onboarding-not-working" data-testid="onboarding-send-feedback">
+          {t('onboarding.notWorking.link')}
+        </Link>
+      )))}
+    </Text>
   );
 }
 

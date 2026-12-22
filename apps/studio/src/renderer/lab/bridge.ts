@@ -395,6 +395,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
 
   reportSubmit: async () => ({ kind: 'queued' as const }),
   reportCapability: async () => false,
+  reportSetupLogs: async () => [],
 };
 
 window.studio = { ...inertMethods(), ...answers };
