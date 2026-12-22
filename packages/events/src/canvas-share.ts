@@ -12,6 +12,15 @@ export type ShareSnapshot =
 
 export type ShareCommand = 'share' | 'recheck' | 'cancel' | 'retry' | 'dismiss' | 'update' | 'stop' | 'share-again';
 
+/** What one Copy link gesture reached. The link itself never crosses: main writes the clipboard (ONL-3776). */
+export type ShareCopyAnswer =
+  | { outcome: 'copied'; published: boolean }
+  | { outcome: 'needs-review'; findings: readonly ShareFinding[] }
+  | { outcome: 'signed-out' }
+  | { outcome: 'disabled' }
+  | { outcome: 'failed'; issue: ShareIssue }
+  | { outcome: 'refused' };
+
 export interface CanvasShareView {
   requestId: string;
   nodeId: string;

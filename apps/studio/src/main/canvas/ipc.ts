@@ -7,11 +7,12 @@ import { installFrameMirror } from './mirror.js';
 import { primeThumbnailIndex } from './thumbnail/store.js';
 import { projectThumbnailUrl, setCanvasSnapshotProvider } from './thumbnail/index.js';
 import { host, snapshotOf, canvasPagedSnapshotFor, setCanvasCurrentPage } from './host.js';
-import { registerCanvasShareHandlers } from './share-ipc.js';
+import { registerCanvasShareCopyHandler, registerCanvasShareHandlers } from './share-ipc.js';
 import { captureCanvasPage } from './share-source.js';
 
 export function registerCanvasHandlers(): void {
   registerCanvasShareHandlers();
+  registerCanvasShareCopyHandler();
   installFrameMirror();
   onArtifactContentChanged((sampleId) => host.sampleChanged(sampleId));
   setCanvasSnapshotProvider(canvasPagedSnapshotFor);

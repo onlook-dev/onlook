@@ -20,6 +20,7 @@ import { OpenExternalIcon, ReloadIcon, ShareAudienceIcon, ShareChatIcon, ShareLi
 import { useCanvasStore } from '../store.js';
 import { createShareController, pollWhileVisible, shareView, SHARE_POLL_MS, type SharePress, type ShareNotice } from './shareMachine.js';
 import { shareMemory, shareSessionIdentity } from './shareMemory.js';
+import { shareHandoffMemory } from './shareHandoff.js';
 import './sharePanel.css';
 
 export function useCanvasShareEnabled(): boolean {
@@ -188,7 +189,7 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
   const latest = useLatestRef({ onViewChat, onFixDone, submitFix, docId, session });
   const [controller] = useState(() => createShareController({
     key: () => ({ docId: latest.current.docId, nodeId, session: latest.current.session }),
-    memory: shareMemory,
+    memory: shareHandoffMemory(shareMemory),
     runner: {
       requestId: () => crypto.randomUUID(),
       open: request => studio().canvasShare(request),

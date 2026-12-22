@@ -47,6 +47,7 @@
   "canvas.share.copy": "リンクをコピー",
   "canvas.share.open": "リンクを開く",
   "canvas.share.copied": "コピーしました",
+  "canvas.share.copyWorking": "リンクを準備しています",
   "canvas.share.update": "リンクを更新",
   "canvas.share.retry": "再試行",
   "canvas.share.stop": "共有を停止",

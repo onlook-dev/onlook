@@ -1,47 +1,42 @@
 import { clipboard } from 'electron';
-import { IPC_EMIT, IPC_INVOKE, shareCommands, shareLink, type CanvasShareView, type ShareLink, type ShareSnapshot } from '@studio/events';
+import { IPC_EMIT, IPC_INVOKE, shareCommands, shareLink, type CanvasShareView, type ShareCopyAnswer, type ShareSnapshot } from '@studio/events';
 import { handle } from '../ipc/bridge.js';
 import { senderProject } from '../ipc/project-scope.js';
 import { canvasSharing, onCanvasSharingChanged } from '../cloud/share.js';
+import { capture } from '../telemetry/index.js';
 import type { CanvasShareSession, CanvasShareSource } from '../cloud/share-contract.js';
 import { snapshotOf } from './host.js';
+import { createCanvasShare, createShareCopy } from './share.js';
+import { safeSnapshot } from './share-link.js';
 import { canvasShareSource } from './share-source.js';
 
 type Operation = { phase: 'opening' } | { phase: 'ready'; session: CanvasShareSession; source: CanvasShareSource };
 type SignIn = { phase: 'idle' } | { phase: 'waiting' | 'authenticating'; signal: AbortSignal; settle(ok: boolean): void; nextEpoch?: number };
 type ShareRun = { requestId: string; project: string; epoch: number; close(): void; retire(): void; operation: Operation; signIn: SignIn };
 
-function safeLink(link: ShareLink | undefined): ShareLink | undefined {
-  if (link === undefined) return undefined;
-  try {
-    const url = new URL(link.url);
-    if (url.protocol === 'https:' && !url.username && !url.password) return { url: url.href, publishedRevision: link.publishedRevision };
-  } catch { return undefined; }
-  return undefined;
-}
+/** Copy link, which holds no run of its own: the panel's `runs` map is out of this function's reach on purpose (ONL-3776). */
+export function registerCanvasShareCopyHandler(): void {
+  const copy = createShareCopy({
+    offered: () => canvasSharing(true) !== undefined,
+    signedIn: () => canvasSharing() !== undefined,
+    copy: (link) => { clipboard.writeText(link.url); },
+    record: (answer) => { capture('canvas_share_copy_result', { outcome: answer.outcome, published: answer.outcome === 'copied' && answer.published }); },
+  });
 
-function safeSnapshot(snapshot: ShareSnapshot): ShareSnapshot {
-  switch (snapshot.phase) {
-    case 'shared': {
-      const link = safeLink(snapshot);
-      if (!link) break;
-      return { phase: 'shared', ...link, ...(snapshot.issue ? { issue: snapshot.issue } : {}) };
-    }
-    case 'updating': {
-      const live = safeLink(snapshot.live);
-      if (!live) break;
-      return { phase: snapshot.phase, live };
-    }
-    case 'needs-review': {
-      const live = safeLink(snapshot.live);
-      return { phase: snapshot.phase, findings: snapshot.findings.filter(finding =>
-        finding === 'machine-path' || finding === 'local-address' || finding === 'credential-like' || finding === 'visible-frame-data'), ...(live ? { live } : {}) };
-    }
-    case 'failed': return { phase: snapshot.phase, issue: snapshot.issue };
-    case 'disabled': return { phase: snapshot.phase, reason: 'disabled-by-onlook' };
-    default: return { phase: snapshot.phase };
-  }
-  return { phase: 'failed', issue: 'publish' };
+  handle(IPC_INVOKE.canvasShareCopy, (project, request, { sender }) => {
+    const owns = (): boolean => !sender.isDestroyed() && senderProject(sender.id)?.root === project.root;
+    const prepare = createCanvasShare({
+      available: canvasSharing,
+      snapshot: snapshotOf,
+      source: (root, docId, node, signal) => canvasShareSource(sender, root, docId, node, signal),
+    });
+    return copy({
+      senderId: sender.id,
+      nodeId: request?.nodeId,
+      owns,
+      prepare: (signal, current) => prepare(project.root, request?.nodeId, signal, current),
+    });
+  }, (): ShareCopyAnswer => ({ outcome: 'refused' }));
 }
 
 export function registerCanvasShareHandlers(): void {

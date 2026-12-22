@@ -817,6 +817,11 @@ export interface TelemetryEventMap {
     outcome: 'saved' | 'cancelled' | 'refused';
     count: number;
   };
+  /** One Copy link gesture from a canvas menu. Nothing from the item rides: an outcome and whether it had to publish (ONL-3776). */
+  canvas_share_copy_result: {
+    outcome: import('@studio/events').ShareCopyAnswer['outcome'];
+    published: boolean;
+  };
   artifact_export_panel_opened: Forwarded<'artifact_export_panel_opened'>;
   artifact_export_batch: Forwarded<'artifact_export_batch'>;
   artifact_edited: {
