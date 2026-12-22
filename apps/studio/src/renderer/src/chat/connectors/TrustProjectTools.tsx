@@ -6,6 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import type { AgentConnector, ProjectConnectorDefinition } from '@studio/events';
 import { t } from '@studio/i18n';
 import { Dialog } from '../../overlay/Dialog.js';
+import { PathText } from './pathText.js';
 import { projectDefinition } from './projectDefinition.js';
 import './connectors.css';
 
@@ -62,7 +63,7 @@ export function TrustProjectTools({ isOpen, isInline, project, tools, changedSin
                       {tool.name}
                       {tool.project.change !== undefined && <span className="chat-project-trust-tag" data-change={tool.project.change}>{t(tool.project.change === 'new' ? 'chat.connectors.trust.new' : 'chat.connectors.trust.changed')}</span>}
                     </span>
-                    <span className="chat-project-trust-runs" data-testid="chat-project-trust-runs" dir="ltr">{runs(tool.project)}</span>
+                    <span className="chat-project-trust-runs" data-testid="chat-project-trust-runs" dir="ltr"><PathText text={runs(tool.project)} /></span>
                   </li>
                 ))}
               </ul>

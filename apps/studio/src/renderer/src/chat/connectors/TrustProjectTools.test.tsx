@@ -52,6 +52,17 @@ describe('trust project tools sheet', () => {
     } finally { await act(async () => given.root.unmount()); }
   });
 
+  it('gives the command its own line and breaks it after a path separator', async () => {
+    const command = ['node', 'tools/design-system/palette/server/palette-server.cjs', '--theme=violet'] as [string, ...string[]];
+    const given = await sheet({ tools: [tool('palette-tools', command)] });
+    try {
+      const line = given.container.querySelector('[data-testid="chat-project-trust-runs"]')!;
+      expect(line.textContent).toBe(command.join(' '));
+      expect(line.previousElementSibling?.getAttribute('data-testid')).toBe('chat-project-trust-name');
+      expect(line.querySelectorAll('wbr').length).toBeGreaterThan(5);
+    } finally { await act(async () => given.root.unmount()); }
+  });
+
   it('answers trust or refusal from its two buttons', async () => {
     const given = await sheet();
     try {

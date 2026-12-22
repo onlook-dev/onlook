@@ -149,7 +149,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  max-height: 180px;
+  max-height: 220px;
   overflow: auto;
   border: 0.5px solid var(--color-border);
   border-radius: var(--radius-container);
@@ -157,9 +157,9 @@
 
 .chat-project-trust-tool {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--spacing-3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-0-5);
   padding: var(--spacing-1-5) var(--spacing-2);
 }
 
@@ -186,13 +186,13 @@
 
 /* The whole command stays reachable: an edit hidden past the end is an edit nobody approved (ONL-3563). */
 .chat-project-trust-runs {
+  width: 100%;
   min-width: 0;
-  max-width: 60%;
   color: var(--color-text-gray);
   font-family: var(--font-family-code);
   font-size: var(--text-supporting-size);
   line-height: var(--text-supporting-leading);
-  text-align: end;
+  text-align: start;
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
 }

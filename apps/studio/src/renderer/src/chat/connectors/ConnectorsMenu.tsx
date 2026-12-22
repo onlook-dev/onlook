@@ -13,6 +13,7 @@ import { MENU_PANEL } from '../../menu/surface.js';
 import { MenuHeading } from '../../menu/composerMenuRow.js';
 import { ConnectorMark } from './marks.js';
 import { connectorRows } from './model.js';
+import { PathText } from './pathText.js';
 import { useExpandMotion } from './useExpandMotion.js';
 import { projectDefinition, projectDetailsTransition } from './projectDefinition.js';
 import './connectors.css';
@@ -73,10 +74,6 @@ function Status({ server, maxWidth, compact = false, needsAttention = false }: {
 function Handoff({ server }: { server?: AgentConnector }): React.JSX.Element | null {
   if (server?.managedExternally !== true || server.state !== 'awaiting-sign-in') return null;
   return <div role="status" data-testid="chat-connectors-handoff" style={{ ...DETAIL_TEXT, margin: '0 var(--spacing-2) var(--spacing-1-5)', color: GRAY }}>{t('chat.connectors.handoff', { connector: rowName(server) })}</div>;
-}
-
-function PathText({ text }: { text: string }): React.JSX.Element {
-  return <>{text.split(/(\s+)/u).map((word, index) => /^\s+$/u.test(word) ? <Fragment key={index}>{word}</Fragment> : <span className="chat-project-connector-word" key={index}>{word.split(/(?<=[/\\])/u).map((part, partIndex) => <Fragment key={partIndex}>{part}<wbr /></Fragment>)}</span>)}</>;
 }
 
 function ProjectDefinitionBlock({ label, text, testId }: { label: StringKey; text: string; testId: string }): React.JSX.Element {
