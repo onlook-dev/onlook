@@ -333,6 +333,20 @@ test('a takedown that never answers reverts at its deadline to the last confirme
   run.stop();
 });
 
+test('a press back on that outlived its deadline still shares again when the takedown lands', async () => {
+  jest.useFakeTimers();
+  const run = harness();
+  run.emit(LIVE);
+  void pressed(run.controller, 'stop');
+  void pressed(run.controller, 'resume');
+  jest.advanceTimersByTime(SHARE_STOP_DEADLINE_MS);
+  expect(shareView(run.controller.getSnapshot()).snapshot).toEqual(LIVE);
+  run.sent.length = 0;
+  run.emit({ phase: 'taken-down' });
+  expect(run.sent.map((call) => call.command)).toEqual(['share-again']);
+  run.stop();
+});
+
 test('the still-shared notice clears on its own', async () => {
   jest.useFakeTimers();
   const run = harness();

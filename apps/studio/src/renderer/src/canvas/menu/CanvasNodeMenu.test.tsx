@@ -8,7 +8,7 @@ import { seedCapabilities } from '../../capabilities.js';
 import { installBridge } from '../../testing/bridge.js';
 
 import { useExportPanel } from '../sample/exportPanelState.js';
-import { forgetShareHandoff, takeShareHandoff } from '../sample/shareHandoff.js';
+import { forgetShareHandoff, peekShareHandoff } from '../sample/shareHandoff.js';
 import { useCanvasStore } from '../store.js';
 import { CanvasNodeMenu } from './CanvasNodeMenu.js';
 
@@ -102,11 +102,23 @@ it('opens the Share panel carrying the reason when publishing stopped for review
     await act(async () => openMenu(trigger));
     const row = items().find((item) => item.textContent?.trim() === 'Copy link');
     await act(async () => { (row as HTMLElement | undefined)?.click(); });
-    expect(toasted).toEqual(['Preparing the link']);
+    expect(toasted).toEqual(['Preparing the link', 'Couldn’t copy the link']);
     expect(useExportPanel.getState().isOpen).toBe(true);
     expect(useCanvasStore.getState().selectedNodeIds).toEqual([NODE_ID]);
-    expect(takeShareHandoff({ docId: DOC_ID, nodeId: NODE_ID })).toEqual({ phase: 'needs-review', findings: ['machine-path'] });
+    expect(peekShareHandoff({ docId: DOC_ID, nodeId: NODE_ID })).toEqual({ phase: 'needs-review', findings: ['machine-path'] });
   }, { kind: 'sample', copy: async () => ({ outcome: 'needs-review', findings: ['machine-path'] }) });
+});
+
+it('says the link did not copy when the gesture has no panel to offer', async () => {
+  for (const copy of [async () => ({ outcome: 'refused' }) as ShareCopyAnswer, () => Promise.reject(new Error('no bridge'))]) {
+    await sharing(async (trigger) => {
+      await act(async () => openMenu(trigger));
+      const row = items().find((item) => item.textContent?.trim() === 'Copy link');
+      await act(async () => { (row as HTMLElement | undefined)?.click(); });
+      expect(toasted).toEqual(['Preparing the link', 'Couldn’t copy the link']);
+      expect(useExportPanel.getState().isOpen).toBe(false);
+    }, { kind: 'sample', copy });
+  }
 });
 
 async function mounted(run: (trigger: Element) => Promise<void>, kind: 'browser' | 'sample' = 'browser'): Promise<void> {

@@ -61,6 +61,12 @@ it('answers the link of an item already live without publishing for it', async (
   expect(test.commands).toEqual([]);
 });
 
+it('publishes again for an item whose link was taken down', async () => {
+  const test = fixture({ start: { phase: 'taken-down' } });
+  expect(await (await test.prepare('sample'))?.()).toEqual({ outcome: 'shared', link: { url: LIVE.url, publishedRevision: 'revision' }, published: true });
+  expect(test.commands).toEqual(['share-again']);
+});
+
 it('keeps only the findings the catalog has words for', async () => {
   const test = fixture({ start: { phase: 'needs-review', findings: ['machine-path', 'nonsense' as never] } });
   expect(await (await test.prepare('sample'))?.()).toEqual({ outcome: 'needs-review', findings: ['machine-path'] });

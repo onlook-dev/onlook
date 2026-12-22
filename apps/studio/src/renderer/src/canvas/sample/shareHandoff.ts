@@ -17,13 +17,19 @@ export function rememberShareHandoff(target: ShareHandoffTarget, snapshot: Share
   held = { target, snapshot, until: now + SHARE_HANDOFF_FOR_MS };
 }
 
-export function takeShareHandoff(target: ShareHandoffTarget, now = Date.now()): ShareSnapshot | undefined {
+/** Read without consuming: React calls a state initializer more than once per mount, and each must see the seed (ONL-3776). */
+export function peekShareHandoff(target: ShareHandoffTarget, now = Date.now()): ShareSnapshot | undefined {
   const seed = held;
   if (seed === undefined) return undefined;
-  const live = now < seed.until;
-  if (live && (seed.target.docId !== target.docId || seed.target.nodeId !== target.nodeId)) return undefined;
-  held = undefined;
-  return live ? seed.snapshot : undefined;
+  if (now >= seed.until) {
+    held = undefined;
+    return undefined;
+  }
+  return seed.target.docId === target.docId && seed.target.nodeId === target.nodeId ? seed.snapshot : undefined;
+}
+
+export function forgetShareHandoffFor(target: ShareHandoffTarget): void {
+  if (held !== undefined && held.target.docId === target.docId && held.target.nodeId === target.nodeId) held = undefined;
 }
 
 export function forgetShareHandoff(): void {
@@ -32,7 +38,7 @@ export function forgetShareHandoff(): void {
 
 /** The panel's first snapshot: the reason the gesture that opened it already has, else what it confirmed before (ONL-3776). */
 export function shareHandoffMemory(memory: ShareMemory): ShareMemory {
-  return { ...memory, peek: (key) => takeShareHandoff(key) ?? memory.peek(key) };
+  return { ...memory, peek: (key) => peekShareHandoff(key) ?? memory.peek(key) };
 }
 
 export function shareRemedySnapshot(answer: ShareCopyAnswer): ShareSnapshot | undefined {

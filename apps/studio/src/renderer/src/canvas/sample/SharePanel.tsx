@@ -21,7 +21,7 @@ import { OpenExternalIcon, ReloadIcon, ShareAudienceIcon, ShareChatIcon, ShareLi
 import { useCanvasStore } from '../store.js';
 import { createShareController, pollWhileVisible, shareUrlCopies, shareUrlDragged, shareView, SHARE_POLL_MS, type SharePress, type ShareNotice, type ShareUrlPress } from './shareMachine.js';
 import { shareMemory, shareSessionIdentity } from './shareMemory.js';
-import { shareHandoffMemory } from './shareHandoff.js';
+import { forgetShareHandoffFor, shareHandoffMemory } from './shareHandoff.js';
 import './sharePanel.css';
 
 export function useCanvasShareEnabled(): boolean {
@@ -80,40 +80,42 @@ export function shareUrlStyle(overflows: boolean): React.CSSProperties {
   return overflows ? { ...ONE_LINE, ...FADE } : ONE_LINE;
 }
 
-export function ShareLink({ url, interactive, copy }: { url: string; interactive: boolean; copy(): void }): React.JSX.Element {
+export function ShareLink({ url, interactive, copy }: { url: string; interactive: boolean; copy?: (() => void) | undefined }): React.JSX.Element {
   const shown = url.slice('https://'.length);
   const [line, overflows] = useOverflows<HTMLElement>(shown);
   const press = useRef<ShareUrlPress | null>(null);
   // The line stays text to a screen reader, which reads the URL out; the Copy link button is the named control (ONL-3776).
-  const gesture = !interactive ? {} : {
+  const gesture = copy === undefined ? {} : {
     onPointerDown: (event: React.PointerEvent) => { press.current = { x: event.clientX, y: event.clientY, dragged: false }; },
     onPointerMove: (event: React.PointerEvent) => {
       const held = press.current;
       if (held !== null) held.dragged = shareUrlDragged(held, { x: event.clientX, y: event.clientY });
     },
-    onClick: () => {
+    onClick: (event: React.MouseEvent) => {
       const held = press.current;
       press.current = null;
       const selection = document.getSelection();
-      if (shareUrlCopies(held, selection !== null && !selection.isCollapsed)) copy();
+      if (event.detail <= 1 && shareUrlCopies(held, selection !== null && !selection.isCollapsed)) copy();
     },
   };
   return <div className="canvas-share-link">
     <Text ref={line} display="block" size="sm" color="secondary" data-testid="canvas-share-url" {...gesture}
-      className={interactive ? 'canvas-share-link-text studio-selectable canvas-share-link-copies' : 'canvas-share-link-text studio-selectable'}
+      className={copy === undefined ? 'canvas-share-link-text studio-selectable' : 'canvas-share-link-text studio-selectable canvas-share-link-copies'}
       style={shareUrlStyle(overflows)}>{shown}</Text>
     <IconButton label={t('canvas.share.open')} size="sm" variant="ghost" isDisabled={!interactive} className="canvas-share-open"
       icon={<Icon icon={OpenExternalIcon} size="sm" color="inherit" />} onClick={() => { window.open(url, '_blank', 'noopener'); }} />
   </div>;
 }
 
-export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pending, copied, fixing = false, detailsInitiallyOpen = false, interactive = true, stopping = false, notice = null, command, fix, viewChat = fix }: {
+export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pending, copied, copies = true, fixing = false, detailsInitiallyOpen = false, interactive = true, stopping = false, turningOn = false, notice = null, command, fix, viewChat = fix }: {
   isFrame?: boolean;
   snapshot: ShareSnapshot | undefined; outOfDate: boolean; pending: boolean; copied: boolean; command(value: SharePress): void;
+  copies?: boolean;
   fixing?: boolean;
   detailsInitiallyOpen?: boolean;
   interactive?: boolean;
   stopping?: boolean;
+  turningOn?: boolean;
   notice?: ShareNotice | null;
   fix(): void;
   viewChat?(): void;
@@ -121,10 +123,11 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
   const [detailsOpen, setDetailsOpen] = useState(detailsInitiallyOpen);
   const issue = snapshot !== undefined && (snapshot.phase === 'failed' || snapshot.phase === 'shared') ? snapshot.issue : undefined;
   const toggle = snapshot === undefined ? undefined : shareCommands(snapshot.phase).find(value => value === 'share' || value === 'share-again' || value === 'stop' || value === 'cancel' || value === 'dismiss');
-  const checked = snapshot !== undefined && snapshot.phase !== 'not-shared' && snapshot.phase !== 'taking-down' && snapshot.phase !== 'taken-down' && snapshot.phase !== 'disabled';
+  const checked = turningOn || (snapshot !== undefined && snapshot.phase !== 'not-shared' && snapshot.phase !== 'taking-down' && snapshot.phase !== 'taken-down' && snapshot.phase !== 'disabled');
   const moving = snapshot?.phase === 'checking' || snapshot?.phase === 'publishing' || snapshot?.phase === 'updating';
   const link = snapshot === undefined ? undefined : shareLink(snapshot);
   const usable = interactive && !pending;
+  const copyable = interactive && copies;
   const reviewing = snapshot?.phase === 'needs-review' && snapshot.findings.length > 0 ? snapshot.findings : undefined;
   const stillShared = notice === 'still-shared' || issue === 'stop';
   const status = !interactive || snapshot === undefined ? t('canvas.share.checking') : fixing ? t('canvas.share.fixing')
@@ -137,7 +140,7 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
   const retry: ShareCommand | undefined = snapshot?.phase === 'failed' ? 'retry'
     : snapshot?.phase === 'shared' && issue !== undefined ? issue === 'stop' ? 'stop' : 'update' : undefined;
   const details = !fixing && (reviewing !== undefined || (issue !== undefined && issue !== 'stop'));
-  const copy = link && <Button size="sm" icon={<Icon icon={ShareLinkIcon} size="sm" color="inherit" />} variant={snapshot?.phase === 'shared' && !outOfDate && issue === undefined ? 'primary' : 'secondary'} label={t(copied ? 'canvas.share.copied' : 'canvas.share.copy')} isDisabled={!interactive} onClick={() => command('copy')} />;
+  const copy = link && <Button size="sm" icon={<Icon icon={ShareLinkIcon} size="sm" color="inherit" />} variant={snapshot?.phase === 'shared' && !outOfDate && issue === undefined ? 'primary' : 'secondary'} label={t(copied ? 'canvas.share.copied' : 'canvas.share.copy')} isDisabled={!copyable} onClick={() => command('copy')} />;
   const announcement = snapshot === undefined || snapshot.phase === 'taking-down' ? ''
     : snapshot.phase === 'disabled' ? t('canvas.share.disabledReason') : status;
   const showFrameNote = isFrame && snapshot !== undefined && !checked && snapshot.phase !== 'disabled';
@@ -160,7 +163,7 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
     <ShareBody card>
       <div className="canvas-share-url">
         <AnimatePresence initial={false} mode="popLayout">
-        {link ? <ShareFade key={link.url}><ShareLink url={link.url} interactive={interactive} copy={() => command('copy-url')} /></ShareFade>
+        {link ? <ShareFade key={link.url}><ShareLink url={link.url} interactive={interactive} copy={copyable ? () => command('copy-url') : undefined} /></ShareFade>
           : moving ? <ShareFade key="progress"><span aria-hidden="true" className="canvas-share-progress" /></ShareFade>
           : stillShared ? null : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
         </AnimatePresence>
@@ -225,6 +228,8 @@ export function SharePanel({ nodeId, isFrame, onViewChat, onFixDone, submitFix }
   const machine = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const view = shareView(machine);
   useEffect(() => controller.start(), [controller]);
+  /** The seed is read, not consumed, so the panel it was left for drops it once that panel is the one on screen (ONL-3776). */
+  useEffect(() => { forgetShareHandoffFor({ docId: latest.current.docId, nodeId }); }, [latest, nodeId]);
 
   const superseded = machine.phase === 'superseded';
   useEffect(() => {

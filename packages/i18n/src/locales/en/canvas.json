@@ -48,6 +48,7 @@
   "canvas.share.open": "Open link",
   "canvas.share.copied": "Copied",
   "canvas.share.copyWorking": "Preparing the link",
+  "canvas.share.copyFailed": "Couldn’t copy the link",
   "canvas.share.update": "Update",
   "canvas.share.retry": "Try again",
   "canvas.share.stop": "Stop sharing",

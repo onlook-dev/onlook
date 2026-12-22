@@ -114,7 +114,7 @@ function moveToPage(selection: CanvasMenuSelection, pageId: CanvasPageId): void 
   );
 }
 
-/** Both of the gesture's toasts carry this, so "Copied" replaces "Preparing the link" rather than stacking beside it (ONL-3776). */
+/** Every toast of the gesture carries this, so each outcome replaces "Preparing the link" rather than stacking beside it (ONL-3776). */
 const COPY_TOAST = 'canvas-share-copy';
 
 /** The gesture outlives the menu it was chosen from, so its progress and outcome go to the toast lane (ONL-3776). */
@@ -125,13 +125,16 @@ function useShareCopyGesture(): (nodeId: CanvasNodeId) => void {
     if (working.current) return;
     working.current = true;
     const docId = useCanvasStore.getState().doc?.docId ?? '';
+    const settle = (key: 'canvas.share.copied' | 'canvas.share.copyFailed'): void => {
+      working.current = false;
+      showToast({ body: t(key), type: key === 'canvas.share.copied' ? 'info' : 'error', uniqueID: COPY_TOAST });
+    };
     showToast({ body: t('canvas.share.copyWorking'), type: 'info', uniqueID: COPY_TOAST });
     void studio().canvasShareCopy({ nodeId }).then((answer) => {
-      working.current = false;
-      if (answer.outcome === 'copied') showToast({ body: t('canvas.share.copied'), type: 'info', uniqueID: COPY_TOAST });
-      else openShareRemedy(answer, { docId, nodeId });
+      settle(answer.outcome === 'copied' ? 'canvas.share.copied' : 'canvas.share.copyFailed');
+      openShareRemedy(answer, { docId, nodeId });
     }, (error: unknown) => {
-      working.current = false;
+      settle('canvas.share.copyFailed');
       ignoreRefusal('canvas-share', 'copy link')(error);
     });
   };

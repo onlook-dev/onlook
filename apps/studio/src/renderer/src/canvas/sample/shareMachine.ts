@@ -40,6 +40,8 @@ interface ShareBase {
   copied: number;
   staleRevision: string | null;
   fix: ShareFixState;
+  /** A press back on that outlived its takedown, so the share is still owed once the real outcome lands (ONL-3776). */
+  intent: 'on' | null;
 }
 
 export type ShareState = ShareBase & (
@@ -67,12 +69,12 @@ type ShareEvent =
   | { type: 'fix-ended' };
 
 function shareInitialState(nodeId: string, requestId: string, remembered?: ShareSnapshot): ShareState {
-  const rest = { nodeId, requestId, owner: 0, sending: null, copied: 0, staleRevision: null, fix: { phase: 'idle' as const } };
+  const rest = { nodeId, requestId, owner: 0, sending: null, copied: 0, staleRevision: null, fix: { phase: 'idle' as const }, intent: null };
   return remembered === undefined ? { ...rest, phase: 'resolving' } : { ...rest, phase: 'remembered', snapshot: remembered };
 }
 
 function base(state: ShareState): ShareBase {
-  return { nodeId: state.nodeId, requestId: state.requestId, owner: state.owner, sending: state.sending, copied: state.copied, staleRevision: state.staleRevision, fix: state.fix };
+  return { nodeId: state.nodeId, requestId: state.requestId, owner: state.owner, sending: state.sending, copied: state.copied, staleRevision: state.staleRevision, fix: state.fix, intent: state.intent };
 }
 
 function sent(command: ShareSend): ShareCommand | 'copy' {
@@ -92,19 +94,20 @@ function keepLink(snapshot: ShareSnapshot, held: ShareSnapshot | undefined): Sha
 
 function settleStop(state: ShareState & { phase: 'stopping' }, snapshot: ShareSnapshot): ShareState {
   const gone = snapshot.phase === 'taken-down' || snapshot.phase === 'disabled' || snapshot.phase === 'not-shared';
-  return { ...base(state), sending: null, phase: 'settled', snapshot: keepLink(snapshot, state.confirmed), notice: gone || state.desired ? null : 'still-shared' };
+  return { ...base(state), sending: null, intent: state.desired ? 'on' : null, phase: 'settled', snapshot: keepLink(snapshot, state.confirmed), notice: gone || state.desired ? null : 'still-shared' };
 }
 
 function shareReducer(state: ShareState, event: ShareEvent): ShareState {
   switch (event.type) {
     case 'reopened':
-      return { ...base(state), requestId: event.requestId, owner: state.owner + 1, sending: null, copied: 0, staleRevision: null, fix: { phase: 'idle' }, phase: 'resolving' };
+      return { ...base(state), requestId: event.requestId, owner: state.owner + 1, sending: null, copied: 0, staleRevision: null, intent: null, fix: { phase: 'idle' }, phase: 'resolving' };
     case 'retired':
-      return { ...base(state), sending: null, copied: 0, fix: { phase: 'idle' }, phase: 'superseded' };
+      return { ...base(state), sending: null, copied: 0, intent: null, fix: { phase: 'idle' }, phase: 'superseded' };
     case 'resolved': {
       if (state.phase !== 'resolving' && state.phase !== 'remembered') return state;
       if (event.view === null) return { ...base(state), phase: 'settled', snapshot: { phase: 'failed', issue: 'publish' }, notice: null };
-      return event.view.requestId !== state.requestId ? state : { ...base(state), phase: 'settled', snapshot: event.view.snapshot, notice: null };
+      const seed = state.phase === 'remembered' ? state.snapshot : undefined;
+      return event.view.requestId !== state.requestId ? state : { ...base(state), phase: 'settled', snapshot: keepLink(event.view.snapshot, seed), notice: null };
     }
     case 'emitted': {
       if (event.view.requestId !== state.requestId || state.phase === 'superseded') return state;
@@ -119,7 +122,7 @@ function shareReducer(state: ShareState, event: ShareEvent): ShareState {
       if (state.phase !== 'settled' || (state.sending !== null && event.command !== 'cancel')) return state;
       const allowed = allows(state.snapshot, event.command);
       if (!allowed && sent(event.command) !== 'copy') return state;
-      return { ...state, owner: state.owner + 1, copied: 0, sending: { command: event.command, allowed } };
+      return { ...state, owner: state.owner + 1, copied: 0, intent: null, sending: { command: event.command, allowed } };
     }
     case 'answered': {
       if (event.owner !== state.owner) return state;
@@ -167,6 +170,10 @@ export interface ShareView {
   outOfDate: boolean;
   notice: ShareNotice | null;
   fixing: boolean;
+  /** A share the run has not answered yet still reads as on, so the switch does not snap back under the press (ONL-3776). */
+  turningOn: boolean;
+  /** Only a settled panel with nothing in flight takes a copy press, so the controls that send one go with it (ONL-3776). */
+  copies: boolean;
 }
 
 export function shareView(state: ShareState): ShareView {
@@ -182,6 +189,8 @@ export function shareView(state: ShareState): ShareView {
     outOfDate: snapshot?.phase === 'shared' && snapshot.publishedRevision === state.staleRevision,
     notice: state.phase === 'settled' ? state.notice : null,
     fixing: state.fix.phase === 'fixing',
+    turningOn: state.sending !== null && state.sending.allowed && (state.sending.command === 'share' || state.sending.command === 'share-again'),
+    copies: state.phase === 'settled' && state.sending === null,
   };
 }
 
@@ -205,8 +214,7 @@ export function pollWhileVisible(read: () => void, every: number): () => void {
   };
 }
 
-function heldShareCommand(state: ShareState, snapshot: ShareSnapshot): ShareCommand | undefined {
-  if (state.phase !== 'stopping' || !state.desired) return undefined;
+function heldShareCommand(snapshot: ShareSnapshot): ShareCommand | undefined {
   if (snapshot.phase === 'taken-down') return 'share-again';
   return snapshot.phase === 'not-shared' ? 'share' : undefined;
 }
@@ -242,6 +250,7 @@ export function createShareController({ key, memory, runner, fixPrompt, onFixDon
   const store = createStore<ShareState>()(() => shareInitialState(key().nodeId, runner.requestId(), memory.peek(key())));
   const timers: Partial<Record<'copied' | 'notice' | 'deadline', ReturnType<typeof setTimeout>>> = {};
   let running = false;
+  let opening = 0;
   let reading = false;
 
   const drop = (name: 'copied' | 'notice' | 'deadline'): void => {
@@ -274,23 +283,24 @@ export function createShareController({ key, memory, runner, fixPrompt, onFixDon
     const after = store.getState();
     if (after === before) return;
     schedule(before, after);
-    if (before.phase !== 'stopping' || after.phase !== 'settled') return;
-    const held = heldShareCommand(before, after.snapshot);
+    if (after.phase !== 'settled' || after.intent !== 'on') return;
+    const held = heldShareCommand(after.snapshot);
     if (held !== undefined) void command(held);
   }
 
-  function remember(snapshot: ShareSnapshot): void {
+  function remember(): void {
     const state = store.getState();
-    if (state.phase === 'settled' && state.snapshot === snapshot) memory.confirm(key(), snapshot);
+    if (state.phase === 'settled') memory.confirm(key(), state.snapshot);
   }
 
   function openRun(): void {
+    const token = ++opening;
     const requestId = store.getState().requestId;
-    const current = (): boolean => running && store.getState().requestId === requestId;
+    const current = (): boolean => running && opening === token && store.getState().requestId === requestId;
     void runner.open({ nodeId: key().nodeId, requestId }).then((view) => {
       if (!current()) return;
       dispatch({ type: 'resolved', view });
-      if (view !== null) remember(view.snapshot);
+      if (view !== null) remember();
     }, () => {
       if (current()) dispatch({ type: 'resolved', view: null });
     });
@@ -404,7 +414,7 @@ export function createShareController({ key, memory, runner, fixPrompt, onFixDon
           return;
         }
         dispatch({ type: 'emitted', view });
-        remember(view.snapshot);
+        remember();
       });
       const offAgent = runner.onAgentEvent(watchFix);
       openRun();

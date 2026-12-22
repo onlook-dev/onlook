@@ -18,6 +18,7 @@ const noop = (): void => {};
 function surface(over: {
   snapshot?: ShareSnapshot | undefined; outOfDate?: boolean; pending?: boolean; copied?: boolean;
   interactive?: boolean; stopping?: boolean; notice?: ShareNotice | null; fixing?: boolean; isFrame?: boolean; detailsInitiallyOpen?: boolean;
+  copies?: boolean; turningOn?: boolean;
 }): HTMLElement {
   const host = document.createElement('div');
   host.innerHTML = renderToStaticMarkup(<SharePanelSurface snapshot={undefined} outOfDate={false} pending={false} copied={false} command={noop} fix={noop} {...over} />);
@@ -232,15 +233,15 @@ function measurable(collapsed: boolean): () => void {
   };
 }
 
-async function pressing(gesture: (url: HTMLElement) => void, over: { interactive?: boolean; collapsed?: boolean } = {}): Promise<number> {
-  const { interactive = true, collapsed = true } = over;
+async function pressing(gesture: (url: HTMLElement) => void, over: { copyable?: boolean; collapsed?: boolean } = {}): Promise<number> {
+  const { copyable = true, collapsed = true } = over;
   const restore = measurable(collapsed);
   let copies = 0;
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<ShareLink url={LINK.url} interactive={interactive} copy={() => { copies += 1; }} />));
+    await act(async () => root.render(<ShareLink url={LINK.url} interactive copy={copyable ? () => { copies += 1; } : undefined} />));
     await act(async () => gesture(line(host)));
     return copies;
   } finally {
@@ -315,11 +316,28 @@ test('a click with no press behind it copies nothing', async () => {
   expect(await pressing((url) => { url.dispatchEvent(pointer('click', at)); })).toBe(0);
 });
 
-test('the link line copies nothing while the panel is still checking', async () => {
+test('the link line copies nothing when the panel would not take the press', async () => {
   expect(await pressing((url) => {
     url.dispatchEvent(pointer('pointerdown', at));
     url.dispatchEvent(pointer('click', at));
-  }, { interactive: false })).toBe(0);
+  }, { copyable: false })).toBe(0);
+});
+
+test('both copy controls go quiet while a takedown the user turned back on is still running', async () => {
+  const over = { snapshot: LIVE, stopping: true, pending: true, copies: false } as const;
+  expect(control(surface(over), t('canvas.share.copy'))?.disabled).toBe(true);
+  expect(line(surface(over)).className).not.toContain('canvas-share-link-copies');
+  expect(await pressing2(over, (host) => {
+    const url = line(host);
+    url.dispatchEvent(pointer('pointerdown', at));
+    url.dispatchEvent(pointer('click', at));
+  })).toEqual([]);
+});
+
+test('the switch reads on under a press the run has not answered yet', () => {
+  expect(toggle(surface({ snapshot: { phase: 'not-shared' }, turningOn: true })).checked).toBe(true);
+  expect(toggle(surface({ snapshot: { phase: 'taken-down' }, turningOn: true })).checked).toBe(true);
+  expect(toggle(surface({ snapshot: { phase: 'not-shared' } })).checked).toBe(false);
 });
 
 test('the copy control carries the chain-link-3 glyph', () => {

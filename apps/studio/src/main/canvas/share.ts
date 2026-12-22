@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { shareCommands } from '@studio/events';
 import type { CanvasSnapshot, ShareCopyAnswer, ShareFinding, ShareIssue, ShareLink, ShareSnapshot } from '@studio/events';
 import type { OnlookClient } from '../cloud/client.js';
 import type { CanvasNode } from '@studio/events';
@@ -63,8 +64,9 @@ export function createCanvasShare(deps: {
         if (!source) return REFUSED;
         const session = await availability.share({ kind, projectId: doc.docId, docId: doc.docId, nodeId }, signal, source);
         if (!current()) return REFUSED;
-        const published = session.snapshot().phase === 'not-shared';
-        if (published) await session.command('share');
+        const start = shareCommands(session.snapshot().phase).find((value) => value === 'share' || value === 'share-again');
+        const published = start !== undefined;
+        if (start !== undefined) await session.command(start);
         return current() === undefined ? REFUSED : answerOf(session.snapshot(), published);
       } catch {
         return { outcome: 'failed', issue: 'publish' };

@@ -26,7 +26,7 @@ function Panel({ snapshot, details = false, changed = false, fixing = false, fra
   return <div style={{ position: 'relative', width: 307, height: 378, overflow: 'hidden' }}>
     <ExportPanelSurface targets={[]} formats={[]} allowed={IMAGE_FORMATS} isExporting={false} refusal={null} savedName={null} unexportable={null} onExport={noop} onClose={noop}
       share={<SharePanelSurface snapshot={snapshot} isFrame={frame} detailsInitiallyOpen={details} outOfDate={changed} pending={stopping} copied={false} fixing={fixing}
-        interactive={!unconfirmed} stopping={stopping} notice={notice} command={noop} fix={noop} />} />
+        copies={!stopping} interactive={!unconfirmed} stopping={stopping} notice={notice} command={noop} fix={noop} />} />
   </div>;
 }
 

@@ -12,7 +12,8 @@ import {
   rememberShareHandoff,
   shareHandoffMemory,
   shareRemedySnapshot,
-  takeShareHandoff,
+  forgetShareHandoffFor,
+  peekShareHandoff,
 } from './shareHandoff.js';
 
 const LIVE: ShareSnapshot = { phase: 'shared', url: 'https://example.test/s/one', publishedRevision: 'r1' };
@@ -23,19 +24,27 @@ afterEach(() => {
   forgetShareHandoff();
 });
 
-it('hands its snapshot to the node and document it was left for, once', () => {
+it('hands its snapshot to the node and document it was left for, as often as that panel reads it', () => {
   rememberShareHandoff(TARGET, REVIEW);
-  expect(takeShareHandoff(TARGET)).toEqual(REVIEW);
-  expect(takeShareHandoff(TARGET)).toBeUndefined();
+  expect(peekShareHandoff(TARGET)).toEqual(REVIEW);
+  expect(peekShareHandoff(TARGET)).toEqual(REVIEW);
+  forgetShareHandoffFor(TARGET);
+  expect(peekShareHandoff(TARGET)).toBeUndefined();
+});
+
+it('keeps a seed a different node drops', () => {
+  rememberShareHandoff(TARGET, REVIEW);
+  forgetShareHandoffFor({ docId: 'doc', nodeId: 'other' });
+  expect(peekShareHandoff(TARGET)).toEqual(REVIEW);
 });
 
 it('hands nothing to another node, another document, or a reader that came too late', () => {
   rememberShareHandoff(TARGET, REVIEW);
-  expect(takeShareHandoff({ docId: 'doc', nodeId: 'other' })).toBeUndefined();
+  expect(peekShareHandoff({ docId: 'doc', nodeId: 'other' })).toBeUndefined();
   rememberShareHandoff(TARGET, REVIEW);
-  expect(takeShareHandoff({ docId: 'other', nodeId: 'node' })).toBeUndefined();
+  expect(peekShareHandoff({ docId: 'other', nodeId: 'node' })).toBeUndefined();
   rememberShareHandoff(TARGET, REVIEW, 0);
-  expect(takeShareHandoff(TARGET, SHARE_HANDOFF_FOR_MS + 1)).toBeUndefined();
+  expect(peekShareHandoff(TARGET, SHARE_HANDOFF_FOR_MS + 1)).toBeUndefined();
 });
 
 it('reads the seed first and the confirmed memory after', () => {
@@ -44,6 +53,7 @@ it('reads the seed first and the confirmed memory after', () => {
   memory.confirm(key, LIVE);
   rememberShareHandoff(TARGET, REVIEW);
   expect(memory.peek(key)).toEqual(REVIEW);
+  forgetShareHandoffFor(TARGET);
   expect(memory.peek(key)).toEqual(LIVE);
 });
 
@@ -75,14 +85,14 @@ function panelOpening(run: () => void): { selected: readonly string[]; isOpen: b
 it('reselects the node and opens its panel carrying the review reason', () => {
   const opened = panelOpening(() => { openShareRemedy({ outcome: 'needs-review', findings: ['machine-path'] }, TARGET); });
   expect(opened).toEqual({ selected: ['node'], isOpen: true });
-  expect(takeShareHandoff(TARGET)).toEqual(REVIEW);
+  expect(peekShareHandoff(TARGET)).toEqual(REVIEW);
 });
 
 it('opens the panel for a signed-out account with nothing seeded', () => {
   rememberShareHandoff(TARGET, LIVE);
   const opened = panelOpening(() => { openShareRemedy({ outcome: 'signed-out' }, TARGET); });
   expect(opened).toEqual({ selected: ['node'], isOpen: true });
-  expect(takeShareHandoff(TARGET)).toBeUndefined();
+  expect(peekShareHandoff(TARGET)).toBeUndefined();
 });
 
 it('leaves the selection and the panel alone when the link was copied or the gesture refused', () => {
@@ -93,6 +103,6 @@ it('leaves the selection and the panel alone when the link was copied or the ges
 
 it('leaves a live seed alone when another node reads first', () => {
   rememberShareHandoff({ docId: 'doc', nodeId: 'wanted' }, { phase: 'disabled', reason: 'disabled-by-onlook' });
-  expect(takeShareHandoff({ docId: 'doc', nodeId: 'other' })).toBeUndefined();
-  expect(takeShareHandoff({ docId: 'doc', nodeId: 'wanted' })).toEqual({ phase: 'disabled', reason: 'disabled-by-onlook' });
+  expect(peekShareHandoff({ docId: 'doc', nodeId: 'other' })).toBeUndefined();
+  expect(peekShareHandoff({ docId: 'doc', nodeId: 'wanted' })).toEqual({ phase: 'disabled', reason: 'disabled-by-onlook' });
 });
