@@ -2,7 +2,7 @@ import type { ArtifactId, CanvasDoc, CanvasNode, CanvasNodeId, CanvasPageId, Tex
 import { nodesOnPage } from '@studio/events';
 import { finite } from '../document.js';
 
-const CARD_THUMBNAIL_SLOT = { width: 273, height: 140 } as const;
+export const CARD_THUMBNAIL_SLOT = { width: 273, height: 140 } as const;
 
 const LONG_EDGE_PX = 1024;
 

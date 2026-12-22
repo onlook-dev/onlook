@@ -1,4 +1,8 @@
 import type { PreviewAction, PreviewState } from '@studio/events';
+import type { Rect } from '../window/bounds.js';
+
+/** A drag reports itself even when the drop point fell outside every work area and left no bounds (ONL-3777). */
+export interface Drop { at?: Rect; by: 'drag' }
 
 export interface PreviewSurface {
   readonly senderId: number;
@@ -7,7 +11,8 @@ export interface PreviewSurface {
   state(): PreviewState;
   show(): void;
   hide(): void;
-  detach(): void;
+  /** Where the new window goes; centred without one. */
+  detach(drop?: Drop): void;
   attach(): void;
   focus(): void;
   layout(): void;

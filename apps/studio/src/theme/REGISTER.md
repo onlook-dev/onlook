@@ -871,6 +871,7 @@ product (`styles.css`).
 | Text selection inside those surfaces | **FILLED** | `none` | A row is pressed, never read off. |
 | A line inside one that is read off | **FILLED** | `menu-selectable` opts back into `text` | The account menu's signed-in email is not a row, and a person copies it. The opt-in keeps the default honest instead of carving an exception into the rule. |
 | What the rule covers | **FILLED** | `[role='menu']`, `[role='listbox']`, `.astryx-dropdown-menu`, `.menu-surface` | Role first, so a new menu or picker is covered the day it is written. `menu-surface` is the opt-in for a menu-like popover with neither role; the Add codebase popover (`role="dialog"`) takes it in ONL-3182. A modal dialog is outside it: its body is reading material. |
+| Cursor and dimming over a spent Preview toolbar arrow (ONL-3777) | **FILLED** | `default` (the arrow), full opacity, `--color-icon-disabled` ink | A control with nothing to step to is not an error, so it never shows the not-allowed cursor. The band's own spent arrows already dim by swapping the icon to this token at full opacity, and the Canvas Screen draws both pairs at once, so the library's half-opacity fade would make "greyed" mean two things in one window. |
 
 ## 28. Component overrides: banners, the chat panel and controls
 
@@ -892,3 +893,4 @@ product. Each row is a `components` entry in the theme.
 | Menu item focus | **FILLED** | `:focus` paints nothing; `:focus-visible` and `:hover` take the hover wash and `--color-on-dark` ink | The library focuses the first item when a menu opens, so a plain `:focus` rule paints a selection the user did not make. |
 | `Kbd` | **FILLED** | no bottom border; the cap is its fill alone | The library's 2px `--color-border-emphasized` key edge is the brightest line on a menu panel, and a 1px one still reads as a stray underline. |
 | Tooltip type and inset | **FILLED** | `--text-supporting-size`, the inset one spacing step tighter, `--radius-element` | A tooltip carries two or three words; core's default sets it in body-sized type. The margin and the max width are §16. |
+| Preview address field ground (ONL-3777) | **FILLED** | one `--color-background-muted` ground at rest and under the pointer; the focus ring is unchanged | The text cursor already says the field is editable, so a second hover signal only makes the toolbar restless. Focus still paints, because that marks where typing lands. |

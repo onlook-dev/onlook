@@ -26,6 +26,11 @@ export class TabBook {
   readonly previews = new Map<string, PreviewRecord>();
   private seq = 0;
 
+  /** Only an attached Preview is in the strip and is a place the band's arrows step through (ONL-3777). */
+  attachedPreviews(): PreviewRecord[] {
+    return [...this.previews.values()].filter(record => record.surface.placement === 'attached');
+  }
+
   /** Read before anything this window does can reach the record (ONL-2208). */
   readonly saved: WindowRecord | undefined;
 

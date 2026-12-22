@@ -74,9 +74,9 @@ export function frameClip(rect: Rect, viewport: Viewport): Rect {
 }
 
 /** No selector pictures the frame itself, anchored at its top left. */
-export function wholeFrameClip(viewport: Viewport): Rect {
-  const width = Math.min(viewport.width, viewport.height * tileAspect);
-  return { x: 0, y: 0, width, height: width / tileAspect };
+export function wholeFrameClip(viewport: Viewport, aspect = tileAspect): Rect {
+  const width = Math.min(viewport.width, viewport.height * aspect);
+  return { x: 0, y: 0, width, height: width / aspect };
 }
 
 /** `inView` is the page's own verdict, the rule a read marks lines by, so the two never disagree (ONL-2977). */

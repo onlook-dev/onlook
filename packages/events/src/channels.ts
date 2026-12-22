@@ -362,6 +362,8 @@ export const CHANNELS = {
   send: {
     previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },
     previewMenu: { name: 'preview:menu', from: CHROME, request: fields<{ tabId: string }>()('tabId'), chrome: 'previewMenu' },
+    /** A chip dragged out of the band and released; main reads the drop point from the cursor itself (ONL-3777). */
+    previewTearOff: { name: 'preview:tearOff', from: CHROME, request: fields<{ tabId: string }>()('tabId'), chrome: 'previewTearOff' },
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
     uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },

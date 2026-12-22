@@ -47,6 +47,21 @@ export function chooseBounds(saved: Rect | undefined, displays: readonly Rect[])
   return reachable ? saved : undefined;
 }
 
+/** Clamped, unlike a restored window: a drop point is a position the designer chose by hand, so the window stays whole on the display they dropped it on (ONL-3777). */
+export function boundsAtDrop(point: { x: number; y: number }, size: { width: number; height: number }, workAreas: readonly Rect[]): Rect | undefined {
+  const area = workAreas.find((candidate) =>
+    point.x >= candidate.x && point.x < candidate.x + candidate.width && point.y >= candidate.y && point.y < candidate.y + candidate.height);
+  if (area === undefined) return undefined;
+  const width = Math.min(size.width, area.width);
+  const height = Math.min(size.height, area.height);
+  return {
+    x: Math.min(Math.max(point.x, area.x), area.x + area.width - width),
+    y: Math.min(Math.max(point.y, area.y), area.y + area.height - height),
+    width,
+    height,
+  };
+}
+
 export function restoreWindowOptions(displays: readonly Rect[]): Rect | typeof DEFAULT_SIZE {
   return chooseBounds(domain.read().bounds, displays) ?? DEFAULT_SIZE;
 }

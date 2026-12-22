@@ -50,6 +50,18 @@ it('disables unavailable history and sends each toolbar press once without a tim
     expect(actions).toEqual([{ kind: 'reload' }, { kind: 'detach' }]); });
 });
 
+it('keeps the spent arrows disabled and gains history without a sheet hover rule on the address', async () => {
+  await mount();
+  const spent = [...container!.querySelectorAll('button')];
+  expect([spent[0]?.disabled, spent[1]?.disabled]).toEqual([true, true]);
+  await act(async () => { root!.render(<Preview state={{ ...STATE, canGoBack: true, canGoForward: true }} onAction={() => undefined} />); });
+  const live = [...container!.querySelectorAll('button')];
+  expect([live[0]?.disabled, live[1]?.disabled]).toEqual([false, false]);
+  const sheet = await Bun.file(new URL('./preview.css', import.meta.url)).text();
+  expect(sheet).not.toContain('.preview-address:hover');
+  expect(sheet).toMatch(/@layer app \{[^}]*\.preview-toolbar button:disabled \{[^}]*cursor: default/);
+});
+
 it('shows a recoverable error and offers return to tab in a detached window', async () => {
   const { actions } = await mount({ ...STATE, placement: 'detached', phase: 'failed' });
   expect(container!.querySelector('[role="alert"]')).not.toBeNull();

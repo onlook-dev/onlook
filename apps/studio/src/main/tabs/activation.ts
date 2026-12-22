@@ -13,7 +13,7 @@ import type { TabViewPool } from './view-pool.js';
 import type { TabWindow } from './window.js';
 import { noteAgentBroughtTab, notePersonSwitchedTab } from './signals.js';
 import type { PreviewAction } from '@studio/events';
-import type { PreviewRecord, PreviewSurface } from './preview-state.js';
+import type { Drop, PreviewRecord, PreviewSurface } from './preview-state.js';
 
 export type Selection = { kind: 'tab'; id: string } | { kind: 'preview'; id: string };
 export interface SelectionOwner {
@@ -96,13 +96,14 @@ export class TabActivation {
     for (const record of this.book.previews.values()) if (this.book.tabById(record.sourceId)?.workspacePath === undefined) this.closePreview(record.id);
   }
 
-  actOnPreview(id: string, action: PreviewAction): void {
+  /** `drop` is a parameter because `PreviewAction` crosses IPC from the renderer, which carries no coordinates (ONL-3777). */
+  actOnPreview(id: string, action: PreviewAction, drop?: Drop): void {
     const record = this.book.previews.get(id);
     if (record === undefined || typeof action !== 'object' || action === null) return;
     if (action.kind === 'close') { this.closePreview(id); return; }
     if (action.kind === 'detach') {
       if (record.surface.placement === 'detached') return;
-      record.surface.detach();
+      record.surface.detach(drop);
       this.leavePreview(record);
     } else if (action.kind === 'attach') {
       if (record.surface.placement === 'attached') return;

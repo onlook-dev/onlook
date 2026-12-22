@@ -6,11 +6,13 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
 import { tabShortcutGlyph } from '../../shortcuts/glyphs.js';
+import { useLatestRef } from '../../useLatestRef.js';
 
 import { PlusIcon } from '../../icons/glyphs.js';
 import { t } from '@studio/i18n';
 import { Tab, type StudioTab } from './Tab.js';
 import { useTabDrag } from './useTabDrag.js';
+import { usePreviewTearOff } from './usePreviewTearOff.js';
 import { useSlideOnReorder } from './useSlideOnReorder.js';
 import { useStripHover } from './useStripHover.js';
 import { resumeExpansion, suspendExpansion, useChromeExpansion } from '../expansion.js';
@@ -52,6 +54,8 @@ export interface TabStripProps {
   isChordHintHeld?: boolean;
   /** `toIndex` counts the tabs this strip was given; main maps it onto its own order (ONL-2364). */
   onReorder?: (tabId: string, toIndex: number) => void;
+  /** A Preview chip dragged out of the band and released, which carries no drop point: main reads the pointer itself (ONL-3777). */
+  onPreviewTearOff?: (tabId: string) => void;
   /** The band quiets its own controls; the strip cannot reach them (ONL-2364). */
   onDragActive?: (isActive: boolean) => void;
   /** The `+`'s own hover layer reports here, so the band grows to hold it. No tab opens one. */
@@ -83,6 +87,12 @@ export function previewTab(state: {
   if (hoveredId === undefined || state.isBlocked || !state.tabs.has(hoveredId)) return undefined;
   if (hoveredId === state.editingId || hoveredId === state.pressedId) return undefined;
   return hoveredId;
+}
+
+/** A Preview's card carries a picture of its page, which nothing else holds once the chip is gone (ONL-3777). */
+export function forgetClosedCards(cache: Map<string, TabPreview>, ids: readonly string[]): void {
+  const open = new Set(ids);
+  for (const id of cache.keys()) if (!open.has(id)) cache.delete(id);
 }
 
 const HOVER_HREF = 'studio-tab-strip-hover';
@@ -174,6 +184,7 @@ export function TabStrip({
   editingTabId,
   isChordHintHeld = false,
   onReorder,
+  onPreviewTearOff,
   onDragActive,
   onTabTooltipOpenChange,
   onPreview,
@@ -201,6 +212,7 @@ export function TabStrip({
     const order = tabs.filter(tab => tab.id !== tabId);
     onReorder?.(tabId, order.slice(0, toIndex).filter(tab => !tab.isPreview).length);
   });
+  const tearOff = usePreviewTearOff(ids, activeTabId, onPreviewTearOff);
   const byId = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab])), [tabs]);
   const shown = useMemo(() => {
     const ordered = drag.order.flatMap((id) => { const tab = byId.get(id); return tab ? [tab] : []; });
@@ -264,13 +276,20 @@ export function TabStrip({
     pressedId,
     isBlocked: isDragActive || isNewMenuOpen,
   });
-  // Warmed ahead of any hover, so the first card paints with its image.
+  // Warmed ahead of any hover, so the first card paints with its image. A Preview's picture rides as its own
+  // bytes, so it is asked for once until the chip leaves the strip; the hover below still refetches it.
+  const openIds = useLatestRef(ids);
+  const previewIds = useMemo(() => new Set(tabs.filter((tab) => tab.isPreview === true).map((tab) => tab.id)), [tabs]);
   useEffect(() => {
+    forgetClosedCards(previewCache.current, ids);
     if (onPreview === undefined) return;
     for (const id of ids) {
-      void onPreview(id).then((preview) => previewCache.current.set(id, preview), () => undefined);
+      if (previewIds.has(id) && previewCache.current.has(id)) continue;
+      void onPreview(id).then((preview) => {
+        if (openIds.current.includes(id)) previewCache.current.set(id, preview);
+      }, () => undefined);
     }
-  }, [ids, activeTabId, onPreview]);
+  }, [ids, activeTabId, onPreview, openIds, previewIds]);
   useEffect(() => {
     if (previewTarget === undefined) {
       setShownPreview(undefined);
@@ -289,13 +308,13 @@ export function TabStrip({
     void grown.then(() => { if (isCurrent) place(cached ?? {}); });
     const requested = onPreview?.(previewTarget) ?? Promise.resolve({});
     void Promise.all([requested.catch(() => cached ?? {}), grown]).then(([fresh]) => {
-      previewCache.current.set(previewTarget, fresh);
+      if (openIds.current.includes(previewTarget)) previewCache.current.set(previewTarget, fresh);
       if (isCurrent) place(fresh);
     }, () => undefined);
     return () => {
       isCurrent = false;
     };
-  }, [previewTarget, onPreview, previewExpansion]);
+  }, [previewTarget, onPreview, previewExpansion, openIds]);
   const previewName = shownPreview === undefined ? undefined : byId.get(shownPreview.tabId)?.name;
 
   useLayoutEffect(() => {
@@ -371,10 +390,11 @@ export function TabStrip({
             isHovered={tab.id === hoveredId}
             isEditing={tab.id === editingId}
             dragOffset={drag.draggingId === tab.id ? drag.offset : 0}
-            isDragging={drag.draggingId === tab.id}
-            onDragBegin={tab.isPreview ? undefined : (event) => {
+            isDragging={drag.draggingId === tab.id || tearOff.armedId === tab.id}
+            onDragBegin={(event) => {
               setPressedId(tab.id);
-              begin(tab.id, event);
+              if (tab.isPreview === true) tearOff.begin(tab.id, event);
+              else begin(tab.id, event);
             }}
             {...(isChordHintHeld && chordFor(index) !== undefined ? { chord: chordFor(index) } : {})}
             onSelect={() => {
