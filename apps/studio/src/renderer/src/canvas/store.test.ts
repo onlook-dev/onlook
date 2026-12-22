@@ -2381,7 +2381,7 @@ describe('the picking mode', () => {
 
     useCanvasStore.getState().setPicking(true);
     useCanvasStore.getState().addElementSelection(evidence('picked-a'), 'a', false);
-    // The artifact picker deselects the node it picked inside, so the measure has no selection to read.
+    // Either picker deselects on the pick, so the measure has no selection to read.
     useCanvasStore.getState().deselectFrames();
     expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
     expect(armedNodeId(useCanvasStore.getState())).toBe('a');
@@ -2393,6 +2393,17 @@ describe('the picking mode', () => {
     useCanvasStore.getState().deselectFrames();
     useCanvasStore.getState().clearElementSelections('escape');
     expect(armedNodeId(useCanvasStore.getState())).toBeNull();
+  });
+
+  it('a pick in another frame arms that frame, never the one the selection stood on (ONL-3698)', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+
+    useCanvasStore.getState().selectFrame('a', false);
+    useCanvasStore.getState().addElementSelection(evidence('picked-b'), 'b', false);
+    useCanvasStore.getState().deselectFrames();
+
+    expect(focusedFrameId(useCanvasStore.getState())).toBe('b');
+    expect(armedNodeId(useCanvasStore.getState())).toBe('b');
   });
 
   it('a node selected before its echo composes disarms the picked one, rather than reading as nothing selected (ONL-2640)', async () => {
