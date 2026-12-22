@@ -376,8 +376,13 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
         elapsedMs: elapsed(),
         mtimeMs: written.mtimeMs,
       };
-      deps.notifyWritten?.();
-      for (const listener of listeners) listener(outcome);
+      // The png is already on disk, so neither of these may report this run as a failed capture (ONL-3770).
+      try {
+        deps.notifyWritten?.();
+        for (const listener of listeners) listener(outcome);
+      } catch {
+        logger.warn('reporting a written thumbnail failed', { reason: 'report_failed' });
+      }
       return outcome;
     } catch {
       return failed(trigger, 'run_failed', drawn, elapsed());

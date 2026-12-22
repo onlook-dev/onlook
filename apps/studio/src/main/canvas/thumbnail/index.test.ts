@@ -1339,6 +1339,8 @@ describe('what leaves the service', () => {
 
   it('notifies the wiring once per successful write, whichever door started it', async () => {
     const it = rig({ docs: { 'doc-1': threeFrames('doc-1') } });
+    const outcomes: ThumbnailOutcome[] = [];
+    it.service.onOutcome((outcome) => outcomes.push(outcome));
 
     it.service.markDirty('doc-1');
     await it.clock.advance(THUMBNAIL_COOLDOWN_MS);
@@ -1347,6 +1349,8 @@ describe('what leaves the service', () => {
 
     expect(it.writes).toHaveLength(2);
     expect(it.notifies).toBe(2);
+    // The door each run came through, which is what the capture event reports.
+    expect(outcomes.map((outcome) => outcome.trigger)).toEqual(['cooldown', 'leave']);
   });
 
   it('notifies nothing when a run writes nothing', async () => {
@@ -1357,12 +1361,33 @@ describe('what leaves the service', () => {
 
     expect(it.notifies).toBe(0);
   });
+
+  it('still reports a written thumbnail as captured when the notification itself throws', async () => {
+    const it = rig({
+      docs: { 'doc-1': threeFrames('doc-1') },
+      notify: () => {
+        throw new Error('no renderer took it');
+      },
+    });
+
+    it.service.markDirty('doc-1');
+    const outcome = await it.service.captureIfDirtyNow('doc-1');
+
+    // The png landed, so the run is not a failure: no retry, no settled document, no capture warning.
+    expect(it.writes).toHaveLength(1);
+    expect(outcome).toMatchObject({ status: 'captured', frames: 3 });
+    expect(failures()).toHaveLength(0);
+    expect(await it.service.captureIfDirtyNow('doc-1')).toMatchObject({ reason: 'not_dirty' });
+  });
 });
 
 describe('what a write tells a Projects Screen that is already open (ONL-3770)', () => {
   afterEach(() => {
     setRendererSource(everyRenderer);
     restoreWorkspaceRoot();
+    // This block owns the roots it cuts, and the cache must not outlive them.
+    cleanupTempFixtures();
+    resetWorkspaceCache();
   });
 
   interface Grid {
