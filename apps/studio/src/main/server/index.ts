@@ -59,6 +59,7 @@ import {
 import { ServerMonitor, sleep } from './monitor.js';
 import { installFrameHealthProofHook, removeFrameHealthProofHook } from './frame-health-proof.js';
 import { noteStartIntent } from './start-intent.js';
+import { resolveStarterDemand, type StarterDemandFacts } from './starter-demand.js';
 import { noteServerStart, noteServerStop, serverWasStopped } from './user-stop.js';
 import { views, workspaceOf } from '../tabs/views.js';
 import { activeContents } from '../window/host.js';
@@ -152,8 +153,11 @@ export interface ServerHost {
   press(intent: RunIntent, worktree?: string): void;
   /** Spawns Studio's starter and reports its port, with the book reading `starterSpawning` until the report lands. Spawns nothing while the person's Stop holds. */
   startStarter(worktreePath: string, port?: number): Promise<StarterStart>;
-  /** Not a chain step: a chained awaiter holds every later report behind the bound. */
-  awaitRunning(worktreePath: string, port: number, boundMs: number): Promise<AwaitRunningOutcome>;
+  /**
+   * Not a chain step: a chained awaiter holds every later report behind the bound.
+   * `folder` names the entry `report` seated, so an older claim on the port from another folder cannot answer for it (ONL-3720).
+   */
+  awaitRunning(worktreePath: string, port: number, boundMs: number, folder?: string): Promise<AwaitRunningOutcome>;
   /** `open` is the view registry's set, never this host's registered set (ONL-2226). */
   stopStarterExcept(open: ReadonlySet<string>): void;
   retainStarter(worktreePath: string): () => void;
@@ -163,14 +167,23 @@ export interface ServerHost {
   dispose(): void;
 }
 
+/** `released` is the seat's last event: a torn-down seat measures nothing more, so a wait on it ends then (ONL-3720). */
+type SeatEvent = { kind: 'measured'; state: ServerState } | { kind: 'released' };
+
 interface Seat {
   monitor: ServerMonitor;
   /** Never `monitor.watch` directly: a stale `lastAnswer` labels a later silent port `stranger`. */
   watch: (port: number, workspaceTelemetry?: WorkspaceTelemetryProperties) => void;
-  observers: Set<(state: ServerState) => void>;
+  observers: Set<(event: SeatEvent) => void>;
 }
 
 type SeatsByEntry = Map<string, Seat>;
+
+/** The one claimant a readiness wait follows, and the phase it starts in (ONL-3720). */
+type RunningWait =
+  | { phase: 'confirmed' }
+  | { phase: 'watching'; seat: Seat }
+  | { phase: 'unwatched' };
 
 export function createServerHost(deps: ServerHostDeps): ServerHost {
   const probe = deps.probe ?? ((port: number) => probePort(port));
@@ -302,8 +315,15 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     return false;
   }
 
+  /** The one way a seat stops: `monitor.stop(false)` announces nothing, so a wait on it only ends here (ONL-3720). */
+  function releaseSeat(seat: Seat): void {
+    seat.monitor.stop(false);
+    for (const observer of seat.observers) observer({ kind: 'released' });
+    seat.observers.clear();
+  }
+
   function teardownSlot(seats: SeatsByEntry): void {
-    for (const seat of seats.values()) seat.monitor.stop(false);
+    for (const seat of seats.values()) releaseSeat(seat);
     seats.clear();
   }
 
@@ -338,7 +358,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     if (entry !== undefined) {
       // Seat first: a monitor on a removed entry re-emits a phantom on its next transition.
       const seats = seatsFor(worktreePath);
-      seats?.get(entry.id)?.monitor.stop(false);
+      const seat = seats?.get(entry.id);
+      if (seat !== undefined) releaseSeat(seat);
       seats?.delete(entry.id);
       recordMeasurement(worktreePath, entry.id, starterPort, 'dead');
     }
@@ -428,7 +449,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         }
         portFollow.observed(state);
         broadcastFor(worktreePath);
-        for (const observer of seat.observers) observer(state);
+        for (const observer of seat.observers) observer({ kind: 'measured', state });
       },
       ...(deps.onFrameState === undefined ? {} : { onFrameState: (change) => {
         wasLive ||= change.state === 'live';
@@ -450,6 +471,25 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     seats.set(entry.id, seat);
     monitor.setVisible(sameProject(worktreePath, activeWorktree));
     return seat;
+  }
+
+  /** Named by folder, never by port: several folders of one project can claim a port, and only one of them is watching it (ONL-3720). */
+  function runningWait(worktreePath: string, port: number, folder?: string): RunningWait {
+    const seats = seatsFor(worktreePath);
+    const entry = folder === undefined
+      ? serverBookEntries(worktreePath).find((candidate) => candidate.ports.some((claim) => claim.port === port))
+      : entryForFolder(worktreePath, folder);
+    const seat = entry === undefined || seats === undefined ? undefined : seats.get(entry.id);
+    if (seat === undefined) return { phase: 'unwatched' };
+    const state = seat.monitor.state;
+    return state?.status === 'running' && state.port === port
+      ? { phase: 'confirmed' }
+      : { phase: 'watching', seat };
+  }
+
+  function settledRunningWait(port: number, outcome: AwaitRunningOutcome): AwaitRunningOutcome {
+    logger.info('readiness wait settled', { port, outcome });
+    return outcome;
   }
 
   function report(
@@ -534,7 +574,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const starter = deps.starter;
     if (starter === undefined) return 'started';
     const stoppedAt = (at: number | undefined): boolean => at === undefined ? serverWasStopped(worktreePath) : serverWasStopped(worktreePath, [{ folder: worktreePath, port: at }]);
-    if (stoppedAt(port ?? studioStarterEntry(worktreePath)?.ports.at(-1)?.port)) return 'stopped';
+    if (stoppedAt(port ?? previousStarterPort(worktreePath))) return 'stopped';
     const key = normalizePath(worktreePath);
     starterSpawns.set(key, (starterSpawns.get(key) ?? 0) + 1);
     broadcastFor(worktreePath);
@@ -691,16 +731,21 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         if (intent.press === 'start') return;
       }
       if (intent.press === 'start') {
-        const entry = studioStarterEntry(worktree);
-        if (
-          starter !== undefined &&
-          starter.portFor(worktree) === undefined &&
-          isBlankProject(worktree) &&
-          entry !== undefined &&
-          starter.isPresent(worktree)
-        ) {
+        const answer = resolveStarterDemand(starterDemandFacts(worktree, starter, isBlankProject, requested));
+        if (answer.act === 'announce') {
+          broadcastFor(worktree);
+          return;
+        }
+        if (answer.act === 'verify') {
+          void report(worktree, worktree, answer.port, deps.workspaceTelemetryPropertiesFor?.(worktree))
+            .catch((err: unknown) => { logger.error('starter re-report failed', { error: err }); })
+            // The book is the only answer this press has; a rejected report must not leave it unsaid.
+            .finally(() => { broadcastFor(worktree); });
+          return;
+        }
+        if (answer.act === 'spawn') {
           // Off the chain: the adapter's ready wait would hold every report behind it.
-          void startStarter(worktree, entry.ports.at(-1)?.port).catch((err: unknown) => {
+          void startStarter(worktree, answer.port).catch((err: unknown) => {
             logger.error('starter re-spawn failed', { error: err });
           });
           return;
@@ -759,29 +804,27 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       broadcastFor(worktree);
     },
 
-    awaitRunning(worktreePath, port, boundMs) {
-      const seats = seatsFor(worktreePath);
-      const entry = serverBookEntries(worktreePath).find((candidate) =>
-        candidate.ports.some((p) => p.port === port),
-      );
-      const seat = entry === undefined || seats === undefined ? undefined : seats.get(entry.id);
-      if (seat === undefined) {
-        return delay(boundMs).then(() => 'timed-out' as const);
-      }
-      if (seat.monitor.state?.status === 'running' && seat.monitor.state.port === port) {
-        return Promise.resolve('running');
-      }
+    awaitRunning(worktreePath, port, boundMs, folder) {
+      const wait = runningWait(worktreePath, port, folder);
+      logger.info('readiness wait opened', { port, phase: wait.phase, bound_ms: boundMs });
+      if (wait.phase === 'confirmed') return Promise.resolve(settledRunningWait(port, 'running'));
+      // Answered now, not at the bound: only the folder that reported may answer, and nothing is watching its claim (ONL-3720).
+      if (wait.phase === 'unwatched') return Promise.resolve(settledRunningWait(port, 'timed-out'));
+      const { seat } = wait;
       return new Promise<AwaitRunningOutcome>((resolve) => {
-        const observer = (state: ServerState): void => {
-          if (state.status === 'running' && state.port === port) {
-            seat.observers.delete(observer);
-            resolve('running');
-          }
+        let settled = false;
+        const observer = (event: SeatEvent): void => {
+          if (event.kind === 'released') settle('timed-out');
+          else if (event.state.status === 'running' && event.state.port === port) settle('running');
+        };
+        const settle = (outcome: AwaitRunningOutcome): void => {
+          if (settled) return;
+          settled = true;
+          seat.observers.delete(observer);
+          resolve(settledRunningWait(port, outcome));
         };
         seat.observers.add(observer);
-        void delay(boundMs).then(() => {
-          if (seat.observers.delete(observer)) resolve('timed-out');
-        });
+        void delay(boundMs).then(() => { settle('timed-out'); });
       });
     },
 
@@ -842,6 +885,29 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 export function studioStarterEntry(worktreePath: string): ServerBookEntry | undefined {
   const entry = entryForFolder(worktreePath, worktreePath);
   return entry?.ownership === 'studio-started' ? entry : undefined;
+}
+
+function previousStarterPort(worktreePath: string): number | undefined {
+  return studioStarterEntry(worktreePath)?.ports.at(-1)?.port;
+}
+
+/** `named` is the entries a Start press asked for; a demand that names none asks for whatever serves the project (ONL-3283). */
+export function starterDemandFacts(
+  worktreePath: string,
+  starter: Pick<StarterControl, 'portFor' | 'isPresent'> | undefined,
+  served: (worktreePath: string) => boolean,
+  named?: readonly string[],
+): StarterDemandFacts {
+  const runningPort = starter?.portFor(worktreePath);
+  const entry = studioStarterEntry(worktreePath);
+  return {
+    served: starter !== undefined && served(worktreePath),
+    namesStarter: named === undefined || (entry !== undefined && named.includes(entry.id)),
+    entryPort: entry?.ports.at(-1)?.port,
+    runningPort,
+    portMeasuredLive: entry?.ports.some((claim) => claim.port === runningPort && claim.measured === 'live') === true,
+    templatePresent: () => starter?.isPresent(worktreePath) ?? false,
+  };
 }
 
 export function isRegisteredBlankProject(worktreePath: string): boolean {

@@ -22,7 +22,21 @@ const PINNED_GROUP = { ...GROUP, marginBlockStart: 0 } as const;
 const DIMMED: CSSProperties = { opacity: 0.5 };
 const FULL_TEXT: CSSProperties = { maxWidth: 260 };
 
+/** A ceiling, not a target: three lines of the narrowest card, one with a picture at the chat's default width, hold a title the whole way to `MAX_NEXT_TASK_TITLE` (ONL-3045). */
+const TITLE_LINES = 3;
+const TITLE: CSSProperties = {
+  minWidth: 0,
+  display: '-webkit-box',
+  WebkitBoxOrient: 'vertical',
+  WebkitLineClamp: TITLE_LINES,
+  overflow: 'hidden',
+  /** A word longer than the line would otherwise run out sideways, where the clamp never sees it and no hover offers the rest. */
+  overflowWrap: 'break-word',
+};
+
 export type DrawNextTaskPicture = (task: NextTask, index: number) => ReactNode;
+
+type OnOverflow = (line: 'title' | 'line', overflows: boolean) => void;
 
 export interface NextTasksCardProps {
   card: NextTasksCardData;
@@ -35,13 +49,24 @@ export interface NextTasksCardProps {
   shows?: 'all' | 'chosen';
 }
 
-function FadingLine({ text, type, onOverflow }: { text: string; type: 'body' | 'supporting'; onOverflow: (line: 'title' | 'line', overflows: boolean) => void }): ReactNode {
-  const [ref, overflows] = useOverflows<HTMLDivElement>(text);
-  const line = type === 'body' ? 'title' : 'line';
-  useLayoutEffect(() => onOverflow(line, overflows), [line, overflows, onOverflow]);
+function TaskTitle({ text, onOverflow }: { text: string; onOverflow: OnOverflow }): ReactNode {
+  const [ref, overflows] = useOverflows<HTMLDivElement>(text, TITLE_LINES);
+  useLayoutEffect(() => onOverflow('title', overflows), [overflows, onOverflow]);
   return (
-    <div ref={ref} style={overflows ? { ...ONE_LINE, ...FADE } : ONE_LINE} data-testid={type === 'body' ? 'next-task-title' : 'next-task-line'} data-overflows={overflows || undefined}>
-      <Text type={type} color={type === 'body' ? 'primary' : 'secondary'}>
+    <div ref={ref} style={TITLE} data-testid="next-task-title" data-overflows={overflows || undefined}>
+      <Text type="body" color="primary">
+        {text}
+      </Text>
+    </div>
+  );
+}
+
+function FadingLine({ text, onOverflow }: { text: string; onOverflow: OnOverflow }): ReactNode {
+  const [ref, overflows] = useOverflows<HTMLDivElement>(text);
+  useLayoutEffect(() => onOverflow('line', overflows), [overflows, onOverflow]);
+  return (
+    <div ref={ref} style={overflows ? { ...ONE_LINE, ...FADE } : ONE_LINE} data-testid="next-task-line" data-overflows={overflows || undefined}>
+      <Text type="supporting" color="secondary">
         {text}
       </Text>
     </div>
@@ -56,12 +81,12 @@ const PICTURE_BLEED: React.CSSProperties = {
   marginInlineEnd: 'calc(var(--spacing-3) * -1)',
 };
 
-function TaskBody({ task, picture, onOverflow }: { task: NextTask; picture: ReactNode; onOverflow: (line: 'title' | 'line', overflows: boolean) => void }): ReactNode {
+function TaskBody({ task, picture, onOverflow }: { task: NextTask; picture: ReactNode; onOverflow: OnOverflow }): ReactNode {
   return (
     <HStack gap={3} vAlign="center">
       <VStack gap={0} style={{ flex: 1, minWidth: 0 }}>
-        <FadingLine text={task.title} type="body" onOverflow={onOverflow} />
-        {task.line === undefined ? null : <FadingLine text={task.line} type="supporting" onOverflow={onOverflow} />}
+        <TaskTitle text={task.title} onOverflow={onOverflow} />
+        {task.line === undefined ? null : <FadingLine text={task.line} onOverflow={onOverflow} />}
       </VStack>
       {picture == null ? null : <div style={PICTURE_BLEED}>{picture}</div>}
     </HStack>
@@ -83,7 +108,7 @@ function FullText({ task }: { task: NextTask }): ReactNode {
   );
 }
 
-function useOverflowTip(): [boolean, (line: 'title' | 'line', overflows: boolean) => void] {
+function useOverflowTip(): [boolean, OnOverflow] {
   const [lines, setLines] = useState({ title: false, line: false });
   const [report] = useState(() => (line: 'title' | 'line', overflows: boolean) =>
     setLines((current) => (current[line] === overflows ? current : { ...current, [line]: overflows })),
@@ -91,7 +116,7 @@ function useOverflowTip(): [boolean, (line: 'title' | 'line', overflows: boolean
   return [lines.title || lines.line, report];
 }
 
-function OverflowTip({ task, children }: { task: NextTask; children: (onOverflow: (line: 'title' | 'line', overflows: boolean) => void) => ReactNode }): ReactNode {
+function OverflowTip({ task, children }: { task: NextTask; children: (onOverflow: OnOverflow) => ReactNode }): ReactNode {
   const [overflows, onOverflow] = useOverflowTip();
   return (
     <Tooltip content={<FullText task={task} />} placement="start" alignment="start" hasHoverIndication={false} isEnabled={overflows}>

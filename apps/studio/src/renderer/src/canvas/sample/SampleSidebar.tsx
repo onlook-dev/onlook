@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Text } from '@astryxdesign/core/Text';
 import { t } from '@studio/i18n';
 import { HAIRLINE, SURFACE } from '../../panels/rowGeometry.js';
+import { CORNER_FOOTPRINT } from '../cornerPlacement.js';
 import { SampleList } from './SampleList.js';
 import { SampleSearchEmpty } from './SampleSearchEmpty.js';
 import { useArtifactListing, refreshArtifactListing } from './listing.js';
@@ -53,7 +54,8 @@ export function SampleSidebar(): React.JSX.Element {
         {query !== '' && <button type="button" className="search-clear" aria-label={t('artifact.library.clearSearch')} title={t('artifact.library.clearSearch')} onClick={() => {setQuery(''); search.current?.focus({preventScroll: true});}}><GlyphCross size={18} /></button>}
       </HStack>
     </HStack>
-    <div className="artifact-scroller" style={{ flex: 1, overflowY: 'auto', padding: 'var(--spacing-3)', paddingBlockStart: 'var(--spacing-2)', minHeight: 0 }}>
+    {/* The guide's invitation floats in this corner, so the last Sample scrolls clear of it (ONL-3751). */}
+    <div className="artifact-scroller" style={{ flex: 1, overflowY: 'auto', padding: 'var(--spacing-3)', paddingBlockStart: 'var(--spacing-2)', paddingBlockEnd: CORNER_FOOTPRINT, minHeight: 0 }}>
       {searching && matches.error && <Text size="sm" color="secondary" role="status">{t('artifact.search.unavailable')}</Text>}
       {searching && !matches.loading && !matches.error && shown !== null && shown.length === 0
         ? <SampleSearchEmpty query={query} />

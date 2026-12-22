@@ -767,6 +767,27 @@ describe('setup runner failures and state', () => {
     } finally { await service.dispose(); }
   });
 
+  it('fails a run whose report refuses an already-answering listener, and records the refusal as the reason analytics reads', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    const measurements: Parameters<NonNullable<ProjectSetupDeps['runCompleted']>>[1][] = [];
+    const service = createProjectSetupService({
+      state: createSetupState(() => root), env: async () => process.env, stopGraceMs: 25,
+      report: async () => ({ reason: 'the app was never seen', code: 'app_not_seen' }),
+      runCompleted: (_cwd, measurement) => { measurements.push(measurement); },
+      probe: async () => true,
+      identify: async () => ({ pid: process.pid, cwd: project }),
+    });
+    try {
+      service.save(project, definition, null);
+      const result = await service.run(project, { action: 'start' });
+      expect(result.ok).toBe(false);
+      expect(result.snapshot.failure?.reason).toBe('the app was never seen');
+      expect(result.snapshot.failure?.stage).toBe('start');
+      expect(measurements[0]?.failure_reason).toBe('app_not_seen');
+    } finally { await service.dispose(); }
+  });
+
   it('keeps a live failure out of the stored read, so it cannot sit over an invalid record', async () => {
     const project = makeDirWithFiles({});
     const root = makeDirWithFiles({});

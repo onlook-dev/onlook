@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { TranscriptItem } from '@studio/events';
 import {
   canSubmitComposer,
+  resolveComposerAction,
   resolveComposerEnter,
   resolveComposerRecall,
   resolveComposerEscape,
@@ -15,6 +16,51 @@ describe('canSubmitComposer', () => {
     expect(canSubmitComposer(true, '   ', true)).toBe(true);
     expect(canSubmitComposer(true, '   ', false)).toBe(false);
     expect(canSubmitComposer(false, 'hello', true)).toBe(false);
+  });
+});
+
+describe('resolveComposerAction', () => {
+  const idle = {
+    isTurnRunning: false,
+    isInterrupted: false,
+    canResume: true,
+    hasDraft: false,
+    isConnected: true,
+    isComposerRestoring: false,
+    isAgentSwitching: false,
+    isSendSettling: false,
+  };
+
+  it('sends a draft, resumes a stopped turn, and stops a running one', () => {
+    expect(resolveComposerAction({ ...idle, hasDraft: true })).toMatchObject({ action: 'send', isDisabled: false, isFilled: true });
+    expect(resolveComposerAction({ ...idle, isInterrupted: true })).toMatchObject({ action: 'resume', isDisabled: false });
+    expect(resolveComposerAction({ ...idle, isTurnRunning: true })).toMatchObject({ action: 'stop', isDisabled: false, isFilled: true });
+  });
+
+  it('keeps the just-sent face while the send settles, so that press cannot stop the turn (ONL-3722)', () => {
+    const settling = resolveComposerAction({ ...idle, isTurnRunning: true, isSendSettling: true });
+    expect(settling).toEqual({ action: 'send', isDisabled: true, isFilled: false, isSeparateStopShown: false });
+    // The way out: once the send has settled the same state offers Stop.
+    expect(resolveComposerAction({ ...idle, isTurnRunning: true }).action).toBe('stop');
+  });
+
+  it('still sends a draft typed while the send settles, with its own Stop beside it', () => {
+    expect(resolveComposerAction({ ...idle, isTurnRunning: true, isSendSettling: true, hasDraft: true })).toEqual({
+      action: 'send', isDisabled: false, isFilled: true, isSeparateStopShown: true,
+    });
+  });
+
+  it('offers nothing to press while the composer is restoring or the agent is switching, but never blocks Stop', () => {
+    for (const held of [{ isComposerRestoring: true }, { isAgentSwitching: true }, { isConnected: false }]) {
+      expect(resolveComposerAction({ ...idle, ...held, hasDraft: true }).isDisabled).toBe(true);
+      expect(resolveComposerAction({ ...idle, ...held, isInterrupted: true }).isDisabled).toBe(true);
+      expect(resolveComposerAction({ ...idle, ...held, isTurnRunning: true })).toMatchObject({ action: 'stop', isDisabled: false });
+    }
+  });
+
+  it('sends rather than resumes when the host offers no resume or the composer holds something', () => {
+    expect(resolveComposerAction({ ...idle, isInterrupted: true, canResume: false }).action).toBe('send');
+    expect(resolveComposerAction({ ...idle, isInterrupted: true, hasDraft: true }).action).toBe('send');
   });
 });
 

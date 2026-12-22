@@ -161,6 +161,34 @@ describe('send', () => {
     expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual([]);
   });
 
+  test('holds the composer button after an accepted send, and a steer holds it afresh', async () => {
+    const { chat, now, did } = open();
+    const accept = async (): Promise<PromptSubmitResult> => ({ outcome: 'accepted', held: false, submitted: submitted() });
+    chat.edit('Go', edits([]));
+    await chat.send('Go', sending(did, accept));
+    expect(now().send).toBe('held');
+    chat.edit('And this too', edits([]));
+    did.length = 0;
+    await chat.send('And this too', sending(did, accept), () => { did.push('submitting'); });
+    expect(did[0]).toBe('submitting');
+    expect(now().send).toBe('held');
+    chat.leave();
+    expect(now().send).toBe('idle');
+  });
+
+  test('a send that is not accepted holds nothing, and a resume holds as a send does', async () => {
+    const { chat, now, did } = open();
+    chat.edit('Keep', edits([]));
+    await chat.send('Keep', sending(did, async () => ({ outcome: 'rejected' })));
+    expect(now().send).toBe('idle');
+    chat.holdAfterStart(chat.run());
+    expect(now().send).toBe('held');
+    const left = chat.run();
+    chat.leave();
+    chat.holdAfterStart(left);
+    expect(now().send).toBe('idle');
+  });
+
   test('text retyped while the send was in flight is kept: the revision moved, whatever the words', async () => {
     const { chat, now } = open();
     const answer = deferred<PromptSubmitResult>();
