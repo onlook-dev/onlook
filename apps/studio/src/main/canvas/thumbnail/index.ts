@@ -76,13 +76,6 @@ export interface ThumbnailCaptureInput {
   deadlineMs: number;
 }
 
-export interface ThumbnailWriteNotice {
-  docId: CanvasDocId;
-  trigger: ThumbnailTrigger;
-  frames: number;
-  mtimeMs: number;
-}
-
 type ThumbnailCaptureResult<S> = { ok: true; image: S } | { ok: false; reason: string };
 
 export interface ThumbnailServiceDeps<S> {
@@ -100,7 +93,7 @@ export interface ThumbnailServiceDeps<S> {
     docId: CanvasDocId,
     png: Buffer,
   ) => { ok: true; mtimeMs: number } | { ok: false; reason: 'too-large' };
-  notifyWritten?: (notice: ThumbnailWriteNotice) => void;
+  notifyWritten?: () => void;
 }
 
 export interface ThumbnailService {
@@ -204,7 +197,7 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
     let outcome: ThumbnailOutcome;
     // The catch returns an outcome too, so every exit reaches the settle below.
     try {
-      outcome = await attemptCapture(docId, state, trigger);
+      outcome = await attemptCapture(docId, trigger);
     } catch {
       outcome = failed(trigger, 'run_failed', 0, 0);
     }
@@ -221,7 +214,6 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
 
   async function attemptCapture(
     docId: CanvasDocId,
-    state: DocState,
     trigger: ThumbnailTrigger,
   ): Promise<ThumbnailOutcome> {
     const startedAt = now();
@@ -384,13 +376,7 @@ export function createThumbnailService<S>(deps: ThumbnailServiceDeps<S>): Thumbn
         elapsedMs: elapsed(),
         mtimeMs: written.mtimeMs,
       };
-      // A leave waiting on this run is what the notice reports; the outcome still carries what started it.
-      deps.notifyWritten?.({
-        docId,
-        trigger: state.leaveJoined === true ? 'leave' : trigger,
-        frames: drawn,
-        mtimeMs: written.mtimeMs,
-      });
+      deps.notifyWritten?.();
       for (const listener of listeners) listener(outcome);
       return outcome;
     } catch {

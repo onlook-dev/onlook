@@ -27,7 +27,6 @@ import {
   type ThumbnailOutcome,
   type ThumbnailService,
   type ThumbnailServiceDeps,
-  type ThumbnailWriteNotice,
   projectThumbnailUrl,
   thumbnailCaptureEvent,
   thumbnailDurationBucket,
@@ -166,7 +165,7 @@ interface Rig {
   trace: string[];
   captures: ThumbnailCaptureInput[];
   writes: { docId: string; bytes: number }[];
-  notices: ThumbnailWriteNotice[];
+  notifies: number;
   composites: ThumbBitmap[];
   maxOutstanding: number;
   setDoc(docId: string, doc: CanvasDoc | null): void;
@@ -183,7 +182,7 @@ function rig(
     ops?: Partial<ThumbImageOps<number>>;
     write?: (docId: string, png: Buffer) => { ok: true; mtimeMs: number } | { ok: false; reason: 'too-large' };
     snapshot?: (worktreePath: string) => Promise<{ doc: CanvasDoc | null; currentPageId?: string }>;
-    notify?: (notice: ThumbnailWriteNotice) => void;
+    notify?: () => void;
   } = {},
 ): Rig {
   const docs = new Map<string, CanvasDoc | null>(Object.entries(options.docs ?? {}));
@@ -191,7 +190,6 @@ function rig(
   const trace: string[] = [];
   const captures: ThumbnailCaptureInput[] = [];
   const writes: { docId: string; bytes: number }[] = [];
-  const notices: ThumbnailWriteNotice[] = [];
   const composites: ThumbBitmap[] = [];
   const images = options.images ?? {};
   let outstanding = 0;
@@ -199,6 +197,7 @@ function rig(
 
   const state = {
     maxOutstanding: 0,
+    notifies: 0,
   };
 
   const service = createThumbnailService<number>({
@@ -249,9 +248,9 @@ function rig(
         mtime += 1;
         return { ok: true as const, mtimeMs: mtime };
       }),
-    notifyWritten: (notice) => {
-      notices.push(notice);
-      options.notify?.(notice);
+    notifyWritten: () => {
+      state.notifies += 1;
+      options.notify?.();
     },
   });
 
@@ -261,10 +260,12 @@ function rig(
     trace,
     captures,
     writes,
-    notices,
     composites,
     get maxOutstanding() {
       return state.maxOutstanding;
+    },
+    get notifies() {
+      return state.notifies;
     },
     setDoc: (docId, doc) => {
       docs.set(docId, doc);
@@ -721,12 +722,12 @@ describe('a leave that arrives while a run is already going', () => {
     await flush();
 
     expect(it.writes).toHaveLength(2);
-    expect(it.notices.map((notice) => notice.trigger)).toEqual(['leave', 'leave']);
+    expect(it.notifies).toBe(2);
     // No window was left armed to do it later.
     expect(it.clock.armed()).toBe(0);
   });
 
-  it('reports the write as a leave when the run in flight was started by the timer', async () => {
+  it('joins a run the timer started, writing once and leaving no window armed', async () => {
     let release = (): void => undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -747,9 +748,8 @@ describe('a leave that arrives while a run is already going', () => {
     await flush();
     await flush();
 
-    // One write, and the leave waiting on it is what the notice answers; the outcome keeps what started it.
     expect(it.writes).toHaveLength(1);
-    expect(it.notices.map((notice) => notice.trigger)).toEqual(['leave']);
+    expect(it.notifies).toBe(1);
     expect(it.clock.armed()).toBe(0);
   });
 
@@ -1337,7 +1337,7 @@ describe('what leaves the service', () => {
     }
   });
 
-  it('notifies a successful write with its trigger, so the wiring can broadcast or flag', async () => {
+  it('notifies the wiring once per successful write, whichever door started it', async () => {
     const it = rig({ docs: { 'doc-1': threeFrames('doc-1') } });
 
     it.service.markDirty('doc-1');
@@ -1345,9 +1345,8 @@ describe('what leaves the service', () => {
     it.service.markDirty('doc-1');
     await it.service.captureIfDirtyNow('doc-1');
 
-    expect(it.notices.map((notice) => notice.trigger)).toEqual(['cooldown', 'leave']);
-    expect(it.notices[0]).toMatchObject({ docId: 'doc-1', frames: 3 });
-    expect(it.notices[1]?.mtimeMs).toBeGreaterThan(it.notices[0]?.mtimeMs ?? 0);
+    expect(it.writes).toHaveLength(2);
+    expect(it.notifies).toBe(2);
   });
 
   it('notifies nothing when a run writes nothing', async () => {
@@ -1356,7 +1355,7 @@ describe('what leaves the service', () => {
     it.service.markDirty('doc-1');
     await it.service.captureIfDirtyNow('doc-1');
 
-    expect(it.notices).toHaveLength(0);
+    expect(it.notifies).toBe(0);
   });
 });
 
@@ -1388,7 +1387,7 @@ describe('what a write tells a Projects Screen that is already open (ONL-3770)',
     it.service.markDirty('doc-1');
     await it.clock.advance(THUMBNAIL_COOLDOWN_MS);
 
-    expect(it.notices.map((notice) => notice.trigger)).toEqual(['cooldown']);
+    expect(it.writes).toHaveLength(1);
     expect(grid.received).toEqual([IPC_EMIT.workspacesChanged]);
   });
 
@@ -1399,7 +1398,7 @@ describe('what a write tells a Projects Screen that is already open (ONL-3770)',
     it.service.markDirty('doc-1');
     await it.service.captureIfDirtyNow('doc-1');
 
-    expect(it.notices.map((notice) => notice.trigger)).toEqual(['leave']);
+    expect(it.writes).toHaveLength(1);
     expect(grid.received).toEqual([IPC_EMIT.workspacesChanged]);
   });
 
