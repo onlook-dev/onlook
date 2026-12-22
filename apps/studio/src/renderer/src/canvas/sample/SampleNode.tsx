@@ -19,7 +19,7 @@ import {
 import { noteArtifactRead } from '../../diagnostics/registry.js';
 import { t } from '@studio/i18n';
 import { ARTIFACT_ACCENT_ATTRS } from '../artifactAccent.js';
-import { ARTIFACT_LABEL_ABOVE, ARTIFACT_LABEL_GAP, frameRingScale, isChromeVisible } from '../frame/geometry.js';
+import { ARTIFACT_LABEL_ABOVE, ARTIFACT_LABEL_GAP, frameRingScale, isChromeVisible, isPickerLive } from '../frame/geometry.js';
 import { FrameRing } from '../frame/FrameRing.js';
 import { FrameQuote } from '../frame/FrameQuote.js';
 import { useFlag } from '../../flags/store.js';
@@ -35,7 +35,7 @@ import { NodeResizeHandles } from '../NodeResizeHandles.jsx';
 import { armedNodeId, drawnImageBox, isFrameShielded, useCanvasStore } from '../store.js';
 import { forgetArtifact, peekArtifact, resolveArtifact, servesPage, subscribeArtifact } from './artifactCache.js';
 import { artifactPreviewDemand, previewRequestFor } from './previewDemand.js';
-import { isArtifactPickerLive, useArtifactPicker } from './useArtifactPicker.js';
+import { useArtifactPicker } from './useArtifactPicker.js';
 import { focusedFrameId } from '../elementPicking.js';
 import { shownRecord } from '../useInlineElementChat.js';
 import { anchorFlowBox, nodeAnchorRect } from '../inlinePlacement.js';
@@ -141,7 +141,7 @@ export function SampleNodeSurface({
       style={{ position: 'absolute', inset: 0 }}
     >
       {/* The frame's URL-bar rule, so the name stays put to be clicked; focus counts as a click into the guest. */}
-      {(isChromeVisible({ zoom, isSelected: isSelected || isFocused }) || isHovered) && (
+      {(isChromeVisible({ zoom, isSelected, isFocused }) || isHovered) && (
         <div
           data-testid="canvas-artifact-label"
           style={{
@@ -335,7 +335,7 @@ export function SampleNode({
   const read = useArtifactRead(data.sampleId, data.pagePath);
   const webviewRef = useRef<WebviewTag>(null);
   const [hoverRect, setHoverRect] = useState<AnchorRect | null>(null);
-  const pickerLive = useCanvasStore((state) => isArtifactPickerLive(state, id));
+  const pickerLive = useCanvasStore((state) => isPickerLive(state));
   const isBriefOn = useFlag('frame-covers');
   const shows = shownOverSample({ quote: isBriefOn ? data.quote : undefined, turnRunning: data.quoteTurnRunning === true, state: read.state });
   const quote = shows.kind === 'quote' ? shows.quote : undefined;
@@ -349,7 +349,7 @@ export function SampleNode({
     return record === null ? null : { ...record, draft: '' };
   }));
   const isNodeChat = inline?.anchor === 'node';
-  const nodeRect = useMemo(() => isNodeChat ? nodeAnchorRect({ width: width ?? 0, height: height ?? 0 }, ARTIFACT_LABEL_ABOVE, zoom) : undefined, [isNodeChat, width, height, zoom]);
+  const nodeRect = useMemo(() => isNodeChat ? nodeAnchorRect({ width: width ?? 0, height: height ?? 0 }, { above: ARTIFACT_LABEL_ABOVE, below: 0 }, zoom) : undefined, [isNodeChat, width, height, zoom]);
   const anchor = inline === null ? undefined : nodeRect ?? rects[inline.anchorId];
   const presence = useInlineChatPresence(inline, anchor);
   // Behind the diagnostics gate, inert without it: a read settles between two polls (ONL-2568).
@@ -479,7 +479,7 @@ export function SampleNode({
         )}
       </div>
     </CanvasNodeMenu>
-    {presence !== null && textEditing.editing === null && !textEditing.preparing && textEditing.refusal === null && <ViewportPortal><InlineElementChat record={presence.record} exit={presence.exit} box={anchorFlowBox({ rect: presence.rect, guestZoom: 1, origin: { x: positionAbsoluteX, y: positionAbsoluteY } })} frame={{ x: positionAbsoluteX, width: width ?? 0 }} /></ViewportPortal>}
+    {presence !== null && textEditing.editing === null && !textEditing.preparing && textEditing.refusal === null && <ViewportPortal><InlineElementChat record={presence.record} exit={presence.exit} box={anchorFlowBox({ rect: presence.rect, guestZoom: 1, origin: { x: positionAbsoluteX, y: positionAbsoluteY } })} frame={{ x: positionAbsoluteX, width: width ?? 0, top: positionAbsoluteY, height: height ?? 0, bar: 'above' }} /></ViewportPortal>}
     </>
   );
 }

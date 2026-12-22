@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { MAX_ELEMENT_SELECTIONS } from '@studio/events';
+import '../testing/dom.js';
+import { MAX_ELEMENT_SELECTIONS, type CanvasDoc, type ElementEvidence, type RendererTelemetryEvent } from '@studio/events';
+import { installBridge } from '../testing/bridge.js';
+import { mountHook } from '../testing/mountHook.js';
 import type { AttachFailure } from '../attachments.js';
+import { resetCanvasStoreForTests, useCanvasStore } from './store.js';
+import { useInlineElementChat } from './useInlineElementChat.js';
 import {
   inlineDismissedFields,
   inlineSubmitText,
@@ -558,5 +563,84 @@ describe('a click on the canvas pane', () => {
 
   it('does nothing with nothing picked', () => {
     expect(paneClickClearsPicks({ inlineChat: null, elementSelections: [] }, false)).toBe(false);
+  });
+});
+
+describe('whether the bubble’s anchor sat in a Frame already selected (ONL-3698)', () => {
+  const EVIDENCE: ElementEvidence = {
+    kind: 'element',
+    id: 'el-9',
+    tag: 'button',
+    domPath: 'button:nth-of-type(1)',
+    outerHtmlSnippet: '<button>Buy</button>',
+    textContent: 'Buy',
+    classes: [],
+    frameUrl: 'http://localhost:3000/',
+  };
+
+  const DOC: CanvasDoc = {
+    schemaVersion: 1,
+    docId: 'doc-1',
+    revision: 1,
+    pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 } },
+    nodes: {
+      'frame-1': {
+        id: 'frame-1',
+        pageId: 'pg_main',
+        kind: 'browser',
+        name: 'frame-1',
+        x: 0,
+        y: 0,
+        width: 1280,
+        height: 800,
+        order: 0,
+        content: { homeUrl: 'http://localhost:3000/' },
+      },
+    },
+  };
+
+  async function openings(gesture: () => void): Promise<RendererTelemetryEvent['properties'][]> {
+    resetCanvasStoreForTests();
+    const sent: RendererTelemetryEvent[] = [];
+    installBridge({
+      telemetryEvent: (event) => {
+        sent.push(event);
+      },
+    });
+    const hook = await mountHook(useInlineElementChat, { entry: 'orb' as const });
+    await hook.settle(gesture);
+    await hook.unmount();
+    resetCanvasStoreForTests();
+    return sent.filter((event) => event.event === 'inline_chat_opened').map((event) => event.properties);
+  }
+
+  it('records a pick in a Frame nobody had selected as unselected', async () => {
+    expect(
+      await openings(() => {
+        useCanvasStore.getState().addElementSelection(EVIDENCE, 'frame-1', false);
+      }),
+    ).toEqual([{ anchor: 'element', node_selected: false }]);
+  });
+
+  it('records a pick in a Frame selected from its chrome bar as selected, though the pick lets that selection go', async () => {
+    expect(
+      await openings(() => {
+        const canvas = useCanvasStore.getState();
+        canvas.selectFrame('frame-1', false);
+        canvas.addElementSelection(EVIDENCE, 'frame-1', false);
+        canvas.deselectFrames();
+      }),
+    ).toEqual([{ anchor: 'element', node_selected: true }]);
+  });
+
+  // Enter reaches a node chat only on that node's own lone selection, so the fact has nothing to tell apart there.
+  it('records the node chat Enter opens on the Frame the selection names, without a selection fact', async () => {
+    expect(
+      await openings(() => {
+        useCanvasStore.setState({ doc: DOC });
+        useCanvasStore.getState().selectFrame('frame-1', false);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      }),
+    ).toEqual([{ anchor: 'node' }]);
   });
 });

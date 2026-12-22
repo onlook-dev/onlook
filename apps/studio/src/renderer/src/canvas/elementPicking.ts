@@ -75,6 +75,13 @@ export function focusedFrameId(state: Pick<CanvasState, 'elementSelections'>): s
   return state.elementSelections[0]?.frameNodeId ?? null;
 }
 
+/** The frame the open bubble is drawn in, which a node-anchored one is itself (ONL-3698). */
+function bubbleFrameId(state: Pick<CanvasState, 'inlineChat' | 'elementSelections'>): string | null {
+  const record = state.inlineChat;
+  if (record === null) return null;
+  return record.anchor === 'node' ? record.anchorId : focusedFrameId(state);
+}
+
 function prunedAnchorRects(
   rects: Readonly<Record<string, AnchorRect>>,
   selections: readonly ElementSelection[],
@@ -163,7 +170,7 @@ export const createElementPickingActions: StateCreator<CanvasState, [], [], Elem
       outcome = added.outcome;
       const elementSelections = added.selections;
       if (elementSelections === state.elementSelections) return state;
-      // An unshifted pick re-anchors the open bubble, draft kept; its latched side stays, since a re-latch unmounts it mid-keystroke (ONL-2455).
+      // An unshifted pick re-anchors the open bubble, draft kept; its latched side stays within its frame, since a re-latch unmounts it mid-keystroke (ONL-2455), and is chosen again in another (ONL-3698).
       const inlineChat =
         state.inlineChat === null
           ? null
@@ -172,6 +179,7 @@ export const createElementPickingActions: StateCreator<CanvasState, [], [], Elem
             : {
                 ...elementAnchored(state.inlineChat),
                 anchorId: evidence.id,
+                placement: bubbleFrameId(state) === frameNodeId ? state.inlineChat.placement : null,
                 send: 'idle' as const,
                 refusal: null,
               };

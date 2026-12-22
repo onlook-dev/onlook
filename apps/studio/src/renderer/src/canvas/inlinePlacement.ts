@@ -1,4 +1,5 @@
 import type { AnchorRect, InlineDismissMethod } from '@studio/events';
+import { REGION } from '../layout.js';
 import { safeScale } from './frame/geometry.js';
 import type { GatherRefusal } from './selection.js';
 
@@ -37,6 +38,23 @@ export function anchorPaneBand(
 }
 
 export type InlinePlacement = 'above' | 'below';
+
+/** Which side a node draws its chrome on, `none` while it draws none. */
+export type ChromeSide = 'above' | 'below' | 'none';
+
+/** Screen px the node's chrome takes outside its box, by the side it is drawn on; `0` on a side with none. */
+export interface NodeChrome {
+  above: number;
+  below: number;
+}
+
+/** The anchor's own node, in pane px. */
+export interface PlacementFrame {
+  top: number;
+  bottom: number;
+  /** React Flow's last measurement, in flow units, and `0` before it has one. */
+  height: number;
+}
 
 /** Pane px the surface needs on the side it takes: the resting bubble, the gap, and room for a second row (ONL-2455). */
 export const INLINE_BUBBLE_RESERVE = 96;
@@ -99,15 +117,16 @@ export function inlineChatAnchor(record: InlineChatRecord): InlineChatAnchor {
   return record.anchor ?? 'element';
 }
 
-/** Node-local flow units, grown upward by the chrome that hangs above the node so the surface clears it. */
+/** Node-local flow units, grown on each side by the chrome drawn there so the surface clears it. */
 export function nodeAnchorRect(
   size: { width: number; height: number },
-  /** Screen px. */
-  chromeAbove: number,
+  chrome: NodeChrome,
   zoom: number,
 ): AnchorRect {
-  const lift = chromeAbove / safeScale(zoom);
-  return { x: 0, y: 0 - lift, width: size.width, height: size.height + lift };
+  const scale = safeScale(zoom);
+  const lift = chrome.above / scale;
+  const drop = chrome.below / scale;
+  return { x: 0, y: 0 - lift, width: size.width, height: size.height + lift + drop };
 }
 
 /** The open surface's anchor is not removable: the page's box is its representation (ONL-2455). */
@@ -128,13 +147,50 @@ export function inlineDismissedFields(
   return { method, draft_lost: inlineSubmitText(record.draft) !== null };
 }
 
+/** No node bounds the surface, as a text Object has none, so the pane answers alone (ONL-3698). */
+export const INLINE_NO_FRAME: { frame: PlacementFrame; bar: ChromeSide } = {
+  frame: { top: 0, bottom: 0, height: 0 },
+  bar: 'none',
+};
+
+interface PaneBand {
+  top: number;
+  bottom: number;
+  paneHeight: number;
+}
+
+/** The mode band is drawn over the top of the pane, so no side the surface takes reaches under it (ONL-3698). */
+function clearsPane(side: InlinePlacement, anchor: PaneBand): boolean {
+  const room = side === 'above' ? anchor.top - REGION.modeBand : anchor.paneHeight - anchor.bottom;
+  return room >= INLINE_BUBBLE_RESERVE;
+}
+
+/** The Frame clips at its own box, so room is measured off the band it actually shows (ONL-3698). */
+function roomInFrame(anchor: PaneBand, frame: PlacementFrame): { above: number; below: number } {
+  const inside = (edge: number) => Math.min(Math.max(edge, frame.top), frame.bottom);
+  return { above: inside(anchor.top) - frame.top, below: frame.bottom - inside(anchor.bottom) };
+}
+
 /** Latched once, at open: a side that moved as the draft grew would walk the surface across the element. */
 export function inlinePlacementFor(anchor: {
   /** Pane px. */
   top: number;
   bottom: number;
   paneHeight: number;
+  frame: PlacementFrame;
+  /** Only the side is read: a bar's own height never bounds a side the surface takes inside the Frame. */
+  bar: ChromeSide;
 }): InlinePlacement {
+  if (anchor.frame.height > 0) {
+    const room = roomInFrame(anchor, anchor.frame);
+    const above = room.above >= INLINE_BUBBLE_RESERVE && clearsPane('above', anchor);
+    const below = room.below >= INLINE_BUBBLE_RESERVE && clearsPane('below', anchor);
+    if (above && below) return room.below > room.above ? 'below' : 'above';
+    if (above) return 'above';
+    if (below) return 'below';
+    const away = anchor.bar === 'above' ? 'below' : anchor.bar === 'below' ? 'above' : null;
+    if (away !== null && clearsPane(away, anchor)) return away;
+  }
   if (anchor.top >= INLINE_BUBBLE_RESERVE) return 'above';
   return anchor.paneHeight - anchor.bottom >= INLINE_BUBBLE_RESERVE ? 'below' : 'above';
 }
