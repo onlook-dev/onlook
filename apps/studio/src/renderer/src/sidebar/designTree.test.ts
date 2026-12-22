@@ -7,7 +7,7 @@ import {
   TEXT_NODE_TYPE,
   type CanvasFlowNode,
 } from '../canvas/model.js';
-import { designTreeRows, isReorderableRow } from './designTree.js';
+import { designTreeRows, frontFirstDesigns, isReorderableRow } from './designTree.js';
 
 interface Box {
   x: number;
@@ -237,6 +237,25 @@ describe('a list with no section', () => {
 
   test('an empty list stays empty', () => {
     expect(designTreeRows([])).toEqual([]);
+  });
+});
+
+describe('the order the Designs list arrives in (ONL-3675)', () => {
+  const outranking = [
+    { ...section('holder', { x: 0, y: 0, width: 400, height: 400 }), zIndex: 90 },
+    { ...frame('inside', { x: 20, y: 20, width: 100, height: 100 }), zIndex: 2 },
+    { ...frame('loose', { x: 600, y: 0, width: 100, height: 100 }), zIndex: 1 },
+  ];
+
+  test('puts a Section last however high the Canvas ranks it, so the end of the list stays the end on screen', () => {
+    expect(frontFirstDesigns(outranking).map((node) => node.id)).toEqual(['inside', 'loose', 'holder']);
+    const rows = designTreeRows(frontFirstDesigns(outranking));
+    expect(rows.map((row) => [row.node.id, row.depth])).toEqual([['loose', 0], ['holder', 0], ['inside', 1]]);
+    expect(rows.filter(isReorderableRow).map((row) => row.node.id)).toEqual(['loose']);
+  });
+
+  test('orders the objects in front of it by rank, front first', () => {
+    expect(frontFirstDesigns([outranking[2], outranking[1]] as CanvasFlowNode[]).map((node) => node.id)).toEqual(['inside', 'loose']);
   });
 });
 
