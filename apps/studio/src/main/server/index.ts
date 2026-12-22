@@ -59,6 +59,7 @@ import {
 import { ServerMonitor, sleep } from './monitor.js';
 import { installFrameHealthProofHook, removeFrameHealthProofHook } from './frame-health-proof.js';
 import { noteStartIntent } from './start-intent.js';
+import { resolveStarterDemand, type StarterDemandFacts } from './starter-demand.js';
 import { noteServerStart, noteServerStop, serverWasStopped } from './user-stop.js';
 import { views, workspaceOf } from '../tabs/views.js';
 import { activeContents } from '../window/host.js';
@@ -534,7 +535,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const starter = deps.starter;
     if (starter === undefined) return 'started';
     const stoppedAt = (at: number | undefined): boolean => at === undefined ? serverWasStopped(worktreePath) : serverWasStopped(worktreePath, [{ folder: worktreePath, port: at }]);
-    if (stoppedAt(port ?? studioStarterEntry(worktreePath)?.ports.at(-1)?.port)) return 'stopped';
+    if (stoppedAt(port ?? previousStarterPort(worktreePath))) return 'stopped';
     const key = normalizePath(worktreePath);
     starterSpawns.set(key, (starterSpawns.get(key) ?? 0) + 1);
     broadcastFor(worktreePath);
@@ -691,16 +692,21 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         if (intent.press === 'start') return;
       }
       if (intent.press === 'start') {
-        const entry = studioStarterEntry(worktree);
-        if (
-          starter !== undefined &&
-          starter.portFor(worktree) === undefined &&
-          isBlankProject(worktree) &&
-          entry !== undefined &&
-          starter.isPresent(worktree)
-        ) {
+        const answer = resolveStarterDemand(starterDemandFacts(worktree, starter, isBlankProject, requested));
+        if (answer.act === 'announce') {
+          broadcastFor(worktree);
+          return;
+        }
+        if (answer.act === 'verify') {
+          void report(worktree, worktree, answer.port, deps.workspaceTelemetryPropertiesFor?.(worktree))
+            .catch((err: unknown) => { logger.error('starter re-report failed', { error: err }); })
+            // The book is the only answer this press has; a rejected report must not leave it unsaid.
+            .finally(() => { broadcastFor(worktree); });
+          return;
+        }
+        if (answer.act === 'spawn') {
           // Off the chain: the adapter's ready wait would hold every report behind it.
-          void startStarter(worktree, entry.ports.at(-1)?.port).catch((err: unknown) => {
+          void startStarter(worktree, answer.port).catch((err: unknown) => {
             logger.error('starter re-spawn failed', { error: err });
           });
           return;
@@ -842,6 +848,29 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 export function studioStarterEntry(worktreePath: string): ServerBookEntry | undefined {
   const entry = entryForFolder(worktreePath, worktreePath);
   return entry?.ownership === 'studio-started' ? entry : undefined;
+}
+
+function previousStarterPort(worktreePath: string): number | undefined {
+  return studioStarterEntry(worktreePath)?.ports.at(-1)?.port;
+}
+
+/** `named` is the entries a Start press asked for; a demand that names none asks for whatever serves the project (ONL-3283). */
+export function starterDemandFacts(
+  worktreePath: string,
+  starter: Pick<StarterControl, 'portFor' | 'isPresent'> | undefined,
+  served: (worktreePath: string) => boolean,
+  named?: readonly string[],
+): StarterDemandFacts {
+  const runningPort = starter?.portFor(worktreePath);
+  const entry = studioStarterEntry(worktreePath);
+  return {
+    served: starter !== undefined && served(worktreePath),
+    namesStarter: named === undefined || (entry !== undefined && named.includes(entry.id)),
+    entryPort: entry?.ports.at(-1)?.port,
+    runningPort,
+    portMeasuredLive: entry?.ports.some((claim) => claim.port === runningPort && claim.measured === 'live') === true,
+    templatePresent: () => starter?.isPresent(worktreePath) ?? false,
+  };
 }
 
 export function isRegisteredBlankProject(worktreePath: string): boolean {
