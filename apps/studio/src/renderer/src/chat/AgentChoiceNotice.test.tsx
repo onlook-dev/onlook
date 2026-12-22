@@ -8,6 +8,7 @@ import { installBridge } from '../testing/bridge.js';
 import { takeComplaints } from '../testing/dom.js';
 import { resetSettingsDialogForTesting, useSettingsDialogStore } from '../settings/settingsDialogStore.js';
 import { HeldAgentChoice } from './AgentChoiceNotice.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 const initialApps = useAgentAppsStore.getState();
 let root: Root | undefined;
@@ -77,7 +78,7 @@ it('asks again for Onlook MCP’s address when the first list had none, and copi
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { written.push(text); } }, configurable: true });
   const into = await render({ harness: 'claude', reason: 'signed-out', hasLocalAgentApp: true });
   const copy = into.querySelector<HTMLButtonElement>('[data-testid="chat-agent-choice-app-action"]')!;
-  expect(copy.disabled).toBe(false);
+  expect(isControlDisabled(copy)).toBe(false);
 
   await press(into, 'app');
   expect(written).toEqual([]);

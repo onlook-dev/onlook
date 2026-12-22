@@ -187,7 +187,7 @@ function ErrorFamilyRail({ which, width = REGION.end, hasBrowserChoices = false,
             composerSlots: {
               footer: modelMenuFooter({ harness, controls: { ...MODELS, isDisabled: false } }),
               actions: <ComposerActions />,
-              sendIcon: <Icon icon={SendArrowIcon} />,
+              sendIcon: <Icon icon={SendArrowIcon} size="md" />,
             },
           },
           notices: {

@@ -25,10 +25,14 @@ function ReasoningMenu({ state }: { state: string }): React.JSX.Element {
     }
     trigger?.click();
     if (state === 'open') return;
-    const frame = requestAnimationFrame(() => {
+    let frame = 0;
+    // The menu draws its rows only once it is open, some frames after the press.
+    const openReasoning = (): void => {
       const row = document.querySelector<HTMLElement>('[data-testid="chat-model-row"][data-value="opus"]');
-      row?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    });
+      if (row === null) frame = requestAnimationFrame(openReasoning);
+      else row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    };
+    frame = requestAnimationFrame(openReasoning);
     return () => cancelAnimationFrame(frame);
   }, [state]);
   return <div ref={root} data-testid="reasoning-menu-stage" style={{ position: 'fixed', bottom: 80, ...(state === 'right' ? { left: 400 } : { right: 24 }) }}>

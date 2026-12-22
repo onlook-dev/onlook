@@ -78,7 +78,7 @@ export type SettingsPaneProps = SettingsSectionsProps;
 export function SettingsPane(props: SettingsPaneProps): React.JSX.Element {
   return (
     <VStack gap={6} style={COLUMN}>
-      <Heading level={1} type="display-3" color="primary">
+      <Heading level={1} color="primary">
         {t('settings.title')}
       </Heading>
       <SettingsSections {...props} />

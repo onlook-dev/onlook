@@ -10,7 +10,7 @@ import { ChevronDownIcon } from '../icons/glyphs.js';
    controls in a panel, not document sections. */
 
 /* A style rather than a `color` prop: `color="secondary"` is a step too bright
-   and `Icon color="tertiary"` is a silent alias for secondary at core 0.1.9. */
+   and `Icon color="tertiary"` is a silent alias for secondary. */
 const TERTIARY_INK = { color: 'var(--color-text-disabled)' } as const;
 /* Halfway between disabled (#606060) and gray (#929292). */
 const HEADER_INK = {

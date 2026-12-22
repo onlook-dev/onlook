@@ -8,6 +8,7 @@ import { useAgentStore } from '../../agent/store.js';
 import { useCanvasStore } from '../store.js';
 import { useServerStore } from '../../server/store.js';
 import { useExportPanel } from '../sample/exportPanelState.js';
+import { isControlDisabled } from '../../testing/disabled.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -89,7 +90,7 @@ it('keeps Restart usable and explains a refused agent request', async () => {
   const buttons = await mount();
   await act(async () => buttons[0]!.click());
   expect(container!.querySelector('[role="alert"]')?.textContent).toBe('Couldn’t send the request. Try again in Project Chat.');
-  expect(buttons[1]!.disabled).toBe(false);
+  expect(isControlDisabled(buttons[1])).toBe(false);
 });
 
 it('does not send twice while the request is in flight', async () => {
@@ -102,17 +103,17 @@ it('does not send twice while the request is in flight', async () => {
   const buttons = await mount();
   await act(async () => { buttons[0]!.click(); buttons[0]!.click(); });
   expect(sent).toBe(1);
-  expect(buttons[0]!.disabled).toBe(true);
-  expect(buttons[1]!.disabled).toBe(false);
+  expect(isControlDisabled(buttons[0])).toBe(true);
+  expect(isControlDisabled(buttons[1])).toBe(false);
   await act(async () => finish({ outcome: 'rejected' }));
-  expect(buttons[0]!.disabled).toBe(false);
+  expect(isControlDisabled(buttons[0])).toBe(false);
 });
 
 it('explains an unavailable agent without disabling Restart', async () => {
   const buttons = await mount();
   await act(async () => useAgentStore.setState({ hasSession: false }));
-  expect(buttons[0]!.disabled).toBe(true);
-  expect(buttons[1]!.disabled).toBe(false);
+  expect(isControlDisabled(buttons[0])).toBe(true);
+  expect(isControlDisabled(buttons[1])).toBe(false);
   expect(container!.querySelector('[role="alert"]')?.textContent).toContain('Connect an agent in Project Chat');
 });
 
@@ -120,7 +121,7 @@ it('shows the pending server state and prevents repeated Restart presses', async
   const buttons = await mount();
   await act(async () => useServerStore.setState({ pending: true }));
   expect(buttons[1]!.textContent).toBe('Starting…');
-  expect(buttons[1]!.disabled).toBe(true);
+  expect(isControlDisabled(buttons[1])).toBe(true);
 });
 
 it('offers no ask to the Onlook Agent in a Project shown in place, and keeps Restart (ONL-3462)', async () => {

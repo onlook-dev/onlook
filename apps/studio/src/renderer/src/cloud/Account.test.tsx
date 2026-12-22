@@ -4,9 +4,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { OnlookState, StudioBridge } from '@studio/events';
 import { deferred, installBridge } from '../testing/bridge.js';
-import { takeComplaints } from '../testing/dom.js';
+import { NO_FOCUS_TO_RETURN, takeComplaints } from '../testing/dom.js';
 import Account from './Account.js';
 import { t } from '@studio/i18n';
+import { isControlDisabled } from '../testing/disabled.js';
 
 const SIGNED_IN: OnlookState = {
   revision: 3, sessionEpoch: 1, session: 'signed-in', connection: 'connected',
@@ -143,6 +144,7 @@ describe('account actions', () => {
     expect(account(node).getAttribute('data-session')).toBe('signed-in');
     await act(async () => { fixture.publish(SIGNED_OUT); });
     expect(node.querySelector('[data-testid="onlook-sign-in"]')).not.toBeNull();
+    expect(takeComplaints()).toEqual([expect.stringMatching(NO_FOCUS_TO_RETURN)]);
   });
 
   it('uses neutral browser email sign-in and does not fabricate account state from its result', async () => {
@@ -152,9 +154,9 @@ describe('account actions', () => {
     const button = node.querySelector<HTMLButtonElement>('[data-testid="onlook-sign-in"]')!;
     await act(async () => { button.click(); });
     expect(fixture.calls.signIn).toBe(1);
-    expect(button.disabled).toBe(true);
+    expect(isControlDisabled(button)).toBe(true);
     await act(async () => { fixture.signIn.settle({ ok: true }); });
-    expect(button.disabled).toBe(false);
+    expect(isControlDisabled(button)).toBe(false);
     expect(account(node).getAttribute('data-session')).toBe('signed-out');
   });
 
@@ -194,11 +196,11 @@ describe('account actions', () => {
     const confirm = node.querySelector<HTMLButtonElement>('[data-testid="account-delete-confirm"]')!;
     await act(async () => { confirm.click(); confirm.click(); });
     expect(fixture.calls.deletion).toBe(1);
-    expect(confirm.disabled).toBe(true);
+    expect(isControlDisabled(confirm)).toBe(true);
     await act(async () => { fixture.deletion.settle({ ok: false, code: 'last_admin' }); });
     expect(node.querySelector('[data-testid="account-settings"] [role="alert"]')?.textContent).toBe(t('account.lastAdmin'));
     expect(account(node).getAttribute('data-session')).toBe('signed-in');
-    expect(confirm.disabled).toBe(true);
+    expect(isControlDisabled(confirm)).toBe(true);
   });
 
   it('closes deletion confirmation on cross-tab sign-out and ignores the old action result', async () => {

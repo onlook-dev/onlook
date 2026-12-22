@@ -429,14 +429,14 @@ function FirstRunStill({ surface, state, isolated }: { surface: 'login' | 'role'
     }
     if (state.endsWith('focus')) {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-      const frame = requestAnimationFrame(() => { node.querySelector<HTMLElement>(state === 'email-focus' ? '[data-testid="account-continue-email"]' : 'button:not(:disabled)')?.focus(); });
+      const frame = requestAnimationFrame(() => { node.querySelector<HTMLElement>(state === 'email-focus' ? '[data-testid="account-continue-email"]' : 'button:not(:disabled, [aria-disabled="true"])')?.focus(); });
       return () => cancelAnimationFrame(frame);
     }
   }, [surface, state]);
   const aside = <LoginAside />;
   return <div ref={container} data-first-run-state={state} style={isolated ? { position: 'fixed', inset: 0, zIndex: 2 } : { width: 960, height: 600 }}>
     {/* A card wears its hover on its own `::after`, where a button takes it on its ground. */}
-    <style>{'[data-first-run-state="hover"] button:not(:disabled){background-image:linear-gradient(var(--color-overlay-hover),var(--color-overlay-hover))}[data-first-run-state="hover"] [data-testid="add-codebase"]::after{background-color:var(--color-overlay-hover)!important}[data-first-run-state="email-hover"] .hosted-email-sign-in{color:var(--color-text-primary)!important;filter:brightness(0.9)}'}</style>
+    <style>{'[data-first-run-state="hover"] button:not(:disabled, [aria-disabled="true"]){background-image:linear-gradient(var(--color-overlay-hover),var(--color-overlay-hover))}[data-first-run-state="hover"] [data-testid="add-codebase"]::after{background-color:var(--color-overlay-hover)!important}[data-first-run-state="email-hover"] .hosted-email-sign-in{color:var(--color-text-primary)!important;filter:brightness(0.9)}'}</style>
     {surface === 'login' ? <GettingStarted aside={aside} onSignIn={noop} onCancel={noop} {...(state === 'pending' ? { busy: 'google', step: 'browser' } as const : {})} {...(state === 'email-pending' ? { busy: 'email' } as const : {})} {...(state === 'error' ? { error: 'failed' } as const : {})} />
       : surface === 'role' ? <RoleStep aside={aside} onContinue={noop} {...(state === 'selected' ? { initial: { question: ROLE_QUESTION, answer: 'designer' } } : state === 'other' ? { initial: { question: ROLE_QUESTION, answer: 'other' } } : {})} />
       : surface === 'survey' ? <FoundUsStep aside={aside} onContinue={noop} onBack={noop} />

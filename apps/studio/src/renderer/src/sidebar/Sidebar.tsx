@@ -212,9 +212,10 @@ function SidebarSections(): React.JSX.Element {
   const isSyncing = useRef(false);
 
   const pages = useResizable({
+    direction: 'vertical',
     defaultSize: SECTION_FLOOR,
-    minSizePx: SECTION_FLOOR,
-    maxSizePx: Math.max(SECTION_FLOOR, panelHeight - SECTION_FLOOR),
+    minSize: SECTION_FLOOR,
+    maxSize: Math.max(SECTION_FLOOR, panelHeight - SECTION_FLOOR),
     collapsible: false,
     onSizeChange: (size: number) => {
       if (!isSyncing.current) storeHeight(size);

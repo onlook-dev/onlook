@@ -42,6 +42,7 @@ export function ImageRefusalBanner({
   return (
     <Banner
       status="warning"
+      role="alert"
       elevation="med"
       title={t(REFUSAL_COPY[refusal.reason], {
         name: refusal.name ?? '',
@@ -78,6 +79,7 @@ function CanvasRefusalBanner({
   return (
     <Banner
       status="warning"
+      role="alert"
       elevation="med"
       title={t(PAGE_REFUSAL_COPY[refusal.code])}
       isDismissable

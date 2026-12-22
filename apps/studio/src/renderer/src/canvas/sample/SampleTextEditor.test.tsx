@@ -2,6 +2,7 @@ import { takeComplaints } from '../../testing/dom.js';
 import { expect, it } from 'bun:test';
 import * as React from 'react';
 import type { ArtifactTextTarget } from '@studio/events';
+import { isControlDisabled } from '../../testing/disabled.js';
 
 const { createRoot } = await import('react-dom/client');
 const { SampleTextEditor: ArtifactTextEditor, textEditKeyAction } = await import('./SampleTextEditor.js');
@@ -49,7 +50,7 @@ it('focuses the literal, suppresses duplicate saves and retains a failed draft',
     expect(completed).toBe(0);
     expect(field.value).toBe('Draft & <literal>');
     expect(container.querySelector('[data-testid="artifact-text-error"]')?.textContent).toContain('not saved');
-    expect(container.querySelector('[data-testid="artifact-text-save"]')?.hasAttribute('disabled')).toBe(false);
+    expect(isControlDisabled(container.querySelector('[data-testid="artifact-text-save"]'))).toBe(false);
   } finally {
     await React.act(async () => { root.unmount(); });
     container.remove();
@@ -69,7 +70,7 @@ it('keeps a stale draft selectable and makes it impossible to submit', async () 
     expect(field.value).toBe('Hello');
     await React.act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
     expect(writes).toBe(0);
-    expect(container.querySelector('[data-testid="artifact-text-save"]')?.hasAttribute('disabled')).toBe(true);
+    expect(isControlDisabled(container.querySelector('[data-testid="artifact-text-save"]'))).toBe(true);
   } finally {
     await React.act(async () => { root.unmount(); });
     container.remove();

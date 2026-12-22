@@ -136,7 +136,7 @@ export function SettingsDialogView({
             <h1 className="panel-title">{t(AREA_TITLE[shown])}</h1>
             <IconButton
               label={t('settings.dialog.close')}
-              icon={<Icon icon={CloseIcon} color="inherit" />}
+              icon={<Icon icon={CloseIcon} size="md" color="inherit" />}
               variant="ghost"
               size="sm"
               onClick={onClose}

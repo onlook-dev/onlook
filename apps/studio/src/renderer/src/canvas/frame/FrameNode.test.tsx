@@ -24,6 +24,7 @@ import { selectProjectSetupSnapshot, useProjectSetupStore } from '../../project-
 import { runFeedback, useRunFeedbackStore } from '../../server/runFeedbackStore.js';
 import { reportRunIntent } from '../../project-setup/runControl.js';
 import { FrameRunIntentContext } from './runIntent.js';
+import { isControlDisabled } from '../../testing/disabled.js';
 
 mock.module('../menu/CanvasNodeMenu.jsx', () => ({ CanvasNodeMenu: ({ children }: { children: ReactNode }) => children }));
 let resizeScale: number | undefined;
@@ -2083,7 +2084,7 @@ for (const coversOn of [false, true]) it(`keeps a crashed Frame's recovery keys 
       for (const key of ['Enter', ' ']) {
         const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
         await act(async () => button.dispatchEvent(event));
-        expect(event.defaultPrevented).toBe(false);
+        expect(event.defaultPrevented).toBe(isControlDisabled(button) === true);
       }
     }
     expect(canvasKeys).toEqual([]);

@@ -1,4 +1,4 @@
-// Astryx ships no submenu: its `items` union is flat and there is no `SubMenu` export (v0.1.9).
+// Written before Astryx had a submenu. It now ships `DropdownMenuSubMenu`, which this has not been compared with.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';

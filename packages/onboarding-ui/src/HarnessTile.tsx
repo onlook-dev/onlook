@@ -77,7 +77,7 @@ export function Well({ children, isMuted = false, ink, size = WELL_SIZE, radius 
 }
 
 // The row's action dims on hover, like New project's; the star is a bare glyph button and keeps its own look.
-const ROW_HOVER_RULES = '[data-tile="provider"] button:not([aria-pressed]):hover:not(:disabled){filter:brightness(0.9)}';
+const ROW_HOVER_RULES = '[data-tile="provider"] button:not([aria-pressed]):hover:not(:disabled, [aria-disabled="true"]){filter:brightness(0.9)}';
 
 function HarnessRow({ tile, strings, glyphs, onSelect, testId, hasDivider = false, isPreferred, onMakePreferred }: Omit<HarnessTileProps, 'layout'>): React.JSX.Element {
   const [isRowActive, setRowActive] = useState(false);

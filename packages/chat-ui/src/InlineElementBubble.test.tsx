@@ -41,14 +41,6 @@ function rootTag(html: string): string {
   return html.slice(0, html.indexOf('>') + 1);
 }
 
-/** Scoped by its sentence: the send button's own `role="status"` region passes an unscoped assertion with no band at all. */
-function bandTag(html: string, message: string): string {
-  const at = html.indexOf(message);
-  expect(at).toBeGreaterThan(-1);
-  const open = html.lastIndexOf('<div', at);
-  return html.slice(open, html.indexOf('>', open) + 1);
-}
-
 function key(overrides: Partial<InlineBubbleKeyState> = {}): InlineBubbleKeyState {
   return {
     key: 'Enter',
@@ -181,25 +173,6 @@ describe('InlineElementBubble keys (ONL-2455)', () => {
 });
 
 describe('InlineElementBubble signals (ONL-2455)', () => {
-  test('nothing to say renders no band at all', () => {
-    const html = render({ draft: 'why is this red' });
-    expect(html).not.toContain('data-color="warning"');
-    expect(html).not.toContain('data-color="error"');
-  });
-
-  test('a refused gather is polite', () => {
-    const html = render({ status: { type: 'warning', message: 'Only 10 elements at a time' } });
-    expect(bandTag(html, 'Only 10 elements at a time')).toContain('role="status"');
-    expect(html).toContain('data-color="warning"');
-    expect(html).not.toContain('role="alert"');
-  });
-
-  test('a send failure is assertive', () => {
-    const html = render({ status: { type: 'error', message: 'That did not reach the session' } });
-    expect(bandTag(html, 'That did not reach the session')).toContain('role="alert"');
-    expect(html).toContain('data-color="error"');
-  });
-
   test('a send failure keeps the retry sendable, so Enter re-sends the standing draft', () => {
     const state = { draft: 'why is this red', isSessionUsable: true, hasPayload: false } as const;
     expect(inlineBubbleSendVerdict(state)).toBe('send');

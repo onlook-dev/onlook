@@ -23,7 +23,7 @@ describe('SetupDialog', () => {
     const props = { state: CLAUDE_SETUP_FIXTURES['not-signed-in'], isOpen: true, onOpenChange: noop, strings: STUB_STRINGS, glyphs: GLYPHS, isInline: true };
     const browsers = [{ id: 'default', name: 'Safari', isDefault: true }, { id: 'chrome', name: 'Google Chrome', isDefault: false }];
     expect(renderToStaticMarkup(<SetupDialog {...props} browsers={browsers} />)).toContain('aria-haspopup="menu"');
-    expect(renderToStaticMarkup(<SetupDialog {...props} browsers={browsers} isBusy />)).toContain('disabled=""');
+    expect(renderToStaticMarkup(<SetupDialog {...props} browsers={browsers} isBusy />)).toContain('aria-disabled="true"');
   });
   test('a listed footer action is disabled and its neighbour is not (ONL-2186)', () => {
     expect(isActionDisabled('done', undefined, false)).toBe(false);

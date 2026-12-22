@@ -105,7 +105,7 @@ describe('the card\'s thumbnail slot (ONL-2471)', () => {
 
     expect(ratioBox(withImage)).toBe(ratioBox(other));
     expect(ratioBox(withImage)).toBe(ratioBox(card()));
-    expect(ratioBox(withImage)).toContain(`aspect-ratio:${String(PROJECT_CARD_WIDTH / 140)}`);
+    expect(ratioBox(withImage)).toContain(`aspectRatio:${String(PROJECT_CARD_WIDTH / 140)}`);
     for (const markup of [withImage, other]) {
       expect(imgTag(markup)).toContain('object-fit:cover');
     }

@@ -790,7 +790,7 @@ export function ChatRegion(): React.JSX.Element {
           )}
         </HStack>
       ),
-      sendIcon: <Icon icon={SendArrowIcon} />,
+      sendIcon: <Icon icon={SendArrowIcon} size="md" />,
       // The triangle fills more of its box than the stop square, so it is drawn a step smaller to read the same size (ONL-2744).
       resumeIcon: <Icon icon={PlayGlyph} style={{ width: 14, height: 14 }} />,
       drawer:

@@ -53,7 +53,7 @@ export function PermissionModeMenu({
             <div
               {...menu.list}
               aria-label={t('chat.composer.mode.menu.label')}
-              style={MENU_PANEL}
+              style={{ ...MENU_PANEL, lineHeight: 'normal' }}
             >
               <MenuHeading label={t('chat.composer.mode.menu.heading')} />
               {rows.map((row) => (

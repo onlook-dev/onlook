@@ -1,6 +1,6 @@
 /**
  * Dark only: every token is a single value, never a [light, dark] tuple; the app pins `data-astryx-media="dark"`.
- * No `color:` block: at 0.1.9 `expandColorScale` builds the neutrals on the accent's hue and emits `light-dark()` pairs, which follow the OS appearance (REGISTER.md §6).
+ * No `color:` block: `expandColorScale` builds the neutrals on the accent's hue and emits `light-dark()` pairs, which follow the OS appearance (REGISTER.md §6).
  * `REGISTER.md` lists the values that do not trace to the design file.
  */
 
@@ -9,12 +9,22 @@ import {neutralTheme} from './neutralTheme';
 
 /** Secondary ink re-points at the icon ladder's #929292; a literal would stop tracking the root. */
 const STUDIO_BANNER_INK = {
+  '--color-on-error-muted': 'var(--color-on-dark)',
+  '--color-on-warning-muted': 'var(--color-on-dark)',
+  '--color-on-success-muted': 'var(--color-on-dark)',
+  '--color-on-info-muted': 'var(--color-on-dark)',
   '--color-text-primary': 'var(--color-on-dark)',
   '--color-text-secondary': 'var(--color-icon-secondary)',
 } as const;
 
-/** `TokenName` omits `--border-width` at 0.1.9; the theme emitter writes any key. */
+/** `TokenName` omits `--border-width`; the theme emitter writes any key. */
 const HAIRLINE_TOKENS = {'--border-width': '0.5px'} as Record<string, string>;
+
+/** The emitter keeps a themed `:hover` off a disabled control, but not a themed `:active`. */
+const PRESSED = ':active:where(:not([aria-disabled="true"]))';
+
+/** The page behind a modal is dimmed and softly blurred; the library only dims it. */
+const SCRIM_BLUR = {'::backdrop': {backdropFilter: 'blur(2px)'}};
 
 export const studioTheme = defineTheme({
   name: 'studio',
@@ -71,6 +81,13 @@ export const studioTheme = defineTheme({
 
     // The only status token set: `--color-error-muted` and the `-red` family keep the base theme's values (REGISTER.md §3).
     '--color-error': '#f66',
+    '--color-text-error': 'var(--color-error)',
+    '--color-text-success': 'var(--color-success)',
+    '--color-text-warning': 'var(--color-warning)',
+    '--color-on-error-muted': 'var(--color-text-red)',
+    '--color-on-success-muted': 'var(--color-text-green)',
+    '--color-on-warning-muted': 'var(--color-text-yellow)',
+    '--color-on-info-muted': 'var(--color-text-blue)',
 
     // `--color-text-gray` carries the design's tertiary tier (#929292, the chat transcript): `TokenName` is a closed union with no neutral slot for it (REGISTER.md §3).
     '--color-text-primary': '#ffffff',
@@ -82,11 +99,12 @@ export const studioTheme = defineTheme({
     '--color-on-dark': '#ffffff',
     '--color-on-light': '#000000',
 
-    // `--border-width` is in `HAIRLINE_TOKENS`: `TokenName` omits it at 0.1.9.
+    // `--border-width` is in `HAIRLINE_TOKENS`: `TokenName` omits it.
     '--color-border': '#494949',
     /** Filled blank — #606060 is the next rung up the design's own achromatic
      *  ladder. Registered. */
     '--color-border-emphasized': '#606060',
+    '--color-border-control': 'var(--color-border-emphasized)',
 
     /** Derived: white at this alpha over `bg/primary` #1a1a1a lands on `bg/active` #333333 (REGISTER.md §3). */
     '--color-overlay-pressed': '#FFFFFF1C',
@@ -133,6 +151,8 @@ export const studioTheme = defineTheme({
     /** Transparent, not `none`: these compose into multi-shadow lists, where a literal `none` invalidates the whole declaration (REGISTER.md §3). */
     '--shadow-inset-hover': 'inset 0 0 0 0.5px transparent',
     '--shadow-inset-selected': 'inset 0 0 0 0.5px transparent',
+    '--focus-outline-offset': '2px',
+    '--color-syntax-punctuation': 'var(--color-text-disabled)',
     ...HAIRLINE_TOKENS,
   },
 
@@ -167,8 +187,12 @@ export const studioTheme = defineTheme({
         backgroundColor: 'var(--color-background-popover)',
         '--color-background-surface': 'var(--color-background-popover)',
         boxShadow: 'inset 0 0 0 var(--border-width) var(--color-border), 0 8px 20px rgba(0, 0, 0, 0.5)',
+        fontSize: '1rem',
+        lineHeight: '1.5',
+        ...SCRIM_BLUR,
       },
     },
+    'alert-dialog': {base: SCRIM_BLUR},
     /** `LayoutHeader`/`LayoutFooter`/`LayoutPanel` hardcode a 1px divider instead of reading `--border-width`. */
     'layout-header': {base: {borderBlockEndWidth: 'var(--border-width)'}},
     'layout-footer': {base: {borderBlockStartWidth: 'var(--border-width)'}},
@@ -178,6 +202,10 @@ export const studioTheme = defineTheme({
         borderInlineEndWidth: 'var(--border-width)',
       },
     },
+    /** Core draws a card's edge in the divider colour; ours is a step brighter than the dividers inside it. */
+    card: {'variant:default': {borderColor: 'var(--color-border-emphasized)'}},
+    'selectable-card': {'selected:true': {borderColor: 'var(--color-accent)'}},
+    'dialog-header-close-icon': {base: {width: '1.25rem', height: '1.25rem', fontSize: '1.25rem'}},
     /** SideNav ships `width: 260px`, which overflows the slot the frame budgets and drags every row's inset with it. */
     'side-nav': {
       base: {
@@ -186,7 +214,7 @@ export const studioTheme = defineTheme({
         backgroundColor: 'var(--color-background-surface)',
       },
     },
-    /** `--studio-on-accent-muted` lives in `renderer/src/styles.css`: `TokenName` has no `--color-on-accent-muted` slot at 0.1.9. */
+    /** `--studio-on-accent-muted` lives in `renderer/src/styles.css`: `TokenName` has no `--color-on-accent-muted` slot. */
     'side-nav-item': {
       base: {borderRadius: 'var(--radius-element)'},
       selected: {
@@ -199,7 +227,7 @@ export const studioTheme = defineTheme({
      * `badge`'s `info` is the exception: its base value is a literal `light-dark()` that no token reaches.
      */
     /**
-     * Every Banner state takes the app's own surface and foreground; `status` still selects `role` (REGISTER.md §28).
+     * Every Banner state takes the app's own surface and foreground (REGISTER.md §28).
      * ⚠️ REACH: every Banner in the app, on purpose. It does not reach the transcript's error ink (`--color-error` in `chat-layout`).
      */
     banner: {
@@ -207,10 +235,10 @@ export const studioTheme = defineTheme({
         '--color-error-muted': 'var(--color-background-popover)',
         '--color-warning-muted': 'var(--color-background-popover)',
         '--color-success-muted': 'var(--color-background-popover)',
-        '--color-accent-muted': 'var(--color-background-popover)',
+        '--color-info-muted': 'var(--color-background-popover)',
       },
       /*
-       * ⚠️ The ink needs the variant, not `base`: `neutralTheme` writes the two-class `.astryx-banner.error`, which beats a one-class `base` rule.
+       * ⚠️ The ink needs the variant, not `base`: `neutralTheme` writes `.astryx-banner[data-status]`, which beats a one-class `base` rule.
        * `info` also sets `background-color` outright, so its ground is restated.
        */
       'status:error': STUDIO_BANNER_INK,
@@ -221,6 +249,8 @@ export const studioTheme = defineTheme({
         backgroundColor: 'var(--color-background-popover)',
       },
     },
+
+    'banner-description': {base: {color: 'var(--color-text-secondary)'}},
 
     /** Core colours the status glyph from `--color-error` / `-warning` / `-success` / `-accent`; without this the slab is neutral and the glyph stays red. */
     'banner-icon': {
@@ -239,8 +269,7 @@ export const studioTheme = defineTheme({
       },
     },
     /**
-     * ⚠️ The composer's geometry vars are unreachable from a theme at 0.1.9, so no chat entry below sets `borderRadius` or `padding`.
-     * `astryx theme build` hard-errors on any `--_*` key, `chat:` emits onto a selector nothing carries, and `chat-composer:` puts `border-radius` on the root while the radius lives on an inner div.
+     * The composer's radius is set in `renderer/src/styles.css`, because the inline bubble's composer keeps the library's own.
      * The composer's 12px inset is `density`'s default, `balanced` (`packages/chat-ui/src/ChatPanel.tsx`).
      */
     /**
@@ -256,6 +285,8 @@ export const studioTheme = defineTheme({
         '--color-text-accent': 'var(--color-text-primary)',
         '--color-icon-accent': 'var(--color-icon-primary)',
         '--color-success': 'var(--color-text-secondary)',
+        '--color-text-success': 'var(--color-text-secondary)',
+        '--color-icon-success': 'var(--color-text-secondary)',
         /* `--color-error` is not re-pointed: failure keeps its colour in a transcript (REGISTER.md §28). */
         /* The categorical ramps are not re-pointed: `Chip` takes blue and teal by meaning, so the welcome turn keeps its colour (REGISTER.md §28). */
       },
@@ -290,6 +321,7 @@ export const studioTheme = defineTheme({
         '--color-text-primary': 'var(--color-text-secondary)',
         ':focus': {backgroundColor: 'transparent'},
         ':focus-visible': {
+          outline: 'none',
           backgroundColor: 'var(--color-overlay-hover)',
           '--color-text-primary': 'var(--color-on-dark)',
         },
@@ -299,6 +331,8 @@ export const studioTheme = defineTheme({
         },
       },
     },
+    /** The wash marks the lit row, as in a menu; no ring on top of it. */
+    'selector-option-row': {base: {outline: 'none'}},
     /* No key edge: `Kbd`'s only border is a 2px `border-bottom`, the brightest line on a menu panel (REGISTER.md §28). */
     kbd: {
       base: {
@@ -328,8 +362,7 @@ export const studioTheme = defineTheme({
       },
     },
     /*
-     * ⛔ There is deliberately no `chat-send-button` entry. At 0.1.9 `ChatSendButton` writes `className` after spreading `themeProps`, so the button carries no `astryx-chat-send-button` class and a rule here matches nothing.
-     * The send button is styled at its call site in `packages/chat-ui/src/ChatPanel.tsx`.
+     * There is deliberately no `chat-send-button` entry: the send button is styled at its call site in `packages/chat-ui/src/ChatPanel.tsx`, by whether it can send.
      */
     /**
      * The design paints the neutral button and the pressed tool chip solid #333333; Astryx's translucent white washes collapse on near-black grounds.
@@ -341,6 +374,9 @@ export const studioTheme = defineTheme({
       base: {
         transition: 'none',
         cornerShape: 'superellipse(1.5)',
+        // Core lets a button shrink and cut its own label; ours keep their full width.
+        minWidth: 'auto',
+        '--button-focus-offset': '3px',
       },
       /*
        * Flat properties, not a `--color-accent` re-point: `:focus-visible` outlines in `var(--color-accent)`, so the ring would match the button.
@@ -349,6 +385,8 @@ export const studioTheme = defineTheme({
       'variant:primary': {
         backgroundColor: 'var(--color-background-inverted)',
         color: 'var(--color-on-light)',
+        // White has no lighter step to hover to, so it dims, as New project and the sign-in buttons do.
+        ':hover': {filter: 'brightness(0.9)'},
       },
       /**
        * The two neutral variants rest grey and go white on hover and active; `primary` and `destructive` keep their ink (REGISTER.md §28).
@@ -360,7 +398,7 @@ export const studioTheme = defineTheme({
         '--color-overlay-pressed': '#FFFFFF26',
         color: 'var(--color-icon-secondary)',
         ':hover': {color: 'var(--color-icon-primary)'},
-        ':active': {color: 'var(--color-icon-primary)'},
+        [PRESSED]: {color: 'var(--color-icon-primary)'},
       },
       /** White ink on the #333333 chip, and no hover colour step: the resting ink is already white (REGISTER.md §16). */
       'variant:secondary': {
@@ -374,7 +412,7 @@ export const studioTheme = defineTheme({
         boxShadow: 'inset 0 0 0 var(--border-width) var(--color-border-emphasized)',
         outlineOffset: '0',
         ':hover': {backgroundImage: 'linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover))'},
-        ':active': {backgroundImage: 'linear-gradient(var(--color-overlay-pressed), var(--color-overlay-pressed))'},
+        [PRESSED]: {backgroundImage: 'linear-gradient(var(--color-overlay-pressed), var(--color-overlay-pressed))'},
         ':focus-visible': {outline: '2px solid var(--color-accent)', outlineOffset: '3px'},
       },
     },
@@ -384,7 +422,7 @@ export const studioTheme = defineTheme({
      * Indeterminate: core routes it through the checked style. Its dash is an unclassed `<div>` painted `var(--color-on-accent)`, reachable only by re-pointing that var here (REGISTER.md §28).
      * ⚠ `--color-background-surface` is read by ~20 core components, at least `RadioList` and `Switch` as a control fill rather than a panel; neither is re-pointed (REGISTER.md §3).
      */
-    checkbox: {
+    'checkbox-indicator': {
       base: {
         '--color-background-surface': 'var(--color-background-muted)',
         transition: 'none',
@@ -397,12 +435,17 @@ export const studioTheme = defineTheme({
     },
     // No transition on state colours.
     item: {base: {transition: 'none'}},
-    'dropdown-menu-checkbox': {base: {transition: 'none'}},
     'dropdown-menu-radio': {base: {transition: 'none'}},
     switch: {base: {transition: 'none'}},
     'resize-handle': {base: {transition: 'none'}},
     'resize-handle-pill': {base: {transitionProperty: 'opacity, transform'}},
-    link: {base: {transition: 'none'}},
+    /** Hover underlines a link and leaves its colour: the library's hover mix is translucent over our `--color-tint-hover`. */
+    link: {
+      base: {transition: 'none'},
+      'color:primary': {':hover': {color: 'var(--color-text-primary)'}},
+      'color:secondary': {':hover': {color: 'var(--color-text-secondary)'}},
+      'color:accent': {':hover': {color: 'var(--color-text-accent)'}},
+    },
     'clickable-card': {base: {transition: 'none', '::after': {transition: 'none'}}},
     token: {base: {transition: 'none'}},
     /** The sort control is the library's own button with no focus style of its own. */
@@ -415,8 +458,17 @@ export const studioTheme = defineTheme({
         ':focus-within': {boxShadow: '0 0 0 1px var(--color-text-primary), 0 0 0 4px rgba(255, 255, 255, 0.12)'},
       },
     },
-    textarea: {base: {transition: 'none'}},
-    selector: {base: {transition: 'none'}},
+    'text-area': {base: {transition: 'none'}},
+    'toggle-button-group': {base: {flexWrap: 'nowrap'}},
+    'avatar-fallback': {base: {color: 'var(--color-text-secondary)'}},
+    'code-block-copy-button': {base: {'--color-icon-secondary': 'var(--color-text-secondary)', '--size-element-sm': '24px'}},
+    'kbd-key': {base: {minHeight: '0'}},
+    'radio-indicator': {
+      'size:sm': {width: '18px', height: '18px', margin: '1px'},
+      'size:md': {width: '22px', height: '22px', margin: '1px'},
+    },
+    // Core's padding assumes a border as thin as `--border-width`; on a 1x display the border paints 1px and the control grew with it.
+    selector: {base: {transition: 'none', paddingBlock: '0'}},
     'segmented-control-item': {base: {transition: 'none'}},
     /**
      * `FieldLabel` paints the label and the description from one token, and only the label carries a class, so the label is lifted (REGISTER.md §3).
@@ -425,9 +477,11 @@ export const studioTheme = defineTheme({
     'field-label': {
       base: {
         '--color-text-secondary': 'var(--color-text-primary)',
+        // Core sets a description flush under its label.
+        ':has(+ span)': {marginBlockEnd: 'var(--spacing-1)'},
       },
     },
-    statusdot: {
+    'status-dot': {
       'variant:accent': {backgroundColor: 'var(--color-accent)'},
     },
     /**
@@ -440,14 +494,14 @@ export const studioTheme = defineTheme({
         cornerShape: 'superellipse(1.5)',
       },
       /**
-       * ToggleButton renders `variant="ghost"`, whose ink is grey; pressed is white. Keyed on the `isPressed:true` class `themeProps` emits: the selector generator reads the class at 0.1.9, not `data-is-pressed`.
-       * ORDER IS LOAD-BEARING: `.astryx-toggle-button.true` and `.astryx-button.ghost` are equal-specificity selectors in one layer, so this block stays after `button`.
+       * ToggleButton renders `variant="ghost"`, whose ink is grey; pressed is white.
+       * ORDER IS LOAD-BEARING: `.astryx-toggle-button[data-is-pressed]` and `.astryx-button[data-variant]` are equal-specificity selectors in one layer, so this block stays after `button`.
        */
       'isPressed:true': {
         color: 'var(--color-icon-primary)',
       },
     },
-    progressbar: {
+    'progress-bar': {
       /*
        * The base sets this variant to a literal blue and `extends` deep-merges `components`, so it is displaced by an override, not by deletion.
        * Not `var(--color-accent)`: this declaration sets `--color-accent` itself, and a custom-property cycle computes to no fill. `--color-text-accent` is the same white.
@@ -480,15 +534,22 @@ export const studioTheme = defineTheme({
       },
     },
 
-    hovercard: {
+    'hover-card': {
       base: {padding: '0'},
     },
 
-    /** Every toast state takes the app's floating surface; `type` still selects `role` (REGISTER.md §16). */
+    /** Every toast state takes the app's floating surface (REGISTER.md §16). */
     toast: {
       base: {
         '--color-background-inverted': 'var(--color-background-popover)',
         '--color-background-error-inverted': 'var(--color-background-popover)',
+        width: 'fit-content',
+        minWidth: '200px',
+        maxWidth: 'min(360px, calc(100vw - 32px))',
+        // With the library's own 8px between two toasts, a 12px gap.
+        marginBlockStart: 'var(--spacing-1)',
+        paddingBlock: 'var(--spacing-2)',
+        paddingInline: 'var(--spacing-3) var(--spacing-2)',
       },
     },
   },

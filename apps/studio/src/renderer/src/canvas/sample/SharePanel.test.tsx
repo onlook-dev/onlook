@@ -7,6 +7,7 @@ import { IconChainLink3 } from '@central-icons-react/round-outlined-radius-1-str
 import { FADE } from '@studio/chat-ui';
 import { t } from '@studio/i18n';
 import type { ShareSnapshot } from '@studio/events';
+import { isControlDisabled } from '../../testing/disabled.js';
 import { ShareLink, SharePanelSurface, shareUrlStyle } from './SharePanel.js';
 import { SHARE_CLICK_TRAVEL_PX, type ShareNotice, type SharePress } from './shareMachine.js';
 
@@ -45,9 +46,9 @@ test('a remembered live card paints its link while the panel is still checking, 
   const host = surface({ snapshot: LIVE, interactive: false });
   expect(linkText(host)).toBe('example.test/s/one');
   expect(toggle(host).checked).toBe(true);
-  expect(toggle(host).disabled).toBe(true);
-  expect(control(host, t('canvas.share.copy'))?.disabled).toBe(true);
-  expect(named(host, t('canvas.share.open'))?.hasAttribute('disabled')).toBe(true);
+  expect(isControlDisabled(toggle(host))).toBe(true);
+  expect(isControlDisabled(control(host, t('canvas.share.copy')))).toBe(true);
+  expect(isControlDisabled(named(host, t('canvas.share.open')))).toBe(true);
   expect(phase(host)).toBe(t('canvas.share.checking'));
 });
 
@@ -57,7 +58,7 @@ test('a panel still resolving shows neither a card nor a settled Not shared', ()
   expect(phase(host)).toBeUndefined();
   expect(host.textContent).not.toContain(t('canvas.share.notShared'));
   expect(toggle(host).checked).toBe(false);
-  expect(toggle(host).disabled).toBe(true);
+  expect(isControlDisabled(toggle(host))).toBe(true);
 });
 
 test('a frame note waits for the run rather than flashing before it', () => {
@@ -69,14 +70,14 @@ test('a takedown in flight hides the link and reads off, with the switch still p
   const host = surface({ snapshot: undefined, stopping: true });
   expect(linkText(host)).toBeUndefined();
   expect(toggle(host).checked).toBe(false);
-  expect(toggle(host).disabled).toBe(false);
+  expect(isControlDisabled(toggle(host))).toBe(false);
 });
 
 test('a press back on during a takedown shows the link and reads on again', () => {
   const host = surface({ snapshot: LIVE, stopping: true, pending: true });
   expect(linkText(host)).toBe('example.test/s/one');
   expect(toggle(host).checked).toBe(true);
-  expect(toggle(host).disabled).toBe(false);
+  expect(isControlDisabled(toggle(host))).toBe(false);
 });
 
 test('a confirmed takedown and a moderated Sample both leave the link gone, and each says which it was', () => {
@@ -157,7 +158,7 @@ test('the live link keeps its copy control through an update, a review and an up
   for (const snapshot of [LIVE, { phase: 'updating', live: LINK } as const, { phase: 'needs-review', findings: ['credential-like'], live: LINK } as const, { ...LIVE, issue: 'update' } as const]) {
     const host = surface({ snapshot });
     expect(linkText(host)).toBe('example.test/s/one');
-    expect(control(host, t('canvas.share.copy'))?.disabled).toBe(false);
+    expect(isControlDisabled(control(host, t('canvas.share.copy')))).toBe(false);
   }
   expect(control(surface({ snapshot: LIVE, copied: true }), t('canvas.share.copied'))).toBeDefined();
   expect(control(surface({ snapshot: LIVE, outOfDate: true }), t('canvas.share.update'))).toBeDefined();
@@ -328,7 +329,7 @@ test('the link line copies nothing when the panel would not take the press', asy
 
 test('both copy controls go quiet while a takedown the user turned back on is still running', async () => {
   const over = { snapshot: LIVE, stopping: true, pending: true, copies: false } as const;
-  expect(control(surface(over), t('canvas.share.copy'))?.disabled).toBe(true);
+  expect(isControlDisabled(control(surface(over), t('canvas.share.copy')))).toBe(true);
   expect(line(surface(over)).className).not.toContain('canvas-share-link-copies');
   expect(await pressing2(over, (host) => {
     const url = line(host);

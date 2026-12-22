@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { takeComplaints } from '../testing/dom.js';
+import { NO_FOCUS_TO_RETURN, takeComplaints } from '../testing/dom.js';
 import { act, memo } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { installBridge } from '../testing/bridge.js';
@@ -60,4 +60,5 @@ test('the Canvas refusal is named by its single focused heading and Close dismis
   expect(dialog.querySelector('[data-testid="workspace-start-blank"]')).toBeNull();
   await act(async () => { dialog.querySelector<HTMLButtonElement>('[data-testid="workspace-refused-dismiss"]')!.click(); });
   expect(dialog.open).toBe(false);
+  expect(takeComplaints()).toEqual([expect.stringMatching(NO_FOCUS_TO_RETURN)]);
 });

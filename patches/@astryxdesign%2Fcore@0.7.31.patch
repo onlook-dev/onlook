@@ -1,0 +1,30 @@
+diff --git a/dist/Tooltip/useTooltip.js b/dist/Tooltip/useTooltip.js
+index b4dbe550a3494903af228f93e36d2f14279b64f9..75bce6dd2e8b84d8143bea14c016ece906c7b581 100644
+--- a/dist/Tooltip/useTooltip.js
++++ b/dist/Tooltip/useTooltip.js
+@@ -415,7 +415,8 @@ export function useTooltip(options = {}) {
+     // An uncontrolled tooltip that the app's show() does not hold joins the
+     // document's tooltip group: while another member is open, it opens at once.
+     const joinsGroup = () => latestRef.current.isOpen === undefined && !isHeldRef.current;
+-    hover.enter(triggerRef.current?.ownerDocument ?? document, tooltipHoverIntent(delay, hideDelay), {
++    // Studio patch (root package.json patchedDependencies): a warm neighbour opens at once.
++    hover.enter(triggerRef.current?.ownerDocument ?? document, tooltipHoverIntent(globalThis.__astryxTooltipIsWarm?.() === true ? 0 : delay, hideDelay), {
+       // A show runs only if the tooltip stayed enabled since it was
+       // scheduled: nothing would close a tooltip that opens after a disable.
+       canShow: () => disabledRendersRef.current === disabledRenders,
+diff --git a/src/Tooltip/useTooltip.tsx b/src/Tooltip/useTooltip.tsx
+index 67eb3fbe9bdb859c22da66ca8c60deed65bb4a21..0f534353f663ccadf61354fa4cc6150d7c9ed3eb 100644
+--- a/src/Tooltip/useTooltip.tsx
++++ b/src/Tooltip/useTooltip.tsx
+@@ -660,9 +660,10 @@ export function useTooltip(options: TooltipOptions = {}): TooltipReturn {
+     // document's tooltip group: while another member is open, it opens at once.
+     const joinsGroup = () =>
+       latestRef.current.isOpen === undefined && !isHeldRef.current;
++    // Studio patch (root package.json patchedDependencies): a warm neighbour opens at once.
+     hover.enter(
+       triggerRef.current?.ownerDocument ?? document,
+-      tooltipHoverIntent(delay, hideDelay),
++      tooltipHoverIntent((globalThis as {__astryxTooltipIsWarm?: () => boolean}).__astryxTooltipIsWarm?.() === true ? 0 : delay, hideDelay),
+       {
+         // A show runs only if the tooltip stayed enabled since it was
+         // scheduled: nothing would close a tooltip that opens after a disable.

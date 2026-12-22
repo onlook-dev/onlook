@@ -38,6 +38,8 @@ export interface SkillComposerHandle {
   unknown: boolean;
   onKeyDown: (event: KeyboardEvent) => boolean;
   onTextChange: (value: string) => void;
+  /** True while a restored draft's token goes back in: the change it reports is not an edit. */
+  isRestoringToken: () => boolean;
   onSendSettled: () => void;
   /** A send that did not land keeps the draft, so its token goes back in. */
   onSendFailed: () => void;
@@ -67,6 +69,7 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
   const listId = useId();
   const root = useRef<HTMLDivElement | null>(null);
   const placing = useRef(false);
+  const restoring = useRef(false);
   // A send clears the editable before its skill settles; the token must not come back into it.
   const sending = useRef(false);
   // A render, so the re-place effect runs once the send guard lifts.
@@ -136,17 +139,16 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
     const kept = !takesFocus && selection !== null && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : undefined;
     if (takesFocus) editable.focus();
     selectSerialized(editable, start, end);
-    const id = handle.insertToken({ value: skillTokenValue(skill.name), render: () => <SkillToken skill={skill} testId="chat-skill-token" /> });
+    // The change this reports is the token itself, which must not be read as a typed `/name` again.
+    placing.current = true;
+    restoring.current = !emits;
+    try { handle.insertToken({ value: skillTokenValue(skill.name), render: () => <SkillToken skill={skill} testId="chat-skill-token" /> }); }
+    finally { placing.current = false; restoring.current = false; }
     if (!takesFocus && focused !== editable) {
       selection?.removeAllRanges();
       if (kept !== undefined) selection?.addRange(kept);
       if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
     }
-    if (id === undefined || !emits) return;
-    // The edit this announces is the token itself, which must not be read as a typed `/name` again.
-    placing.current = true;
-    try { announceComposerEdit(editable); }
-    finally { placing.current = false; }
   };
 
   const take = (skill: AgentSkill, start: number, end: number): void => {
@@ -157,8 +159,8 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
     studio().telemetryEvent({ event: 'skill_chosen', properties: { item_kind: 'skill', agent } });
   };
 
-  // A restored draft or a recalled prompt arrives as plain text: the library writes `textContent`
-  // and never calls a trigger's `deserialize` at 0.1.9. Runs after that write, a child's effect.
+  // A restored draft or a recalled prompt arrives as plain text, because our trigger
+  // has no `deserialize`. Runs after that write, a child's effect.
   useEffect(() => {
     if (selected !== seen.current) sending.current = false;
     seen.current = selected;
@@ -170,7 +172,7 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
     const at = skillMentionRange(value, selected.name);
     const end = at === undefined ? 0 : /\s/.test(value.charAt(at.end)) ? at.end + 1 : at.end;
     // Silent unless the draft is otherwise empty: an edit would end a recall walk or a restore pass,
-    // and only an empty one leaves the library's placeholder over the token.
+    // and only an empty one has nothing for it to end.
     place(selected, at?.start ?? 0, end, false, value.trim() === '');
   });
 
@@ -257,6 +259,7 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
     unknown,
     onKeyDown,
     onTextChange,
+    isRestoringToken: () => restoring.current,
     onSendSettled: () => {
       sending.current = true;
       close();

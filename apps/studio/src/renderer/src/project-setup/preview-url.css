@@ -9,7 +9,7 @@
   .setup-preview-label { color: var(--color-text-secondary); font-size: var(--text-supporting-size); line-height: var(--text-supporting-leading); }
   .setup-server-facts dd { margin: 0; color: var(--color-text-primary); overflow-wrap: anywhere; }
   .setup-preview { min-width: 0; }
-  .setup-preview > button { border-radius: var(--radius-sm); padding: 0; text-align: start; }
+  .setup-preview > button { border-radius: var(--radius-sm); padding: 0; line-height: normal; text-align: start; }
   .setup-preview > button > span:first-child { flex: 1; min-width: 0; text-box-trim: none; }
   .setup-preview > button > span:last-child { display: none; }
 
@@ -28,7 +28,7 @@
     transition: grid-template-rows var(--duration-medium-min) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
   }
   .setup-preview > button[aria-expanded='true'] + .astryx-collapsible-content { grid-template-rows: 1fr; opacity: 1; }
-  .setup-preview-clip { min-height: 0; overflow: hidden; }
+  .setup-preview > .astryx-collapsible-content > div { min-height: 0; overflow: hidden; }
   .setup-preview-form { padding: 0 2px 2px; }
   .setup-preview-field { flex: 1 1 14rem; min-width: 0; }
   .setup-preview-error { color: var(--color-error); overflow-wrap: anywhere; }

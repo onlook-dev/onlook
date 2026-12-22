@@ -6,6 +6,7 @@ import { ModelEffortMenu } from './ModelEffortMenu.js';
 import { permissionModeControls } from './composerControls.js';
 import { ForwardIcon } from '../icons/glyphs.js';
 import { t } from '@studio/i18n';
+import { isControlDisabled } from '../testing/disabled.js';
 
 it('keeps permissions reachable when the model catalog is unavailable', async () => {
   const container = document.createElement('div');
@@ -14,10 +15,10 @@ it('keeps permissions reachable when the model catalog is unavailable', async ()
     for (const mode of ['default', 'danger-full-access'] as const) {
       const permission = permissionModeControls({ mode, offered: mode === 'default' ? ['default', 'acceptEdits', 'auto', 'plan'] : ['danger-full-access'], setMode: () => {} });
       await act(async () => root.render(<ModelEffortMenu icon={ForwardIcon} label="Model" size={18} testId="model" modelRows={[]} isDisabled permission={permission} />));
-      expect(container.querySelector<HTMLButtonElement>('button')?.disabled).toBe(false);
+      expect(isControlDisabled(container.querySelector<HTMLButtonElement>('button'))).toBe(false);
     }
     await act(async () => root.render(<ModelEffortMenu icon={ForwardIcon} label="Model" size={18} testId="model" modelRows={[]} isDisabled />));
-    expect(container.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true);
+    expect(isControlDisabled(container.querySelector<HTMLButtonElement>('button'))).toBe(true);
   } finally {
     await act(async () => root.unmount());
   }
@@ -31,7 +32,7 @@ it.each([true, false])('offers the other agent with an empty catalog, ready=%s',
   try {
     await act(async () => root.render(<ModelEffortMenu icon={ForwardIcon} label="Model" size={18} testId="model" modelRows={[]} isDisabled agentAction={{ harness: 'codex', ready, isDisabled: false, onClick }} />));
     const trigger = container.querySelector<HTMLButtonElement>('button');
-    expect(trigger?.disabled).toBe(false);
+    expect(isControlDisabled(trigger)).toBe(false);
     await act(async () => trigger?.click());
     const action = document.querySelector<HTMLElement>('[data-testid="chat-switch-agent"]');
     expect(action?.textContent).toContain(t(ready ? 'chat.error.useOther' : 'chat.error.setUpOther', { other: t('agent.name.codex') }));
@@ -55,7 +56,7 @@ it.each([false, true])('honors focused keyboard activation, disabled=%s', async 
   try {
     await act(async () => root.render(<ModelEffortMenu icon={ForwardIcon} label="Model" size={18} testId="model" modelRows={[]} isDisabled agentAction={{ harness: 'claude', ready: false, isDisabled, onClick }} />));
     const trigger = container.querySelector<HTMLButtonElement>('button');
-    expect(trigger?.disabled).toBe(false);
+    expect(isControlDisabled(trigger)).toBe(false);
     for (const key of ['Enter', ' ']) {
       if (trigger?.getAttribute('aria-expanded') !== 'true') await act(async () => trigger?.click());
       await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });

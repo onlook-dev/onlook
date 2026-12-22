@@ -6,8 +6,8 @@ const source = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
 
 test('panel limits use the normal bounds without measuring the mode switch', () => {
   const text = source.slice(source.indexOf('const panelResizeConfig'), source.indexOf('const designs'));
-  expect(text).toContain('minSizePx: PANEL_LIMITS[panel].min');
-  expect(text).toContain('maxSizePx: PANEL_LIMITS[panel].max');
+  expect(text).toContain('minSize: PANEL_LIMITS[panel].min');
+  expect(text).toContain('maxSize: PANEL_LIMITS[panel].max');
   expect(text).not.toContain('clearance');
   expect(source).not.toContain('useSwitchClearance');
 });

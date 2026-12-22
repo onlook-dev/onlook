@@ -43,6 +43,9 @@ beforeEach(async () => {
   });
   const nodes: Node[] = [{ id: 'frame', position: { x: 100, y: 100 }, width: 240, height: 160, data: {} }];
   act(() => { flow.setState({ nodes, width: 1000, height: 800, transform: [0, 0, 1] }); });
+  // The library asks for one frame the first time it ever draws a button; shown once here, it is not counted below.
+  act(() => { flow.setState({ transform: [-500, 0, 1] }); });
+  act(() => { flow.setState({ transform: [0, 0, 1] }); });
   paint();
   requests = 0;
   commits = 0;

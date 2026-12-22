@@ -150,7 +150,7 @@
   scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
 }
 .artifact-export-format { flex: 1 1 auto; min-width: 0; }
-.artifact-export-format > *, .artifact-export-format button { width: 100%; justify-content: space-between; }
+.artifact-export-format > :not([popover]), .artifact-export-format button { width: 100%; justify-content: space-between; }
 .preview-fan-card.artifact-export-placeholder {
   box-shadow: none;
   animation: none;

@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FrameCover, type FrameCoverProps } from './FrameCover.js';
 import type { CoverAction } from './coverState.js';
+import { isControlDisabled } from '../../testing/disabled.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -80,10 +81,10 @@ it('keeps Restart enabled while Ask sends and shows a failed send on the phone',
   const render = await mount({ cover: 'stopped', actions: ['restart', 'ask-agent'], width: 88, height: 156, isAsking: true });
   const restart = container!.querySelector<HTMLButtonElement>('button[data-action="restart"]')!;
   const ask = container!.querySelector<HTMLButtonElement>('button[data-action="ask-agent"]')!;
-  expect(restart.disabled).toBe(false);
-  expect(ask.disabled).toBe(true);
+  expect(isControlDisabled(restart)).toBe(false);
+  expect(isControlDisabled(ask)).toBe(true);
   await render({ isAsking: false, askFailed: true });
-  expect(ask.disabled).toBe(false);
+  expect(isControlDisabled(ask)).toBe(false);
   expect(container!.querySelector('[role="alert"]')?.textContent).toBe('Couldn’t send.');
 });
 
@@ -102,7 +103,7 @@ for (const { cover, actions, action, label } of RECOVERY) {
       const button = container!.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`)!;
       expect(button).not.toBeNull();
       expect(button.textContent).toBe(label);
-      expect(button.disabled).toBe(false);
+      expect(isControlDisabled(button)).toBe(false);
       expect(container!.querySelectorAll('button')).toHaveLength(1);
       expect(container!.querySelector('[data-testid="frame-cover-mark"]')).toBeNull();
       expect(pressed).toEqual([]);
@@ -174,7 +175,7 @@ for (const { locale, title, body, portTitle } of [
         expect(container!.querySelector('h2, h3, h4')?.textContent).toBe(title.replace('{host}', host));
         expect(container!.textContent?.includes(body)).toBe(band !== 'short');
         const button = container!.querySelector<HTMLButtonElement>('button[data-action="ask-agent"]')!;
-        expect(button.disabled).toBe(false);
+        expect(isControlDisabled(button)).toBe(false);
         await act(async () => button.click());
         expect(pressed).toEqual(['ask-agent']);
       });

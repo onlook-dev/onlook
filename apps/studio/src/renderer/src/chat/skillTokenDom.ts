@@ -83,7 +83,7 @@ export function removeSkillToken(editable: HTMLElement, name: string): boolean {
   return true;
 }
 
-/** `insertToken` and a removal leave the library's value stale; its own `input` handler re-reads the DOM. */
+/** A removal leaves the library's value stale; its own `input` handler re-reads the DOM. */
 export function announceComposerEdit(editable: HTMLElement): void {
   editable.dispatchEvent(new Event('input', { bubbles: true }));
 }

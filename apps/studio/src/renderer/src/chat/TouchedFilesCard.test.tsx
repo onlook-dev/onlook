@@ -1,4 +1,4 @@
-import { takeComplaints } from '../testing/dom.js';
+import { NO_FOCUS_TO_RETURN, takeComplaints } from '../testing/dom.js';
 import { afterEach, expect, it } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -57,6 +57,7 @@ it('expands and collapses the remaining files, opens the exact preview and remov
   expect(container!.querySelector('[data-testid="touched-file-preview"]')).toBeNull();
   await act(async () => { seedFlags({ sections: false, connectors: false, touchedFiles: true }); });
   expect(container!.querySelector<HTMLDialogElement>('[data-testid="touched-file-preview"]')?.open ?? false).toBe(false);
+  expect(takeComplaints()).toEqual([expect.stringMatching(NO_FOCUS_TO_RETURN)]);
 });
 
 it.each(['close', 'escape'])('keeps expansion and the connected preview opener through completion and %s dismissal', async (dismissal) => {

@@ -160,8 +160,8 @@ describe('service failure switching (ONL-2958, ONL-2612)', () => {
     const markup = renderFailure();
     expect(markup).toContain('Use ChatGPT');
     expect(markup.indexOf('data-testid="chat-error-switch-agent"')).toBeLessThan(markup.indexOf('data-testid="chat-error-retry"'));
-    expect(tagOf(markup, 'chat-error-switch-agent')).not.toContain('disabled=""');
-    expect(tagOf(markup, 'chat-error-retry')).not.toContain('disabled=""');
+    expect(tagOf(markup, 'chat-error-switch-agent')).not.toMatch(/disabled="(?:true)?"/u);
+    expect(tagOf(markup, 'chat-error-retry')).not.toMatch(/disabled="(?:true)?"/u);
   });
 
   it.each([
@@ -184,7 +184,7 @@ describe('service failure switching (ONL-2958, ONL-2612)', () => {
     const markup = renderFailure({ failureContext: { harness: 'claude', other: { ready: false }, hasBillingLink: false, now: 0 } });
     expect(markup).toContain('Use ChatGPT');
     expect(markup).not.toContain('Set up ChatGPT');
-    expect(tagOf(markup, 'chat-error-switch-agent')).not.toContain('disabled=""');
+    expect(tagOf(markup, 'chat-error-switch-agent')).not.toMatch(/disabled="(?:true)?"/u);
   });
 
   it('keeps Retry when no alternative or switch callback exists', () => {

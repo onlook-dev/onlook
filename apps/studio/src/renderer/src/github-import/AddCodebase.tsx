@@ -62,7 +62,7 @@ export function AddCodebase({ entryPoint, onFolder, onOpen, isPrimary = true, is
     onHide: () => { pressed()?.focus(); },
   });
   useLayoutEffect(() => {
-    if (githubPhase === 'open') content.current?.querySelector<HTMLInputElement | HTMLButtonElement>('input:not(:disabled), button:not(:disabled)')?.focus();
+    if (githubPhase === 'open') content.current?.querySelector<HTMLInputElement | HTMLButtonElement>('input:not(:disabled, [aria-disabled="true"]), button:not(:disabled, [aria-disabled="true"])')?.focus();
   }, [githubPhase]);
   /* The card's own press target carries the popup's state, where a screen reader reads it; `ClickableCard` takes no props for it. */
   useLayoutEffect(() => {

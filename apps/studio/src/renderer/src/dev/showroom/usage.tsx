@@ -123,7 +123,11 @@ function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; per
     if (!isTargeted(id)) return;
     const trigger = root.current?.querySelector<HTMLButtonElement>('[data-testid="chat-usage-meter"]');
     if (surface === 'panel') trigger?.click();
-    if (surface === 'hover') trigger?.dispatchEvent(new MouseEvent('mouseenter'));
+    if (surface === 'hover') {
+      // A tooltip opens only once the pointer has arrived and then moved.
+      trigger?.dispatchEvent(new MouseEvent('mouseenter'));
+      trigger?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    }
   }, [id, surface]);
   return (
     <div ref={root} style={{ width: 280, height: 400, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>

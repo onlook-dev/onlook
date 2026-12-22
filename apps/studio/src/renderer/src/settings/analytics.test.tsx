@@ -18,7 +18,7 @@ test('analytics uses the settings switch, shows consent and preserves failure an
   expect(source).toContain(t('telemetry.settings.label'));
   expect(source).toContain(t('telemetry.settings.description'));
   expect(source).not.toContain(t('settings.analytics.description'));
-  expect(render(true, true)).toContain('disabled=""');
+  expect(render(true, true)).toContain('aria-disabled="true"');
   expect(render(false, false, true)).toContain(t('settings.analytics.saveFailed'));
   expect(render(false, false, true)).toContain('role="alert"');
 });

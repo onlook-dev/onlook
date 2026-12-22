@@ -330,7 +330,7 @@ function ComposingBody({
         }}
         rows={reportMessageRows(form)}
         width="100%"
-        className="report-message-field"
+        controlClassName="report-message-field"
         placeholder={t('report.message.placeholder')}
         isDisabled={isSending}
         {...(isOverBound ? { status: { type: 'error' as const } } : {})}

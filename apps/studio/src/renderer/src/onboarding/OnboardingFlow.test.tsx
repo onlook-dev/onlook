@@ -10,6 +10,7 @@ import { useMachineStore } from './machine-store.js';
 import { useBlankCreateStore } from '../create/store.js';
 import { useAgentAppsStore } from '../agent/agentApps.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 const noop = (): void => undefined;
 let root: Root | undefined;
@@ -68,7 +69,7 @@ for (const cause of ['git_not_found', 'developer_tools_missing'] as const) {
     const view = await renderFirstProject(() => { drafts++; });
     expect(view.querySelector('[data-testid="onboarding-import"]')).toBeNull();
     expect(view.querySelector('[data-testid="onboarding-machine"]')).not.toBeNull();
-    expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
+    expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(true);
     expect(view.querySelector('[data-testid="machine-action-git"]')?.textContent).toContain('Install');
     await act(async () => { view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.click(); });
     expect(planned).toBe(0);
@@ -85,7 +86,7 @@ test('New Draft cannot bypass a non-Git machine failure', async () => {
   installBridge({ ...signedOut, telemetryEvent: () => {}, machineCheck: async () => ({ checks: [{ id: 'workspace', status: 'failed', cause: 'permission_denied' }], platform: 'mac', canChooseFolder: false }) });
   const view = await renderFirstProject(() => { drafts++; });
   expect(view.querySelector('[data-testid="onboarding-import-blank"]')).toBeNull();
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(true);
   expect(drafts).toBe(0);
 });
 
@@ -96,7 +97,7 @@ test('New Draft is disabled while a blank project is already being created', asy
   useBlankCreateStore.setState({ status: { kind: 'creating', stage: 'setting-up' } });
   const view = await renderFirstProject(() => { drafts++; });
   const button = view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-blank"]');
-  expect(button?.disabled).toBe(true);
+  expect(isControlDisabled(button)).toBe(true);
   await act(async () => { button?.click(); });
   expect(drafts).toBe(0);
 });
@@ -199,7 +200,7 @@ test('the agent apps step continues to the first project only once an app is con
   installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
   seedFlags({ cloudMcp: true });
   const view = await renderAt('agent-apps');
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(true);
   await act(async () => { useAgentAppsStore.setState({ hasAnyCalled: true }); });
   await press(view, 'onboarding-continue');
   expect(shows(view, 'onboarding-agent-apps')).toBe(false);

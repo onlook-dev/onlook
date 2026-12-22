@@ -29,7 +29,7 @@
 
   /*
    * 0. The window's ground (ONL-1814). One value, because this stylesheet and the renderer's inline styles both read it.
-   * Not a theme token: at Astryx 0.1.9 `defineTheme`'s `tokens` is a closed union (`apps/studio/src/theme/REGISTER.md` §3).
+   * Not a theme token (`apps/studio/src/theme/REGISTER.md` §3).
    * ⚠️ WHEN THIS DOES BECOME A THEME TOKEN, DELETE THIS BLOCK IN THE SAME COMMIT. `@layer app` is declared last, so it outranks `astryx-theme`: this rule would keep winning and the theme change would do nothing at all.
    */
   :root {
@@ -217,7 +217,7 @@
     --color-on-accent: var(--color-on-light);
   }
 
-  /* Astryx 0.1.9 wraps composer slots without exposing layout props, so these three pinned-version bridge rules are the only way to make the app-owned two-row footer fill the composer. */
+  /* Astryx wraps composer slots without exposing layout props, so these three bridge rules are the only way to make the app-owned two-row footer fill the composer. */
   .astryx-chat-composer *:has(> .chat-composer-stack) {
     flex: 1 1 auto;
     min-width: 0;
@@ -323,11 +323,16 @@
   }
 
   /*
-   * 4. ONL-1815: temporary, delete when the upstream scroll guard is fixed. A new message shrinks the transcript's flexible spacer and leaves scrollHeight unchanged, so scroll anchoring decrements scrollTop, which auto-follow reads as "the user scrolled up".
-   * Scoped to this scroller alone: `overflow-anchor` does not inherit.
+   * 4. The scroll container is ours, not `ChatLayout`'s (`useTranscriptFollow`), and the library fixes its dock to the window once that is so.
+   * No anchoring (ONL-1815): a new message shrinks the transcript's flexible spacer and leaves scrollHeight unchanged, so anchoring decrements scrollTop, which reads as the reader scrolling up.
    */
   .chat-transcript-scroller {
+    overflow: hidden auto;
     overflow-anchor: none;
+  }
+
+  .chat-transcript-scroller > :last-child {
+    position: sticky;
   }
 
   /*
@@ -652,8 +657,7 @@
   /* The library dims a disabled control with its own 0.5, which the rule above
      holds at 1 — so while a turn ran this glyph stayed lit beside a dimmed
      Retry. Tooltipped buttons carry `aria-disabled`, not `disabled`. */
-  .chat-message-actions .chat-response-copy[aria-disabled='true'],
-  .chat-message-actions .chat-response-copy:disabled {
+  .chat-message-actions .chat-response-copy[aria-disabled='true'] {
     opacity: 0.5;
   }
 
@@ -739,7 +743,7 @@
 
   /* The popover ELEMENT carries its own 12px on top of the wrapper's — the rule
      above only reaches the wrapper, and the panel read loose because of it. */
-  .astryx-chat-composer .astryx-popover {
+  .astryx-chat-composer .astryx-popover:not(:has(> [role='menu'])) {
     padding: 0;
   }
 
@@ -813,13 +817,16 @@
   }
 
   /* The composer shell loses its rounding and starts directly below the
-     transcript hairline. Here and not in the theme because the geometry var is
-     unreachable from one at 0.1.9 — `--_*` keys hard-error in `astryx theme
-     build`. Zeroing the radius keeps the shell's own padding math consistent.
-     The inline element bubble opts out: it floats over the canvas and keeps the
+     transcript hairline. Zeroing the var, not `border-radius`, keeps the
+     shell's own padding math consistent. The inline element bubble opts out: it floats over the canvas and keeps the
      library's `--radius-chat` (ONL-2455). */
   .astryx-chat-composer:not(.inline-element-bubble-composer) {
     --_chat-composer-radius: 0px;
+  }
+
+  /* The drawer keeps its own corners; it reads the shell's radius, which is zero above. */
+  .astryx-chat-composer:not(.inline-element-bubble-composer) > .astryx-chat-composer-drawer {
+    --_chat-composer-radius: var(--radius-chat);
   }
 
   /*
@@ -923,14 +930,23 @@
     min-height: calc(22px + 8px);
   }
 
-  /* Two roles, one band: an error renders as alert, every other type as status. No tuck —
+  /* The status band, the one child that is neither the body nor the drawer: the library gives it no class. No tuck —
      the bubble has no card over it — and the shape rides here: the root paints no radius (ONL-2485). */
-  .inline-element-bubble-composer > [role='status'],
-  .inline-element-bubble-composer > [role='alert'] {
+  .inline-element-bubble-composer > :not(:has(.astryx-chat-composer-input), .astryx-chat-composer-drawer) {
     margin-block-start: 0;
     padding: var(--spacing-2) var(--spacing-3);
     line-height: 20px;
     corner-shape: superellipse(1.5);
+  }
+
+  /* The caret marks the focused prompt; core's ring around the whole composer would show clipped at the panel's edges. */
+  .astryx-chat-composer > div {
+    outline: none;
+  }
+
+  /* The prompt and the placeholder over it sit a step inside the box; `useComposerCard` and the bubble count that step in one line's height. */
+  .astryx-chat-composer-input > :is([contenteditable], [aria-hidden='true']) {
+    padding-block: var(--spacing-1);
   }
 
   .inline-element-bubble-composer .astryx-chat-composer-input > [contenteditable] {
@@ -1631,11 +1647,11 @@
 }
 
 /* The white buttons dim on hover so they read as clickable (ONL-2593). */
-[data-testid='new-project']:hover:not(:disabled),
-button[data-testid='new-project-menu']:hover:not(:disabled),
-[data-testid='new-project-menu'] button:hover:not(:disabled),
-[data-testid='discovered-worktrees-import-all']:hover:not(:disabled),
-[data-testid^='account-continue-']:hover:not(:disabled) {
+[data-testid='new-project']:hover:not(:disabled, [aria-disabled='true']),
+button[data-testid='new-project-menu']:hover:not(:disabled, [aria-disabled='true']),
+[data-testid='new-project-menu'] button:hover:not(:disabled, [aria-disabled='true']),
+[data-testid='discovered-worktrees-import-all']:hover:not(:disabled, [aria-disabled='true']),
+[data-testid^='account-continue-']:hover:not(:disabled, [aria-disabled='true']) {
   filter: brightness(0.9);
 }
 
