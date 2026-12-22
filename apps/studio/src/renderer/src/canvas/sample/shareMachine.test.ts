@@ -289,6 +289,21 @@ test('every takedown that leaves the link live brings the card back with that li
   }
 });
 
+test('a stop that failed in another Tab keeps the link this one already knows', () => {
+  const run = harness();
+  run.emit(LIVE);
+  run.emit({ phase: 'failed', issue: 'stop' });
+  expect(shareView(run.controller.getSnapshot()).snapshot).toMatchObject(LINK);
+  run.stop();
+});
+
+test('a stop reported as failed before any link was known shows none', () => {
+  const run = harness();
+  run.emit({ phase: 'failed', issue: 'stop' });
+  expect(shareView(run.controller.getSnapshot()).snapshot).toEqual({ phase: 'failed', issue: 'stop' });
+  run.stop();
+});
+
 test('a takedown the run refuses, and one it accepts without another snapshot, both leave the link live', async () => {
   for (const ok of [false, true]) {
     const run = harness();

@@ -82,14 +82,16 @@ function allows(snapshot: ShareSnapshot, command: ShareSend): boolean {
   return shareCommands(snapshot.phase).some((value) => value === sent(command));
 }
 
+/** A failed stop carries no link of its own, so on its own it reads "still shared" over "No link yet"; the link it means is the last one known (ONL-3776). */
+function keepLink(snapshot: ShareSnapshot, held: ShareSnapshot | undefined): ShareSnapshot {
+  if (snapshot.phase !== 'failed' || snapshot.issue !== 'stop') return snapshot;
+  const live = held === undefined ? undefined : shareLink(held);
+  return live === undefined ? snapshot : { phase: 'shared', ...live, issue: 'stop' };
+}
+
 function settleStop(state: ShareState & { phase: 'stopping' }, snapshot: ShareSnapshot): ShareState {
   const gone = snapshot.phase === 'taken-down' || snapshot.phase === 'disabled' || snapshot.phase === 'not-shared';
-  const live = shareLink(state.confirmed);
-  /** A failed stop carries no link, so the card would say the link is still shared and show none; the confirmed one is the link still live (ONL-3776). */
-  const settled: ShareSnapshot = snapshot.phase === 'failed' && snapshot.issue === 'stop' && live !== undefined
-    ? { phase: 'shared', ...live, issue: 'stop' }
-    : snapshot;
-  return { ...base(state), sending: null, phase: 'settled', snapshot: settled, notice: gone || state.desired ? null : 'still-shared' };
+  return { ...base(state), sending: null, phase: 'settled', snapshot: keepLink(snapshot, state.confirmed), notice: gone || state.desired ? null : 'still-shared' };
 }
 
 function shareReducer(state: ShareState, event: ShareEvent): ShareState {
@@ -108,7 +110,8 @@ function shareReducer(state: ShareState, event: ShareEvent): ShareState {
       const snapshot = event.view.snapshot;
       if (state.phase === 'stopping') return snapshot.phase === 'taking-down' ? state : settleStop(state, snapshot);
       if (state.phase === 'settled' && state.snapshot === snapshot) return state;
-      return { ...base(state), phase: 'settled', snapshot, notice: null };
+      const held = state.phase === 'settled' || state.phase === 'remembered' ? state.snapshot : undefined;
+      return { ...base(state), phase: 'settled', snapshot: keepLink(snapshot, held), notice: null };
     }
     case 'commanded': {
       if (state.phase !== 'settled' || state.sending !== null) return state;
