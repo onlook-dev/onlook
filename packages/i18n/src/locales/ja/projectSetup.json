@@ -80,7 +80,7 @@
   "projectSetup.failure.notInitialized": "プロジェクトのセットアップが初期化されていません",
   "projectSetup.failure.noProject": "先に登録済みのプロジェクトを選んでください",
   "projectSetup.failure.hostUnavailable": "Onlook のサーバーホストを利用できません",
-  "projectSetup.failure.bookNotReady": "サーバーブックでアプリの準備完了を確認できませんでした",
+  "projectSetup.failure.appNotSeen": "Onlook は {seconds} 秒以内にポート {port} でアプリの応答を確認できませんでした",
   "projectSetup.failure.frameNotPlaced": "実行中のアプリを配置できませんでした: {reason}",
   "projectSetup.failure.placeError": "配置中にエラーが発生しました",
   "projectSetup.failure.frameMissing": "フレームがキャンバスに表示されませんでした",
