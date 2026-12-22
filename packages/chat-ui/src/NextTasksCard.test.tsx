@@ -16,6 +16,8 @@ function draw(state: NextTasksState, picked: number | null, extra: Partial<NextT
   );
 }
 const rows = (html: string): string[] => [...html.matchAll(/data-task-state="(\w+)"/g)].map((match) => match[1]!);
+/** The style on the box that carries `testId`, which `renderToStaticMarkup` writes just before it. */
+const boxOf = (html: string, testId: string): string => new RegExp(`style="([^"]*)"[^>]*data-testid="${testId}"`).exec(html)?.[1] ?? '';
 
 describe('the next-tasks card (ONL-2977)', () => {
   it('draws no Confirm: a tap sends the task', () => {
@@ -49,5 +51,21 @@ describe('the next-tasks card (ONL-2977)', () => {
 describe('a task’s line (ONL-2977)', () => {
   it('sits under its title on the pick card, only where the agent wrote one', () => {
     expect(count(draw({ kind: 'open' }, null), 'next-task-line')).toBe(2);
+  });
+
+  it('stays on one line, so the title is what grows', () => {
+    expect(boxOf(draw({ kind: 'open' }, null), 'next-task-line')).toContain('white-space:nowrap');
+  });
+});
+
+describe('a title too long for the card’s width (ONL-3045)', () => {
+  it('wraps instead of running off the card, so the task reads without a tap', () => {
+    const box = boxOf(draw({ kind: 'open' }, null), 'next-task-title');
+    expect(box).not.toContain('white-space:nowrap');
+    expect(box).toContain('-webkit-line-clamp:3');
+  });
+
+  it('wraps on the chosen card too, where the task stays after it is sent', () => {
+    expect(boxOf(draw({ kind: 'sent', index: 0 }, null), 'next-task-title')).not.toContain('white-space:nowrap');
   });
 });
