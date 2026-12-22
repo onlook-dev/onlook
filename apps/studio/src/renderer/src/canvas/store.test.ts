@@ -2268,7 +2268,7 @@ describe('edge snapping while dragging (ONL-2044)', () => {
 });
 
 describe('the guest shield (ONL-1923)', () => {
-  it('pressing a frame selects it without lifting or raising its shield — the mode decides', async () => {
+  it('neither lifts nor raises a frame shield as its selection changes — the mode decides', async () => {
     await connect(docOf([browserNode('a')], 1));
 
     for (const [mode, shielded] of [

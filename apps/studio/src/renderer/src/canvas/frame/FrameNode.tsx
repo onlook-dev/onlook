@@ -311,7 +311,6 @@ export function FrameNode({
     x: positionAbsoluteX,
     y: positionAbsoluteY,
   });
-  // Elements pick only inside the selected frame; a first click on any other frame selects it instead.
   const isExportMode = useCanvasStore((state) => state.isExportMode);
   const shown = shownOverFrame(shownFacts);
   const quote = coversOn && shown.kind === 'quote' ? shown.quote : undefined;
