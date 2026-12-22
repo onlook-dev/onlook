@@ -87,6 +87,7 @@ import { around } from './fill.js';
 import {
   canSubmitComposer,
   isComposerConnected,
+  resolveComposerAction,
   resolveComposerEnter,
   resolveComposerRecall,
   resolveComposerEscape,
@@ -179,6 +180,8 @@ export interface ChatPanelProps {
   composerEditVersion?: string;
   isComposerRestoring?: boolean;
   isAgentSwitching?: boolean;
+  /** The person's own send is still settling: the button keeps its just-sent face, so a second press cannot stop the turn the first one started (ONL-3722). */
+  isSendSettling?: boolean;
   onRestoreComposer?: (prompt: RetryPrompt, isDraft: boolean) => void;
   onRecallStart?: () => void;
   recallHandleRef?: RefObject<RecallHandle | null>;
@@ -509,6 +512,7 @@ export function ChatPanel({
   composerEditVersion,
   isComposerRestoring = false,
   isAgentSwitching = false,
+  isSendSettling = false,
   onRestoreComposer,
   onRecallStart,
   recallHandleRef,
@@ -875,6 +879,7 @@ export function ChatPanel({
                 </ChatMessageBubble>
               </ChatMessage>
             )}
+            {state.interrupted === true && !state.isStreaming ? <TurnLine testId="turn-stopped" text={strings.turnStopped} /> : null}
             {state.pen !== undefined && penActions !== undefined ? (
               <PenRow
                 pen={state.pen}
@@ -976,9 +981,17 @@ export function ChatPanel({
         <div data-testid="chat-composer-box" style={{ position: 'relative' }}>
         <ComposerSlot render={composerValueSlot} value={composerValue} synchronize={synchronizeRecall}>{(composerValue) => {
           const hasDraft = canSubmitComposer(true, composerValue, hasComposerPayload);
-          const isResume = state.interrupted === true && !state.isStreaming && !hasDraft && onResume !== undefined;
-          const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || hasDraft);
-          const action = state.isStreaming && !hasDraft ? 'stop' : isResume ? 'resume' : 'send';
+          const { action, isDisabled: isActionDisabled, isFilled, isSeparateStopShown } = resolveComposerAction({
+            isTurnRunning: state.isStreaming,
+            isInterrupted: state.interrupted === true,
+            canResume: onResume !== undefined,
+            hasDraft,
+            isConnected,
+            isComposerRestoring,
+            isAgentSwitching,
+            isSendSettling,
+          });
+          const isResume = action === 'resume';
           return (
         <ChatComposer
           {...(composerRootRef ? { ref: composerRootRef } : {})}
@@ -1104,7 +1117,7 @@ export function ChatPanel({
               >
                 {composerSlots.actions}
                 <HStack gap={2} style={{ marginInlineStart: 'auto' }}>
-                {state.isStreaming && action === 'send' ? <Button data-testid="chat-stop" label={strings.composerStop} isIconOnly variant="secondary" size="md" icon={getIcon('stop')} onClick={onInterrupt} style={SEND_BUTTON_CIRCLE} /> : null}
+                {isSeparateStopShown ? <Button data-testid="chat-stop" label={strings.composerStop} isIconOnly variant="secondary" size="md" icon={getIcon('stop')} onClick={onInterrupt} style={SEND_BUTTON_CIRCLE} /> : null}
                 {/* Only Resume needs saying: the play glyph alone does not tell what it continues (ONL-2744). */}
                 <Tooltip content={strings.composerResume} placement="start" isEnabled={isResume && !state.isStreaming}>
                   <Button
@@ -1114,20 +1127,18 @@ export function ChatPanel({
                     variant={action === 'stop' ? 'secondary' : 'primary'}
                     size="md"
                     icon={<MorphGlyph id={action} size={16}>{action === 'stop' ? getIcon('stop') : action === 'resume' ? (composerSlots.resumeIcon ?? getIcon('chevronRight')) : (composerSlots.sendIcon ?? getIcon('arrowUp'))}</MorphGlyph>}
-                    isDisabled={action !== 'stop' && !canSend}
+                    isDisabled={isActionDisabled}
                     onClick={() => {
                       if (action === 'stop') {
                         onInterrupt();
                         return;
                       }
-                      if (!canSend) return;
+                      if (isActionDisabled) return;
                       finishRecall(isResume ? 'abandon' : 'send');
                       if (isResume) void onResume?.('play-button');
                       else void sendPrompt(composerValue.trim());
                     }}
-                    style={
-                      state.isStreaming || canSend ? SEND_BUTTON_CIRCLE : SEND_BUTTON_QUIET
-                    }
+                    style={isFilled ? SEND_BUTTON_CIRCLE : SEND_BUTTON_QUIET}
                   />
                 </Tooltip>
                 </HStack>
@@ -1195,6 +1206,16 @@ function drawnCalls(calls: readonly ToolCallView[], inSetupTurn: boolean, lines:
   return shownCalls(calls, inSetupTurn).filter((call) => !isNextTasksCall(call) && !leavesNoTrace(call, lines) && !(isAwaitingApproval(call) && asksQuestion(call.permission?.questions)));
 }
 
+
+/** The pair of one-line turn notes, "Work stopped" and "Work resumed", which read as one (ONL-3722). */
+function TurnLine({ testId, text }: { testId: string; text: string }): ReactNode {
+  return (
+    <HStack className={ROW_CLASS} data-testid={testId}>
+      <ToolRowStyles />
+      <ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{text}</ShimmerText>
+    </HStack>
+  );
+}
 
 const PIN_BACKING: CSSProperties = { position: 'absolute', inset: 0, zIndex: 'var(--studio-layer-behind)', pointerEvents: 'none', opacity: 'var(--stuck, 0)', background: 'var(--color-background-body)' };
 
@@ -1374,7 +1395,7 @@ const TranscriptRow = memo(function TranscriptRow({
         </div>
       );
       // The resume prompt is matched by its exact English text, so it never goes through the catalog or a translation (ONL-2665).
-      if (item.origin === 'studio' && item.text === 'continue') return <HStack className={ROW_CLASS} data-testid="turn-resumed"><ToolRowStyles /><ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnResumed}</ShimmerText></HStack>;
+      if (item.origin === 'studio' && item.text === 'continue') return <TurnLine testId="turn-resumed" text={strings.turnResumed} />;
       if (item.origin === 'suggestion' && sentTask?.kind === 'pinned') {
         return chosenTask === null ? null : (
           <>
