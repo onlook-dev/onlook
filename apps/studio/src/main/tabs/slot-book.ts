@@ -62,6 +62,11 @@ export class SlotBook {
   }
 }
 
+/** No `rails` and no `git`: both toggles take their inert look, and a reserved pill would answer a press on a Canvas nobody can see (ONL-3777). */
+export function previewSlots(): ChromeSlots {
+  return { showFolder: true };
+}
+
 /** The git pill is reserved in its first-paint form, not absent, so the cluster never reflows. */
 function scaffold(): ChromeSlots {
   return {

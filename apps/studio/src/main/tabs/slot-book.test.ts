@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'bun:test';
 import { GIT_PILL_SHIPPED_DEFAULTS } from '@studio/events';
-import { SlotBook, slotsForSession } from './slot-book.js';
+import { previewSlots, SlotBook, slotsForSession } from './slot-book.js';
 
 it('hides tabs and project controls without a session and restores slots after sign-in', () => {
   const slots = { showFolder: true, rails: { left: true, right: false } };
   expect(slotsForSession(slots, false)).toEqual({ blendsIntoScreen: true, tabsHidden: true });
   expect(slotsForSession(slots, true)).toBe(slots);
   expect(slotsForSession({ blendsIntoScreen: true }, true)).toEqual({ blendsIntoScreen: true });
+});
+
+it('a Preview in front gets the folder control alone, so both rail toggles fall to their inert look and no git pill is reserved (ONL-3777)', () => {
+  expect(previewSlots()).toEqual({ showFolder: true });
+  expect(slotsForSession(previewSlots(), false)).toEqual({ blendsIntoScreen: true, tabsHidden: true });
 });
 
 describe('SlotBook', () => {

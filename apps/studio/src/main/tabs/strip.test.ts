@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import type { WebContents } from 'electron';
 import { IPC_EMIT, MAX_PROJECT_TABS, type ChromeSlotsPush, type TabsState } from '@studio/events';
+import * as access from '../cloud/access.js';
 import { TabBook } from './book.js';
+import type { PreviewSurface } from './preview-state.js';
 import { testSelection } from './selection.test-support.js';
+import { SlotBook } from './slot-book.js';
 import { TabStrip, type TabStripFacts } from './strip.js';
 import type { Tab } from './tab.js';
+import { seatedTabs } from './test-support.js';
 import type { TabViewPool } from './view-pool.js';
 
 function rig(facts: Partial<TabStripFacts> = {}) {
@@ -170,5 +174,81 @@ describe('telling the renderers', () => {
     strip.reorder('b', 0);
     expect(log).toEqual(['persist']);
     expect(sent).toHaveLength(2);
+  });
+});
+
+const RECORDED = { showFolder: true, rails: { left: true, right: false } };
+
+function previewSurface(id: string): PreviewSurface {
+  let placement: PreviewSurface['placement'] = 'attached';
+  return {
+    senderId: 10,
+    pageId: 20,
+    get placement() { return placement; },
+    state: () => ({ id, revision: 0, name: 'Home', url: 'http://localhost:3000/', phase: 'ready', placement, canGoBack: false, canGoForward: false }),
+    show: () => undefined,
+    hide: () => undefined,
+    detach: () => { placement = 'detached'; },
+    attach: () => { placement = 'attached'; },
+    focus: () => undefined,
+    layout: () => undefined,
+    refreshRecovery: () => undefined,
+    act: () => undefined,
+    dispose: () => undefined,
+  };
+}
+
+/** The source Tab with its band settled, and the Preview it opened in front. */
+function previewing(seats: Record<string, unknown> = {}) {
+  const source = { id: 'source', workspacePath: '/p/source', isWorking: false };
+  const slots = new SlotBook();
+  slots.adopt(source.id, 7);
+  slots.record(source.id, 7, RECORDED);
+  const host = seatedTabs({
+    tabs: new Map([[source.id, source]]),
+    order: [source.id],
+    hasReachedProduct: () => true,
+    slots,
+    persistWindows: () => undefined,
+    expand: () => ({ height: 0 }),
+    pushOnScreen: () => undefined,
+    broadcastTabs: () => undefined,
+    ...seats,
+  });
+  host.activeId = source.id;
+  host.pieces.book.previews.set('preview', { id: 'preview', sourceId: source.id, key: 20, surface: previewSurface('preview') });
+  host.activate('preview');
+  return host;
+}
+
+describe('the band while a Preview is in front (ONL-3777)', () => {
+  it('publishes a band of its own, keyed to the Preview, carrying the folder control alone', () => {
+    const state: TabsState = previewing().state();
+    expect(state.activeId).toBe('preview');
+    expect(state.chrome).toEqual({ tabId: 'preview', slots: { showFolder: true } });
+    expect(state.chrome?.slots).not.toHaveProperty('rails');
+    expect(state.chrome?.slots).not.toHaveProperty('git');
+  });
+
+  it('collapses that band for a signed-out session, as it does a Tab’s', () => {
+    const signedOut = spyOn(access, 'hasOnlookSession').mockReturnValue(false);
+    try {
+      expect(previewing().state().chrome).toEqual({ tabId: 'preview', slots: { blendsIntoScreen: true, tabsHidden: true } });
+    } finally {
+      signedOut.mockRestore();
+    }
+  });
+
+  it('gives the source Tab its own settled controls back when the selection returns to it', () => {
+    const host = previewing();
+    host.activeId = 'source';
+    expect(host.state().chrome).toEqual({ tabId: 'source', slots: RECORDED });
+  });
+
+  it('leaves the Preview for the Projects Screen when Projects is pressed', () => {
+    let homeVisits = 0;
+    const host = previewing({ goHome: () => { homeVisits += 1; } });
+    host.handleAction({ tabId: 'preview', slot: 'folder' });
+    expect(homeVisits).toBe(1);
   });
 });
