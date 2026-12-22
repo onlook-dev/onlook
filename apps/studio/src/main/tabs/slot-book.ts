@@ -58,7 +58,7 @@ export class SlotBook {
     if (!hasReachedProduct) return { blendsIntoScreen: true };
     const recorded = this.byTab.get(tabId)?.slots;
     if (recorded !== undefined) return recorded;
-    return purpose === 'project' ? scaffold() : { showFolder: true };
+    return purpose === 'project' ? scaffold() : previewSlots();
   }
 }
 

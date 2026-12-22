@@ -65,7 +65,7 @@ export class TabStrip {
     });
     const selection = this.book.activation.selection;
     const selectedId = selection?.id;
-    const previews = [...this.book.previews.values()].filter(record => record.surface.placement === 'attached').map(({ id, sourceId, surface }) => ({ id, sourceId, name: surface.state().name }));
+    const previews = this.book.attachedPreviews().map(({ id, sourceId, surface }) => ({ id, sourceId, name: surface.state().name }));
     const active = selectedId === undefined ? undefined : this.book.tabById(selectedId);
     const isCreatingDraft = this.facts.isCreatingDraft();
     const chrome = this.facts.chrome();
