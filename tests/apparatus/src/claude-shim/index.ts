@@ -4,6 +4,8 @@ import { CLAUDE_SHIM_SOURCE } from './shim-source.js';
 
 export type ClaudeShimAuthState = 'signed-in' | 'signed-out' | 'failed';
 export type ClaudeShimLogin = 'loopback' | 'paste-accept' | 'paste-invalid' | 'server-reject';
+/** Where the CLI puts the login URL: `next-line` is Claude Code 2.1.337 and later, `same-line` every CLI before it (ONL-3781). */
+export type ClaudeShimVisit = 'next-line' | 'same-line';
 
 export interface ClaudeShimState {
   state: ClaudeShimAuthState;
@@ -16,12 +18,14 @@ export interface ClaudeShimOptions {
   email?: string;
   plan?: string;
   login?: ClaudeShimLogin;
+  visit?: ClaudeShimVisit;
 }
 
 export interface ClaudeShimEnv {
   STUDIO_CLAUDE_BIN: string;
   STUDIO_CLAUDE_SHIM_STATE: string;
   STUDIO_CLAUDE_SHIM_LOGIN: ClaudeShimLogin;
+  STUDIO_CLAUDE_SHIM_VISIT: ClaudeShimVisit;
   STUDIO_CLAUDE_OPEN: '0';
 }
 
@@ -55,6 +59,7 @@ export function writeClaudeShim(stateRoot: string, opts: ClaudeShimOptions = {})
       STUDIO_CLAUDE_BIN: bin,
       STUDIO_CLAUDE_SHIM_STATE: statePath,
       STUDIO_CLAUDE_SHIM_LOGIN: opts.login ?? 'loopback',
+      STUDIO_CLAUDE_SHIM_VISIT: opts.visit ?? 'next-line',
       STUDIO_CLAUDE_OPEN: '0',
     },
   };

@@ -1,10 +1,11 @@
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { type ClaudeShim, type ClaudeShimOptions, readClaudeShimState, writeClaudeShim } from '@studio/fixtures';
+import { claudeBinaryPath } from '../agent-host/cli-path.js';
 import type { Env as ChildEnv } from '../env/shell-env.js';
 import { startClaudeLogin, type ClaudeLoginHandle } from './login.js';
 import { claudeAuthStatus } from './status.js';
@@ -66,6 +67,42 @@ describe('startClaudeLogin against the shim', () => {
     handle.cancel();
     assert.equal(await handle.completed, 'cancelled');
     await until('the child to exit', () => handle.exitCode() !== null);
+  });
+
+  it('reads the login page whichever line the CLI prints it on', async () => {
+    for (const visit of ['next-line', 'same-line'] as const) {
+      const handle = await start(shim({ login: 'paste-accept', visit }));
+      assert.match(handle.authUrl, /^https:\/\/platform\.claude\.com\//, visit);
+      handle.cancel();
+      await handle.completed;
+    }
+  });
+});
+
+describe('startClaudeLogin against the pinned Claude Code CLI', () => {
+  // The only check that reads the real CLI's own wording; a stand-in cannot notice the bundled CLI changing it (ONL-3781).
+  it('reads the login page out of the wording the bundled CLI prints', async () => {
+    const bin = claudeBinaryPath();
+    assert.ok(bin !== undefined, 'the pinned Claude Code binary is installed');
+    const root = mkdtempSync(join(workDir, 'pinned-'));
+    const launcher = join(root, process.platform === 'win32' ? 'no-browser.cmd' : 'no-browser');
+    writeFileSync(launcher, process.platform === 'win32' ? '@echo off\r\nexit 0\r\n' : '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    const handle = await startClaudeLogin({
+      bin,
+      env: {
+        ...(process.env.PATH === undefined ? {} : { PATH: process.env.PATH }),
+        HOME: root,
+        BROWSER: launcher,
+        CLAUDE_CONFIG_DIR: join(root, 'config'),
+      },
+      urlTimeoutMs: 8_000,
+    });
+    try {
+      assert.match(handle.authUrl, /^https:\/\/(claude\.ai|claude\.com|platform\.claude\.(ai|com))\//);
+    } finally {
+      handle.cancel();
+      await handle.completed;
+    }
   });
 });
 

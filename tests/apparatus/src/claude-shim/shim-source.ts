@@ -6,11 +6,15 @@ import { dirname, join } from 'node:path';
 
 const statePath = process.env.STUDIO_CLAUDE_SHIM_STATE ?? '';
 const loginMode = process.env.STUDIO_CLAUDE_SHIM_LOGIN ?? 'loopback';
+const visitPlace = process.env.STUDIO_CLAUDE_SHIM_VISIT ?? 'next-line';
 const [command, sub, ...rest] = process.argv.slice(2);
 
+const LOGIN_URL = 'https://platform.claude.com/oauth/authorize?state=shim';
 const LOGIN_PROMPT =
   'Opening browser to sign in…\\n' +
-  "If the browser didn't open, visit: https://platform.claude.com/oauth/authorize?state=shim\\n" +
+  (visitPlace === 'same-line'
+    ? "If the browser didn't open, visit: " + LOGIN_URL + '\\n'
+    : "If the browser didn't open, visit:\\n" + LOGIN_URL + '\\n') +
   'Paste code here if prompted > ';
 const INVALID_CODE = 'Invalid code. Please make sure the full code was copied.\\n';
 const SERVER_REJECT = 'Login failed: Request failed with status code 400\\n';
