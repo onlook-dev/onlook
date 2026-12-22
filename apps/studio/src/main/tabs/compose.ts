@@ -96,7 +96,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     },
     raisePreview: () => {
       const selected = activation.selection;
-      if (selected?.kind === 'preview') book.previews.get(selected.id)?.surface.raise();
+      if (selected?.kind === 'preview') book.previews.get(selected.id)?.surface.show();
     },
   });
   const views = new TabViewPool(book, window, {

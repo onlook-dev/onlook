@@ -10,8 +10,6 @@ export interface PreviewSurface {
   readonly placement: PreviewState['placement'];
   state(): PreviewState;
   show(): void;
-  /** Restacking alone: unlike `show`, it is not a moment worth a picture. */
-  raise(): void;
   hide(): void;
   /** Where the new window goes; centred without one. */
   detach(drop?: Drop): void;

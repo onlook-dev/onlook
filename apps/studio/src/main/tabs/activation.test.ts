@@ -24,7 +24,7 @@ function rig() {
         senderId: surfaces.length + 10, pageId: surfaces.length + 20,
         get placement() { return placement; },
         state: () => ({ id, name, url, placement, phase: 'ready', revision: 0, canGoBack: false, canGoForward: false }),
-        show: () => { log.push(`show:${id}`); }, raise: () => { log.push(`raise:${id}`); }, hide: () => { log.push(`hide:${id}`); },
+        show: () => { log.push(`show:${id}`); }, hide: () => { log.push(`hide:${id}`); },
         detach: drop => { placement = 'detached'; log.push(`detach:${id}:${drop?.at === undefined ? 'centred' : `${drop.at.x},${drop.at.y}`}`); }, attach: () => { placement = 'attached'; },
         focus: () => { log.push(`focus:${id}`); }, layout: () => undefined,
         refreshRecovery: () => undefined,

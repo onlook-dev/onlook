@@ -146,22 +146,20 @@ export class PreviewViews implements PreviewSurface {
 
   private get isShown(): boolean { return this.position.kind === 'window' || (this.position.kind === 'tab' && this.position.shown); }
 
-  /** Puts the two views back on top without reaching for a picture: a band that grew over them is not a new moment (ONL-3777). */
-  raise(): void {
-    const owner = this.owner;
-    if (owner === undefined || owner.isDestroyed()) return;
-    owner.contentView.addChildView(this.page);
-    owner.contentView.addChildView(this.toolbar);
-    this.layout();
-  }
-
-  /** `wasShown` is read before `placePreview`, which answers the same state for a `show` that was already shown. */
+  /**
+   * `wasShown` is read before `placePreview`, which answers the same state for a `show` that was already
+   * shown, and which `raiseChrome()` re-enters whenever the band grows. That re-entry is what finally
+   * pictures a page whose app mounts after its load event: `takeIfNone` is a no-op once one is held, so it
+   * keeps retrying only while there is nothing to show (ONL-3777).
+   */
   show(): void {
     const wasShown = this.isShown;
     this.position = placePreview(this.position, { kind: 'show' });
     const owner = this.owner;
     if (owner === undefined || owner.isDestroyed()) return;
-    this.raise();
+    owner.contentView.addChildView(this.page);
+    owner.contentView.addChildView(this.toolbar);
+    this.layout();
     if (wasShown) this.shots.takeIfNone(); else this.shots.take();
   }
 
