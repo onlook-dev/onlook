@@ -1239,6 +1239,9 @@ export class AgentHost {
       case 'connectors.act':
         if (!flagOn('connectors') || typeof command.id !== 'string') return { accepted: false };
         return { accepted: session?.actOnConnector?.(command.id, command.project) ?? false };
+      case 'connectors.trust':
+        if (!flagOn('connectors') || typeof command.fingerprint !== 'string' || typeof command.trusted !== 'boolean') return { accepted: false };
+        return { accepted: session?.decideProjectTrust?.(command.fingerprint, command.trusted) ?? false };
       case 'connectors.add':
         if (!flagOn('connectors') || (command.provider !== 'figma' && command.provider !== 'mobbin')) return { accepted: false };
         return { accepted: session?.addConnector?.(command.provider) ?? false };

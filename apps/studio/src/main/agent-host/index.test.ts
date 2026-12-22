@@ -223,6 +223,7 @@ test('connector commands respect the flag, provider allowlist and asking project
   first.session.addConnector = (provider) => { calls.push(`first:${provider}`); return true; };
   second.session.addConnector = (provider) => { calls.push(`second:${provider}`); return true; };
   second.session.actOnConnector = (id) => { calls.push(`second-row:${id}`); return true; };
+  second.session.decideProjectTrust = (fingerprint, trusted) => { calls.push(`second-trust:${fingerprint}:${String(trusted)}`); return true; };
   first.session.refreshConnectors = () => { calls.push('first:refresh'); };
   second.session.refreshConnectors = () => { calls.push('second:refresh'); };
   map.set(first.session); map.set(second.session);
@@ -231,6 +232,7 @@ test('connector commands respect the flag, provider allowlist and asking project
     delete process.env['STUDIO_FLAGS'];
     expect(await host.command({ type: 'connectors.add', provider: 'figma' }, second.session.cwd)).toEqual({ accepted: false });
     expect(await host.command({ type: 'connectors.act', id: 'private' }, second.session.cwd)).toEqual({ accepted: false });
+    expect(await host.command({ type: 'connectors.trust', fingerprint: 'file-1', trusted: true }, second.session.cwd)).toEqual({ accepted: false });
     expect(await host.command({ type: 'connectors.open', source: 'notice' }, second.session.cwd)).toEqual({ accepted: false });
     process.env['STUDIO_FLAGS'] = 'connectors';
     expect(await host.command({ type: 'connectors.add', provider: 'mobbin' }, second.session.cwd)).toEqual({ accepted: true });
@@ -239,8 +241,11 @@ test('connector commands respect the flag, provider allowlist and asking project
     expect(calls).toEqual(['second:mobbin']);
     expect(await host.command({ type: 'connectors.act', id: 'private' }, second.session.cwd)).toEqual({ accepted: true });
     expect(await host.command({ type: 'connectors.act', id: 'private' }, undefined)).toEqual({ accepted: false });
+    expect(await host.command({ type: 'connectors.trust', fingerprint: 'file-1', trusted: true }, second.session.cwd)).toEqual({ accepted: true });
+    expect(await host.command({ type: 'connectors.trust', fingerprint: 'file-1', trusted: 'yes' as unknown as boolean }, second.session.cwd)).toEqual({ accepted: false });
+    expect(await host.command({ type: 'connectors.trust', fingerprint: 'file-1', trusted: true }, undefined)).toEqual({ accepted: false });
     expect(await host.command({ type: 'connectors.open', source: 'notice' }, second.session.cwd)).toEqual({ accepted: true });
-    expect(calls).toEqual(['second:mobbin', 'second-row:private', 'second:refresh']);
+    expect(calls).toEqual(['second:mobbin', 'second-row:private', 'second-trust:file-1:true', 'second:refresh']);
   } finally { if (saved === undefined) delete process.env['STUDIO_FLAGS']; else process.env['STUDIO_FLAGS'] = saved; }
 });
 

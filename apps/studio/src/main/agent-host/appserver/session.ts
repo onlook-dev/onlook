@@ -937,6 +937,13 @@ export class AppServerSession implements AgentBackend {
     return this.connectorSignIn?.act(id) ?? false;
   }
 
+  decideProjectTrust(fingerprint: string, trusted: boolean): boolean {
+    if (!flagOn('connectors') || this.closed) return false;
+    const accepted = this.projectConnectors?.decide(fingerprint, trusted) ?? false;
+    if (accepted) void this.connectors?.revalidate();
+    return accepted;
+  }
+
   async needsConnectorRestart(): Promise<boolean> {
     if (!flagOn('connectors') || this.closed || this.isTurnLive || this.projectConnectors === undefined) return false;
     try { await this.projectConnectors.synchronize(); } catch { this.publishProjectInventory(); }
@@ -962,7 +969,7 @@ export class AppServerSession implements AgentBackend {
 
   private publishProjectInventory(): void {
     if (this.closed || this.projectRuntimeState.phase === 'stopping') return;
-    this.log.push({ type: 'session.settings', connectors: { servers: this.projectInventory(), ...(this.projectRuntimeState.phase === 'failed' ? { unavailable: true } : {}), ...(this.projectConnectors?.failure === undefined ? {} : { projectError: this.projectConnectors.failure }) } });
+    this.log.push({ type: 'session.settings', connectors: { servers: this.projectInventory(), ...(this.projectRuntimeState.phase === 'failed' ? { unavailable: true } : {}), ...this.projectConnectors?.notes } });
   }
 
   private projectConnectorsChanged(): void {
@@ -980,7 +987,7 @@ export class AppServerSession implements AgentBackend {
       });
       return;
     }
-    this.connectorSignIn?.update({ servers, ...(this.projectConnectors?.failure === undefined ? {} : { projectError: this.projectConnectors.failure }) });
+    this.connectorSignIn?.update({ servers, ...this.projectConnectors?.notes });
   }
 
   private stopProjectRuntime(retry = false): Promise<void> {
@@ -992,6 +999,7 @@ export class AppServerSession implements AgentBackend {
     const servers = this.projectRuntimeState.phase === 'failed' ? this.projectRuntimeState.servers : this.projectInventory();
     const operation = { phase: 'stopping' as const, owner, done: stopped.promise, servers };
     this.projectRuntimeState = operation;
+    this.declineProjectApprovals();
     this.transport = undefined;
     let closing: Promise<void>;
     try { closing = owner?.close() ?? Promise.resolve(); }
@@ -1459,7 +1467,7 @@ export class AppServerSession implements AgentBackend {
         if (this.projectRuntimeState.phase === 'active') this.projectRuntime = runtime;
         return this.projectInventory();
       }, (connectors) => {
-        this.connectorSignIn?.update({ ...connectors, ...(projectConnectors.failure === undefined ? {} : { projectError: projectConnectors.failure }) });
+        this.connectorSignIn?.update({ ...connectors, ...projectConnectors.notes });
       }, { readOne: readServer, startingRecheck: CODEX_STARTING_RECHECK });
       this.connectorSignIn.whenSettled((server) => this.connectors?.settle(server));
       void this.connectors.refresh();
@@ -1561,7 +1569,35 @@ export class AppServerSession implements AgentBackend {
     this.transport?.respond(call.requestId, result);
   }
 
+  /** A project tool turned off, or one whose definition changed, is refused at the call rather than at the next turn (ONL-3563). */
+  private refuseOffProjectTool(pending: PendingApproval): boolean {
+    const name = pending.serverName;
+    if (pending.mcp === undefined || name === undefined || this.projectConnectors?.owns(name) !== true) return false;
+    // Held across the check: reading the project file again can retire the runtime, and the answer owes the transport that asked.
+    const transport = this.transport;
+    if (this.projectConnectors.allowsTool(`mcp__${name}__${pending.mcp.tool}`)) return false;
+    transport?.respond(pending.requestId, decisionResult('decline', pending.method));
+    if (this.projectRuntimeState.phase === 'active') {
+      this.log.ensureToolStart(pending.itemId, 'mcpToolCall', pending.mcp, 'in_progress', { source: 'permission', approvalOnly: true });
+      this.log.endTool(pending.itemId, 'denied', { errorMessage: t('chat.files.denied') });
+    }
+    return true;
+  }
+
+  /** Turning a tool off answers the call already waiting on it, instead of leaving it for the runtime's own stop. */
+  private declineProjectApprovals(): void {
+    for (const [requestId, pending] of [...this.pendingApprovals]) {
+      if (pending.mcp === undefined || pending.serverName === undefined || this.projectConnectors?.owns(pending.serverName) !== true) continue;
+      this.pendingApprovals.delete(requestId);
+      this.transport?.respond(pending.requestId, decisionResult('decline', pending.method));
+      this.log.push({ type: 'permission.resolved', requestId, toolCallId: pending.itemId, outcome: 'deny', optionId: 'reject_once' });
+      this.log.endTool(pending.itemId, 'denied', { errorMessage: t('chat.files.denied') });
+      this.turn.openToolCalls.delete(pending.itemId);
+    }
+  }
+
   private pushApproval(pending: PendingApproval): void {
+    if (this.refuseOffProjectTool(pending)) return;
     if (pending.mcp !== undefined) {
       this.log.ensureToolStart(pending.itemId, 'mcpToolCall', pending.mcp, 'in_progress', { source: 'permission', approvalOnly: true });
     }

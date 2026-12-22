@@ -140,6 +140,8 @@ function fakeWire(
     },
     notify: () => undefined,
     respond: (id, result) => {
+      // Faithful to `AppServerTransport`: a closed child is written to by nobody, so a late answer reaches no one.
+      if (dead) return;
       answered.push({ id, result });
     },
     respondError: (id) => {
@@ -625,6 +627,43 @@ describe('warm connector inventory', () => {
     pending.resolve({ thread: { id: 'thread-1' } });
     expect(await admission).toBe(owner === 'active');
     expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(false);
+  });
+
+  it.each(['turn off', 'edit the file'] as const)('refuses a project tool call in the reply that is running, after the person chooses to %s', async (change) => {
+    const cwd = mkdtempSync(join(scratch, 'midturn-refusal-'));
+    const path = join(cwd, '.mcp.json');
+    writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
+    const approvals = new ProjectConnectors(cwd, async () => {});
+    await approvals.synchronize();
+    const row = approvals.inventory([])[0]!;
+    approvals.approve(row.id, { ...row.project!, enabled: true });
+    approvals.close();
+    const call = (id: string) => ({ serverName: row.id, message: 'Read the palette?', mode: 'form', _meta: { codex_approval_kind: 'mcp_tool_call', connector_name: 'Palette tools', tool_name: 'read_palette', tool_params: { id } }, requestedSchema: { type: 'object', properties: {}, required: [] } });
+    const closeRelease = Promise.withResolvers<void>();
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: row.id, authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method), () => false, () => closeRelease.promise);
+    const { emitted, onEvent, event } = observedEvents();
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'midturn-capture-')), connect: wire.connect, onEvent, onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(async () => { closeRelease.resolve(); await session.close(); });
+    session.open();
+    await event((entry) => entry.type === 'session.settings' && entry.connectors?.servers[0]?.state === 'connected');
+    session.prompt('Use the palette');
+    await wire.replied('turn/start');
+    wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    if (change === 'turn off') {
+      await wire.ask('mcpServer/elicitation/request', 'waiting-call', call('waiting-call'));
+      const asked = ofType(emitted, 'permission.requested').find((entry) => entry.toolName === 'mcpToolCall')!;
+      expect(asked).not.toBeUndefined();
+      expect(session.actOnConnector(row.id, { ...row.project!, enabled: false })).toBe(true);
+      expect(wire.answered).toContainEqual({ id: 'waiting-call', result: { action: 'decline', content: null } });
+      expect(ofType(emitted, 'permission.resolved').find((entry) => entry.toolCallId === asked.toolCallId)?.outcome).toBe('deny');
+      expect(ofType(emitted, 'tool.end').find((entry) => entry.toolCallId === asked.toolCallId)?.status).toBe('denied');
+    } else writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'changed-node' } } }));
+    const answers = wire.answered.length;
+    await wire.ask('mcpServer/elicitation/request', 'next-call', call('next-call'));
+    expect(ofType(emitted, 'permission.requested').filter((entry) => entry.toolName === 'mcpToolCall')).toHaveLength(change === 'turn off' ? 1 : 0);
+    expect(wire.answered.slice(answers).some((answer) => answer.result !== null && typeof answer.result === 'object' && (answer.result as { action?: string }).action === 'accept')).toBe(false);
+    expect(wire.closed).toBe(true);
+    closeRelease.resolve();
   });
 
   it.each(['disable', 'edit', 'remove'] as const)('stops the owning runtime on %s before publishing Off and cold resumes the approved current configuration', async (change) => {

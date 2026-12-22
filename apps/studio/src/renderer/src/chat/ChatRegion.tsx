@@ -18,11 +18,13 @@ import { showsConnectorsNotice } from './connectors/model.js';
 import { useProjectsStore } from '../projects/store.js';
 import { useRecentConnectors } from './connectors/useRecentConnectors.js';
 import { useReviewedProjectConnectors } from './connectors/useReviewedProjectConnectors.js';
+import { TrustProjectTools, type ProjectTool } from './connectors/TrustProjectTools.js';
+import { isTrustSheetOpen, trustSheetTransition } from './connectors/trustSheet.js';
 import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHeight.js';
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
 import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInLineTurn, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
-import { askedSetupFailure, isInPlaceWorkspace, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
+import { askedSetupFailure, isInPlaceWorkspace, workspaceDisplayName, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
 import { useLatestRef } from '../useLatestRef.js';
 import { failedSetupLineKey, narrationFor, usePaintedCreateState } from '../create/projectCreate.js';
 import { hasLiveEntry, useServerStore } from '../server/store.js';
@@ -705,6 +707,26 @@ export function ChatRegion(): React.JSX.Element {
     if (featured !== undefined) studio().telemetryEvent({ event: 'connector_action', properties: { action: featured === 'figma' ? 'add-figma' : 'add-mobbin' } });
     void studio().agentCommand({ type: 'connectors.act', id, ...(project === undefined ? {} : { project }) }).catch(() => { log('chat').warn('connector command could not be sent'); });
   }, [session.state.connectors]);
+  const projectTrust = hasConnectors ? session.state.connectors?.projectTrust : undefined;
+  const [trustSheet, dispatchTrustSheet] = useReducer(trustSheetTransition, { phase: 'closed' });
+  const projectTools = useMemo(() => (projectTrust === undefined ? [] : (session.state.connectors?.servers ?? []).filter((server): server is ProjectTool => server.project?.supported === true && server.project.definition !== undefined)), [projectTrust, session.state.connectors]);
+  const decideProjectTrust = useCallback((fingerprint: string, trusted: boolean): void => {
+    dispatchTrustSheet({ type: 'decide', trusted });
+    studio().telemetryEvent({ event: 'connector_action', properties: { action: trusted ? 'trust-project' : 'distrust-project' } });
+    void studio().agentCommand({ type: 'connectors.trust', fingerprint, trusted }).then(
+      (acceptance) => dispatchTrustSheet({ type: 'answered', accepted: acceptance.accepted }),
+      () => {
+        log('chat').warn('connector command could not be sent');
+        dispatchTrustSheet({ type: 'answered', accepted: false });
+      },
+    );
+  }, []);
+  const reviewProjectTrust = useCallback((): void => {
+    if (projectTrust === undefined) return;
+    studio().telemetryEvent({ event: 'connector_action', properties: { action: 'review-project-trust' } });
+    dismissConnectors();
+    dispatchTrustSheet({ type: 'ask', fingerprint: projectTrust.fingerprint });
+  }, [projectTrust, dismissConnectors]);
 
   const composerSlots = useMemo<ComposerSlots>(
     () => ({
@@ -786,7 +808,7 @@ export function ChatRegion(): React.JSX.Element {
             />
           </DropdownMenu>
           {hasConnectors && connectorsMenu.render(
-            <ConnectorsMenu key={connectorsMenuGeneration} agent={harnessId ?? 'claude'} inventory={session.state.connectors} recentIds={recentConnectorIds} reviewedProjectDefinitions={reviewedProjectDefinitions} {...(connectorsMenuMaxHeight === undefined ? {} : { maxHeight: connectorsMenuMaxHeight })} onAdd={addConnector} onAct={actOnConnector} onDismiss={dismissConnectors} />,
+            <ConnectorsMenu key={connectorsMenuGeneration} agent={harnessId ?? 'claude'} inventory={session.state.connectors} recentIds={recentConnectorIds} reviewedProjectDefinitions={reviewedProjectDefinitions} {...(connectorsMenuMaxHeight === undefined ? {} : { maxHeight: connectorsMenuMaxHeight })} onAdd={addConnector} onAct={actOnConnector} onReview={reviewProjectTrust} onDismiss={dismissConnectors} />,
             CONNECTORS_MENU_SEAT,
           )}
         </HStack>
@@ -1258,6 +1280,16 @@ export function ChatRegion(): React.JSX.Element {
         onOpenChange={setNewChatOpen}
         onConfirm={session.newChat}
       />
+      {projectTrust !== undefined && projectTools.length > 0 && (
+        <TrustProjectTools
+          isOpen={isTrustSheetOpen(trustSheet, projectTrust)}
+          project={workspace === null ? '' : workspaceDisplayName(workspace)}
+          tools={projectTools}
+          changedSince={projectTrust.changedSince}
+          isDeciding={trustSheet.phase === 'sending' && trustSheet.trusted}
+          onDecide={(trusted) => decideProjectTrust(projectTrust.fingerprint, trusted)}
+        />
+      )}
       <div style={{ flex: '1 1 0', minHeight: 0 }}>
       <ChatPanel {...chatPanelProps({
         setup: {

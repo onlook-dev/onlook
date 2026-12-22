@@ -553,7 +553,7 @@ export class AgentSession {
       }
       const result = await connectorQuery.setMcpServers({ ...isolated, [STUDIO_MCP_SERVER]: studioMcp });
       return { ...errors, ...Object.fromEntries(Object.keys(result.errors).map((id) => [id, t('chat.connectors.project.applyFailed')])) };
-    }, undefined, { changed: () => signIn?.update({ servers: inventory(), ...(projectConnectors.failure === undefined ? {} : { projectError: projectConnectors.failure }) }) });
+    }, undefined, { changed: () => signIn?.update({ servers: inventory(), ...projectConnectors.notes }) });
     this.projectConnectors = projectConnectors;
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
     signIn = this.connectorSignIn;
@@ -564,7 +564,7 @@ export class AgentSession {
       const statuses = await connectorQuery.mcpServerStatus();
       runtime = claudeConnectors(statuses.map((server) => ({ ...server, source: projectConnectors.owns(server.name) ? undefined : server.source })), (url) => isOnlookMcpAddress(url, own));
       return inventory();
-    }, (connectors) => signIn?.update({ ...connectors, ...(projectConnectors.failure === undefined ? {} : { projectError: projectConnectors.failure }) }), { startingRecheck: CLAUDE_STARTING_RECHECK });
+    }, (connectors) => signIn?.update({ ...connectors, ...projectConnectors.notes }), { startingRecheck: CLAUDE_STARTING_RECHECK });
     this.connectorSignIn?.whenSettled((server) => this.connectors?.settle(server));
     void this.connectors.refresh();
   }
@@ -588,6 +588,12 @@ export class AgentSession {
       return true;
     }
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
+  }
+
+  decideProjectTrust(fingerprint: string, trusted: boolean): boolean {
+    const accepted = flagOn('connectors') && !this.closed && (this.projectConnectors?.decide(fingerprint, trusted) ?? false);
+    if (accepted) void this.connectors?.revalidate();
+    return accepted;
   }
 
   prompt(

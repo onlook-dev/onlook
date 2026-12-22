@@ -142,3 +142,68 @@
   color: var(--color-text-disabled);
   cursor: default;
 }
+
+.chat-project-trust-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 180px;
+  overflow: auto;
+  border: 0.5px solid var(--color-border);
+  border-radius: var(--radius-container);
+}
+
+.chat-project-trust-tool {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  padding: var(--spacing-1-5) var(--spacing-2);
+}
+
+.chat-project-trust-tool + .chat-project-trust-tool { border-top: 0.5px solid var(--color-border); }
+
+.chat-project-trust-name {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+  color: var(--color-on-dark);
+  font-size: var(--text-supporting-size);
+  line-height: var(--text-supporting-leading);
+}
+
+.chat-project-trust-tag {
+  flex-shrink: 0;
+  padding: 0 var(--spacing-1);
+  border: 0.5px solid var(--color-border-yellow);
+  border-radius: var(--radius-element);
+  color: var(--color-text-yellow);
+  font-size: var(--text-supporting-size);
+}
+
+/* The whole command stays reachable: an edit hidden past the end is an edit nobody approved (ONL-3563). */
+.chat-project-trust-runs {
+  min-width: 0;
+  max-width: 60%;
+  color: var(--color-text-gray);
+  font-family: var(--font-family-code);
+  font-size: var(--text-supporting-size);
+  line-height: var(--text-supporting-leading);
+  text-align: end;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.chat-project-trust-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: 0 var(--spacing-2) var(--spacing-1);
+  color: var(--color-text-gray);
+}
+
+.chat-project-trust-summary .chat-project-connector-toggle { align-self: center; }

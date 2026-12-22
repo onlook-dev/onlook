@@ -541,6 +541,42 @@ describe('connectors menu labels and order', () => {
   });
 });
 
+describe('project tools nobody has trusted', () => {
+  const tools = [
+    { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'palette', definition: commandDefinition(['npx', 'palette-mcp']), enabled: false, supported: true } },
+    { id: 'project-db', name: 'design-db', state: 'off' as const, project: { fingerprint: 'db', definition: commandDefinition(['node', 'scripts/db-mcp.js']), enabled: false, supported: true } },
+  ];
+
+  it('offers one row for the whole file, with no way to turn a single tool on', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const onReview = mock(() => {});
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: tools, projectTrust: { fingerprint: 'file', decided: true, trusted: false, changedSince: false } }} defaultExpanded onAdd={() => {}} onAct={() => {}} onReview={onReview} />));
+      const summary = container.querySelector('[data-testid="chat-project-trust-summary"]')!;
+      expect(summary.textContent).toContain('From .mcp.json');
+      expect(summary.textContent).toContain('Not trusted');
+      expect(summary.textContent).toContain('2 tools are off');
+      expect(container.querySelector('[data-testid="chat-project-connector"]')).toBeNull();
+      expect(container.querySelector('[data-testid="chat-project-connector-intent"]')).toBeNull();
+      expect(container.textContent).not.toContain('Palette tools');
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-project-trust-review"]')!.click());
+      expect(onReview).toHaveBeenCalledTimes(1);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('shows each tool again once the project is trusted', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: tools, projectTrust: { fingerprint: 'file', decided: true, trusted: true, changedSince: false } }} defaultExpanded onAdd={() => {}} onAct={() => {}} onReview={() => {}} />));
+      expect(container.querySelector('[data-testid="chat-project-trust-summary"]')).toBeNull();
+      expect(container.querySelectorAll('[data-testid="chat-project-connector"]')).toHaveLength(2);
+      expect(container.textContent).toContain('Palette tools');
+    } finally { await act(async () => root.unmount()); }
+  });
+});
+
 describe('connectors notice', () => {
   it('keeps opening and dismiss-only actions separate', async () => {
     const container = document.createElement('div');

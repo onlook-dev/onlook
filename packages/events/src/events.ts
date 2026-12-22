@@ -558,6 +558,8 @@ export type ClientCommand =
   | { type: 'skills.refresh' }
   | { type: 'connectors.add'; provider: import('./connectors.js').FeaturedConnector }
   | { type: 'connectors.act'; id: string; project?: import('./connectors.js').ProjectConnectorApproval }
+  /** One answer for every server the project file names, against the version of it the person read. */
+  | { type: 'connectors.trust'; fingerprint: string; trusted: boolean }
   | { type: 'connectors.open'; source: 'plug' | 'add-menu' | 'notice' }
   /** In place, not a restart; carries `ModelChoice.value`. */
   | { type: 'session.setModel'; model: string }

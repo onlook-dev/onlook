@@ -87,12 +87,14 @@ export function readProjectConnectors(cwd: string): ProjectServer[] {
 
 type SyncState = { phase: 'idle'; version: number } | { phase: 'failed'; version: number; fingerprint: string; errors: Record<string, string>; unattributed: boolean } | { phase: 'applying'; version: number; done: Promise<void> } | { phase: 'closed'; version: number };
 type RuntimeKnowledge = ({ phase: 'confirmed' } | { phase: 'uncertain' }) & { applied: Record<string, McpServerConfig>; possibleDefinitions: Map<string, string | null> };
+interface TrustDecision { fingerprint: string; trusted: boolean; servers: Record<string, string> }
 
 export class ProjectConnectors {
   private state: SyncState = { phase: 'idle', version: 0 };
   private servers: ProjectServer[] = [];
   private readonly ids = new Set<string>();
   private approvals: Record<string, string> = {};
+  private decision?: TrustDecision;
   private readonly runtime: RuntimeKnowledge = { phase: 'confirmed', applied: {}, possibleDefinitions: new Map() };
   private readonly retained = new Map<string, ProjectServer>();
   private persistence: 'saved' | 'pending' = 'saved';
@@ -112,8 +114,60 @@ export class ProjectConnectors {
     this.approvalPath = join(root, 'connector-approvals', `${digest(cwd)}.json`);
     try {
       const saved = readStateFile(this.approvalPath, 1);
-      if (saved.kind === 'data' && strings(saved.data)) this.approvals = saved.data;
+      if (saved.kind !== 'data') return;
+      const record = object(saved.data);
+      const approvals = record?.['approvals'] ?? saved.data;
+      if (strings(approvals)) this.approvals = approvals;
+      const decision = object(record?.['decision']);
+      const servers = decision?.['servers'];
+      if (decision !== undefined && typeof decision['fingerprint'] === 'string' && typeof decision['trusted'] === 'boolean' && strings(servers)) {
+        this.decision = { fingerprint: decision['fingerprint'], trusted: decision['trusted'], servers };
+      }
     } catch {}
+  }
+
+  private save(approvals = this.approvals, decision = this.decision): boolean {
+    return writeStateFile(this.approvalPath, 1, { approvals, ...(decision === undefined ? {} : { decision }) });
+  }
+
+  private get fileFingerprint(): string {
+    return digest(JSON.stringify(this.servers.map((server) => [server.id, server.fingerprint])));
+  }
+
+  /** What the person last answered for this project, against the version of the file they read (ONL-3563). */
+  get trust(): ConnectorInventory['projectTrust'] {
+    // Nothing to answer for a file whose servers none of the agents can run.
+    if (!this.servers.some((server) => server.config !== undefined && this.apply !== undefined && this.supports(server.config))) return undefined;
+    const fingerprint = this.fileFingerprint;
+    if (this.decision?.fingerprint === fingerprint) return { fingerprint, decided: true, trusted: this.decision.trusted, changedSince: false };
+    // A project whose tools were approved one by one keeps them, and is never asked about that same file.
+    if (this.decision === undefined && Object.keys(this.approvals).length > 0) return { fingerprint, decided: true, trusted: true, changedSince: false };
+    return { fingerprint, decided: false, trusted: false, changedSince: this.decision !== undefined };
+  }
+
+  /** Answers for every server at once. Declining leaves the servers an earlier version of the file already had. */
+  decide(fingerprint: string, trusted: boolean): boolean {
+    if (this.state.phase === 'closed' || this.apply === undefined || typeof trusted !== 'boolean') return false;
+    try {
+      this.read();
+      if (this.servers.length === 0 || this.fileFingerprint !== fingerprint) return false;
+      const decision: TrustDecision = { fingerprint, trusted, servers: Object.fromEntries(this.servers.map((server) => [server.id, server.fingerprint])) };
+      const approvals = { ...this.approvals };
+      if (trusted) {
+        for (const server of this.servers) if (server.config !== undefined && this.supports(server.config)) approvals[server.id] = server.fingerprint;
+        if (!this.save(approvals, decision)) return false;
+        this.approvals = approvals;
+        this.decision = decision;
+        this.persistence = 'saved';
+      } else {
+        this.decision = decision;
+        try {
+          if (!this.save()) this.persistence = 'pending';
+        } catch { this.persistence = 'pending'; }
+      }
+      this.changed();
+      return true;
+    } catch { return false; }
   }
 
   private read(): void {
@@ -141,12 +195,12 @@ export class ProjectConnectors {
         this.approvals = approvals;
         this.persistence = 'pending';
         try {
-          if (writeStateFile(this.approvalPath, 1, approvals)) this.persistence = 'saved';
+          if (this.save(approvals)) this.persistence = 'saved';
         } catch {}
         this.changed();
         return true;
       }
-      if (!writeStateFile(this.approvalPath, 1, approvals)) return false;
+      if (!this.save(approvals)) return false;
       this.approvals = approvals;
       this.persistence = 'saved';
       this.changed();
@@ -179,7 +233,7 @@ export class ProjectConnectors {
       let persistenceError: unknown;
       try {
         if (this.persistence === 'pending') {
-          if (!writeStateFile(this.approvalPath, 1, this.approvals)) throw new Error(t('chat.error.sendFailed'));
+          if (!this.save()) throw new Error(t('chat.error.sendFailed'));
           this.persistence = 'saved';
         }
       } catch (error) {
@@ -232,6 +286,20 @@ export class ProjectConnectors {
     await this.synchronize();
   }
 
+  /** What every published inventory carries about the project file, beside its rows. */
+  get notes(): Pick<ConnectorInventory, 'projectError' | 'projectTrust'> {
+    const trust = this.trust;
+    return { ...(this.failure === undefined ? {} : { projectError: this.failure }), ...(trust === undefined ? {} : { projectTrust: trust }) };
+  }
+
+  private changeSinceDecision(server: ProjectServer): 'new' | 'changed' | undefined {
+    const decided = this.decision?.servers;
+    if (decided === undefined || this.decision?.fingerprint === this.fileFingerprint) return undefined;
+    const previous = decided[server.id];
+    if (previous === undefined) return 'new';
+    return previous === server.fingerprint ? undefined : 'changed';
+  }
+
   inventory(runtime: readonly AgentConnector[]): AgentConnector[] {
     const retired = [...this.retained.values()].filter((server) => !this.servers.some((current) => current.id === server.id));
     return [...this.servers, ...retired].map((server) => {
@@ -240,7 +308,8 @@ export class ProjectConnectors {
       const enabled = supported && this.approvals[server.id] === server.fingerprint;
       const current = JSON.stringify(this.runtime.applied[server.id]) === JSON.stringify(server.config) ? runtime.find((candidate) => candidate.id === server.id) : undefined;
       const error = (this.state.phase === 'failed' ? this.state.errors[server.id] : undefined) ?? (enabled && current?.state === 'failed' ? t('chat.connectors.project.applyFailed') : undefined);
-      return { id: server.id, name: server.name, state: error !== undefined ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', ...(error === undefined ? {} : { error }), project: { fingerprint: server.fingerprint, ...(server.definition === undefined ? {} : { definition: server.definition }), ...(server.host === undefined ? {} : { host: server.host }), enabled, supported } };
+      const change = this.changeSinceDecision(server);
+      return { id: server.id, name: server.name, state: error !== undefined ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', ...(error === undefined ? {} : { error }), project: { fingerprint: server.fingerprint, ...(server.definition === undefined ? {} : { definition: server.definition }), ...(server.host === undefined ? {} : { host: server.host }), enabled, supported, ...(change === undefined ? {} : { change }) } };
     });
   }
 
@@ -253,7 +322,7 @@ export class ProjectConnectors {
     this.state = { phase: 'closed', version: this.state.version + 1 };
     if (this.persistence === 'pending') {
       try {
-        if (writeStateFile(this.approvalPath, 1, this.approvals)) this.persistence = 'saved';
+        if (this.save()) this.persistence = 'saved';
       } catch {}
     }
   }

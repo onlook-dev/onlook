@@ -124,7 +124,18 @@ function ProjectConnectorRow({ server, known, changed, onAct }: { server: AgentC
   </div>;
 }
 
-export function ConnectorsMenu({ agent, inventory, recentIds, reviewedProjectDefinitions, onAdd, onAct, onDismiss, maxHeight, defaultExpanded = false }: { agent: HarnessId; inventory?: ConnectorInventory; recentIds?: ReadonlySet<string>; reviewedProjectDefinitions?: ReadonlyMap<string, string>; onAdd: (featured: FeaturedConnector) => void; onAct: (id: string, project?: ProjectConnectorApproval) => void; onDismiss?: () => void; maxHeight?: number; defaultExpanded?: boolean }): React.JSX.Element {
+/** Until the project's tools are trusted, the file is one row: no part of it is offered before the sheet is answered (ONL-3563). */
+function ProjectTrustSummary({ count, known, onReview }: { count: number; known: boolean; onReview?: () => void }): React.JSX.Element {
+  return <div className="chat-project-connector" data-testid="chat-project-trust-summary">
+    <Item as="div" className="chat-connector-row" label={<span style={NAME}>{t('chat.connectors.project.source')}</span>} endContent={<span role="status" data-testid="chat-connectors-state" style={{ ...DETAIL_TEXT, color: `var(--menu-detail-color, ${QUIET})` }}>{t('chat.connectors.trust.notTrusted')}</span>} data-testid="chat-connectors-row" data-state="off" style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }} />
+    <div className="chat-project-trust-summary" style={DETAIL_TEXT}>
+      <span>{count === 1 ? t('chat.connectors.trust.offOne') : t('chat.connectors.trust.off', { count })}</span>
+      {onReview !== undefined && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} data-testid="chat-project-trust-review" onClick={onReview}>{t('chat.connectors.trust.review')}</button>}
+    </div>
+  </div>;
+}
+
+export function ConnectorsMenu({ agent, inventory, recentIds, reviewedProjectDefinitions, onAdd, onAct, onReview, onDismiss, maxHeight, defaultExpanded = false }: { agent: HarnessId; inventory?: ConnectorInventory; recentIds?: ReadonlySet<string>; reviewedProjectDefinitions?: ReadonlyMap<string, string>; onAdd: (featured: FeaturedConnector) => void; onAct: (id: string, project?: ProjectConnectorApproval) => void; onReview?: () => void; onDismiss?: () => void; maxHeight?: number; defaultExpanded?: boolean }): React.JSX.Element {
   const [expanded, setExpanded] = useState(defaultExpanded);
   /* The list grows the menu upward, so rows slide under a pointer that never moved; they take no hover until it does. */
   const [shifted, setShifted] = useState(false);
@@ -133,14 +144,20 @@ export function ConnectorsMenu({ agent, inventory, recentIds, reviewedProjectDef
   const toggle = (): void => { capture(); setShifted(true); setExpanded(!expanded); };
   /* `useListFocus` consumes Escape whether or not it is given somewhere to send it, and the popover's own dismissal skips a consumed key (ONL-3181). */
   const { listRef, handleKeyDown } = useListFocus<HTMLDivElement>({ itemSelector: '[role="menuitem"]:not([inert] *), .chat-project-connector-definition:not([inert] *)', onEscape: onDismiss });
-  const { featured, others, known } = connectorRows(inventory);
+  const { featured, others: inventoried, known } = connectorRows(inventory);
+  const trust = inventory?.projectTrust;
+  const untrusted = trust?.decided === true && !trust.trusted;
+  const others = untrusted ? inventoried.filter((server) => server.project?.supported !== true) : inventoried;
+  const untrustedCount = untrusted ? inventoried.length - others.length : 0;
+  const rowCount = others.length + (untrusted ? 1 : 0);
   const loading = inventory === undefined;
   const heading = t('chat.connectors.menu.heading', { agent: t(AGENT_KEYS[agent]) });
   /* Past this share a status wraps to a second line; the name keeps the rest of the row (ONL-3181). */
   const statusMax = CONNECTORS_MENU_WIDTH / 2;
   const hintMax = Math.round(CONNECTORS_MENU_WIDTH * 0.42);
-  const hint = others.length === 0 ? t('chat.connectors.menu.none') : others.slice(0, 3).map((server) => server.name).join(', ');
-  const more = others.length > 3 ? t('chat.connectors.menu.otherMore', { count: others.length - 3 }) : undefined;
+  const names = untrusted ? [t('chat.connectors.project.source'), ...others.map((server) => server.name)] : others.map((server) => server.name);
+  const hint = names.length === 0 ? t('chat.connectors.menu.none') : names.slice(0, 3).join(', ');
+  const more = names.length > 3 ? t('chat.connectors.menu.otherMore', { count: names.length - 3 }) : undefined;
   return (
     <div ref={listRef} role="menu" aria-label={heading} tabIndex={-1} className="chat-connectors-menu" data-testid="chat-connectors-menu" data-shifted={shifted ? 'true' : undefined} onPointerMove={shifted ? () => setShifted(false) : undefined} style={{ ...MENU_PANEL, paddingBlockEnd: 'var(--spacing-2)', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', width: CONNECTORS_MENU_WIDTH, maxWidth: '100%', ...(maxHeight === undefined ? {} : { maxHeight }) }} onKeyDown={(event) => {
       if (event.key !== 'Escape' && event.target instanceof HTMLElement && event.target.closest('.chat-project-connector-definition')) return;
@@ -169,14 +186,14 @@ export function ConnectorsMenu({ agent, inventory, recentIds, reviewedProjectDef
           {inventory.projectError.retryId !== undefined && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} onClick={() => onAct(inventory.projectError!.retryId!)}>{t('chat.error.retry')}</button>}
         </div>}
         {inventory?.unavailable ? <div role="status" style={{ ...DETAIL_TEXT, padding: 'var(--spacing-2)', color: GRAY }}>{t('chat.connectors.unavailable')}</div> : (
-          <Item as="div" {...(others.length > 0 ? { role: 'menuitem', tabIndex: -1, onClick: toggle, className: 'composer-menu-item', 'aria-expanded': expanded } : {})} label={<span ref={labelRef} data-testid="chat-connectors-other-label" style={{ ...NAME, ...(expanded ? { color: `var(--menu-detail-color, ${GRAY})` } : {}) }}>{t('chat.connectors.menu.other')}</span>} endContent={loading ? <span aria-label={t('chat.connectors.menu.loading')} data-testid="chat-connectors-loading"><Spinner size="sm" shade="subtle" /></span> : <span style={{ ...DETAIL_TEXT, display: 'flex', alignItems: 'center', gap: 2, color: `var(--menu-detail-color, ${GRAY})` }}>
+          <Item as="div" {...(rowCount > 0 ? { role: 'menuitem', tabIndex: -1, onClick: toggle, className: 'composer-menu-item', 'aria-expanded': expanded } : {})} label={<span ref={labelRef} data-testid="chat-connectors-other-label" style={{ ...NAME, ...(expanded ? { color: `var(--menu-detail-color, ${GRAY})` } : {}) }}>{t('chat.connectors.menu.other')}</span>} endContent={loading ? <span aria-label={t('chat.connectors.menu.loading')} data-testid="chat-connectors-loading"><Spinner size="sm" shade="subtle" /></span> : <span style={{ ...DETAIL_TEXT, display: 'flex', alignItems: 'center', gap: 2, color: `var(--menu-detail-color, ${GRAY})` }}>
             <span ref={summaryRef} aria-hidden={expanded || undefined} style={{ display: 'flex', alignItems: 'center', gap: 2, visibility: expanded ? 'hidden' : undefined }}><Fading data-testid="chat-connectors-hint" style={{ maxWidth: hintMax }}>{hint}</Fading>{more !== undefined && <span data-testid="chat-connectors-more" style={{ whiteSpace: 'nowrap', marginInlineStart: 2 }}>{more}</span>}</span>
-            {others.length > 0 && <span ref={chevronRef} style={{ display: 'inline-flex', transform: expanded ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span>}
+            {rowCount > 0 && <span ref={chevronRef} style={{ display: 'inline-flex', transform: expanded ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span>}
           </span>} data-testid="chat-connectors-other" style={{ paddingInline: 'var(--spacing-2)' }} />
         )}
       </div>
       {/* Shut, the rows stay laid out at no height, so opening the list never changes the menu's width (ONL-3193). */}
-      {others.length > 0 && <div ref={motionListRef} inert={!expanded} style={{ flex: '0 1 auto', minHeight: 0, ...(expanded ? { overflowY: 'auto' } : { height: 0, overflow: 'hidden', visibility: 'hidden' }) }} data-testid="chat-connectors-list" data-expanded={expanded ? 'true' : undefined}>{others.map((server) => {
+      {rowCount > 0 && <div ref={motionListRef} inert={!expanded} style={{ flex: '0 1 auto', minHeight: 0, ...(expanded ? { overflowY: 'auto' } : { height: 0, overflow: 'hidden', visibility: 'hidden' }) }} data-testid="chat-connectors-list" data-expanded={expanded ? 'true' : undefined}>{untrusted && <ProjectTrustSummary count={untrustedCount} known={known} {...(onReview === undefined ? {} : { onReview })} />}{others.map((server) => {
         if (server.project !== undefined) {
           const reviewed = reviewedProjectDefinitions?.get(server.id);
           return <ProjectConnectorRow key={`${server.id}:${server.project.fingerprint}`} server={{ ...server, project: server.project }} known={known} changed={reviewed !== undefined && reviewed !== server.project.fingerprint} onAct={onAct} />;

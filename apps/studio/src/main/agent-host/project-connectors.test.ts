@@ -652,3 +652,94 @@ describe('project connector approval', () => {
     expect(owner.inventory([])[0]?.state).toBe('off');
   });
 });
+
+describe('trusting a project file', () => {
+  const two = (cwd: string, servers: Record<string, unknown>): void => writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: servers }));
+
+  it('asks before anything starts, then turns on every supported server at once', async () => {
+    const given = fixture();
+    two(given.cwd, { palette: original, remote: { type: 'http', url: 'https://tools.example.test/mcp' }, broken: { command: 'SAFE=1' } });
+    const owner = new ProjectConnectors(given.cwd, given.apply, given.root);
+    await owner.synchronize();
+    expect(owner.trust).toMatchObject({ decided: false, trusted: false, changedSince: false });
+    expect(owner.inventory([]).every((row) => row.project?.enabled === false)).toBe(true);
+    expect(given.calls).toEqual([]);
+    expect(owner.decide(owner.trust!.fingerprint, true)).toBe(true);
+    expect(owner.trust).toMatchObject({ decided: true, trusted: true });
+    const enabled = owner.inventory([]).filter((row) => row.project?.enabled).map((row) => row.name);
+    expect(enabled.sort()).toEqual(['palette', 'remote']);
+    await owner.synchronize();
+    expect(Object.keys(given.calls.at(-1) ?? {})).toHaveLength(2);
+  });
+
+  it('remembers a refusal for that version of the file and starts nothing', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    expect(given.controller.decide(given.controller.trust!.fingerprint, false)).toBe(true);
+    expect(given.controller.trust).toMatchObject({ decided: true, trusted: false });
+    expect(given.row().project?.enabled).toBe(false);
+    await given.controller.synchronize();
+    expect(given.calls.at(-1) ?? {}).toEqual({});
+    const reopened = new ProjectConnectors(given.cwd, given.apply, given.root);
+    await reopened.synchronize();
+    expect(reopened.trust).toMatchObject({ decided: true, trusted: false, changedSince: false });
+  });
+
+  it('asks again when the file changes, naming what is new or changed, and keeps the answer per project', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    given.controller.decide(given.controller.trust!.fingerprint, true);
+    two(given.cwd, { palette: original, added: { command: 'node', args: ['added.js'] } });
+    await given.controller.synchronize();
+    expect(given.controller.trust).toMatchObject({ decided: false, trusted: false, changedSince: true });
+    const rows = given.controller.inventory([]);
+    expect(rows.find((row) => row.name === 'added')?.project).toMatchObject({ change: 'new', enabled: false });
+    expect(rows.find((row) => row.name === 'palette')?.project).toMatchObject({ enabled: true });
+    expect(rows.find((row) => row.name === 'palette')?.project).not.toHaveProperty('change');
+    two(given.cwd, { palette: { ...original, args: ['other-server.js'] }, added: { command: 'node', args: ['added.js'] } });
+    await given.controller.synchronize();
+    expect(given.controller.inventory([]).find((row) => row.name === 'palette')?.project).toMatchObject({ change: 'changed', enabled: false });
+    const elsewhere = new ProjectConnectors(makeDirWithFiles({ files: {} }), given.apply, given.root);
+    await elsewhere.synchronize();
+    expect(elsewhere.trust).toBeUndefined();
+  });
+
+  it('refuses an answer to a version of the file it no longer has, and counts earlier approvals as answered', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const stale = given.controller.trust!.fingerprint;
+    given.write({ command: 'node', args: ['edited.js'] });
+    await given.controller.synchronize();
+    expect(given.controller.decide(stale, true)).toBe(false);
+    expect(given.controller.trust).toMatchObject({ decided: false });
+    expect(given.row().project?.enabled).toBe(false);
+
+    const legacy = fixture();
+    await legacy.controller.synchronize();
+    legacy.controller.approve(legacy.row().id, { ...legacy.row().project!, enabled: true });
+    const reopened = new ProjectConnectors(legacy.cwd, legacy.apply, legacy.root);
+    await reopened.synchronize();
+    expect(reopened.trust).toMatchObject({ decided: true, trusted: true });
+  });
+
+  it('asks nothing about a file whose servers the agent cannot run', async () => {
+    const given = fixture({ type: 'sse', url: 'https://tools.example.test/sse' });
+    const owner = new ProjectConnectors(given.cwd, given.apply, given.root, { supports: (config) => config.type !== 'sse' });
+    await owner.synchronize();
+    expect(owner.inventory([])[0]?.project?.supported).toBe(false);
+    expect(owner.trust).toBeUndefined();
+    expect(owner.notes).toEqual({});
+  });
+
+  it('keeps an unsaved refusal out of the running set', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const write = spyOn(stateFiles, 'writeStateFile').mockReturnValue(false);
+    try {
+      expect(given.controller.decide(given.controller.trust!.fingerprint, true)).toBe(false);
+      expect(given.row().project?.enabled).toBe(false);
+    } finally { write.mockRestore(); }
+    await given.controller.synchronize();
+    expect(given.calls.at(-1) ?? {}).toEqual({});
+  });
+});
