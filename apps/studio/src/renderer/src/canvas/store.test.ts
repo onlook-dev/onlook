@@ -7420,6 +7420,43 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
     expect(useCanvasStore.getState().selectedNodeIds).toEqual(['there']);
   });
 
+  it('selects the frame a followed reference arrives at, beside the one the person was on (ONL-3693)', async () => {
+    await connect(
+      pagedDoc([
+        browserNode('here', { pageId: 'pg_a', order: 0 }),
+        browserNode('beside', { pageId: 'pg_a', order: 1, x: 900 }),
+      ]),
+    );
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('beside')).toBe(true);
+
+    expect(selection()).toEqual(['beside']);
+    const state = useCanvasStore.getState();
+    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+  });
+
+  it('replaces the selection the person left behind when a followed reference crosses to another page (ONL-3693)', async () => {
+    await twoPages();
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('there')).toBe(true);
+
+    // The page switch drops the selection, so the frame arrived at is selected after it, never before.
+    expect(currentCanvasPageId(useCanvasStore.getState())).toBe('pg_b');
+    expect(selection()).toEqual(['there']);
+  });
+
+  it('leaves the selection alone for a reference the document no longer holds (ONL-3693)', async () => {
+    await twoPages();
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('gone')).toBe(false);
+
+    expect(selection()).toEqual(['here']);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
   it('reports an off-page frame’s console lines, buffered before and after the switch', async () => {
     const wire = await twoPages();
     noteFrameConsole('here', { level: 'error', text: 'boom before' });

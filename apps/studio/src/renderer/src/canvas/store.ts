@@ -346,8 +346,10 @@ export interface CanvasState
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
   /** `false` is the frame-gone outcome the caller surfaces; nothing moves. */
-  /** `reveal` zooms out, never in, until the whole node is on screen. */
+  /** `reveal` zooms out, never in, until the whole node is on screen. The view alone: an arrival must not take over a selection the person has made since (ONL-3693). */
   flyToFrame: (id: string, reveal?: boolean) => boolean;
+  /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
+  goToNode: (id: CanvasNodeId) => boolean;
   noteFitted: () => void;
   noteFlownTo: () => void;
   beginInspiration: (frameId: CanvasNodeId) => void;
@@ -890,6 +892,13 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     // Before the request: the centre resolves against the composed array, so a node off the current page would answer success and move nothing (ONL-2488).
     get().setCurrentPage(resolveNodePageId(doc, node), 'link');
     set((current) => ({ flyTo: { id, seq: (current.flyTo?.seq ?? 0) + 1, ...(reveal ? { reveal } : {}) } }));
+    return true;
+  },
+
+  goToNode: (id) => {
+    // Selected after the move, never before: the move may switch page, and a page switch drops the selection.
+    if (!get().flyToFrame(id)) return false;
+    get().selectFrame(id, false);
     return true;
   },
 
