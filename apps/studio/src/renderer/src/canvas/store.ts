@@ -346,7 +346,8 @@ export interface CanvasState
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
   /** `false` is the frame-gone outcome the caller surfaces; nothing moves. */
-  /** `reveal` zooms out, never in, until the whole node is on screen. The view alone: an arrival must not take over a selection the person has made since (ONL-3693). */
+  /** `reveal` zooms out, never in, until the whole node is on screen. */
+  /** The view alone: an arrival must not take over the selection (ONL-3693). */
   flyToFrame: (id: string, reveal?: boolean) => boolean;
   /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
   goToNode: (id: CanvasNodeId) => boolean;
@@ -896,9 +897,10 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
   },
 
   goToNode: (id) => {
-    // Selected after the move, never before: the move may switch page, and a page switch drops the selection.
+    // Selected after the move, never before: the move may switch page, and a page switch drops the selection (ONL-3693).
     if (!get().flyToFrame(id)) return false;
-    get().selectFrame(id, false);
+    // Only what the view arrived at: a page Onlook refuses to open lands on another one, and a selection there names an object nobody can see (ONL-2488).
+    if (get().nodes.some((node) => node.id === id)) get().selectFrame(id, false);
     return true;
   },
 
