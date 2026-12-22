@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { REGION } from '../layout.js';
-import { FRAME_CHROME_ABOVE, frameLocalFromGuest } from './frame/geometry.js';
+import { frameLocalFromGuest } from './frame/geometry.js';
 import {
   anchorFlowBox,
   anchorPaneBand,
@@ -40,10 +40,7 @@ function sideFor(scene: Scene, zoom: number): InlinePlacement {
     ...band(scene.element.top, scene.element.height),
     paneHeight: scene.paneHeight,
     frame: { ...frame, height: scene.frame.height / zoom },
-    chrome: {
-      above: scene.bar === 'above' ? FRAME_CHROME_ABOVE : 0,
-      below: scene.bar === 'below' ? FRAME_CHROME_ABOVE : 0,
-    },
+    bar: scene.bar,
   });
 }
 
@@ -178,7 +175,7 @@ describe('the latched side, inside the anchor’s own Frame (ONL-3698)', () => {
         bottom: 440,
         paneHeight: 800,
         frame: { top: 360, bottom: 1000, height: 0 },
-        chrome: { above: FRAME_CHROME_ABOVE, below: 0 },
+        bar: 'above',
       }),
     ).toBe('above');
   });

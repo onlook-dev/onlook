@@ -31,7 +31,7 @@ import { useCanvasStore } from './store.js';
 import { INLINE_CHAT_EXIT_MS, type InlineChatExit } from './useInlineChatPresence.js';
 import { useAltHeld } from './useAltHeld.js';
 import { useOrbMorph } from './useOrbMorph.js';
-import { FRAME_CHROME_ABOVE, safeScale } from './frame/geometry.js';
+import { safeScale } from './frame/geometry.js';
 import {
   draftInlineChat,
   escapeInlineChat,
@@ -133,10 +133,7 @@ export function InlineElementChat({
         ...band,
         paneHeight,
         frame: { ...frameBand, height: frame.height },
-        chrome: {
-          above: frame.bar === 'above' ? FRAME_CHROME_ABOVE : 0,
-          below: frame.bar === 'below' ? FRAME_CHROME_ABOVE : 0,
-        },
+        bar: frame.bar,
       }),
     );
   }, [placement, isLeaving, box, frame, translateY, zoom, paneHeight]);

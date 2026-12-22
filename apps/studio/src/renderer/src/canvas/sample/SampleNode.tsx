@@ -19,7 +19,7 @@ import {
 import { noteArtifactRead } from '../../diagnostics/registry.js';
 import { t } from '@studio/i18n';
 import { ARTIFACT_ACCENT_ATTRS } from '../artifactAccent.js';
-import { ARTIFACT_LABEL_ABOVE, ARTIFACT_LABEL_GAP, frameRingScale, isChromeVisible } from '../frame/geometry.js';
+import { ARTIFACT_LABEL_ABOVE, ARTIFACT_LABEL_GAP, frameRingScale, isChromeVisible, isPickerLive } from '../frame/geometry.js';
 import { FrameRing } from '../frame/FrameRing.js';
 import { FrameQuote } from '../frame/FrameQuote.js';
 import { useFlag } from '../../flags/store.js';
@@ -35,7 +35,7 @@ import { NodeResizeHandles } from '../NodeResizeHandles.jsx';
 import { armedNodeId, drawnImageBox, isFrameShielded, useCanvasStore } from '../store.js';
 import { forgetArtifact, peekArtifact, resolveArtifact, servesPage, subscribeArtifact } from './artifactCache.js';
 import { artifactPreviewDemand, previewRequestFor } from './previewDemand.js';
-import { isArtifactPickerLive, useArtifactPicker } from './useArtifactPicker.js';
+import { useArtifactPicker } from './useArtifactPicker.js';
 import { focusedFrameId } from '../elementPicking.js';
 import { shownRecord } from '../useInlineElementChat.js';
 import { anchorFlowBox, nodeAnchorRect } from '../inlinePlacement.js';
@@ -335,7 +335,7 @@ export function SampleNode({
   const read = useArtifactRead(data.sampleId, data.pagePath);
   const webviewRef = useRef<WebviewTag>(null);
   const [hoverRect, setHoverRect] = useState<AnchorRect | null>(null);
-  const pickerLive = useCanvasStore((state) => isArtifactPickerLive(state, id));
+  const pickerLive = useCanvasStore((state) => isPickerLive(state));
   const isBriefOn = useFlag('frame-covers');
   const shows = shownOverSample({ quote: isBriefOn ? data.quote : undefined, turnRunning: data.quoteTurnRunning === true, state: read.state });
   const quote = shows.kind === 'quote' ? shows.quote : undefined;

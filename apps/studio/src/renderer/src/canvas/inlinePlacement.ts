@@ -148,9 +148,9 @@ export function inlineDismissedFields(
 }
 
 /** No node bounds the surface, as a text Object has none, so the pane answers alone (ONL-3698). */
-export const INLINE_NO_FRAME: { frame: PlacementFrame; chrome: NodeChrome } = {
+export const INLINE_NO_FRAME: { frame: PlacementFrame; bar: ChromeSide } = {
   frame: { top: 0, bottom: 0, height: 0 },
-  chrome: { above: 0, below: 0 },
+  bar: 'none',
 };
 
 interface PaneBand {
@@ -178,7 +178,8 @@ export function inlinePlacementFor(anchor: {
   bottom: number;
   paneHeight: number;
   frame: PlacementFrame;
-  chrome: NodeChrome;
+  /** Only the side is read: a bar's own height never bounds a side the surface takes inside the Frame. */
+  bar: ChromeSide;
 }): InlinePlacement {
   if (anchor.frame.height > 0) {
     const room = roomInFrame(anchor, anchor.frame);
@@ -187,7 +188,7 @@ export function inlinePlacementFor(anchor: {
     if (above && below) return room.below > room.above ? 'below' : 'above';
     if (above) return 'above';
     if (below) return 'below';
-    const away = anchor.chrome.above > 0 ? 'below' : anchor.chrome.below > 0 ? 'above' : null;
+    const away = anchor.bar === 'above' ? 'below' : anchor.bar === 'below' ? 'above' : null;
     if (away !== null && clearsPane(away, anchor)) return away;
   }
   if (anchor.top >= INLINE_BUBBLE_RESERVE) return 'above';

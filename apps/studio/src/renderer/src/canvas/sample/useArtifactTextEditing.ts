@@ -3,13 +3,13 @@ import type { WebviewTag } from 'electron';
 import type { ArtifactTextTarget } from '@studio/events';
 import { t } from '@studio/i18n';
 import { useCanvasStore } from '../store.js';
+import { isPickerLive } from '../frame/geometry.js';
 import { isGestureInFlight } from '../frame/useFramePicker.js';
-import { isArtifactPickerLive } from './useArtifactPicker.js';
 import { textEditFailure } from './SampleTextEditor.js';
 import { studio } from '../../bridge.js';
 
 export function useArtifactTextEditing(nodeId: string, guestRef: RefObject<WebviewTag | null>, url: string | undefined, updatedAt: string | undefined, revision: string) {
-  const live = useCanvasStore((state) => isArtifactPickerLive(state, nodeId));
+  const live = useCanvasStore((state) => isPickerLive(state));
   const mode = useCanvasStore((state) => state.mode);
   const tool = useCanvasStore((state) => state.tool);
   const exporting = useCanvasStore((state) => state.isExportMode);
@@ -29,7 +29,7 @@ export function useArtifactTextEditing(nodeId: string, guestRef: RefObject<Webvi
   useEffect(() => () => { epoch.current += 1; }, []);
   const begin = useCallback((point: { x: number; y: number }): void => {
     const guest = guestRef.current;
-    if (!guest || !url || updatedAt === undefined || editing !== null || !isArtifactPickerLive(useCanvasStore.getState(), nodeId) || isGestureInFlight()) return;
+    if (!guest || !url || updatedAt === undefined || editing !== null || !isPickerLive(useCanvasStore.getState()) || isGestureInFlight()) return;
     const requestKey = key.current;
     const token = ++epoch.current;
     setPreparing(true);
@@ -37,7 +37,7 @@ export function useArtifactTextEditing(nodeId: string, guestRef: RefObject<Webvi
     try {
       const guestId = guest.getWebContentsId();
       void studio().artifactTextPrepare({ nodeId, guestId, updatedAt, point }).then((result) => {
-        if (epoch.current !== token || key.current !== requestKey || guestRef.current !== guest || !isArtifactPickerLive(useCanvasStore.getState(), nodeId) || isGestureInFlight()) return;
+        if (epoch.current !== token || key.current !== requestKey || guestRef.current !== guest || !isPickerLive(useCanvasStore.getState()) || isGestureInFlight()) return;
         if (result.outcome === 'editable') setEditing({ target: result.target, context: requestKey, guest, retired: false });
         else setRefusal(result.outcome === 'unsupported' ? t('artifact.text.unsupported') : result.outcome === 'unavailable' ? t('artifact.text.unavailable') : textEditFailure(result.outcome));
       }).catch(() => { if (epoch.current === token) setRefusal(t('artifact.text.unavailable')); }).finally(() => { if (epoch.current === token) setPreparing(false); });
