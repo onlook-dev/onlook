@@ -440,7 +440,7 @@ export function ChatRegion(): React.JSX.Element {
 
   // The picks a waiting prompt carried: kept while it waits so a take can rebuild its context from
   // the live selection, and dropped the moment it leaves by any other route (ONL-2294).
-  const dropHeldPicks = useCallback((): void => model.dropHeldPicks(removeElementSelection), [model, removeElementSelection]);
+  const dropHeldPicks = useCallback((): void => model.dropHeldPicks(removeElementSelection, deselectObjects), [model, removeElementSelection, deselectObjects]);
   const isPenWaiting = session.state.pen !== undefined;
   useEffect(() => {
     if (!isPenWaiting) dropHeldPicks();

@@ -280,6 +280,24 @@ describe('ChatRegion: send', () => {
     expect(trace).toContain(`session.send ${JSON.stringify(['How do I put this on my phone', [], '', { answersQuestion: true }])}`);
   });
 
+  it('a frame selected while the send was in flight stays attached to the next prompt (ONL-3617)', async () => {
+    const { useCanvasStore } = await import('../canvas/store.js');
+    const answer = deferred<{ accepted: boolean }>();
+    const chat = await mount({ session: { send: () => answer.promise as never } });
+    await act(async () => { useCanvasStore.setState({ doc, currentPageId: 'page', selectedNodeIds: [], elementSelections: [], nodes: [], mode: 'design', leftPanelView: 'designs' }); });
+    await act(async () => useCanvasStore.getState().selectFrame('frame-a', false));
+
+    await chat.type('Change this one');
+    let first: Promise<void> | void;
+    await act(async () => { first = panel?.onSend('Change this one'); });
+    // Swapped mid-flight: the answer owns the snapshot it sent, not whatever is selected when it lands.
+    await act(async () => useCanvasStore.getState().selectFrame('frame-b', false));
+    await act(async () => { answer.settle({ accepted: true }); await first; });
+
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['frame-b']);
+    expect(panel?.composerAttachments).toEqual([{ kind: 'frame', name: 'frame-b' }]);
+  });
+
   it('an answer that lands after the project changed leaves the new composer alone', async () => {
     const { useWorkspaceStore } = await import('../workspace/store.js');
     const answer = deferred<{ accepted: boolean }>();

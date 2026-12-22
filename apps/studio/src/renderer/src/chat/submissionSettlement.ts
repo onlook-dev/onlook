@@ -11,8 +11,7 @@ export type PickSettlement = 'release' | 'hold';
 
 /**
  * A held prompt keeps the picks it was about: a take restores only its images, so the live
- * selection is the only thing that can rebuild its element and frame context (ONL-2294). The next
- * delivered send carries those picks too, and releases them with its own (ONL-3617).
+ * selection is the only thing that can rebuild its element and frame context (ONL-2294).
  */
 export function pickSettlement(held: boolean): PickSettlement {
   return held ? 'hold' : 'release';

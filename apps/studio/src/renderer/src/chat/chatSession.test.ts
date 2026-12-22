@@ -199,11 +199,27 @@ describe('send', () => {
     expect(did.filter((line) => line.startsWith('canvas.removeElement'))).toEqual([]);
     // The live selection is the only thing that can rebuild a waiting prompt's frame context (ONL-2294).
     expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual([]);
-    await chat.send('b', sending(did, async () => ({ outcome: 'accepted', held: false, submitted: submitted({ evidence: [element('now-1')], objectIds: ['frame-a'] }) })));
+    await chat.send('b', sending(did, async () => ({ outcome: 'accepted', held: false, submitted: submitted({ evidence: [element('now-1')], objectIds: ['frame-b'] }) })));
     expect(did.filter((line) => line.startsWith('canvas.removeElement'))).toEqual(['canvas.removeElement held-1', 'canvas.removeElement now-1']);
-    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual(['canvas.deselectObjects frame-a']);
+    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual(['canvas.deselectObjects frame-a', 'canvas.deselectObjects frame-b']);
     const dropped: string[] = [];
-    chat.dropHeldPicks((id) => dropped.push(id));
+    chat.dropHeldPicks((id) => dropped.push(id), (ids) => dropped.push(...ids));
+    expect(dropped).toEqual([]);
+  });
+
+  test('a held prompt the pen delivers itself releases the objects it carried (ONL-3617)', async () => {
+    const { chat, did } = open();
+    await chat.send('a', sending(did, async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')], objectIds: ['frame-a'] }) })));
+    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual([]);
+
+    // Main's pen sends the held prompt on its own, so this is the only route that can release what it carried.
+    const dropped: string[] = [];
+    chat.dropHeldPicks((id) => dropped.push(`element ${id}`), (ids) => dropped.push(...ids.map((id) => `object ${id}`)));
+    expect(dropped).toEqual(['element held-1', 'object frame-a']);
+
+    // Once: a second exit has nothing left to release.
+    dropped.length = 0;
+    chat.dropHeldPicks((id) => dropped.push(`element ${id}`), (ids) => dropped.push(...ids.map((id) => `object ${id}`)));
     expect(dropped).toEqual([]);
   });
 });
@@ -501,19 +517,19 @@ describe('pen return', () => {
 
   test('a take that answers with nothing writes nothing, forgets the receipt, and puts the held picks back', async () => {
     const { chat, commits, did } = open();
-    await chat.send('a', sending([], async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')] }) })));
+    await chat.send('a', sending([], async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')], objectIds: ['frame-a'] }) })));
     commits.length = 0;
     const taken: number[] = [];
     answers(async () => ({ accepted: false }));
     chat.returnPen(ready, (penId) => { taken.push(penId); chat.takePen(penId, 'pen', taking(did)); });
     // Forgotten for the round trip: the composer owns the picks from the take on.
     const during: string[] = [];
-    chat.dropHeldPicks((id) => during.push(id));
+    chat.dropHeldPicks((id) => during.push(id), (ids) => during.push(...ids));
     await settle();
     chat.returnPen(ready, (penId) => { taken.push(penId); });
     const after: string[] = [];
-    chat.dropHeldPicks((id) => after.push(id));
-    expect({ taken, during, after, did, commits }).toEqual({ taken: [3, 3], during: [], after: ['held-1'], did: [], commits: [] });
+    chat.dropHeldPicks((id) => after.push(id), (ids) => after.push(...ids));
+    expect({ taken, during, after, did, commits }).toEqual({ taken: [3, 3], during: [], after: ['held-1', 'frame-a'], did: [], commits: [] });
   });
 
   test('a take that lands is the writer of the text: a send answered afterwards does not clear it', async () => {
