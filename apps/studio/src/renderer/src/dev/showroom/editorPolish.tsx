@@ -59,7 +59,7 @@ function EditorPolish(): React.JSX.Element {
   }, []);
   return <div style={{ width: 720, display: 'grid', gap: 24 }}>
     <div style={{ width: 400 }} data-testid="polish-activity">
-      <ToolCalls calls={calls} strings={chatStrings('ChatGPT', 'codex', false)} chevronIcon={ForwardIcon} onRespond={noop} />
+      <ToolCalls calls={calls} turnPhase="failed" strings={chatStrings('ChatGPT', 'codex', false)} chevronIcon={ForwardIcon} onRespond={noop} />
     </div>
     <div style={{ width: 240 }} data-testid="polish-pages"><PagesList /></div>
     <div style={{ position: 'relative', width: 440, height: 260 }} data-testid="polish-recovery">

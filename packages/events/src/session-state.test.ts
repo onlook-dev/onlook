@@ -32,8 +32,29 @@ it('keeps a tool group spanning bare turn markers without inferring success for 
     { type: 'turn.ended', turnId: 'second', stopReason: 'completed' },
   ));
   expect(state.items).toHaveLength(1);
-  expect(state.items[0]).toMatchObject({ kind: 'tools', calls: [{ toolCallId: 'one' }, { toolCallId: 'two' }] });
-  expect(state.items[0]).not.toHaveProperty('turnSucceeded');
+  expect(state.items[0]).toMatchObject({ kind: 'tools', calls: [{ toolCallId: 'one' }, { toolCallId: 'two' }], turnPhase: 'failed' });
+});
+
+it('settles a tool group opened before its turn was named, and names the phase of every ending', () => {
+  const unnamed = foldSessionState(log(
+    { type: 'tool.start', toolCallId: 'early', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'turn.started', turnId: 'late' },
+  ));
+  expect(unnamed.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'running' });
+
+  const claimed = foldSessionState(log(
+    { type: 'tool.start', toolCallId: 'early', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'turn.started', turnId: 'late' },
+    { type: 'turn.ended', turnId: 'late', stopReason: 'completed' },
+  ));
+  expect(claimed.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'succeeded' });
+
+  const dropped = foldSessionState(log(
+    { type: 'turn.started', turnId: 'gone' },
+    { type: 'tool.start', toolCallId: 'step', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'session.ended', reason: 'error' },
+  ));
+  expect(dropped.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'failed' });
 });
 
 it('tracks pending progress from turn acceptance, survives empty blocks, and keeps the current owner', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ToolCallView } from '@studio/events';
+import type { ToolCallView, ToolTurnPhase } from '@studio/events';
 import { ToolCalls } from './ToolCalls.js';
 import type { ChatStrings } from './strings.js';
 import { TOOL_LINE_IDS, type ToolLineStrings } from './tool-rows/lines.js';
@@ -22,8 +22,8 @@ function call(toolCallId: string, name: string, extra: Partial<ToolCallView> = {
 
 const lookedOver = call('after', 'mcp__studio__list_frames');
 
-function draw(calls: ToolCallView[], turnSucceeded = false): string {
-  return renderToStaticMarkup(<ToolCalls calls={calls} turnSucceeded={turnSucceeded} strings={strings} chevronIcon={() => <span />} onRespond={() => {}} />);
+function draw(calls: ToolCallView[], turnPhase: ToolTurnPhase = 'failed'): string {
+  return renderToStaticMarkup(<ToolCalls calls={calls} turnPhase={turnPhase} strings={strings} chevronIcon={() => <span />} onRespond={() => {}} />);
 }
 
 function sitsAbove(markup: string, record: string): boolean {
@@ -51,7 +51,7 @@ describe('runs of steps condense into their own activity', () => {
       call('failed', 'Bash', { status: 'failed', displayStatus: 'failed', input: { command: 'exit 1' } }),
       call('retry', 'Bash', { input: { command: 'echo ready' } }),
       call('check', 'Bash', { input: { command: 'echo done' } }),
-    ], true);
+    ], 'succeeded');
     expect(markup).toContain('Ran 3 steps');
     expect(markup).not.toContain('1 failed');
     expect(markup).toContain('data-status="completed"');
@@ -93,11 +93,30 @@ describe('runs of steps condense into their own activity', () => {
     expect(markup).toContain('aria-expanded="false"');
   });
 
-  it('keeps failures visible while a later step runs', () => {
+  it('keeps failures visible when a turn ends badly with a step still in flight', () => {
     expect(draw([
       call('failed', 'Bash', { status: 'failed', displayStatus: 'failed', input: { command: 'exit 1' } }),
       call('running', 'Bash', { status: 'in_progress', displayStatus: 'in_progress', input: { command: 'echo ready' } }),
     ])).toContain('Running 2 steps, 1 failed');
+  });
+
+  it('says what a running turn is doing instead of a failure count it may withdraw', () => {
+    const markup = draw([
+      call('failed', 'Bash', { status: 'failed', displayStatus: 'failed', input: { command: 'exit 1' } }),
+      call('running', 'Bash', { status: 'in_progress', displayStatus: 'in_progress', input: { command: 'echo ready' } }),
+    ], 'running');
+    expect(markup).not.toContain('1 failed');
+    expect(markup).toContain('data-status="running"');
+  });
+
+  it('counts no failures on a running turn whose steps have all settled', () => {
+    const markup = draw([
+      call('failed', 'mcp__studio__create_frame', { status: 'failed', displayStatus: 'failed' }),
+      lookedOver,
+    ], 'running');
+    expect(markup).toContain('Ran 2 steps');
+    expect(markup).not.toContain('1 failed');
+    expect(markup).toContain('data-status="completed"');
   });
 
   it('does not count a stopped step as a failure', () => {

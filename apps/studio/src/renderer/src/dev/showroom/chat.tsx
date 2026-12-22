@@ -1870,6 +1870,7 @@ export const CHAT_GALLERY: Gallery = {
           {...tool(`artifact-read-${status}`, 'read', 'mcp__studio__read_artifact', 'read artifact', status), result: 'Untrusted artifact page content'},
           {...tool(`artifact-edit-${status}`, 'edit', 'mcp__studio__set_artifact', 'set artifact', status), result: 'The artifact was updated'},
         ]}
+        turnPhase={status === 'failed' ? 'failed' : status === 'completed' ? 'succeeded' : 'running'}
         strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop}
       />,
     })),
