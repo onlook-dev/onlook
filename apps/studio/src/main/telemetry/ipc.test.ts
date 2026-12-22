@@ -1372,6 +1372,27 @@ describe('the inline bubble measurements (ONL-2455)', () => {
     expect(forbiddenSeen('inline_chat_opened')).toEqual([]);
   });
 
+  it('carries whether the anchor’s node was already selected, and drops a flag that is not a boolean', () => {
+    process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
+    initTelemetry();
+
+    receiveRendererTelemetry({ event: 'inline_chat_opened', properties: { anchor: 'element', node_selected: true } });
+    receiveRendererTelemetry({ event: 'inline_chat_opened', properties: { anchor: 'element', node_selected: false } });
+    receiveRendererTelemetry({ event: 'inline_chat_opened', properties: { anchor: 'node', node_selected: true } });
+    receiveRendererTelemetry({
+      event: 'inline_chat_opened',
+      properties: { anchor: 'element', node_selected: 'yes' },
+    } as unknown as RendererTelemetryEvent);
+
+    expect(rows('inline_chat_opened', ['anchor', 'node_selected'])).toEqual([
+      { anchor: 'element', node_selected: true },
+      { anchor: 'element', node_selected: false },
+      { anchor: 'node', node_selected: true },
+      { anchor: 'element' },
+    ]);
+    expect(forbiddenSeen('inline_chat_opened')).toEqual([]);
+  });
+
   it('distinguishes every way a bubble closes, each with whether a draft was lost', () => {
     process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
     initTelemetry();

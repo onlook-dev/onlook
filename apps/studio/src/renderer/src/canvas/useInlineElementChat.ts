@@ -22,7 +22,7 @@ import {
   type InlineChatRecord,
   type InlinePlacement,
 } from './inlinePlacement.js';
-import { selectionFrameIds, type GatherRefusal } from './selection.js';
+import { selectionFrameIds, type ElementSelection, type GatherRefusal } from './selection.js';
 import { useCanvasStore, type CanvasState, type CanvasTool } from './store.js';
 import { sendTelemetry } from './telemetry.js';
 import { studio } from '../bridge.js';
@@ -192,6 +192,16 @@ export function inlineSubmittedFields(facts: {
 }
 
 
+/** Read against the selection as it stood before the pick, since a pick that lands lets the standing node selection go (ONL-3698). */
+function anchorNodeSelected(
+  selections: readonly ElementSelection[],
+  anchorId: string,
+  selectedNodeIdsBefore: readonly string[],
+): boolean {
+  const frameNodeId = selections.find((selection) => selection.evidence.id === anchorId)?.frameNodeId;
+  return frameNodeId !== undefined && selectedNodeIdsBefore.includes(frameNodeId);
+}
+
 export function ownsInlineRecord(record: InlineChatRecord | null, sentAnchor: string): boolean {
   return record !== null && record.anchorId === sentAnchor;
 }
@@ -331,11 +341,15 @@ export function keepsNodeChat(record: InlineChatRecord | null, selectedNodeIds: 
   return selectedNodeIds.length === 1 && selectedNodeIds[0] === record.anchorId;
 }
 
-function openNodeChat(nodeId: string): void {
+function openNodeChat(nodeId: string, selectedNodeIds: readonly string[]): void {
   dispatch({ type: 'openedOnNode', nodeId });
   studio().telemetryEvent({
     event: 'inline_chat_opened',
-    properties: { ...telemetryProjectFields(), anchor: 'node' },
+    properties: {
+      ...telemetryProjectFields(),
+      anchor: 'node',
+      node_selected: selectedNodeIds.includes(nodeId),
+    },
   });
 }
 
@@ -435,7 +449,11 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
         if (opened !== null) state.setInlineChat(opened);
         studio().telemetryEvent({
           event: 'inline_chat_opened',
-          properties: { ...telemetryProjectFields(), anchor: 'element' },
+          properties: {
+            ...telemetryProjectFields(),
+            anchor: 'element',
+            node_selected: anchorNodeSelected(state.elementSelections, anchorId, prev.selectedNodeIds),
+          },
         });
       }),
     [entryRef],
@@ -479,7 +497,7 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
         if (frame?.load.phase === 'gone' && frameServerCover(state.serverEntries, recoveryUrl) === undefined) {
           studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
           state.retargetFrame(recoveryUrl, target);
-        } else openNodeChat(target);
+        } else openNodeChat(target, state.selectedNodeIds);
         return;
       }
       if (!expandsOnKey({ ...key, record: shownRecord(state) })) return;

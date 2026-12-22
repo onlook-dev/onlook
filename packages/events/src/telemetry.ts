@@ -194,9 +194,11 @@ export interface RendererTelemetryEventMap {
 
   text_tool_armed: Record<string, never>;
 
+  /** `node_selected` is whether the anchor's own Object was already in the node selection, not what the pick found (ONL-3698). */
   inline_chat_opened: {
     worktreePath?: string;
     anchor?: InlineChatAnchor;
+    node_selected?: boolean;
   };
 
   /** A design dragged to a new place in the Designs list, which is its place in the canvas's stack. */

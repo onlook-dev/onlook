@@ -493,10 +493,12 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
     }
     case 'inline_chat_opened': {
       if (!isRecord(payload.properties)) return;
+      const { node_selected } = payload.properties;
       const workspaceProperties = gitPillWorkspaceProperties(payload.properties.worktreePath);
       capture('inline_chat_opened', {
         ...workspaceProperties,
         ...inlineAnchorField(payload.properties.anchor),
+        ...(typeof node_selected === 'boolean' ? { node_selected } : {}),
       });
       return;
     }
