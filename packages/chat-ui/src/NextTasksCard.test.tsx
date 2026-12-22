@@ -16,8 +16,12 @@ function draw(state: NextTasksState, picked: number | null, extra: Partial<NextT
   );
 }
 const rows = (html: string): string[] => [...html.matchAll(/data-task-state="(\w+)"/g)].map((match) => match[1]!);
-/** The style on the box that carries `testId`, which `renderToStaticMarkup` writes just before it. */
-const boxOf = (html: string, testId: string): string => new RegExp(`style="([^"]*)"[^>]*data-testid="${testId}"`).exec(html)?.[1] ?? '';
+/** The style on the box that carries `testId`, which `renderToStaticMarkup` writes just before it; a miss throws, so no `not.toContain` passes on nothing. */
+function boxOf(html: string, testId: string): string {
+  const style = new RegExp(`style="([^"]*)"[^>]*data-testid="${testId}"`).exec(html)?.[1];
+  if (style === undefined) throw new Error(`no styled box carries data-testid="${testId}"`);
+  return style;
+}
 
 describe('the next-tasks card (ONL-2977)', () => {
   it('draws no Confirm: a tap sends the task', () => {
@@ -63,6 +67,10 @@ describe('a title too long for the card’s width (ONL-3045)', () => {
     const box = boxOf(draw({ kind: 'open' }, null), 'next-task-title');
     expect(box).not.toContain('white-space:nowrap');
     expect(box).toContain('-webkit-line-clamp:3');
+  });
+
+  it('breaks a word longer than the line, which would run out sideways past the clamp', () => {
+    expect(boxOf(draw({ kind: 'open' }, null), 'next-task-title')).toContain('overflow-wrap:break-word');
   });
 
   it('wraps on the chosen card too, where the task stays after it is sent', () => {

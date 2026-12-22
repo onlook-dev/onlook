@@ -30,6 +30,8 @@ const TITLE: CSSProperties = {
   WebkitBoxOrient: 'vertical',
   WebkitLineClamp: TITLE_LINES,
   overflow: 'hidden',
+  /** A word longer than the line would otherwise run out sideways, where the clamp never sees it and no hover offers the rest. */
+  overflowWrap: 'break-word',
 };
 
 export type DrawNextTaskPicture = (task: NextTask, index: number) => ReactNode;
