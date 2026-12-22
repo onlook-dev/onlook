@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { agentCliFacts, agentSignIns, canRunAgentCli, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, findAgentCli, hasAgentApp, hasLocalSignIns, hostEnvironment, installedOffPath, isRefusedStart, locateAgentCli, localSignInsOf, offerLocalServer, onLocalSignInsChanged, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
+import { agentCliFacts, agentSignIns, canRunAgentCli, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, findAgentCli, hasAgentApp, hasLocalSignIns, hostEnvironment, installedOffPath, isRefusedStart, locateAgentCli, localSignInsOf, offerLocalStartup, onLocalSignInsChanged, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
 import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval, type LocalAuth } from './local-auth.js';
 
 describe('a sign-in that waits on the browser', () => {
@@ -101,13 +101,31 @@ describe('what the local server approved, as agent apps read it', () => {
 });
 
 describe('a local server that comes up with sign-ins already approved', () => {
-  test('tells the start holds, which then read the approval', () => {
+  const server = { url: 'http://127.0.0.1:1/mcp', auth: { approvals: () => [{ clientId: CODEX_CLIENT, label: 'Codex', isSelfNamed: false, approvedAt: 1 }] } as unknown as LocalAuth };
+
+  afterEach(async () => {
+    onLocalSignInsChanged(() => undefined);
+    await offerLocalStartup(Promise.resolve({ phase: 'disabled' }));
+  });
+
+  test('tells the start holds, which then read the approval', async () => {
     const heard: boolean[] = [];
     onLocalSignInsChanged(() => heard.push(hasLocalSignIns()));
     expect(hasLocalSignIns()).toBe(false);
-    const auth = { approvals: () => [{ clientId: CODEX_CLIENT, label: 'Codex', isSelfNamed: false, approvedAt: 1 }] } as unknown as LocalAuth;
-    offerLocalServer({ url: 'http://127.0.0.1:1/mcp', auth });
+    await offerLocalStartup(Promise.resolve({ phase: 'listening', server }));
     expect(heard).toEqual([true]);
+  });
+
+  test('ignores a superseded startup that finishes after a failure', async () => {
+    const heard: boolean[] = [];
+    onLocalSignInsChanged(() => heard.push(hasLocalSignIns()));
+    const stale = Promise.withResolvers<{ phase: 'listening'; server: typeof server }>();
+    const staleResult = offerLocalStartup(stale.promise);
+    await offerLocalStartup(Promise.resolve({ phase: 'failed', failure: { port: 47820, reason: 'port-in-use' } }));
+    stale.resolve({ phase: 'listening', server });
+    await staleResult;
+    expect(hasLocalSignIns()).toBe(false);
+    expect(heard).toEqual([]);
   });
 });
 

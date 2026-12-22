@@ -1,3 +1,5 @@
+import { UUID_SHAPE } from './id-shape.js';
+
 /** Minted by Studio, never derived from a path or a name, and independent of project and machine. */
 export type ArtifactId = string;
 
@@ -41,7 +43,7 @@ export function artifactTitleLabels(artifacts: readonly { id: string; title: str
  * Lowercase only: Chromium lowercases a URL host, so a mixed-case id would not round-trip
  * through `studio-artifact://` and two distinct-looking ids could collide (ONL-2568).
  */
-export const ARTIFACT_ID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const ARTIFACT_ID_SHAPE = UUID_SHAPE;
 
 export const isArtifactId = (value: unknown): value is ArtifactId =>
   typeof value === 'string' && ARTIFACT_ID_SHAPE.test(value);

@@ -32,7 +32,7 @@ export interface ComposerInput
   extends Pick<Props, 'composerValue' | 'onComposerChange' | 'onSend'>,
     AsWritten<
       | 'composerHandleRef' | 'composerLayer' | 'composerSlots' | 'composerStatus' | 'isPlaceholderShimmering' | 'composerValueSlot'
-      | 'hasComposerPayload' | 'onComposerFiles' | 'isImageDropActive' | 'isEscapeClaimed' | 'isAgentSwitching'
+      | 'hasComposerPayload' | 'onComposerFiles' | 'isImageDropActive' | 'isEscapeClaimed' | 'isAgentSwitching' | 'isSendSettling'
       | 'isComposerRestoring' | 'onRecallStart' | 'recallHandleRef' | 'onRecallStateChange' | 'onRestoreComposer' | 'onRecallAction'
     > {
   attachments?: PromptAttachment[];

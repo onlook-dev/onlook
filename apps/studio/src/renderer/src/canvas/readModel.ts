@@ -392,7 +392,8 @@ export function composeCanvasNodes(
           case 'section':
             return keepIdentity({
               ...box,
-              zIndex: -sectionRanks.size + (sectionRanks.get(node.id) ?? 0),
+              /* Over every design: the node is the Section's name and handles, and `SectionGrounds` paints the ground they stand on under them all (ONL-3675). */
+              zIndex: stacked.length + (sectionRanks.get(node.id) ?? 0),
               dragHandle: '.canvas-section-title',
               type: SECTION_NODE_TYPE,
               data: { name: node.name },

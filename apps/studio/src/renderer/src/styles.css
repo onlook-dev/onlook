@@ -475,6 +475,10 @@
     animation: frame-reload-turn 900ms linear infinite;
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    [data-publishing] .setup-step-spin { animation: none; }
+  }
+
   .frame-quote-out {
     animation: frame-quote-out 200ms ease-out forwards;
     pointer-events: none;

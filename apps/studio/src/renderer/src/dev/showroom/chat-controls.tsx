@@ -60,21 +60,24 @@ function ControlState({ state, target, children }: { state: 'hover' | 'focus' | 
 }
 
 function Composer({ mode }: { mode: string }): React.JSX.Element {
-  const [value, setValue] = useState(mode === 'typed' ? 'Use more whitespace.' : '');
+  const [value, setValue] = useState(mode === 'typed' || mode === 'steering' ? 'Use more whitespace.' : '');
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (mode === 'focus') root.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus();
   }, [mode]);
-  return <div ref={root} className="astryx-chat-layout" style={{ width: 380, height: mode === 'resumed' ? 320 : 210 }}><ChatPanel {...chatPanelProps({
-    transcript: { state: { ...emptyState, interrupted: mode !== 'finished', isStreaming: mode === 'running', ...(mode === 'resumed' ? { items: [{ kind: 'user' as const, id: 'resumed', text: 'continue', origin: 'studio' as const }] } : {}) }, connection: { status: 'ok' }, strings, onResume: noop, onInterrupt: noop, onRespond: noop, onCopy: noop, chevronIcon: ForwardIcon },
-    composer: { composerValue: value, isComposerRestoring: mode === 'restoring', onComposerChange: setValue, onSend: noop, composerSlots: { sendIcon: <Icon icon={SendArrowIcon} size="sm" />, resumeIcon: <Icon icon={PlayGlyph} size="sm" /> } },
+  const items = mode === 'resumed' ? [{ kind: 'user' as const, id: 'resumed', text: 'continue', origin: 'studio' as const }]
+    : mode === 'stopped' ? [{ kind: 'user' as const, id: 'asked', text: 'Make the hero section taller' }]
+    : [];
+  return <div ref={root} className="astryx-chat-layout" style={{ width: 380, height: mode === 'resumed' || mode === 'stopped' ? 320 : 210 }}><ChatPanel {...chatPanelProps({
+    transcript: { state: { ...emptyState, interrupted: mode !== 'finished' && mode !== 'resumed', isStreaming: mode === 'running' || mode === 'settling' || mode === 'steering', ...(items.length === 0 ? {} : { items }) }, connection: { status: 'ok' }, strings, onResume: noop, onInterrupt: noop, onRespond: noop, onCopy: noop, chevronIcon: ForwardIcon },
+    composer: { composerValue: value, isComposerRestoring: mode === 'restoring', isSendSettling: mode === 'settling', onComposerChange: setValue, onSend: noop, composerSlots: { sendIcon: <Icon icon={SendArrowIcon} size="sm" />, resumeIcon: <Icon icon={PlayGlyph} size="sm" /> } },
   })} /></div>;
 }
 
 export const CHAT_CONTROLS_GALLERY: Gallery = {
   id: 'chat-controls', cover: 'controls-composer-typed', title: 'Project Chat controls', categories: [AGENT_SWITCHING_CATEGORY, REASONING_MENU_CATEGORY,
     { id: 'skills', title: 'Slash-menu skill names', stories: ['default', 'filtered', 'selected', 'no-match', 'empty', 'loading', 'unavailable'].map((mode) => ({ id: `controls-skills-${mode}`, title: mode, render: () => <Skills mode={mode} /> })) },
-    ...['resume', 'typed', 'finished', 'running', 'focus', 'resumed', 'restoring'].map((mode) => ({ id: `composer-${mode}`, title: `Composer · ${mode}`, stories: [{ id: `controls-composer-${mode}`, title: mode, render: () => <Composer mode={mode} /> }] })),
+    ...['resume', 'typed', 'finished', 'running', 'steering', 'settling', 'stopped', 'focus', 'resumed', 'restoring'].map((mode) => ({ id: `composer-${mode}`, title: `Composer · ${mode}`, stories: [{ id: `controls-composer-${mode}`, title: mode, render: () => <Composer mode={mode} /> }] })),
     ...['max', 'api-key', 'bedrock', 'custom-endpoint'].map((plan) => ({ id: `billing-${plan}`, title: 'Claude billing', stories: [{ id: `controls-billing-${plan}`, title: plan, render: () => <VStack gap={5} style={{ width: 510 }}><SignInCard state={{ harness: 'claude', state: 'signed-in', plan: claudeBillingLabel(plan, agentSetupStrings()) }} host="dialog" strings={onboardingUiStrings()} glyphs={CARD_GLYPHS} /><SettingsSection label="Default agent"><DefaultAgentRow value="claude" readiness={{ claude: 'ready', codex: 'ready' }} onChange={noop} onSetUp={noop} billingLabel={claudeBillingLabel(plan, agentSetupStrings())} /></SettingsSection></VStack> }] })),
     ...['pending', 'dismissed', 'saving', 'error'].map((mode) => ({ id: `invitation-${mode}`, title: 'Notification invitation', stories: [{ id: `controls-invitation-${mode}`, title: mode, render: () => mode === 'dismissed' ? <DismissedInvitation /> : <div style={{ width: 340 }}><NotificationInvitation preference={{ ...DEFAULT_NOTIFICATIONS, invitation: 'pending' }} onAction={noop} isSaving={mode === 'saving'} {...(mode === 'error' ? { error: 'Could not save this setting. Try again.' } : {})} /></div> }] })),
     ...['pending', 'saving', 'error'].map((mode) => ({ id: `invite-tip-${mode}`, title: 'Notification invite · Left Rail tip', stories: [{ id: `controls-invite-tip-${mode}`, title: mode, render: () => <div style={{ width: 280 }}><InviteTipCard onAction={noop} isSaving={mode === 'saving'} {...(mode === 'error' ? { error: 'Could not save this setting. Try again.' } : {})} /></div> }] })),

@@ -108,11 +108,11 @@ function rig(options: { reduced?: boolean; hand?: boolean; freeAt?: number } = {
 }
 
 const translateOf = (css: string, id: string): { x: number; y: number } | null => {
-  const match = new RegExp(`data-id="${id}"\\] \\{[^}]*translate: (-?[\\d.e-]+)px (-?[\\d.e-]+)px`).exec(css);
+  const match = new RegExp(`data-id="${id}"\\][^{]*\\{[^}]*translate: (-?[\\d.e-]+)px (-?[\\d.e-]+)px`).exec(css);
   return match === null ? null : { x: Number(match[1]), y: Number(match[2]) };
 };
 const opacityOf = (css: string, id: string): number | null => {
-  const match = new RegExp(`data-id="${id}"\\] \\{[^}]*opacity: ([\\d.e-]+)`).exec(css);
+  const match = new RegExp(`data-id="${id}"\\][^{]*\\{[^}]*opacity: ([\\d.e-]+)`).exec(css);
   return match === null ? null : Number(match[1]);
 };
 

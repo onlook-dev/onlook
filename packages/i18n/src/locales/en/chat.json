@@ -30,6 +30,7 @@
   "chat.composer.send": "Send",
   "chat.composer.stop": "Stop",
   "chat.turn.resumed": "Work resumed",
+  "chat.turn.stopped": "Work stopped",
   "chat.nextTasks.label": "Suggested next tasks",
   "chat.welcome.blank.title": "What are you figuring out?",
   "chat.welcome.blank.screens": "Turn an idea into screens",

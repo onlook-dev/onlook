@@ -5,7 +5,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { t } from '@studio/i18n';
 import { AgentAppPromptRow, AgentAppRow, AgentApps, AgentAppsLink, AgentAppsTag, type AgentAppRowProps } from '@studio/onboarding-ui';
-import { quietPromptRow, setupGuideLink, useAgentAppRows, useAgentSetupSurface, useLocalSignInRows, useOtherAgentRows, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
+import { quietPromptRow, setupGuideLink, useAgentAppRows, useAgentSetupSurface, useLocalServerFailureNotice, useLocalSignInRows, useOtherAgentRows, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
 import { loadAgentAccess, useAgentAccessStore } from '../agent/agentAccess.js';
 import { useAgentAppsStore } from '../agent/agentApps.js';
 import { useFlag } from '../flags/store.js';
@@ -77,6 +77,7 @@ export function AgentAppsSettings(): React.JSX.Element {
   const cloud = useAgentAppRows('cloud');
   const prompt = usePromptRowProps();
   const isServerMissing = useServerMissing();
+  const failure = useLocalServerFailureNotice();
   const isCloudOn = useFlag('cloudMcp');
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -90,7 +91,7 @@ export function AgentAppsSettings(): React.JSX.Element {
         <SettingsSection
           label={t('onboarding.agentApps.section.local')}
           {...(isServerMissing ? {} : { labelEnd: <AgentAppsLink link={setupGuideLink()} testId="agent-apps-list-link" /> })}
-          description={t(isServerMissing ? 'settings.agentApps.noServer' : 'settings.agentApps.description')}
+          description={isServerMissing ? failure ?? t('settings.agentApps.noServer') : t('settings.agentApps.description')}
           testId="agent-apps-list"
         >
           {[...rowsOf(local), isServerMissing ? <AgentAppRow key="diy" row={quietPromptRow(prompt)} hasDivider={false} /> : <AgentAppPromptRow key="diy" {...prompt} />]}

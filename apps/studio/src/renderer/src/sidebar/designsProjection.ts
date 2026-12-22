@@ -2,7 +2,7 @@ import type { CanvasDoc } from '@studio/events';
 import { shallow } from 'zustand/shallow';
 
 import { designRowFacts, type DesignRowFacts } from './designRow.js';
-import { designTreeRows, isReorderableRow } from './designTree.js';
+import { designTreeRows, frontFirstDesigns, isReorderableRow } from './designTree.js';
 
 interface ProjectionInput {
   nodes: Parameters<typeof designTreeRows>[0];
@@ -80,7 +80,7 @@ export function createDesignsProjectionSelector(): (state: ProjectionInput) => D
       return previous;
     }
     const closed = new Set(closedSectionIds);
-    const frontFirst = [...nodes].sort((first, second) => (second.zIndex ?? 0) - (first.zIndex ?? 0));
+    const frontFirst = frontFirstDesigns(nodes);
     const tree = designTreeRows(frontFirst, closed);
     const previousRows = new Map(previous?.rows.map((row) => [row.id, row]));
     const stack: DesignsProjection['stack'] = [];

@@ -8,6 +8,7 @@ import { emptyState, foldSessionState, type CanvasDoc, type ChatFileRef, type Co
 import type { AgentSessionHandle } from './useAgentSession.js';
 import { NO_LIVE_ERRORS } from './limitCopy.js';
 import { deferred } from '../testing/bridge.js';
+import { SEND_SETTLE_MS } from './chatSession.js';
 import { submitChatPrompt } from './submitRegistry.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
 import { useNextTasksOfferStore } from '../sidebar/footStore.js';
@@ -260,6 +261,21 @@ describe('ChatRegion: send', () => {
     expect(trace).toEqual(['canvas refusal null', saved({ text: '', images: [] }), 'canvas picking false']);
   });
 
+  it('leaves the turn running when Send is pressed again right after it was sent', async () => {
+    const chat = await mount();
+    await chat.type('Make the hero bigger');
+    await act(async () => { await panel?.onSend('Make the hero bigger'); });
+    await chat.state({ isStreaming: true });
+    const button = (): HTMLButtonElement => chat.container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!;
+    expect(button().getAttribute('aria-label')).toBe('Send');
+    await act(async () => button().click());
+    expect(trace).not.toContain('session.interrupt');
+    await beat(SEND_SETTLE_MS + 20);
+    expect(button().getAttribute('aria-label')).toBe('Stop');
+    await act(async () => button().click());
+    expect(trace).toContain('session.interrupt');
+  });
+
   it('an answer that lands after the project changed leaves the new composer alone', async () => {
     const { useWorkspaceStore } = await import('../workspace/store.js');
     const answer = deferred<{ accepted: boolean }>();
@@ -272,6 +288,22 @@ describe('ChatRegion: send', () => {
     await act(async () => { answer.settle({ accepted: true }); await first; });
     expect(panel?.composerValue).toBe('For the other project');
     expect(panel?.isAgentSwitching).toBe(false);
+    expect(panel?.isSendSettling).toBe(false);
+  });
+
+  it.each([
+    ['a send', async (): Promise<void> => { await panel?.onSend('For the first project'); }],
+    ['a resume', async (): Promise<void> => { await panel?.onResume?.('play-button'); }],
+  ])('%s accepted after the project changed holds nothing in the new chat', async (_what, start) => {
+    const { useWorkspaceStore } = await import('../workspace/store.js');
+    const answer = deferred<{ accepted: boolean }>();
+    const chat = await mount({ session: { send: () => answer.promise as never, resume: () => answer.promise as never } });
+    await chat.type('For the first project');
+    let started: Promise<void> | void;
+    await act(async () => { started = start(); });
+    await act(async () => useWorkspaceStore.setState({ workspace: { workspacePath: '/other' } as never }));
+    await act(async () => { answer.settle({ accepted: true }); await started; });
+    expect(panel?.isSendSettling).toBe(false);
   });
 });
 

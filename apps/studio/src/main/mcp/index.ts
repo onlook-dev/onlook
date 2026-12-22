@@ -12,7 +12,7 @@ import { capabilities } from '../cloud/capabilities.js';
 import { SHOW_ONLOOK_URL } from '../telemetry/attribution-links.js';
 import type { OutsideAgentName } from '@studio/events';
 import type { OutsideAgentClientApp, OutsideAgentGuideReader } from '../telemetry/events.js';
-import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
+import { noteLocalSignIns, offerLocalStartup, reportAgentAppActivity } from './agent-app-host.js';
 import { agentNameOfSession, appOf, appOfSession, clientVersionOf, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryCallId, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
@@ -152,7 +152,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     }
     return fingerprint;
   };
-  const running = await startMcpServer({
+  const startup = startMcpServer({
     port,
     connectionFile,
     localAuth,
@@ -176,8 +176,16 @@ export async function startOutsideAgentServer(): Promise<void> {
       reportAgentAppActivity(kind, 'connected', 'local');
     },
   });
-  if (running === undefined) return;
-  offerLocalServer({ url: running.connection.url, auth: localAuth });
+  const local = startup.then((result) => {
+    if (result.phase === 'failed') {
+      capture('outside_agent_server_start_failed', { reason: result.failure.reason });
+      return result;
+    }
+    return { phase: 'listening' as const, server: { url: result.connection.url, auth: localAuth } };
+  });
+  await offerLocalStartup(local);
+  const running = await startup;
+  if (running.phase === 'failed') return;
   hearFollow();
   if (bridgeSource === undefined) {
     logger.warn('mcp bridge missing from the build');

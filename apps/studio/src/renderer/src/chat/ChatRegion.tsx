@@ -526,6 +526,7 @@ export function ChatRegion(): React.JSX.Element {
   }, [model, switchPhase, manualDraft, manualPayload.current]);
   useEffect(() => {
     model.leave();
+    return () => model.leave();
   }, [model, workspacePath]);
   const refusal = newChatRefusalFor(session.state);
   const newChatRefusal =
@@ -1206,13 +1207,15 @@ export function ChatRegion(): React.JSX.Element {
   const rowHarness = harnessId ?? 'claude';
   const claudePlan = setupClaude.plan ?? setupClaudeSettled?.plan;
   const resumeTurn = useCallback(async (method: ResumeMethod) => {
+    const run = model.run();
     try {
       const acceptance = await session.resume(method);
       if (!acceptance.accepted) showToast({ body: t('chat.resume.notDelivered'), type: 'info' });
+      else model.holdAfterStart(run);
     } catch {
       showToast({ body: t('chat.resume.notDelivered'), type: 'info' });
     }
-  }, [session.resume, showToast]);
+  }, [model, session.resume, showToast]);
   const continueTurn = useCallback(() => void resumeTurn('error-line'), [resumeTurn]);
   const failureContext = useMemo(
     () => ({
@@ -1305,6 +1308,7 @@ export function ChatRegion(): React.JSX.Element {
           }, onSubmitting),
           isEscapeClaimed: isPicking || elementSelections.length > 0,
           isAgentSwitching: isAgentSwitching || isSendInFlight,
+          isSendSettling: chat.send !== 'idle',
         },
         transcript: {
           ...PANEL_ICONS,

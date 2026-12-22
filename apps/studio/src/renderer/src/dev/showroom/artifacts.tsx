@@ -13,6 +13,8 @@ import { SampleSidebar as ArtifactSidebar } from '../../canvas/sample/SampleSide
 import { ExportPanelSurface } from '../../canvas/sample/ExportPanel.js';
 import { IMAGE_FORMATS } from '../../canvas/sample/exportPanelState.js';
 import { useArtifactListing } from '../../canvas/sample/listing.js';
+import { tipsPillPlacement } from '../../canvas/cornerPlacement.js';
+import { TipsButton } from '../../tips/TipsButton.js';
 import { ProjectsSidebar } from '../../projects/ProjectsSidebar.js';
 import { ProjectsView } from '../../projects/ProjectsView.js';
 import { ArtifactsPage } from '../../projects/ArtifactsPage.js';
@@ -73,6 +75,34 @@ function SidebarState({ records = LIBRARY_RECORDS, error = false, focus = false,
     return () => window.clearTimeout(timer);
   }, [records, error, openMenu]);
   return <Focused selector={focus ? '[data-testid="artifact-export-menu"] > button' : undefined}><div ref={root} style={{width: 260, height: 570}}><ArtifactSidebar /></div></Focused>;
+}
+
+const FILLED_RECORDS = Array.from({ length: 12 }, (_, index) => ({
+  ...LIBRARY_RECORDS[0]!,
+  id: `12340002-1111-4111-8111-${String(index).padStart(12, '0')}`,
+  title: `Landing study ${String(index + 1)}`,
+}));
+
+/** The pill's real seat over the panel, so the list's reserved foot is judged against where it actually floats (ONL-3751). */
+function CornerPill(): React.JSX.Element {
+  const { onPanel: _onPanel, ...placement } = tipsPillPlacement({ chromeHidden: false, isInteract: false, isLeftPanelHidden: false });
+  return <TipsButton {...placement} />;
+}
+
+function FilledSidebar(): React.JSX.Element {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    useArtifactListing.setState({ records: FILLED_RECORDS, error: false });
+    const timer = window.setTimeout(() => {
+      const scroller = root.current?.querySelector('.artifact-scroller');
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    }, 100);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <div ref={root} style={{ position: 'relative', width: 260, height: 570 }}>
+    <ArtifactSidebar />
+    <CornerPill />
+  </div>;
 }
 
 function ProjectsEntry({ focus = false, hover = false }: { focus?: boolean; hover?: boolean }): React.JSX.Element {
@@ -300,6 +330,7 @@ export const ARTIFACTS_GALLERY: Gallery = {
         { id: 'artifact-sidebar-empty', title: 'Artifacts panel empty', render: () => <SidebarState records={[]} /> },
         { id: 'artifact-sidebar-error', title: 'Artifacts panel unavailable', render: () => <SidebarState error /> },
         { id: 'artifact-sidebar-readonly', title: 'Artifacts panel newer-reader', render: () => <SidebarState records={LIBRARY_RECORDS.map((record) => ({...record, readOnly: true}))} /> },
+        { id: 'artifact-sidebar-corner', title: 'Artifacts panel scrolled to its end under the floating corner pill', render: () => <FilledSidebar /> },
         { id: 'library', title: 'Whole-idea shared placements', render: () => <LibraryState /> },
         { id: 'library-focus', title: 'Library keyboard focus', render: () => <LibraryState focus /> },
         { id: 'library-hover', title: 'Library pointer hover', render: () => <LibraryState hover /> },
