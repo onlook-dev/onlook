@@ -19,12 +19,16 @@ export function clipsToTrack(cards: ReadonlyMap<string, NextTasksCardData>): Cli
   return clips;
 }
 
-export interface PictureLoads {
-  track: (clips: readonly ClipToTrack[]) => void;
+export interface Clips {
   /** The clip's object URL, `null` where the card shows text, `undefined` while it is still loading. */
   read: (id: string) => string | null | undefined;
+}
+
+export interface PictureLoads {
+  track: (clips: readonly ClipToTrack[]) => void;
+  /** The clips as they read now, a new value each time one settles, so a view memoized on it redraws. A version number the view had to name instead did not survive the React Compiler (ONL-3771). */
+  clips: () => Clips;
   subscribe: (listener: () => void) => () => void;
-  version: () => number;
 }
 
 interface PictureLoadsDeps {
@@ -45,9 +49,14 @@ export function createPictureLoads({ resolve, peek, retain, subscribeClear, sche
   type Load = { state: Phase; release?: () => void };
   const loads = new Map<string, Load>();
   const listeners = new Set<() => void>();
-  let version = 0;
+  const read = (id: string): string | null | undefined => {
+    const load = loads.get(id);
+    if (load === undefined) return peek({ id });
+    return load.state.phase === 'ready' ? load.state.url : undefined;
+  };
+  let clips: Clips = { read };
   const notify = (): void => {
-    version += 1;
+    clips = { read };
     for (const listener of listeners) listener();
   };
   const settle = (id: string, load: Load, url: string | null): void => {
@@ -71,14 +80,14 @@ export function createPictureLoads({ resolve, peek, retain, subscribeClear, sche
   });
 
   return {
-    track(clips) {
-      const wanted = new Set(clips.map(({ id }) => id));
+    track(tracked) {
+      const wanted = new Set(tracked.map(({ id }) => id));
       for (const [id, load] of loads) {
         if (wanted.has(id)) continue;
         loads.delete(id);
         clear(load);
       }
-      for (const { id, ended } of clips) {
+      for (const { id, ended } of tracked) {
         let load = loads.get(id);
         if (load === undefined) {
           const release = retain?.({ id });
@@ -99,15 +108,10 @@ export function createPictureLoads({ resolve, peek, retain, subscribeClear, sche
         }
       }
     },
-    read(id) {
-      const load = loads.get(id);
-      if (load === undefined) return peek({ id });
-      return load.state.phase === 'ready' ? load.state.url : undefined;
-    },
+    clips: () => clips,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    version: () => version,
   };
 }
