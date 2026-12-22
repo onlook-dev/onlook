@@ -2266,6 +2266,40 @@ describe('edge snapping while dragging (ONL-2044)', () => {
   });
 });
 
+describe('deselectObjects (ONL-3617)', () => {
+  it('drops exactly the named objects and leaves the rest selected', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 }), browserNode('c', { order: 2 })], 3));
+    useCanvasStore.getState().selectFrame('a', false);
+    useCanvasStore.getState().selectFrame('b', true);
+    useCanvasStore.getState().selectFrame('c', true);
+
+    useCanvasStore.getState().deselectObjects(['a', 'c']);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['b']);
+  });
+
+  it('leaves element picks alone, so a send releases the two on their own terms', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    useCanvasStore.getState().selectFrame('a', false);
+    useCanvasStore.getState().addElementSelection(evidence('picked-a'), 'a', false);
+
+    useCanvasStore.getState().deselectObjects(['a']);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+    expect(useCanvasStore.getState().elementSelections).toHaveLength(1);
+  });
+
+  it('commits nothing for an id no longer selected, so a send answered after the selection moved on is inert', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+    useCanvasStore.getState().selectFrame('b', false);
+    const before = useCanvasStore.getState();
+
+    useCanvasStore.getState().deselectObjects(['a']);
+    expect(useCanvasStore.getState()).toBe(before);
+
+    useCanvasStore.getState().deselectObjects([]);
+    expect(useCanvasStore.getState()).toBe(before);
+  });
+});
+
 describe('the guest shield (ONL-1923)', () => {
   it('pressing a frame selects it without lifting or raising its shield — the mode decides', async () => {
     await connect(docOf([browserNode('a')], 1));

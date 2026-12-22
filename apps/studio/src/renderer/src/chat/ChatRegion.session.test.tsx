@@ -260,6 +260,26 @@ describe('ChatRegion: send', () => {
     expect(trace).toEqual(['canvas refusal null', saved({ text: '', images: [] }), 'canvas picking false']);
   });
 
+  it('a selected frame rides the prompt it was attached to and not the next one (ONL-3617)', async () => {
+    const { useCanvasStore } = await import('../canvas/store.js');
+    const send = mock<AgentSessionHandle['send']>((...args) => { trace.push(`session.send ${JSON.stringify(args)}`); return accepted(); });
+    const chat = await mount({ session: { send } });
+    await act(async () => { useCanvasStore.setState({ doc, currentPageId: 'page', selectedNodeIds: [], elementSelections: [], nodes: [], mode: 'design', leftPanelView: 'designs' }); });
+    await act(async () => useCanvasStore.getState().selectFrame('frame-b', false));
+    expect(panel?.composerAttachments).toEqual([{ kind: 'frame', name: 'frame-b' }]);
+
+    await chat.type('Make this header bigger');
+    trace.length = 0;
+    await act(async () => { await panel?.onSend('Make this header bigger'); });
+    expect(trace).toContain(`session.send ${JSON.stringify(['Make this header bigger', [{ kind: 'frame', name: 'frame-b' }], 'The user currently has canvas frame "frame-b" (id frame-b) selected.', { answersQuestion: true }])}`);
+    expect(panel?.composerAttachments).toEqual([]);
+
+    await chat.type('How do I put this on my phone');
+    trace.length = 0;
+    await act(async () => { await panel?.onSend('How do I put this on my phone'); });
+    expect(trace).toContain(`session.send ${JSON.stringify(['How do I put this on my phone', [], '', { answersQuestion: true }])}`);
+  });
+
   it('an answer that lands after the project changed leaves the new composer alone', async () => {
     const { useWorkspaceStore } = await import('../workspace/store.js');
     const answer = deferred<{ accepted: boolean }>();

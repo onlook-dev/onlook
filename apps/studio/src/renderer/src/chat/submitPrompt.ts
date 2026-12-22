@@ -56,6 +56,8 @@ export interface AssembledPrompt {
   skills?: SkillAttachment[];
   evidence: ElementEvidence[];
   artifacts?: ArtifactAttachment[];
+  /** The canvas objects whose chips and frame identity went out, by node id (ONL-3617). */
+  objectIds: string[];
 }
 
 export function assemblePrompt(input: PromptAssemblyInput): AssembledPrompt | null {
@@ -85,6 +87,7 @@ export function assemblePrompt(input: PromptAssemblyInput): AssembledPrompt | nu
     ...(skills.length > 0 ? { skills } : {}),
     evidence,
     ...(artifacts.length === 0 ? {} : { artifacts }),
+    objectIds: objects.map((object) => object.id),
   };
 }
 

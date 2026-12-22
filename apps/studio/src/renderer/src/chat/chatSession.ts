@@ -7,7 +7,7 @@ import { artifactChipId, planDraftRestore, restoreArtifactReferences, type Compo
 import { limitCardReports, nextLimitReset, type LiveErrors } from './limitCopy.js';
 import { draftAfterTake, focusesOnTake, penReturnStep, withoutWorkspace, type PenReceipt, type PenReturnRead } from './penRow.js';
 import { silenceReport, type SilenceReport } from './silenceReport.js';
-import { shouldClearComposerText, shouldClearElementPicks } from './submissionSettlement.js';
+import { pickSettlement, shouldClearComposerText } from './submissionSettlement.js';
 import type { PromptSubmitResult } from './submitPrompt.js';
 import type { ChatSubmitRequest } from './submitRegistry.js';
 import type { AttachmentsHandle } from './useAttachments.js';
@@ -100,6 +100,7 @@ interface SendCanvas {
   setPicking: (isPicking: boolean) => void;
   closeInlineChat: (evidence: readonly ElementEvidence[]) => void;
   removeElement: (id: string) => void;
+  deselectObjects: (ids: readonly string[]) => void;
 }
 
 /** The render the send was pressed in: what it carries is that render's, and so is what it clears. */
@@ -279,10 +280,12 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
       skill.setSelected((current) => result.submitted.skills?.[0] === current ? undefined : current);
       const sentArtifacts = new Set((result.submitted.artifacts ?? []).map(artifactChipId));
       recall.setArtifacts((refs) => refs.filter((artifact) => !sentArtifacts.has(artifactChipId(artifact))));
-      if (shouldClearElementPicks(result.held)) {
+      if (pickSettlement(result.held) === 'release') {
         // Any earlier waiting prompt was joined into this one, so its picks go too.
         dropHeldPicks(canvas.removeElement);
         for (const item of result.submitted.evidence) canvas.removeElement(item.id);
+        // This send's own snapshot, so an object selected while it was pending stays for the next prompt (ONL-3617).
+        canvas.deselectObjects(result.submitted.objectIds);
       } else {
         const ids = result.submitted.evidence.map((item) => item.id);
         heldPicks = [...new Set([...heldPicks, ...ids])];

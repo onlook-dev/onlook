@@ -18,7 +18,7 @@ function stub(): {
       requests.push(request);
       return Promise.resolve({
         outcome: 'accepted',
-        submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [] },
+        submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [], objectIds: [] },
         held: false,
       });
     },

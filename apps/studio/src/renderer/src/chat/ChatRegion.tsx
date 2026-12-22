@@ -209,6 +209,7 @@ export function ChatRegion(): React.JSX.Element {
   const selectChatCanvas = useMemo(() => createChatCanvasSelector(t, artifactTitles), [artifactTitles]);
   const chatCanvas = useCanvasStore(selectChatCanvas);
   const selectFrame = useCanvasStore((state) => state.selectFrame);
+  const deselectObjects = useCanvasStore((state) => state.deselectObjects);
   // The gather-toggle on a selected member deselects it. Stable, or the composer's slot memo recomputes on every render.
   const deselectFrame = useCallback((id: string) => selectFrame(id, true), [selectFrame]);
   const workspacePath = workspace?.workspacePath;
@@ -1301,7 +1302,7 @@ export function ChatRegion(): React.JSX.Element {
             attachments,
             recall,
             submit: submitChat,
-            canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection },
+            canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection, deselectObjects },
           }, onSubmitting),
           isEscapeClaimed: isPicking || elementSelections.length > 0,
           isAgentSwitching: isAgentSwitching || isSendInFlight,
