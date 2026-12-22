@@ -73,6 +73,7 @@ let created = 0;
 
 const bridge: StudioChromeBridge = {
   previewMenu: () => undefined,
+  previewTearOff: () => undefined,
   windowControls: LAB_WINDOW_CONTROLS,
   tabsState: async () => state,
   onTabsChanged: (listener) => {

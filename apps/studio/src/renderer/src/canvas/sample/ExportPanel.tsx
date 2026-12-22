@@ -13,9 +13,8 @@ import { MENU_SURFACE } from '../../menu/surface.js';
 import { REGION } from '../../layout.js';
 import { HAIRLINE, SURFACE } from '../../panels/rowGeometry.js';
 import { useShallow } from 'zustand/react/shallow';
-import { useLatestRef } from '../../useLatestRef.js';
 import { isRailHidden, useCanvasStore } from '../store.js';
-import { addExportFormat, closeExportPanel, compatibleExportFormats, exportOperations, EXPORT_FORMATS, IMAGE_FORMATS, exportPanelEpoch, removeExportFormat, replaceExportFormat, selectedExportNodes, selectedUnexportableKind, useExportPanel, type ExportTarget, type UnexportableKind } from './exportPanelState.js';
+import { addExportFormat, closeExportPanel, dismissExportPanel, compatibleExportFormats, exportOperations, EXPORT_FORMATS, IMAGE_FORMATS, exportPanelEpoch, removeExportFormat, replaceExportFormat, selectedExportNodes, selectedUnexportableKind, useExportPanel, type ExportTarget, type UnexportableKind } from './exportPanelState.js';
 import { useArtifactListing } from './listing.js';
 import { artifactPreviewDemand, type PreviewState } from './previewDemand.js';
 import { SampleLoading } from './SampleLoading.js';
@@ -148,12 +147,12 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
   const formats = compatibleExportFormats(chosenFormats, allowed);
   const records = useArtifactListing((state) => state.records);
   const isExportMode = useCanvasStore((state) => state.isExportMode);
+  const hasSelection = useCanvasStore((state) => state.selectedNodeIds.length > 0);
   const isRightRailHidden = useCanvasStore((state) => isRailHidden(state, 'right'));
   const [isExporting, setIsExporting] = useState(false);
   const running = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [savedName, setSavedName] = useState<string | null>(null);
-  const latestSelection = useLatestRef(selectedNodes);
   const targets = selectedNodes.flatMap<ExportTarget>((node) => {
     if (node.kind === 'browser') return [{ nodeId: node.id, title: node.name || t('sidebar.frame.untitled'), artifact: undefined }];
     const artifact = records?.find((record) => record.id === node.content.sampleId);
@@ -168,8 +167,10 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
 
   // Leaving the project or hiding the rail ends export mode too, or picking stays off with no panel to explain it (ONL-2593).
   useEffect(() => {
-    if (isOpen && (!isExportMode || isRightRailHidden)) closeExportPanel();
-  }, [isOpen, isExportMode, isRightRailHidden]);
+    if (!isOpen) return;
+    if (!isExportMode || isRightRailHidden) closeExportPanel();
+    else if (!hasSelection) dismissExportPanel();
+  }, [isOpen, isExportMode, isRightRailHidden, hasSelection]);
 
   useEffect(() => closeExportPanel, []);
 
@@ -195,7 +196,13 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
     if (running.current) return;
     running.current = true;
     const epoch = exportPanelEpoch;
-    const current = (): boolean => epoch === exportPanelEpoch && latestSelection.current === selectedNodes;
+    const owned = targets.map((target) => target.nodeId);
+    /** A cleared selection leaves the run its targets, but a different one belongs to a different export (ONL-3776). */
+    const current = (): boolean => {
+      if (epoch !== exportPanelEpoch) return false;
+      const live = useCanvasStore.getState().selectedNodeIds;
+      return live.length === 0 || (live.length === owned.length && owned.every((id) => live.includes(id)));
+    };
     const report = (outcome: ArtifactExportBatchOutcome): void => {
       studio().telemetryEvent({ event: 'artifact_export_batch', properties: { outcome, artifact_count: targets.length, format_count: formats.length } });
     };
@@ -260,7 +267,7 @@ export function ExportPanelSurface({ targets, formats, allowed, isExporting, ref
       </HStack>
       <VStack gap={4} style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', ...(share === null
         ? { padding: 'var(--spacing-4)' }
-        : { padding: '0 17px var(--spacing-4)', overflowX: 'hidden', scrollbarGutter: 'stable' }) }}>
+        : { padding: 'var(--spacing-4) 17px', overflowX: 'hidden', scrollbarGutter: 'stable' }) }}>
         {share !== null && <>{share}<div aria-hidden="true" style={{ borderTop: HAIRLINE }} /><Text size="sm" color="secondary">{t('artifact.export.panel.title')}</Text></>}
         {targets.length === 0 ? <EmptyPreview unexportable={unexportable} /> : (
           <FannedPreview cards={targets.map((target) => ({ id: target.nodeId, label: target.title, content: target.artifact ? <PreviewImage artifact={target.artifact} /> : <Text size="sm" color="secondary">{target.title}</Text> }))} />

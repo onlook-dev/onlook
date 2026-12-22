@@ -75,7 +75,7 @@ function markup(): string {
       <InlineElementChat
         record={live.inlineChat ?? RECORD}
         box={{ x: 0, y: 0, width: 240, height: 80 }}
-        frame={{ x: 0, width: 1200 }}
+        frame={{ x: 0, width: 1200, top: 0, height: 900, bar: 'above' }}
         exit={null}
       />
     </ReactFlowProvider>,

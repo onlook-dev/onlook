@@ -32,6 +32,30 @@ describe('the selected tab recovery surface', () => {
     expect(laidOut).not.toHaveBeenCalled();
   });
 
+  it('raises the band over a selected Preview when a claim grows it past the band', () => {
+    const added: unknown[] = [];
+    const page = { view: 'preview-page' };
+    const toolbar = { view: 'preview-toolbar' };
+    let height = WINDOW_BAR_HEIGHT;
+    const chrome = {
+      setBounds: (value: Electron.Rectangle) => { height = value.height; },
+      getBounds: () => ({ x: 0, y: 0, width: 1280, height }),
+    };
+    const window = Object.assign(Object.create(TabWindow.prototype), {
+      extent: { kind: 'band' }, tabRecovery: 'none', chrome,
+      window: { getContentBounds: () => ({ width: 1280, height: 720 }), contentView: { addChildView: (view: unknown) => { added.push(view); } } },
+      bodyBounds: { x: 0, y: WINDOW_BAR_HEIGHT, width: 1280, height: 720 - WINDOW_BAR_HEIGHT },
+      events: {
+        laidOut: () => undefined,
+        raisePreview: () => { added.push(page, toolbar); },
+      },
+    }) as TabWindow;
+    expect(window.expand({ kind: 'full' })).toEqual({ height: 720 });
+    expect(added).toEqual([page, toolbar, chrome]);
+    window.expand({ kind: 'band' });
+    expect(added).toEqual([page, toolbar, chrome]);
+  });
+
   it('uses the working chrome view for recovery and restores exactly the normal band for healthy tabs', () => {
     const bounds: Electron.Rectangle[] = [];
     const raiseChrome = mock();

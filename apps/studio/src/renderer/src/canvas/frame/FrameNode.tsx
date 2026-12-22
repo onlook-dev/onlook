@@ -42,6 +42,7 @@ import { useFlag } from '../../flags/store.js';
 import { canSubmitPrompt, useAgentStore } from '../../agent/store.js';
 import { useIsInPlace } from '../../workspace/store.js';
 import {
+  canPickInFrame,
   CHROME_GAP,
   chromeBarHeight,
   chromeScale,
@@ -53,7 +54,7 @@ import {
 } from './geometry.js';
 import { barFitsBelowNote, clearanceAbove, frameBarPhase, frameChromeBar, frameChromeLayout, plantedPositions } from './bar.js';
 import { InlineElementChat } from '../InlineElementChat.jsx';
-import { anchorFlowBox, nodeAnchorRect, type InlineChatRecord } from '../inlinePlacement.js';
+import { anchorFlowBox, nodeAnchorRect, type ChromeSide, type InlineChatRecord } from '../inlinePlacement.js';
 import { useInlineChatPresence } from '../useInlineChatPresence.js';
 import { expandInlineChat, releaseFieldFocus, shownRecord } from '../useInlineElementChat.js';
 import { FrameToolbar } from './FrameToolbar.jsx';
@@ -73,6 +74,7 @@ import { frameWheelScroll, isScrollKeyOn as scrollKeyOnFrame, noteKeyScroll, poi
 import { useFrameScroll } from './useFrameScroll.js';
 import { useCameraMotion } from '../cameraMotion.js';
 import { isGestureInFlight, useFramePicker } from './useFramePicker.js';
+import { clickSendsPick, pickPressAfter, type PickPress } from './pickGesture.js';
 import { FrameRecovery, useRecoveryAsk } from './FrameRecovery.js';
 import { onFrameReloadRequest } from './reloadRequests.js';
 import { useServerStore } from '../../server/store.js';
@@ -124,6 +126,7 @@ export function FrameNode({
     return frameChromeLayout({
       frameWidth: (width ?? 0) * viewZoom,
       isSelected: selected,
+      isFocused,
       hasName,
       clearanceAbove: clearanceAbove(state.nodes, id, planted) * viewZoom,
     });
@@ -147,6 +150,7 @@ export function FrameNode({
   });
   const barBelow = barPhase === 'below';
   const barAbove = barPhase === 'shown' || barBelow ? chromeAbove : 0;
+  const barSide: ChromeSide = barAbove === 0 ? 'none' : barBelow ? 'below' : 'above';
   const hasHeldElement = useCanvasStore((state) =>
     state.elementSelections.some((selection) => selection.frameNodeId === id),
   );
@@ -179,11 +183,11 @@ export function FrameNode({
       isNodeChat
         ? nodeAnchorRect(
             { width: width ?? 0, height: height ?? 0 },
-            barAbove,
+            { above: barSide === 'above' ? barAbove : 0, below: barSide === 'below' ? barAbove : 0 },
             zoom,
           )
         : undefined,
-    [isNodeChat, width, height, barAbove, zoom],
+    [isNodeChat, width, height, barSide, barAbove, zoom],
   );
   const inlinePresence = useInlineChatPresence(inlineChat, nodeRect ?? elementAnchorRect);
   // A boolean, so a pan tick that does not cross the line ends at the store's equality check.
@@ -307,7 +311,6 @@ export function FrameNode({
     x: positionAbsoluteX,
     y: positionAbsoluteY,
   });
-  // Elements pick only inside the selected frame; a first click on any other frame selects it instead.
   const isExportMode = useCanvasStore((state) => state.isExportMode);
   const shown = shownOverFrame(shownFacts);
   const quote = coversOn && shown.kind === 'quote' ? shown.quote : undefined;
@@ -315,7 +318,6 @@ export function FrameNode({
   const shows = useHeldCover(frameCover(shown, { hasLoaded: hasSettled, canAsk, startedBy: startUnderWay ?? 'agent' }));
   // Reload remounts the guest, which a server cover refuses, so the toolbar offers it only where it acts (ONL-3415).
   const needsRecovery = canMountGuest && (coversOn ? shows.kind === 'cover' && recoveryAction(shows.actions) !== undefined : older.recoverable);
-  const pickerLive = isPickerLive({ tool, mode, isExportMode }) && (selected || isFocused) && quote === undefined;
   const isScrollKeyOn = useScrollKeyStore((state) => scrollKeyOnFrame(state, id));
   const scroll = useFrameScroll(webviewRef, guestInstance,
     scrollbarEligible({ armed: isArmed, isScrollKeyOn, mode, exporting: isExportMode, hasGuest, health: data.health }));
@@ -340,8 +342,12 @@ export function FrameNode({
       { width: state.width, height: state.height, transform: state.transform },
     ),
   );
-  const canPause = !isActive && !pickerLive && !hasHeldElement && !isResizing &&
+  // The picker conditions without the guest term: a Frame the user holds stays awake whether or not there is a page to pick in (ONL-3698).
+  const isHeldByUser = isPickerLive({ tool, mode, isExportMode }) && quote === undefined && (selected || isFocused);
+  const canPause = !isActive && !isHeldByUser && !hasHeldElement && !isResizing &&
     !inlineChat && !data.working && data.health === 'live';
+  // A paused Frame's page is stopped, so there is nothing to pick in it and the click selects the Frame, which wakes it (ONL-3698).
+  const canPick = canPickInFrame({ tool, mode, isExportMode, hasQuote: quote !== undefined, hasGuest: hasGuest && !canPause });
   const { picture: thumbnail, pictureFailed } = useFrameIdle(webviewRef, { idle: canPause, instance: guestInstance, hasGuest, pictureKey: acrossRelease, seen: isOnScreen, loadPhase: data.loadPhase });
   // A resize does not reload, so without this the Frame wakes under a picture of its older shape (ONL-2987).
   const picturedShape = useRef<string | null>(null);
@@ -362,10 +368,12 @@ export function FrameNode({
     });
   }, [isResizing, hasGuest, data.health, width, height, guestInstance]);
   const clearHover = picker.hoverAt;
+  const press = useRef<PickPress>('inert');
+  const pressFrom = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
-    if (!pickerLive) clearHover(null);
-  }, [pickerLive, clearHover]);
-  const pickSuppressedRef = useRef(false);
+    press.current = pickPressAfter(press.current, { kind: 'gate', canPick });
+    if (!canPick) clearHover(null);
+  }, [canPick, clearHover]);
 
   // Click only: a hover defers these two reads into its own frame (ONL-2455).
   const guestPoint = (event: React.PointerEvent | React.MouseEvent) =>
@@ -578,16 +586,20 @@ export function FrameNode({
                       ? 'space'
                       : isPicking
                         ? 'picking'
-                        : pickerLive
+                        : canPick
                           ? 'live'
                           : 'rest'
               }
-              /* Neither handler cancels anything, so drag and pan pass through. */
+              /* No handler here cancels anything, so drag and pan pass through. */
               onPointerMove={
-                pickerLive
+                canPick
                   ? (event) => {
-                      // The ⌥-drag registers at React Flow's drag start, after the press.
-                      if (isGestureInFlight()) pickSuppressedRef.current = true;
+                      const from = pressFrom.current;
+                      press.current = pickPressAfter(press.current, {
+                        kind: 'pointermove',
+                        gestureInFlight: isGestureInFlight(),
+                        travel: from === null ? 0 : Math.hypot(event.clientX - from.x, event.clientY - from.y),
+                      });
                       // The shield element, not the point: a raw sample costs this handler nothing (ONL-2455).
                       picker.hoverAt({
                         client: { x: event.clientX, y: event.clientY },
@@ -596,22 +608,37 @@ export function FrameNode({
                     }
                   : undefined
               }
-              onPointerLeave={pickerLive ? () => picker.hoverAt(null) : undefined}
-              // Also the reset: a gesture released elsewhere left no click here to clear the mark.
-              onPointerDown={
-                pickerLive
+              onPointerLeave={
+                canPick
                   ? () => {
-                      pickSuppressedRef.current = isGestureInFlight();
+                      press.current = pickPressAfter(press.current, { kind: 'pointerleave' });
+                      picker.hoverAt(null);
+                    }
+                  : undefined
+              }
+              onPointerCancel={
+                canPick
+                  ? () => {
+                      press.current = pickPressAfter(press.current, { kind: 'pointercancel' });
+                    }
+                  : undefined
+              }
+              onPointerDown={
+                canPick
+                  ? (event) => {
+                      pressFrom.current = { x: event.clientX, y: event.clientY };
+                      press.current = pickPressAfter(press.current, { kind: 'pointerdown', isPrimary: event.button === 0 });
                     }
                   : undefined
               }
               onClick={
-                pickerLive
+                canPick
                   ? (event) => {
-                      const suppressed = pickSuppressedRef.current || isGestureInFlight();
-                      pickSuppressedRef.current = false;
+                      // Read at fire time, not latched at the press: the gesture starts and clears between the two (ONL-3698).
+                      const sendsPick = clickSendsPick(press.current, isGestureInFlight());
+                      press.current = pickPressAfter(press.current, { kind: 'click' });
                       // No `stopPropagation`: a suppressed release's click belongs to the gesture.
-                      if (suppressed) return;
+                      if (!sendsPick) return;
                       // Without the stop the pick would also reach React Flow and select the frame.
                       event.stopPropagation();
                       // The shield cancels the press, so a field elsewhere would keep focus and swallow Enter and Escape; the armed composer keeps it, since the pick lands there.
@@ -710,7 +737,7 @@ export function FrameNode({
               guestZoom: inlinePresence.record.anchor === 'node' ? 1 : readGuestZoom(webviewRef.current),
               origin: { x: positionAbsoluteX, y: positionAbsoluteY },
             })}
-            frame={{ x: positionAbsoluteX, width: width ?? 0 }}
+            frame={{ x: positionAbsoluteX, width: width ?? 0, top: positionAbsoluteY, height: height ?? 0, bar: barSide }}
           />
         </ViewportPortal>
       ) : null}

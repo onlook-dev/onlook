@@ -1,8 +1,9 @@
 import { afterEach, expect, it } from 'bun:test';
-import type { ArtifactPickResult, StudioBridge } from '@studio/events';
+import { MAX_ELEMENT_SELECTIONS, type ArtifactPickResult, type StudioBridge } from '@studio/events';
 import { resetSettingsPrimeForTests, useSettingsStore } from '../../settings/store.js';
 import { useCanvasStore, resetCanvasStoreForTests } from '../store.js';
-import { applyArtifactPick, isArtifactPickerLive } from './useArtifactPicker.js';
+import { isPickerLive } from '../frame/geometry.js';
+import { applyArtifactPick } from './useArtifactPicker.js';
 
 afterEach(() => {
   resetCanvasStoreForTests();
@@ -11,18 +12,60 @@ afterEach(() => {
 });
 const selected: ArtifactPickResult = { outcome: 'selected', evidence: { kind: 'element', id: 'artifact:2:heading', tag: 'h1', domPath: 'html:nth-of-type(1)>body:nth-of-type(1)>h1:nth-of-type(1)', classes: [], textContent: 'Sketch', outerHtmlSnippet: '<h1>', frameUrl: 'studio-artifact://aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/pages/index.html' }, rect: {x: 12, y: 30, width: 80, height: 24} };
 
-it('leaves the first click and shift-click on another artifact to whole-node selection', () => {
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+it('picks in an artifact whatever the canvas selection holds, and only with the select tool in design', () => {
+  expect(isPickerLive(useCanvasStore.getState())).toBe(true);
   useCanvasStore.setState({selectedNodeIds: ['other']});
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+  expect(isPickerLive(useCanvasStore.getState())).toBe(true);
   useCanvasStore.setState({selectedNodeIds: ['node']});
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(true);
+  expect(isPickerLive(useCanvasStore.getState())).toBe(true);
   applyArtifactPick(selected, 'node', false);
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(true);
+  expect(isPickerLive(useCanvasStore.getState())).toBe(true);
   useCanvasStore.setState({mode: 'interact'});
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+  expect(isPickerLive(useCanvasStore.getState())).toBe(false);
   useCanvasStore.setState({mode: 'design', tool: 'pan'});
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+  expect(isPickerLive(useCanvasStore.getState())).toBe(false);
+  useCanvasStore.setState({tool: 'select', isExportMode: true});
+  expect(isPickerLive(useCanvasStore.getState())).toBe(false);
+});
+
+it('the first click on an unselected artifact picks the element under it instead of the node', () => {
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(isPickerLive(useCanvasStore.getState())).toBe(true);
+  applyArtifactPick(selected, 'node', false);
+  expect(useCanvasStore.getState().elementSelections).toMatchObject([{frameNodeId: 'node', evidence: selected.evidence}]);
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+});
+
+it('a pick in one artifact lets the selection on another go, after the add', () => {
+  useCanvasStore.setState({ selectedNodeIds: ['other'] });
+  applyArtifactPick(selected, 'node', false);
+  expect(useCanvasStore.getState().elementSelections).toMatchObject([{ frameNodeId: 'node', evidence: selected.evidence }]);
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+});
+
+it('a pick the gather cap refuses leaves the node selection standing', () => {
+  for (let held = 0; held < MAX_ELEMENT_SELECTIONS; held += 1) {
+    applyArtifactPick(
+      { ...selected, evidence: { ...selected.evidence, id: `artifact:2:el-${String(held)}` } },
+      'node',
+      held > 0,
+    );
+  }
+  expect(useCanvasStore.getState().elementSelections).toHaveLength(MAX_ELEMENT_SELECTIONS);
+  useCanvasStore.setState({ selectedNodeIds: ['other'] });
+
+  applyArtifactPick({ ...selected, evidence: { ...selected.evidence, id: 'artifact:2:el-over' } }, 'node', true);
+
+  expect(useCanvasStore.getState().elementSelections).toHaveLength(MAX_ELEMENT_SELECTIONS);
+  expect(useCanvasStore.getState().gatherRefusal).toBe('count-cap');
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual(['other']);
+});
+
+it('the first click on an unselected artifact selects the node where the guest picks nothing', () => {
+  expect(isPickerLive(useCanvasStore.getState())).toBe(true);
+  applyArtifactPick({outcome: 'none'}, 'node', false);
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual(['node']);
+  expect(useCanvasStore.getState().elementSelections).toHaveLength(0);
 });
 
 it('selects artifact DOM through existing bounded evidence and outline state without source mapping', () => {

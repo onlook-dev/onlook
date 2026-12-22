@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  canPickInFrame,
   CHROME_MIN_ZOOM,
   frameLocalFromGuest,
   isChromeCompact,
@@ -125,6 +126,33 @@ describe('the live picker (ONL-2455)', () => {
   });
 });
 
+describe('a Frame that may pick (ONL-3698)', () => {
+  const pickable = {
+    tool: 'select' as CanvasTool,
+    mode: 'design' as const,
+    isExportMode: false,
+    hasQuote: false,
+    hasGuest: true,
+  };
+
+  it('answers true in Design with the select tool and a guest, with nothing selected anywhere in its inputs', () => {
+    expect(canPickInFrame(pickable)).toBe(true);
+  });
+
+  it('answers false while exporting, under a quote, and with no guest to pick in', () => {
+    expect(canPickInFrame({ ...pickable, isExportMode: true })).toBe(false);
+    expect(canPickInFrame({ ...pickable, hasQuote: true })).toBe(false);
+    expect(canPickInFrame({ ...pickable, hasGuest: false })).toBe(false);
+  });
+
+  it('answers false wherever the picker itself is not live', () => {
+    expect(canPickInFrame({ ...pickable, mode: 'interact' })).toBe(false);
+    for (const tool of ['pan', 'frame', 'text'] as const) {
+      expect(canPickInFrame({ ...pickable, tool }), tool).toBe(false);
+    }
+  });
+});
+
 describe('a gesture that ends over a frame (ONL-2455)', () => {
   type Gesture = {
     isResizing: boolean;
@@ -245,12 +273,17 @@ describe('the guest zoom reader', () => {
 
 describe('isChromeVisible', () => {
   it('hides an unselected frame\'s chrome at the smallest canvas zoom and shows it at 100%', () => {
-    expect(isChromeVisible({ zoom: ZOOM_BOUNDS.min, isSelected: false })).toBe(false);
-    expect(isChromeVisible({ zoom: 1, isSelected: false })).toBe(true);
+    expect(isChromeVisible({ zoom: ZOOM_BOUNDS.min, isSelected: false, isFocused: false })).toBe(false);
+    expect(isChromeVisible({ zoom: 1, isSelected: false, isFocused: false })).toBe(true);
   });
 
   it('a selected frame keeps its chrome at any zoom', () => {
-    expect(isChromeVisible({ zoom: 0.05, isSelected: true })).toBe(true);
+    expect(isChromeVisible({ zoom: 0.05, isSelected: true, isFocused: false })).toBe(true);
+  });
+
+  // A pick clears the whole-Frame selection, and the chrome is where the user picks it up again (ONL-3698).
+  it('an armed frame keeps its chrome at any zoom, selected or not', () => {
+    expect(isChromeVisible({ zoom: 0.05, isSelected: false, isFocused: true })).toBe(true);
   });
 });
 
@@ -261,7 +294,7 @@ describe("a frame's own right-click surface (ONL-2502)", () => {
   function hasSurface(frame: Resting): boolean {
     return (
       isGuestShielded(row(frame.interact === true ? { interact: true } : {})) ||
-      isChromeVisible({ zoom: frame.zoom, isSelected: frame.selected === true })
+      isChromeVisible({ zoom: frame.zoom, isSelected: frame.selected === true, isFocused: false })
     );
   }
 
@@ -329,9 +362,11 @@ describe('the frame name centred on the frame', () => {
   });
 });
 
-it('keeps a selected Frame\u2019s controls down to a narrower width than an unselected one', () => {
+it('keeps a selected or armed Frame\u2019s controls down to a narrower width than an untouched one', () => {
   expect(isChromeCompact(200)).toBe(true);
   expect(isChromeCompact(200, true)).toBe(false);
   expect(isChromeCompact(150, true)).toBe(true);
   expect(isChromeCompact(320)).toBe(false);
+  expect(isChromeCompact(200, false, true)).toBe(false);
+  expect(isChromeCompact(150, false, true)).toBe(true);
 });

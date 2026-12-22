@@ -817,6 +817,11 @@ export interface TelemetryEventMap {
     outcome: 'saved' | 'cancelled' | 'refused';
     count: number;
   };
+  /** One Copy link gesture from a canvas menu. Nothing from the item rides: an outcome and whether it had to publish (ONL-3776). */
+  canvas_share_copy_result: {
+    outcome: import('@studio/events').ShareCopyAnswer['outcome'];
+    published: boolean;
+  };
   artifact_export_panel_opened: Forwarded<'artifact_export_panel_opened'>;
   artifact_export_batch: Forwarded<'artifact_export_batch'>;
   artifact_edited: {
@@ -1210,7 +1215,7 @@ export interface TelemetryEventMap {
 
   /** Window → Task Manager opened its window, or brought it forward (ONL-3112). */
   preview_opened: Record<string, never>;
-  preview_window_changed: { placement: 'tab' | 'window' };
+  preview_window_changed: { placement: 'tab' | 'window'; by: 'drag' | 'control' };
   task_manager_opened: { open_tabs: number; was_open: boolean };
 
   /** The Task Manager window closed: how long it was open, what the person did in it, and which group held the most CPU and memory at its last reading (ONL-3112). */

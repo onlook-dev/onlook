@@ -2,17 +2,12 @@ import { useEffect, useRef, type RefObject } from 'react';
 import type { WebviewTag } from 'electron';
 import type { AnchorRect, ArtifactPickResult } from '@studio/events';
 import { useSettingsStore } from '../../settings/store.js';
-import { useCanvasStore, type CanvasState } from '../store.js';
-import { focusedFrameId } from '../elementPicking.js';
+import { useCanvasStore } from '../store.js';
 import { isPickerLive } from '../frame/geometry.js';
 import { isGestureInFlight } from '../frame/useFramePicker.js';
 import { expandInlineChat, releaseFieldFocus, refuseGather } from '../useInlineElementChat.js';
 import { ignoreRefusal } from '../../refusal.js';
 import { studio } from '../../bridge.js';
-
-export function isArtifactPickerLive(state: Pick<CanvasState, 'mode' | 'tool' | 'isExportMode' | 'selectedNodeIds' | 'elementSelections'>, nodeId: string): boolean {
-  return isPickerLive(state) && (state.selectedNodeIds.includes(nodeId) || focusedFrameId(state) === nodeId);
-}
 
 export function applyArtifactPick(result: ArtifactPickResult, nodeId: string, shiftHeld: boolean): void {
   const state = useCanvasStore.getState();
@@ -20,8 +15,11 @@ export function applyArtifactPick(result: ArtifactPickResult, nodeId: string, sh
     if (!shiftHeld) state.clearElementSelections('selection-changed');
     state.selectFrame(nodeId, shiftHeld);
   } else if (result.outcome === 'selected') {
-    state.deselectFrames();
     const outcome = state.addElementSelection(result.evidence, nodeId, shiftHeld);
+    // After the add, never before it: the re-anchor reads the open bubble, and a refused pick keeps the selection (ONL-3698).
+    if ((outcome === 'added' || outcome === 'already-held') && useCanvasStore.getState().selectedNodeIds.length > 0) {
+      state.deselectFrames();
+    }
     if (outcome === 'already-held') state.refreshElementSelection(result.evidence);
     if (outcome === 'added' || outcome === 'already-held') state.setElementAnchorRect(result.evidence.id, result.rect);
     else refuseGather(outcome);
@@ -31,7 +29,7 @@ export function applyArtifactPick(result: ArtifactPickResult, nodeId: string, sh
 
 export function useArtifactPicker(nodeId: string, ref: RefObject<WebviewTag | null>, url: string | undefined, updatedAt: string | undefined, revision: string | undefined, onHover?: (rect: AnchorRect | null) => void, onEditText?: (point: { x: number; y: number }) => void) {
   const mode = useCanvasStore((state) => state.mode);
-  const live = useCanvasStore((state) => isArtifactPickerLive(state, nodeId));
+  const live = useCanvasStore((state) => isPickerLive(state));
   const epoch = useRef(0);
   const press = useRef<{ x: number; y: number; suppressed: boolean } | null>(null);
   // One hover lookup in flight; the newest point waits for it rather than queueing behind it (ONL-2593).
@@ -40,14 +38,14 @@ export function useArtifactPicker(nodeId: string, ref: RefObject<WebviewTag | nu
   const hoverEpoch = useRef(0);
   const askHover = (point: { x: number; y: number }): void => {
     const guest = ref.current;
-    if (!guest || !url || updatedAt === undefined || !onHover || !isArtifactPickerLive(useCanvasStore.getState(), nodeId)) return;
+    if (!guest || !url || updatedAt === undefined || !onHover || !isPickerLive(useCanvasStore.getState())) return;
     if (hoverInFlight.current) { hoverNext.current = point; return; }
     hoverInFlight.current = true;
     const token = hoverEpoch.current;
     let guestId: number;
     try { guestId = guest.getWebContentsId(); } catch { hoverInFlight.current = false; return; }
     void studio().artifactPick({ nodeId, guestId, updatedAt, point }).then((result) => {
-      if (hoverEpoch.current !== token || ref.current !== guest || !isArtifactPickerLive(useCanvasStore.getState(), nodeId)) return;
+      if (hoverEpoch.current !== token || ref.current !== guest || !isPickerLive(useCanvasStore.getState())) return;
       onHover(result.outcome === 'selected' ? result.rect : null);
     }).catch(ignoreRefusal('canvas', 'artifactHover')).finally(() => {
       hoverInFlight.current = false;
@@ -76,16 +74,16 @@ export function useArtifactPicker(nodeId: string, ref: RefObject<WebviewTag | nu
   }, [url, mode, nodeId, revision]);
   return {
     onPointerMove: !live ? undefined : (event: React.PointerEvent<HTMLDivElement>) => {
-      if (event.buttons !== 0 || isGestureInFlight() || !isArtifactPickerLive(useCanvasStore.getState(), nodeId)) { clearHover(); return; }
+      if (event.buttons !== 0 || isGestureInFlight() || !isPickerLive(useCanvasStore.getState())) { clearHover(); return; }
       const bounds = event.currentTarget.getBoundingClientRect();
       askHover({ x: (event.clientX - bounds.left) * event.currentTarget.clientWidth / bounds.width, y: (event.clientY - bounds.top) * event.currentTarget.clientHeight / bounds.height });
     },
     onPointerLeave: clearHover,
-    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => { clearHover(); press.current = { x: event.clientX, y: event.clientY, suppressed: !isArtifactPickerLive(useCanvasStore.getState(), nodeId) || isGestureInFlight() }; },
+    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => { clearHover(); press.current = { x: event.clientX, y: event.clientY, suppressed: !isPickerLive(useCanvasStore.getState()) || isGestureInFlight() }; },
     onClick: !live ? undefined : (event: React.MouseEvent<HTMLDivElement>) => {
       const before = press.current;
       press.current = null;
-      if (!before || before.suppressed || Math.hypot(event.clientX - before.x, event.clientY - before.y) > 4 || isGestureInFlight() || !isArtifactPickerLive(useCanvasStore.getState(), nodeId)) return;
+      if (!before || before.suppressed || Math.hypot(event.clientX - before.x, event.clientY - before.y) > 4 || isGestureInFlight() || !isPickerLive(useCanvasStore.getState())) return;
       const guest = ref.current;
       if (!guest || !url || updatedAt === undefined) return;
       event.stopPropagation();
@@ -99,7 +97,7 @@ export function useArtifactPicker(nodeId: string, ref: RefObject<WebviewTag | nu
       try {
         const guestId = guest.getWebContentsId();
         void studio().artifactPick({ nodeId, guestId, updatedAt, point }).then((result) => {
-          if (epoch.current !== token || ref.current !== guest || !isArtifactPickerLive(useCanvasStore.getState(), nodeId) || isGestureInFlight()) return;
+          if (epoch.current !== token || ref.current !== guest || !isPickerLive(useCanvasStore.getState()) || isGestureInFlight()) return;
           applyArtifactPick(result, nodeId, shiftHeld);
           if (expand && result.outcome === 'selected') expandInlineChat();
         }).catch(ignoreRefusal('canvas', 'artifactPick'));

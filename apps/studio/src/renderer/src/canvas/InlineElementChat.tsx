@@ -22,6 +22,7 @@ import {
   anchorPaneBand,
   inlineAnchorPoint,
   inlinePlacementFor,
+  type ChromeSide,
   type FlowBox,
   type InlineChatRecord,
 } from './inlinePlacement.js';
@@ -86,8 +87,8 @@ export function InlineElementChat({
 }: {
   record: InlineChatRecord;
   box: FlowBox;
-  /** The anchor's frame in flow units, which bounds where the surface may sit. */
-  frame: { x: number; width: number };
+  /** The anchor's frame in flow units, which bounds where the surface may sit, and the side it draws its bar on. */
+  frame: { x: number; width: number; top: number; height: number; bar: ChromeSide };
   exit: InlineChatExit | null;
 }): React.JSX.Element | null {
   const isLeaving = exit !== null;
@@ -124,9 +125,18 @@ export function InlineElementChat({
   const placement = record.placement;
   useEffect(() => {
     if (placement !== null || isLeaving) return;
-    const band = anchorPaneBand(box, { x: 0, y: translateY, zoom });
-    latchInlineChat(inlinePlacementFor({ ...band, paneHeight }));
-  }, [placement, isLeaving, box, translateY, zoom, paneHeight]);
+    const camera = { x: 0, y: translateY, zoom };
+    const band = anchorPaneBand(box, camera);
+    const frameBand = anchorPaneBand({ x: 0, y: frame.top, width: 0, height: frame.height }, camera);
+    latchInlineChat(
+      inlinePlacementFor({
+        ...band,
+        paneHeight,
+        frame: { ...frameBand, height: frame.height },
+        bar: frame.bar,
+      }),
+    );
+  }, [placement, isLeaving, box, frame, translateY, zoom, paneHeight]);
 
   const side = placement ?? 'above';
   const surfaceRef = useOrbMorph({ expanded: record.expanded, side });

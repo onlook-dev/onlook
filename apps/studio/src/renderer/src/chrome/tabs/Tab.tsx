@@ -68,7 +68,7 @@ export interface TabProps {
   chord?: number;
   dragOffset?: number;
   isDragging?: boolean;
-  onDragBegin?: (event: { clientX: number }) => void;
+  onDragBegin?: (event: { clientX: number; clientY: number }) => void;
   onSelect: () => void;
   onClose: () => void;
   onReload: () => void;

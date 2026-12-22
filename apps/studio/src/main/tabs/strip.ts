@@ -14,6 +14,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { gitStatusCadence } from '../git-status/cadence.js';
 import { readGitPillDefaults } from '../git-status/defaults.js';
 import { gitStatusRowFor } from '../git-status/store.js';
+import { pageShot } from '../images/page-shot.js';
 import { renameProjectByUser } from '../workspace/rename.js';
 import { listWorkspaces } from '../workspace/store.js';
 import type { TabBook } from './book.js';
@@ -64,7 +65,7 @@ export class TabStrip {
     });
     const selection = this.book.activation.selection;
     const selectedId = selection?.id;
-    const previews = [...this.book.previews.values()].filter(record => record.surface.placement === 'attached').map(({ id, sourceId, surface }) => ({ id, sourceId, name: surface.state().name }));
+    const previews = this.book.attachedPreviews().map(({ id, sourceId, surface }) => ({ id, sourceId, name: surface.state().name }));
     const active = selectedId === undefined ? undefined : this.book.tabById(selectedId);
     const isCreatingDraft = this.facts.isCreatingDraft();
     const chrome = this.facts.chrome();
@@ -79,8 +80,8 @@ export class TabStrip {
       isHome,
       ...(chrome !== undefined && chrome.tabId === selectedId ? { chrome } : {}),
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
-      ...(selection?.kind !== 'preview' && this.facts.canGoBack() ? { canGoBack: true as const } : {}),
-      ...(selection?.kind !== 'preview' && this.facts.canGoForward() ? { canGoForward: true as const } : {}),
+      ...(this.facts.canGoBack() ? { canGoBack: true as const } : {}),
+      ...(this.facts.canGoForward() ? { canGoForward: true as const } : {}),
     };
     const state = selectedId === undefined ? base : { ...base, activeId: selectedId };
     return state;
@@ -88,7 +89,10 @@ export class TabStrip {
 
   previewOf(tabId: string): TabPreview {
     const path = this.book.tabById(tabId)?.workspacePath;
-    if (path === undefined) return {};
+    if (path === undefined) {
+      const picture = pageShot(tabId)?.picture;
+      return picture === undefined ? {} : { previewUrl: picture };
+    }
     const thumb = projectThumbnail(path);
     const row = gitStatusRowFor(path);
     return {

@@ -187,9 +187,13 @@ export class TabWindow {
   }
 
   expand(extent: ChromeExtent): ChromeExtentApplied {
+    const was = this.chrome.getBounds().height;
     this.extent = extent;
     this.layout();
-    return { height: this.chrome.getBounds().height };
+    const { height } = this.chrome.getBounds();
+    // A preview's views were added topmost when it was shown, so a grown band sees the pointer only once it is raised over them (ONL-3777).
+    if (height > was) this.raiseChrome();
+    return { height };
   }
 
   showTabRecovery(phase: 'none' | 'retrying' | 'failed'): void {

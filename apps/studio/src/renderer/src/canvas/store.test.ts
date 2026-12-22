@@ -105,6 +105,7 @@ import { seedableSelectionsForFrame, selectionEvidence, type AddOutcome } from '
 import {
   dismissInlineChat,
   closeInlineChatCarrying,
+  latchInlineChat,
   refuseGather,
   submitInlineChat,
 } from './useInlineElementChat.js';
@@ -2310,7 +2311,7 @@ describe('deselectObjects (ONL-3617)', () => {
 });
 
 describe('the guest shield (ONL-1923)', () => {
-  it('pressing a frame selects it without lifting or raising its shield — the mode decides', async () => {
+  it('neither lifts nor raises a frame shield as its selection changes — the mode decides', async () => {
     await connect(docOf([browserNode('a')], 1));
 
     for (const [mode, shielded] of [
@@ -2423,7 +2424,7 @@ describe('the picking mode', () => {
 
     useCanvasStore.getState().setPicking(true);
     useCanvasStore.getState().addElementSelection(evidence('picked-a'), 'a', false);
-    // The artifact picker deselects the node it picked inside, so the measure has no selection to read.
+    // Either picker deselects on the pick, so the measure has no selection to read.
     useCanvasStore.getState().deselectFrames();
     expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
     expect(armedNodeId(useCanvasStore.getState())).toBe('a');
@@ -2435,6 +2436,17 @@ describe('the picking mode', () => {
     useCanvasStore.getState().deselectFrames();
     useCanvasStore.getState().clearElementSelections('escape');
     expect(armedNodeId(useCanvasStore.getState())).toBeNull();
+  });
+
+  it('a pick in another frame arms that frame, never the one the selection stood on (ONL-3698)', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+
+    useCanvasStore.getState().selectFrame('a', false);
+    useCanvasStore.getState().addElementSelection(evidence('picked-b'), 'b', false);
+    useCanvasStore.getState().deselectFrames();
+
+    expect(focusedFrameId(useCanvasStore.getState())).toBe('b');
+    expect(armedNodeId(useCanvasStore.getState())).toBe('b');
   });
 
   it('a node selected before its echo composes disarms the picked one, rather than reading as nothing selected (ONL-2640)', async () => {
@@ -4167,6 +4179,7 @@ describe('an inline send across frames (ONL-2477)', () => {
     expect(record?.anchorId).toBe('picked');
     expect(record?.anchor).toBeUndefined();
     expect(record?.draft).toBe('Hold on');
+    expect(record?.placement).toBe('above');
   });
 
   it('carries every frame the elements came from, once each, and counts them', async () => {
@@ -4472,6 +4485,33 @@ describe('the inline bubble’s momentary record (ONL-2455)', () => {
     expect(useCanvasStore.getState().elementSelections.map((s) => s.evidence.id)).toEqual([
       'elsewhere',
     ]);
+  });
+
+  it('a re-anchor onto another frame chooses its side again, draft standing (ONL-3698)', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+    useCanvasStore.getState().addElementSelection(evidence('picked'), 'a', false);
+    open('picked');
+
+    useCanvasStore.getState().addElementSelection(evidence('over-there'), 'b', false);
+
+    expect(useCanvasStore.getState().inlineChat).toMatchObject({
+      anchorId: 'over-there',
+      draft: 'Tighten this',
+      expanded: true,
+      entry: 'orb',
+    });
+    expect(useCanvasStore.getState().inlineChat?.placement).toBeNull();
+  });
+
+  it('latches the new frame’s side on its first paint, so it is never drawn on the old one (ONL-3698)', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+    useCanvasStore.getState().addElementSelection(evidence('picked'), 'a', false);
+    open('picked');
+
+    useCanvasStore.getState().addElementSelection(evidence('over-there'), 'b', false);
+    latchInlineChat('below');
+
+    expect(useCanvasStore.getState().inlineChat?.placement).toBe('below');
   });
 
   it('refuses a deselection of the anchor, so a shift-click on it strands nothing', async () => {

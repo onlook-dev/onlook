@@ -4,7 +4,7 @@ import type { CanvasNode } from '@studio/events';
 import { CanvasModeSwitchSurface } from '../../canvas/CanvasModeSwitch.js';
 import { FrameMenuRows, FrameToolbarSurface, type FrameToolbarSurfaceProps } from '../../canvas/frame/FrameToolbar.js';
 import type { FrameNodeData } from '../../canvas/model.js';
-import { CanvasNodeMenuRows, CanvasShareMenuRow } from '../../canvas/menu/CanvasNodeMenu.js';
+import { CanvasNodeMenuRows, CanvasShareMenuRows } from '../../canvas/menu/CanvasNodeMenu.js';
 import { CanvasPaneMenuRows } from '../../canvas/menu/CanvasPaneMenu.js';
 import { canvasMenuItems, type CanvasMenuElement } from '../../canvas/menu/items.js';
 import { MENU_PANEL } from '../../menu/surface.js';
@@ -105,7 +105,7 @@ function nodeRows(kinds: readonly CanvasNode['kind'][], element: CanvasMenuEleme
 
 const paneActions = { onPaste: noop, onSelectAll: noop, onAddSection: noop, onAddText: noop, onFit: noop };
 const frameActions = { onResize: noop, onRefresh: noop, onOpenExternal: noop, onOpenPreview: noop, onOpenDevTools: noop, onRename: noop, onDuplicate: noop, onRemove: noop };
-const shareRow = <CanvasShareMenuRow onShare={noop} />;
+const shareRows = <CanvasShareMenuRows onShare={noop} onCopyLink={noop} />;
 
 export const CANVAS_MENUS: Category = {
   id: 'menus',
@@ -113,9 +113,9 @@ export const CANVAS_MENUS: Category = {
   stories: [
     menu('frame-more', 'The Frame toolbar’s ⋯ menu', 220, <FrameMenuRows {...frameActions} hasPreview={false} isMenuOpen />),
     menu('frame-more-preview', 'The Frame toolbar’s ⋯ menu, with Preview', 220, <FrameMenuRows {...frameActions} hasPreview isMenuOpen />),
-    menu('frame', 'Right-click on a Frame', 200, nodeRows(['browser'], null, shareRow)),
-    menu('frame-element', 'Right-click on a Frame with an element picked', 200, nodeRows(['browser'], { component: 'VenueTile', hasDefinition: true }, shareRow)),
-    menu('sample', 'Right-click on a Sample', 200, nodeRows(['sample'], null, shareRow)),
+    menu('frame', 'Right-click on a Frame', 200, nodeRows(['browser'], null, shareRows)),
+    menu('frame-element', 'Right-click on a Frame with an element picked', 200, nodeRows(['browser'], { component: 'VenueTile', hasDefinition: true }, shareRows)),
+    menu('sample', 'Right-click on a Sample', 200, nodeRows(['sample'], null, shareRows)),
     menu('image', 'Right-click on an image', 200, nodeRows(['image'])),
     menu('text', 'Right-click on text', 200, nodeRows(['text'])),
     menu('section', 'Right-click on a Section', 200, nodeRows(['section'])),

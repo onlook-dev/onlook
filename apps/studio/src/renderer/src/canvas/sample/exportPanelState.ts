@@ -86,11 +86,17 @@ export function removeExportFormat(format: ArtifactExportFormat, allowed: readon
   useExportPanel.setState((state) => ({ formats: compatibleExportFormats(state.formats, allowed).filter(existing => existing !== format) }));
 }
 
-/** Bumped on every close, so an export run still awaiting a save sheet knows to stop (ONL-2593). */
+/** Bumped when the user closes the panel, so an export run still awaiting a save sheet knows to stop (ONL-2593). */
 export let exportPanelEpoch = 0;
 
 export function closeExportPanel(): void {
   exportPanelEpoch += 1;
+  useExportPanel.setState({ formats: FIRST_EXPORT });
+  dismissExportPanel();
+}
+
+/** The close a cleared selection causes: a running export and the chosen filetypes survive it (ONL-3776). */
+export function dismissExportPanel(): void {
   useCanvasStore.setState({ isExportMode: false });
-  useExportPanel.setState({ isOpen: false, formats: FIRST_EXPORT });
+  useExportPanel.setState({ isOpen: false });
 }

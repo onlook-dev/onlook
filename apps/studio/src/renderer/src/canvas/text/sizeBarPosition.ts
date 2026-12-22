@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { REGION } from '../../layout.js';
 import { safeScale } from '../frame/geometry.js';
-import { anchorPaneBand, inlineAnchorPoint, inlinePlacementFor, type FlowBox } from '../inlinePlacement.js';
+import { anchorPaneBand, INLINE_NO_FRAME, inlineAnchorPoint, inlinePlacementFor, type FlowBox } from '../inlinePlacement.js';
 import type { PanelCover } from '../panelCover.js';
 
 const EDGE_GAP = 8;
@@ -19,7 +19,7 @@ export function textSizeBarPosition(
   const topEdge = REGION.topBar + REGION.modeBand + EDGE_GAP;
   const bottomEdge = pane.height - REGION.canvasToolbar - EDGE_GAP;
   const band = anchorPaneBand(box, { ...viewport, zoom: scale });
-  const placement = inlinePlacementFor({ top: band.top - topEdge, bottom: band.bottom - topEdge, paneHeight: bottomEdge - topEdge });
+  const placement = inlinePlacementFor({ top: band.top - topEdge, bottom: band.bottom - topEdge, paneHeight: bottomEdge - topEdge, ...INLINE_NO_FRAME });
   const point = inlineAnchorPoint(box, placement, scale);
   const top = point.top + (placement === 'above' ? -EXTRA_GAP : EXTRA_GAP) / scale;
   const screenX = viewport.x + point.left * scale;

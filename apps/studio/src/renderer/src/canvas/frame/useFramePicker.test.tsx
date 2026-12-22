@@ -3,10 +3,10 @@ import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import { act, type RefObject } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
-import { GUEST_CHANNEL_TO_GUEST, GUEST_CHANNEL_TO_HOST, type OutsideAgentFollowChange, type OutsideAgentPresence, type PickerToGuest, type PickerToHost, type StudioBridge } from '@studio/events';
+import { GUEST_CHANNEL_TO_GUEST, GUEST_CHANNEL_TO_HOST, MAX_ELEMENT_SELECTIONS, type ElementEvidence, type OutsideAgentFollowChange, type OutsideAgentPresence, type PickerToGuest, type PickerToHost, type StudioBridge } from '@studio/events';
 import { receivePresence, resetAgentCursor, useAgentCursorStore } from '../agentCursor/store.js';
 import { resetSettingsPrimeForTests, useSettingsStore } from '../../settings/store.js';
-import { resetCanvasStoreForTests, useCanvasStore } from '../store.js';
+import { armedNodeId, resetCanvasStoreForTests, useCanvasStore } from '../store.js';
 import { ZOOM_SETTLE_MS } from './settledZoom.js';
 import { useFramePicker, type FramePicker } from './useFramePicker.js';
 
@@ -58,6 +58,19 @@ async function advance(ms: number): Promise<void> {
   });
 }
 
+function evidenceOf(id: string): ElementEvidence {
+  return {
+    kind: 'element',
+    id,
+    tag: 'button',
+    domPath: 'html:nth-of-type(1)>body:nth-of-type(1)>button:nth-of-type(1)',
+    classes: [],
+    textContent: '',
+    outerHtmlSnippet: '<button></button>',
+    frameUrl: 'http://localhost:3000/',
+  };
+}
+
 function guest() {
   const messages: PickerToGuest[] = [];
   let ready = false;
@@ -76,6 +89,8 @@ function guest() {
     element,
     messages,
     zooms: () => messages.filter((message): message is ZoomMessage => message.type === 'zoom'),
+    /** The arm a reply has to carry, whichever send last advanced it. */
+    generation: () => messages.reduce((latest, message) => Math.max(latest, message.generation), 0),
     ready() {
       ready = true;
       element.dispatchEvent(new Event('dom-ready'));
@@ -105,7 +120,23 @@ async function mountPicker() {
     await act(async () => { flowStore.setState({ transform: [0, 0, zoom] }); });
   }
   await render(1);
-  return { initialGuest, ref, render, get picker() { return picker; }, get renders() { return renders; }, zoom: async (zoom: number) => { await act(async () => { flowStore.setState({ transform: [0, 0, zoom] }); }); } };
+  return {
+    initialGuest,
+    ref,
+    render,
+    get picker() { return picker; },
+    get renders() { return renders; },
+    zoom: async (zoom: number) => { await act(async () => { flowStore.setState({ transform: [0, 0, zoom] }); }); },
+    relay: async (message: PickerToHost) => {
+      await act(async () => {
+        initialGuest.element.dispatchEvent(Object.assign(new Event('ipc-message'), { channel: GUEST_CHANNEL_TO_HOST, args: [message] }));
+      });
+    },
+  };
+}
+
+async function selectNode(id: string): Promise<void> {
+  await act(async () => { useCanvasStore.getState().selectFrame(id, false); });
 }
 
 it('sends the latest zoom without rendering the Frame or its picker again', async () => {
@@ -259,4 +290,60 @@ it("a wheel the guest relays, and its Escape, are the person's own and end follo
     expect(useAgentCursorStore.getState().following).toBe(false);
     expect(follows.at(-1)).toMatchObject({ following: false, why });
   }
+});
+
+it('a pick drops the node selection standing on another frame, and arms the frame it landed in (ONL-3698)', async () => {
+  const surface = await mountPicker();
+  await act(async () => { surface.initialGuest.ready(); });
+  await selectNode('frame-b');
+
+  await surface.relay({ type: 'picked', shiftHeld: false, generation: surface.initialGuest.generation(), evidence: evidenceOf('el-title') });
+
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(armedNodeId(useCanvasStore.getState())).toBe('frame-a');
+});
+
+it('a pick the guest never answers leaves the node selection standing', async () => {
+  const surface = await mountPicker();
+  await act(async () => { surface.initialGuest.ready(); });
+  await selectNode('frame-b');
+
+  await act(async () => { surface.picker.pickAt({ x: 24, y: 36 }, false); });
+
+  expect(surface.initialGuest.messages.filter((message) => message.type === 'pickAt')).toHaveLength(1);
+  expect(useCanvasStore.getState().elementSelections).toEqual([]);
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual(['frame-b']);
+});
+
+it('a ⇧-gather after a pick in the same frame has nothing left to deselect', async () => {
+  const surface = await mountPicker();
+  await act(async () => { surface.initialGuest.ready(); });
+  await selectNode('frame-b');
+  const generation = surface.initialGuest.generation();
+  await surface.relay({ type: 'picked', shiftHeld: false, generation, evidence: evidenceOf('el-one') });
+  const cleared = useCanvasStore.getState().selectedNodeIds;
+  expect(cleared).toEqual([]);
+
+  await surface.relay({ type: 'picked', shiftHeld: true, generation, evidence: evidenceOf('el-two') });
+
+  expect(useCanvasStore.getState().elementSelections.map((s) => s.evidence.id)).toEqual(['el-one', 'el-two']);
+  // Identity, not contents: a second clear hands every reader a new empty list.
+  expect(useCanvasStore.getState().selectedNodeIds).toBe(cleared);
+});
+
+it('a pick the gather cap refuses leaves the node selection standing', async () => {
+  const surface = await mountPicker();
+  await act(async () => { surface.initialGuest.ready(); });
+  const generation = surface.initialGuest.generation();
+  for (let held = 0; held < MAX_ELEMENT_SELECTIONS; held += 1) {
+    await surface.relay({ type: 'picked', shiftHeld: held > 0, generation, evidence: evidenceOf(`el-${String(held)}`) });
+  }
+  expect(useCanvasStore.getState().elementSelections).toHaveLength(MAX_ELEMENT_SELECTIONS);
+  await selectNode('frame-b');
+
+  await surface.relay({ type: 'picked', shiftHeld: true, generation, evidence: evidenceOf('el-over') });
+
+  expect(useCanvasStore.getState().elementSelections).toHaveLength(MAX_ELEMENT_SELECTIONS);
+  expect(useCanvasStore.getState().gatherRefusal).toBe('count-cap');
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual(['frame-b']);
 });

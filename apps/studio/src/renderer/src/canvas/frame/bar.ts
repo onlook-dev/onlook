@@ -21,12 +21,14 @@ export function frameChromeLayout(chrome: {
   /** Screen px. */
   frameWidth: number;
   isSelected: boolean;
+  /** An element inside the Frame is picked, so the Frame is armed without being selected. */
+  isFocused: boolean;
   hasName: boolean;
   /** Screen px of clear space above the Frame. */
   clearanceAbove: number;
 }): FrameChromeLayout {
   if (!isChromeCompact(chrome.frameWidth)) return 'full';
-  if (!isChromeCompact(chrome.frameWidth, chrome.isSelected)) return 'name-with-controls';
+  if (!isChromeCompact(chrome.frameWidth, chrome.isSelected, chrome.isFocused)) return 'name-with-controls';
   const wrapGrowth = chromeBarHeight(true) - chromeBarHeight(false);
   if (chrome.hasName && chrome.clearanceAbove >= BAR_CLEARANCE + wrapGrowth) return 'wrapped';
   return 'compact';
@@ -71,7 +73,7 @@ export function frameBarPhase(frame: {
   // A gesture living in the bar outranks the zoom floor: a blurred address field abandons the typed URL, and the handle would go out from under the pointer (ONL-3413).
   const placement = frame.canMoveBelow ? 'below' : 'shown';
   if (frame.isEditingAddress || frame.isDragging) return placement;
-  if (!isChromeVisible({ zoom: frame.zoom, isSelected: frame.isSelected })) return 'small';
+  if (!isChromeVisible({ zoom: frame.zoom, isSelected: frame.isSelected, isFocused: frame.isFocused })) return 'small';
   const isHeld = frame.isSelected || frame.isHovered || frame.isFocused;
   if (isHeld || frame.clearanceAbove * frame.zoom >= BAR_CLEARANCE) return placement;
   return 'clear';

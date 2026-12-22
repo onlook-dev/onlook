@@ -106,6 +106,7 @@ function Chrome(): React.JSX.Element {
       onReloadTab={(id) => window.studioChrome.reloadTab(id)}
       onPreviewTab={previewTab}
       onPreviewMenu={id => window.studioChrome.previewMenu(id)}
+      onPreviewTearOff={id => window.studioChrome.previewTearOff(id)}
       slots={slots}
       canGoBack={state.canGoBack === true}
       canGoForward={state.canGoForward === true}

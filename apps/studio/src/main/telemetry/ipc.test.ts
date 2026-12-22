@@ -1374,6 +1374,12 @@ describe('the silence a turn never reports for itself (ONL-2491)', () => {
   });
 });
 
+/** Arms capture for a measurement case, so the hosted service's key is named once in this file. */
+function armCapture(): void {
+  process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
+  initTelemetry();
+}
+
 describe('the inline bubble measurements (ONL-2455)', () => {
   function rows(name: string, keys: readonly string[]): Record<string, unknown>[] {
     return peekQueueForTesting()
@@ -1394,17 +1400,35 @@ describe('the inline bubble measurements (ONL-2455)', () => {
   }
 
   it('opens carrying no field of its own beyond a hashed project id', () => {
-    process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
-    initTelemetry();
+    armCapture();
 
     receiveRendererTelemetry({ event: 'inline_chat_opened', properties: {} });
     expect(rows('inline_chat_opened', ['project_id'])).toEqual([{}]);
     expect(forbiddenSeen('inline_chat_opened')).toEqual([]);
   });
 
+  it('carries whether the anchor’s node was already selected, and drops a flag that is not a boolean', () => {
+    armCapture();
+
+    receiveRendererTelemetry({ event: 'inline_chat_opened', properties: { anchor: 'element', node_selected: true } });
+    receiveRendererTelemetry({ event: 'inline_chat_opened', properties: { anchor: 'element', node_selected: false } });
+    receiveRendererTelemetry({ event: 'inline_chat_opened', properties: { anchor: 'node', node_selected: true } });
+    receiveRendererTelemetry({
+      event: 'inline_chat_opened',
+      properties: { anchor: 'element', node_selected: 'yes' },
+    } as unknown as RendererTelemetryEvent);
+
+    expect(rows('inline_chat_opened', ['anchor', 'node_selected'])).toEqual([
+      { anchor: 'element', node_selected: true },
+      { anchor: 'element', node_selected: false },
+      { anchor: 'node', node_selected: true },
+      { anchor: 'element' },
+    ]);
+    expect(forbiddenSeen('inline_chat_opened')).toEqual([]);
+  });
+
   it('distinguishes every way a bubble closes, each with whether a draft was lost', () => {
-    process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
-    initTelemetry();
+    armCapture();
 
     const methods = [
       'escape', 'click-away', 'mode-switch', 'tool-switch', 'picker-armed', 'selection-changed',
@@ -1421,8 +1445,7 @@ describe('the inline bubble measurements (ONL-2455)', () => {
   });
 
   it('drops a dismissal whose method is off the enum, or whose loss flag is not a boolean', () => {
-    process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
-    initTelemetry();
+    armCapture();
 
     receiveRendererTelemetry({
       event: 'inline_chat_dismissed',
@@ -1442,8 +1465,7 @@ describe('the inline bubble measurements (ONL-2455)', () => {
   });
 
   it('records a turned-away inline send by its outcome and anchor, and drops an outcome off the enum', () => {
-    process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
-    initTelemetry();
+    armCapture();
 
     receiveRendererTelemetry({ event: 'inline_chat_send_refused', properties: { outcome: 'rejected', anchor: 'element' } });
     receiveRendererTelemetry({ event: 'inline_chat_send_refused', properties: { outcome: 'in-flight', anchor: 'node' } });
@@ -1465,8 +1487,7 @@ describe('the inline bubble measurements (ONL-2455)', () => {
   });
 
   it('submits the element and frame counts and the rail state, and never the prompt, the tag or the path', () => {
-    process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
-    initTelemetry();
+    armCapture();
 
     receiveRendererTelemetry({
       event: 'inline_chat_submitted',
@@ -1502,8 +1523,7 @@ describe('the inline bubble measurements (ONL-2455)', () => {
   });
 
   it('drops a submit whose counts are not counts', () => {
-    process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
-    initTelemetry();
+    armCapture();
 
     receiveRendererTelemetry({
       event: 'inline_chat_submitted',

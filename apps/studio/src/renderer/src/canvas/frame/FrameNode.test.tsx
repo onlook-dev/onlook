@@ -170,6 +170,8 @@ async function mount(onCanvasClick?: () => void, withRunControl = true) {
   root = createRoot(surface);
   if (onCanvasClick) container.addEventListener('click', onCanvasClick);
   await act(async () => { root!.render(<ReactFlowProvider><Surface withRunControl={withRunControl} /></ReactFlowProvider>); });
+  // On screen at rest: a Frame the canvas has paused offers no pick, so a pane of its own is what a click test needs.
+  await act(async () => { flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 1] }); });
   return guests.at(-1)!;
 }
 
@@ -1573,6 +1575,234 @@ it('restores load and navigation listeners on replacement guests and ignores the
   expect(frameHealth()).toBe('unreachable');
 });
 
+const shield = () => container.querySelector<HTMLElement>('[data-testid="frame-shield"]')!;
+
+const clickShield = async (point = { x: 24, y: 30 }) => {
+  await act(async () => {
+    shield().dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: point.x, clientY: point.y }));
+  });
+};
+
+const pressShield = async (button = 0) => {
+  await act(async () => {
+    shield().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button, buttons: button === 0 ? 1 : 2, clientX: 24, clientY: 30 }));
+  });
+};
+
+const cancelShieldPointer = async () => {
+  await act(async () => { shield().dispatchEvent(new PointerEvent('pointercancel', { bubbles: true })); });
+};
+
+/** `pointerout` towards an ancestor, which is what React turns into the leave the shield hears. */
+const leaveShield = async () => {
+  await act(async () => { shield().dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })); });
+};
+
+const moveOverShield = async (point = { x: 24, y: 30 }) => {
+  await act(async () => { shield().dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: point.x, clientY: point.y })); });
+};
+
+const picksSent = (guest: (typeof guests)[number]) => guest.messages.filter((message) => message.type === 'pickAt');
+
+const spacePan = async (held: boolean) => {
+  await act(async () => { useCanvasStore.setState({ isSpacePanning: held }); });
+};
+
+it('picks on the first click into a Frame nobody selected, and keeps the click from the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  const arm = guest.messages.filter((message) => message.type === 'arm').at(-1);
+  expect(arm).toBeDefined();
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(shield().dataset.shield).toBe('live');
+  await clickShield();
+  expect(guest.messages.filter((message) => message.type === 'pickAt').at(-1)).toMatchObject({ type: 'pickAt', point: { x: 24, y: 30 }, shiftHeld: false, generation: arm!.generation });
+  expect(canvasClicks).toBe(0);
+});
+
+it('picks on a press released inside a Frame nobody selected, and keeps the click from the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await pressShield();
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(1);
+  expect(canvasClicks).toBe(0);
+});
+
+it('leaves the release of a canvas gesture over a Frame to the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await spacePan(true);
+  await pressShield();
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
+});
+
+// The ⌥-drag registers at React Flow's drag start, after the press, and `onNodeDragStop` clears it before the release (ONL-3698).
+it('leaves the release of a press that moved over a canvas gesture to the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await pressShield();
+  await spacePan(true);
+  await moveOverShield();
+  await spacePan(false);
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
+});
+
+it('picks on a press released after moving over no canvas gesture, and keeps the click from the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await pressShield();
+  await moveOverShield();
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(1);
+  expect(canvasClicks).toBe(0);
+});
+
+it('leaves the release of a press that dragged the Frame to the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await pressShield();
+  await moveOverShield({ x: 140, y: 96 });
+  await clickShield({ x: 140, y: 96 });
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
+});
+
+it('picks on a press that moved no further than the canvas lets a click travel', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  await pressShield();
+  await moveOverShield({ x: 26, y: 32 });
+  await clickShield({ x: 26, y: 32 });
+  expect(picksSent(guest)).toHaveLength(1);
+});
+
+it('leaves the release of a press that left the Frame and came back to the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await pressShield();
+  await leaveShield();
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
+});
+
+it('picks on the press after a pointer crossed the Frame during a canvas gesture', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  await spacePan(true);
+  await moveOverShield();
+  await spacePan(false);
+  await pressShield();
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(1);
+});
+
+it('leaves the next pick alone after cancelling a press that moved over a canvas gesture', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  await pressShield();
+  await spacePan(true);
+  await moveOverShield();
+  await cancelShieldPointer();
+  await spacePan(false);
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(1);
+});
+
+it('leaves the next pick alone after a cancelled press over a canvas gesture', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  await spacePan(true);
+  await pressShield();
+  await cancelShieldPointer();
+  await spacePan(false);
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(1);
+});
+
+it('leaves the next pick alone after a press the pointer left without releasing', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  await spacePan(true);
+  await pressShield();
+  await leaveShield();
+  await spacePan(false);
+  // The next pick has a press of its own: a release off the shield leaves no click here to clear the mark.
+  await pressShield();
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(1);
+});
+
+it('sends no pick while an export takes the gate away mid-press, and picks again when it returns', async () => {
+  const guest = await mount();
+  await loaded(guest);
+  await pressShield();
+  await act(async () => { useCanvasStore.setState({ isExportMode: true }); });
+  expect(shield().dataset.shield).toBe('rest');
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(0);
+  await act(async () => { useCanvasStore.setState({ isExportMode: false }); });
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(1);
+});
+
+it('leaves a click on a Frame with no guest to pick in for the canvas', async () => {
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await act(async () => { useCanvasStore.getState().selectFrame(FRAME_ID, false); });
+  await discard(true);
+  expect(container.querySelector('webview')).toBeNull();
+  expect(shield().dataset.shield).toBe('rest');
+  await clickShield();
+  expect(canvasClicks).toBe(1);
+  expect(guest.messages.some((message) => message.type === 'pickAt')).toBe(false);
+});
+
+// A paused Frame's page is stopped, so a click that reached its guest would be swallowed and run later with no gesture behind it (ONL-3698).
+it('offers no pick in a Frame it has paused, and leaves the click to the canvas', async () => {
+  const requests: boolean[] = [];
+  window.studio = {
+    ...window.studio,
+    frameIdle: async ({ idle }) => {
+      requests.push(idle);
+      return { paused: idle, thumbnail: idle ? 'data:image/png;base64,phone' : undefined };
+    },
+    framePicture: async () => 'data:image/png;base64,phone',
+  };
+  let canvasClicks = 0;
+  const guest = await mount(() => { canvasClicks += 1; });
+  await loaded(guest);
+  await resizeTo(390, 844);
+  await act(async () => {
+    flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
+    settleFrameLoad();
+  });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(requests.at(-1)).toBe(true);
+  expect(shield().dataset.shield).toBe('rest');
+  await clickShield();
+  expect(picksSent(guest)).toHaveLength(0);
+  expect(canvasClicks).toBe(1);
+  // Selecting it is what the fallen-through click does, and the Frame wakes with a live picker for the next one.
+  await act(async () => { useCanvasStore.getState().selectFrame(FRAME_ID, false); });
+  expect(requests.at(-1)).toBe(false);
+  expect(shield().dataset.shield).toBe('live');
+});
+
 it('reseeds the replacement picker and accepts its picked element', async () => {
   const original = await mount();
   await loaded(original);
@@ -1583,9 +1813,6 @@ it('reseeds the replacement picker and accepts its picked element', async () => 
   const arm = restored.messages.filter((message) => message.type === 'arm').at(-1);
   expect(arm).toBeDefined();
   expect(restored.messages.some((message) => message.type === 'seedSelections')).toBe(true);
-  await act(async () => {
-    useCanvasStore.getState().selectFrame(FRAME_ID, false);
-  });
   await act(async () => {
     container.querySelector('[data-testid="frame-shield"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 24, clientY: 30 }));
   });

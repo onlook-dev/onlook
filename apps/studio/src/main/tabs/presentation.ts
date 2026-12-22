@@ -17,7 +17,7 @@ import { awaitsFirstPaint, hasFrameToShow, isWatched, PresentationMachine, type 
 import { PREWARM_GAP_MS, PREWARM_READY_TIMEOUT_MS, prewarmQueue } from './prewarm.js';
 import { restoreCanvasEligibleAcrossAllPages, restoreWithinBudget } from './restore-budget.js';
 import { send } from './send.js';
-import { SlotBook, slotsForSession } from './slot-book.js';
+import { previewSlots, SlotBook, slotsForSession } from './slot-book.js';
 import type { Owned, Tab } from './tab.js';
 import { unrefTimer } from './timers.js';
 import type { TabViewPool } from './view-pool.js';
@@ -477,6 +477,9 @@ export class TabPresentation {
   }
 
   chromeForSelection(): ChromeSlotsPush | undefined {
+    const selection = this.book.activation.selection;
+    // Keyed to the Preview's own id, which is the active id while it is in front, so every `tabId === activeId` gate holds (ONL-3777).
+    if (selection?.kind === 'preview') return { tabId: selection.id, slots: slotsForSession(previewSlots(), hasOnlookSession()) };
     const tab = this.book.selectedId === undefined ? undefined : this.book.tabById(this.book.selectedId);
     if (tab === undefined) return undefined;
     const slots = this.slots.forTab(tab.id, this.book.purposeOf(tab), this.book.hasReachedProduct());

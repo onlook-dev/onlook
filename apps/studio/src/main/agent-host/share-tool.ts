@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import type { PreparedShare as Run } from '../canvas/share.js';
 
-type Prepare = (nodeId: unknown, signal: AbortSignal) => Promise<Run | undefined>;
+/** All the agent's tool needs of a prepared share: whether it shared. The link is the Copy link gesture's (ONL-3776). */
+export type ShareToolRun = (() => Promise<boolean>) & { title?: string };
+
+type Prepare = (nodeId: unknown, signal: AbortSignal) => Promise<ShareToolRun | undefined>;
 
 export function createShareTool(prepare: Prepare) {
-  const approved = new Map<string, { run: Run; clear(): void }>();
+  const approved = new Map<string, { run: ShareToolRun; clear(): void }>();
   return {
     prepare,
-    approve(run: Run, signal: AbortSignal): string | undefined {
+    approve(run: ShareToolRun, signal: AbortSignal): string | undefined {
       if (signal.aborted) return undefined;
       const token = randomUUID();
       const clear = () => {

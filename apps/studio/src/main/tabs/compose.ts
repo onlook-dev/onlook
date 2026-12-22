@@ -53,7 +53,8 @@ export function composeTabs(seams: TabSeams): TabPieces {
   const navigation = new TabNavigation();
   const tabsChanged = (): void => {
     pieces.activation.reconcilePreviews();
-    navigation.tabShown(pieces.book.selectedId, pieces.book.tabIds);
+    // An attached Preview is a place of its own, under the selection's id rather than `book.selectedId`, which is undefined for one (ONL-3777).
+    navigation.tabShown(pieces.activation.selection?.id, [...pieces.book.tabIds, ...pieces.book.attachedPreviews().map(record => record.id)]);
     pieces.views.presentRecovery();
     pieces.strip.broadcast();
   };

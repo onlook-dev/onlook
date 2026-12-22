@@ -88,6 +88,7 @@ export function useFramePicker(
   /** Interact hides the outlines and keeps the selection. */
   const areOutlinesVisible = useCanvasStore((state) => state.mode === 'design');
   const addElementSelection = useCanvasStore((state) => state.addElementSelection);
+  const deselectFrames = useCanvasStore((state) => state.deselectFrames);
   const removeElementSelection = useCanvasStore((state) => state.removeElementSelection);
   const setElementStale = useCanvasStore((state) => state.setElementStale);
   const refreshElementSelection = useCanvasStore((state) => state.refreshElementSelection);
@@ -229,6 +230,10 @@ export function useFramePicker(
         case 'picked': {
           if (!message.shiftHeld) selectionGenerations.current.clear();
           const outcome = addElementSelection(message.evidence, frameId, message.shiftHeld);
+          // After the add, never before it: the re-anchor reads the open bubble, and a refused pick keeps the selection (ONL-3698).
+          if ((outcome === 'added' || outcome === 'already-held') && state.selectedNodeIds.length > 0) {
+            deselectFrames();
+          }
           if (outcome === 'added') {
             selectionGenerations.current.set(message.evidence.id, message.generation);
             void useSettingsStore.getState().dismissTipsPill('selection').catch(ignoreRefusal('canvas', 'tips pill dismissal'));
@@ -354,6 +359,7 @@ export function useFramePicker(
     frameId,
     mountNonce,
     addElementSelection,
+    deselectFrames,
     removeElementSelection,
     setElementStale,
     refreshElementSelection,
