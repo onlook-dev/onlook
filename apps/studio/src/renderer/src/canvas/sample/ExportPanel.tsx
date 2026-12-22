@@ -261,7 +261,7 @@ export function ExportPanelSurface({ targets, formats, allowed, isExporting, ref
       </HStack>
       <VStack gap={4} style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', ...(share === null
         ? { padding: 'var(--spacing-4)' }
-        : { padding: '0 17px var(--spacing-4)', overflowX: 'hidden', scrollbarGutter: 'stable' }) }}>
+        : { padding: 'var(--spacing-4) 17px', overflowX: 'hidden', scrollbarGutter: 'stable' }) }}>
         {share !== null && <>{share}<div aria-hidden="true" style={{ borderTop: HAIRLINE }} /><Text size="sm" color="secondary">{t('artifact.export.panel.title')}</Text></>}
         {targets.length === 0 ? <EmptyPreview unexportable={unexportable} /> : (
           <FannedPreview cards={targets.map((target) => ({ id: target.nodeId, label: target.title, content: target.artifact ? <PreviewImage artifact={target.artifact} /> : <Text size="sm" color="secondary">{target.title}</Text> }))} />

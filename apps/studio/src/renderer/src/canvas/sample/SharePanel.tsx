@@ -8,6 +8,7 @@ import { VStack, HStack } from '@astryxdesign/core/Layout';
 import { Switch } from '@astryxdesign/core/Switch';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { Text } from '@astryxdesign/core/Text';
+import { FADE, ONE_LINE, useOverflows } from '@studio/chat-ui';
 import { shareCommands, shareLink, type ShareCommand, type ShareFinding, type ShareIssue, type ShareSnapshot } from '@studio/events';
 import { t } from '@studio/i18n';
 import { studio } from '../../bridge.js';
@@ -15,7 +16,7 @@ import { useOnlookState } from '../../app/onlookState.js';
 import { useLatestRef } from '../../useLatestRef.js';
 import { ignoreRefusal } from '../../refusal.js';
 import { ShareSignIn } from '../../app/shareSignIn.js';
-import { ChevronDownIcon, OpenExternalIcon, ReloadIcon, ShareAudienceIcon, ShareChatIcon, ShareLinkIcon } from '../../icons/glyphs.js';
+import { OpenExternalIcon, ReloadIcon, ShareAudienceIcon, ShareChatIcon, ShareLinkIcon } from '../../icons/glyphs.js';
 import { useCanvasStore } from '../store.js';
 import { createShareController, pollWhileVisible, shareView, SHARE_POLL_MS, type SharePress, type ShareNotice } from './shareMachine.js';
 import { shareMemory, shareSessionIdentity } from './shareMemory.js';
@@ -73,6 +74,21 @@ function ShareBody({ children, card = false }: { children: ReactNode; card?: boo
   </div>;
 }
 
+export function shareUrlStyle(overflows: boolean): React.CSSProperties {
+  return overflows ? { ...ONE_LINE, ...FADE } : ONE_LINE;
+}
+
+function ShareLink({ url, interactive }: { url: string; interactive: boolean }): React.JSX.Element {
+  const shown = url.slice('https://'.length);
+  const [line, overflows] = useOverflows<HTMLElement>(shown);
+  return <div className="canvas-share-link">
+    <Text ref={line} display="block" size="sm" color="secondary" data-testid="canvas-share-url"
+      className="canvas-share-link-text studio-selectable" style={shareUrlStyle(overflows)}>{shown}</Text>
+    <IconButton label={t('canvas.share.open')} size="sm" variant="ghost" isDisabled={!interactive} className="canvas-share-open"
+      icon={<Icon icon={OpenExternalIcon} size="sm" color="inherit" />} onClick={() => { window.open(url, '_blank', 'noopener'); }} />
+  </div>;
+}
+
 export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pending, copied, fixing = false, detailsInitiallyOpen = false, interactive = true, stopping = false, notice = null, command, fix, viewChat = fix }: {
   isFrame?: boolean;
   snapshot: ShareSnapshot | undefined; outOfDate: boolean; pending: boolean; copied: boolean; command(value: SharePress): void;
@@ -112,7 +128,8 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
     <span role="status" className="canvas-share-announcement">{announcement}</span>
     <HStack justify="between" align="center" style={{ minHeight: 44 }}>
       <Text>{t('canvas.share.link')}</Text>
-      <Switch label={t('canvas.share.link')} isLabelHidden value={checked} isDisabled={switchCommand === undefined || (!stopping && !usable)}
+      {/* The hidden label still takes the container's gap, so it goes before the track and the painted edge lands on the card's (ONL-3776). */}
+      <Switch label={t('canvas.share.link')} isLabelHidden labelPosition="start" value={checked} isDisabled={switchCommand === undefined || (!stopping && !usable)}
         onChange={() => { if (switchCommand !== undefined) command(switchCommand); }} />
     </HStack>
     <LazyMotion features={domAnimation} strict><ShareBody>
@@ -121,14 +138,11 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
     {checked && <ShareFade key="link-card"><VStack gap={2}><HStack gap={2} align="center" className="canvas-share-audience">
       <Icon icon={ShareAudienceIcon} size="sm" color="secondary" />
       <Text size="sm" color="secondary" style={{ flex: 1 }}>{t('canvas.share.audience')}</Text>
-      <Icon icon={ChevronDownIcon} size="sm" color="secondary" />
     </HStack>
     <ShareBody card>
       <div className="canvas-share-url">
         <AnimatePresence initial={false} mode="popLayout">
-        {link ? <ShareFade key={link.url}><HStack align="center" justify="between"><Text size="sm" data-testid="canvas-share-url" color="secondary" style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{link.url.slice('https://'.length)}</Text>
-          <IconButton label={t('canvas.share.open')} size="sm" variant="ghost" isDisabled={!interactive} icon={<Icon icon={OpenExternalIcon} size="sm" color="inherit" />} onClick={() => { window.open(link.url, '_blank', 'noopener'); }} />
-        </HStack></ShareFade>
+        {link ? <ShareFade key={link.url}><ShareLink url={link.url} interactive={interactive} /></ShareFade>
           : moving ? <ShareFade key="progress"><span aria-hidden="true" className="canvas-share-progress" /></ShareFade> : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
         </AnimatePresence>
       </div>

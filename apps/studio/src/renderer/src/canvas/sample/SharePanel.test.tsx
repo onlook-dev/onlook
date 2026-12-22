@@ -1,13 +1,16 @@
 import '../../testing/dom.js';
 import { expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { IconChainLink3 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChainLink3';
+import { FADE } from '@studio/chat-ui';
 import { t } from '@studio/i18n';
 import type { ShareSnapshot } from '@studio/events';
-import { SharePanelSurface } from './SharePanel.js';
+import { SharePanelSurface, shareUrlStyle } from './SharePanel.js';
 import type { ShareNotice } from './shareMachine.js';
 
 const LINK = { url: 'https://example.test/s/one', publishedRevision: 'r1' };
 const LIVE: ShareSnapshot = { phase: 'shared', ...LINK };
+const LONG: ShareSnapshot = { phase: 'shared', url: 'https://example.test/s/a-sample-identifier-far-longer-than-the-right-rail-can-ever-show', publishedRevision: 'r1' };
 const noop = (): void => {};
 
 function surface(over: {
@@ -27,6 +30,13 @@ const tone = (host: HTMLElement): string | null | undefined => host.querySelecto
 const toggle = (host: HTMLElement): HTMLInputElement => host.querySelector<HTMLInputElement>('input[role="switch"]')!;
 const labels = (host: HTMLElement): (string | null)[] => [...host.querySelectorAll('button')].map((button) => button.textContent);
 const control = (host: HTMLElement, label: string): HTMLButtonElement | undefined => [...host.querySelectorAll('button')].find((button) => button.textContent === label);
+const line = (host: HTMLElement): HTMLElement => host.querySelector<HTMLElement>('[data-testid="canvas-share-url"]')!;
+const drawing = (host: ParentNode): (string | null)[] => [...host.querySelectorAll('path')].map((path) => path.getAttribute('d'));
+const drawn = (node: React.JSX.Element): HTMLElement => {
+  const host = document.createElement('div');
+  host.innerHTML = renderToStaticMarkup(node);
+  return host;
+};
 
 test('a remembered live card paints its link while the panel is still checking, and honours nothing yet', () => {
   const host = surface({ snapshot: LIVE, interactive: false });
@@ -149,4 +159,41 @@ test('the live link keeps its copy control through an update, a review and an up
   expect(control(surface({ snapshot: LIVE, copied: true }), t('canvas.share.copied'))).toBeDefined();
   expect(control(surface({ snapshot: LIVE, outOfDate: true }), t('canvas.share.update'))).toBeDefined();
   expect(control(surface({ snapshot: LIVE }), t('canvas.share.update'))).toBeUndefined();
+});
+
+test('the link reads on one line, cut by a fade rather than an ellipsis or a wrap, at any length', () => {
+  for (const snapshot of [LIVE, LONG]) {
+    const url = line(surface({ snapshot }));
+    expect(url.style.whiteSpace).toBe('nowrap');
+    expect(url.style.overflow).toBe('hidden');
+    expect(url.style.textOverflow).toBe('');
+    expect(url.style.overflowWrap).toBe('');
+  }
+});
+
+test('a long link gets the same box as a short one, so nothing below it moves', () => {
+  const short = line(surface({ snapshot: LIVE }));
+  const long = line(surface({ snapshot: LONG }));
+  expect(long.textContent).not.toBe(short.textContent);
+  expect(long.className).toBe(short.className);
+  expect(long.style.cssText).toBe(short.style.cssText);
+  expect(long.parentElement?.className).toBe(short.parentElement?.className);
+});
+
+test('a link cut at its box fades at its end, and one that fits carries no fade', () => {
+  expect(shareUrlStyle(false).maskImage).toBeUndefined();
+  expect(shareUrlStyle(true).maskImage).toBe(FADE.maskImage);
+  expect(shareUrlStyle(true).whiteSpace).toBe('nowrap');
+});
+
+test('the audience line carries one glyph and no menu affordance', () => {
+  const row = surface({ snapshot: LIVE }).querySelector('.canvas-share-audience')!;
+  expect(row.textContent).toBe(t('canvas.share.audience'));
+  expect(row.querySelectorAll('svg')).toHaveLength(1);
+});
+
+test('the copy control carries the chain-link-3 glyph', () => {
+  const copy = control(surface({ snapshot: LIVE }), t('canvas.share.copy'))!;
+  expect(drawing(copy).length).toBeGreaterThan(0);
+  expect(drawing(copy)).toEqual(drawing(drawn(<IconChainLink3 mode="raw" />)));
 });
