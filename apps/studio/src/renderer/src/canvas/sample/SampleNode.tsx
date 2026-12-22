@@ -349,7 +349,7 @@ export function SampleNode({
     return record === null ? null : { ...record, draft: '' };
   }));
   const isNodeChat = inline?.anchor === 'node';
-  const nodeRect = useMemo(() => isNodeChat ? nodeAnchorRect({ width: width ?? 0, height: height ?? 0 }, ARTIFACT_LABEL_ABOVE, zoom) : undefined, [isNodeChat, width, height, zoom]);
+  const nodeRect = useMemo(() => isNodeChat ? nodeAnchorRect({ width: width ?? 0, height: height ?? 0 }, { above: ARTIFACT_LABEL_ABOVE, below: 0 }, zoom) : undefined, [isNodeChat, width, height, zoom]);
   const anchor = inline === null ? undefined : nodeRect ?? rects[inline.anchorId];
   const presence = useInlineChatPresence(inline, anchor);
   // Behind the diagnostics gate, inert without it: a read settles between two polls (ONL-2568).
@@ -479,7 +479,7 @@ export function SampleNode({
         )}
       </div>
     </CanvasNodeMenu>
-    {presence !== null && textEditing.editing === null && !textEditing.preparing && textEditing.refusal === null && <ViewportPortal><InlineElementChat record={presence.record} exit={presence.exit} box={anchorFlowBox({ rect: presence.rect, guestZoom: 1, origin: { x: positionAbsoluteX, y: positionAbsoluteY } })} frame={{ x: positionAbsoluteX, width: width ?? 0 }} /></ViewportPortal>}
+    {presence !== null && textEditing.editing === null && !textEditing.preparing && textEditing.refusal === null && <ViewportPortal><InlineElementChat record={presence.record} exit={presence.exit} box={anchorFlowBox({ rect: presence.rect, guestZoom: 1, origin: { x: positionAbsoluteX, y: positionAbsoluteY } })} frame={{ x: positionAbsoluteX, width: width ?? 0, top: positionAbsoluteY, height: height ?? 0, bar: 'above' }} /></ViewportPortal>}
     </>
   );
 }

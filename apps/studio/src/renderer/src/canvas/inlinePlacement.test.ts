@@ -1,19 +1,51 @@
 import { describe, expect, it } from 'bun:test';
-import { frameLocalFromGuest } from './frame/geometry.js';
+import { REGION } from '../layout.js';
+import { FRAME_CHROME_ABOVE, frameLocalFromGuest } from './frame/geometry.js';
 import {
   anchorFlowBox,
   anchorPaneBand,
   INLINE_BUBBLE_GAP,
   INLINE_BUBBLE_RESERVE,
   INLINE_BUBBLE_WIDTH,
+  INLINE_NO_FRAME,
   inlineAnchorPoint,
   inlinePlacementFor,
   isAnchorLocked,
+  type ChromeSide,
   type InlineChatRecord,
+  type InlinePlacement,
   nodeAnchorRect,
 } from './inlinePlacement.js';
 
 const ORIGIN = { x: 1200, y: -340 };
+
+/** The zooms every side is answered at: at 1:1 a screen-sized reserve and its gap in the frame coincide. */
+const ZOOMS = [1, 0.4, 2.5];
+
+interface Scene {
+  /** Pane px. */
+  element: { top: number; height: number };
+  frame: { top: number; height: number };
+  bar: ChromeSide;
+  paneHeight: number;
+}
+
+/** Lays the scene out in flow units and reads it back through the surface's own camera conversion. */
+function sideFor(scene: Scene, zoom: number): InlinePlacement {
+  const viewport = { x: 0, y: 0, zoom };
+  const band = (top: number, height: number) =>
+    anchorPaneBand({ x: 0, y: top / zoom, width: 0, height: height / zoom }, viewport);
+  const frame = band(scene.frame.top, scene.frame.height);
+  return inlinePlacementFor({
+    ...band(scene.element.top, scene.element.height),
+    paneHeight: scene.paneHeight,
+    frame: { ...frame, height: scene.frame.height / zoom },
+    chrome: {
+      above: scene.bar === 'above' ? FRAME_CHROME_ABOVE : 0,
+      below: scene.bar === 'below' ? FRAME_CHROME_ABOVE : 0,
+    },
+  });
+}
 
 describe('the anchor’s flow box (ONL-2455)', () => {
   it('maps a guest rect at a known page zoom onto the frame’s absolute position', () => {
@@ -52,19 +84,103 @@ describe('the anchor’s band on the pane', () => {
   });
 });
 
-describe('the latched side', () => {
+describe('the latched side, with no node around the anchor', () => {
   it('takes the side above the anchor when the pane has room for the surface', () => {
     expect(
-      inlinePlacementFor({ top: INLINE_BUBBLE_RESERVE, bottom: 400, paneHeight: 800 }),
+      inlinePlacementFor({
+        top: INLINE_BUBBLE_RESERVE,
+        bottom: 400,
+        paneHeight: 800,
+        ...INLINE_NO_FRAME,
+      }),
     ).toBe('above');
   });
 
   it('flips below when the anchor sits against the top of the pane', () => {
-    expect(inlinePlacementFor({ top: 12, bottom: 60, paneHeight: 800 })).toBe('below');
+    expect(inlinePlacementFor({ top: 12, bottom: 60, paneHeight: 800, ...INLINE_NO_FRAME })).toBe(
+      'below',
+    );
   });
 
   it('keeps the side above when neither side fits, leaving the slide to the layer', () => {
-    expect(inlinePlacementFor({ top: 4, bottom: 100, paneHeight: 120 })).toBe('above');
+    expect(inlinePlacementFor({ top: 4, bottom: 100, paneHeight: 120, ...INLINE_NO_FRAME })).toBe(
+      'above',
+    );
+  });
+});
+
+describe('the latched side, inside the anchor’s own Frame (ONL-3698)', () => {
+  const TALL = { top: 120, height: 600 };
+
+  it('takes the side below an element near the top of a tall Frame, which the pane alone put above it', () => {
+    const scene: Scene = { element: { top: 160, height: 40 }, frame: TALL, bar: 'above', paneHeight: 800 };
+    for (const zoom of ZOOMS) expect(sideFor(scene, zoom)).toBe('below');
+    expect(
+      inlinePlacementFor({ top: 160, bottom: 200, paneHeight: 800, ...INLINE_NO_FRAME }),
+    ).toBe('above');
+  });
+
+  it('takes the side above an element near the Frame’s bottom edge', () => {
+    const scene: Scene = { element: { top: 640, height: 40 }, frame: TALL, bar: 'above', paneHeight: 800 };
+    for (const zoom of ZOOMS) expect(sideFor(scene, zoom)).toBe('above');
+  });
+
+  it('takes the roomier side when the reserve is clear on both, and above on a tie', () => {
+    const roomier = (top: number): Scene => ({ element: { top, height: 40 }, frame: TALL, bar: 'above', paneHeight: 800 });
+    for (const zoom of ZOOMS) {
+      expect(sideFor(roomier(500), zoom)).toBe('above');
+      expect(sideFor(roomier(240), zoom)).toBe('below');
+      expect(sideFor(roomier(400), zoom)).toBe('above');
+    }
+  });
+
+  it('leaves the roomier side alone when it would open under the mode band', () => {
+    const scene: Scene = {
+      element: { top: INLINE_BUBBLE_RESERVE + REGION.modeBand - 32, height: 40 },
+      frame: { top: -200, height: 510 },
+      bar: 'above',
+      paneHeight: 800,
+    };
+    for (const zoom of ZOOMS) expect(sideFor(scene, zoom)).toBe('below');
+  });
+
+  it('gives a Frame too short for either side the side its bar is not on', () => {
+    const short: Scene = { element: { top: 330, height: 40 }, frame: { top: 300, height: 120 }, bar: 'above', paneHeight: 800 };
+    for (const zoom of ZOOMS) {
+      expect(sideFor(short, zoom)).toBe('below');
+      expect(sideFor({ ...short, bar: 'below' }, zoom)).toBe('above');
+    }
+  });
+
+  it('falls to the pane rule for a Frame too short for either side with no bar drawn', () => {
+    const short = { frame: { top: 300, height: 120 }, bar: 'none' as const, paneHeight: 800 };
+    for (const zoom of ZOOMS) {
+      expect(sideFor({ ...short, element: { top: 330, height: 40 } }, zoom)).toBe('above');
+      expect(
+        sideFor({ ...short, frame: { top: 20, height: 120 }, element: { top: 50, height: 40 } }, zoom),
+      ).toBe('below');
+    }
+  });
+
+  it('measures no room on the side the Frame clips, for an element taller than it or scrolled past its edge', () => {
+    const taller: Scene = { element: { top: 100, height: 400 }, frame: { top: 200, height: 200 }, bar: 'above', paneHeight: 800 };
+    const past: Scene = { element: { top: 240, height: 300 }, frame: { top: 200, height: 200 }, bar: 'above', paneHeight: 800 };
+    for (const zoom of ZOOMS) {
+      expect(sideFor(taller, zoom)).toBe('below');
+      expect(sideFor(past, zoom)).toBe('below');
+    }
+  });
+
+  it('falls to the pane rule for a Frame React Flow has not measured, without reading its edges', () => {
+    expect(
+      inlinePlacementFor({
+        top: 400,
+        bottom: 440,
+        paneHeight: 800,
+        frame: { top: 360, bottom: 1000, height: 0 },
+        chrome: { above: FRAME_CHROME_ABOVE, below: 0 },
+      }),
+    ).toBe('above');
   });
 });
 
@@ -155,8 +271,15 @@ describe('the anchor’s lock (ONL-2455)', () => {
 });
 
 describe('a whole node as the anchor', () => {
+  const size = { width: 400, height: 300 };
+
   it('grows upward by the chrome above it, in flow units at the camera’s zoom', () => {
-    expect(nodeAnchorRect({ width: 400, height: 300 }, 30, 0.5)).toEqual({ x: 0, y: -60, width: 400, height: 360 });
-    expect(nodeAnchorRect({ width: 400, height: 300 }, 0, 2)).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+    expect(nodeAnchorRect(size, { above: 30, below: 0 }, 0.5)).toEqual({ x: 0, y: -60, width: 400, height: 360 });
+    expect(nodeAnchorRect(size, { above: 0, below: 0 }, 2)).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+  });
+
+  it('grows downward instead when the bar is drawn below, leaving the node’s top where it is (ONL-3698)', () => {
+    expect(nodeAnchorRect(size, { above: 0, below: 30 }, 0.5)).toEqual({ x: 0, y: 0, width: 400, height: 360 });
+    expect(nodeAnchorRect(size, { above: 0, below: 30 }, 2)).toEqual({ x: 0, y: 0, width: 400, height: 315 });
   });
 });

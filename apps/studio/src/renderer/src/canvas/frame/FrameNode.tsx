@@ -54,7 +54,7 @@ import {
 } from './geometry.js';
 import { barFitsBelowNote, clearanceAbove, frameBarPhase, frameChromeBar, frameChromeLayout, plantedPositions } from './bar.js';
 import { InlineElementChat } from '../InlineElementChat.jsx';
-import { anchorFlowBox, nodeAnchorRect, type InlineChatRecord } from '../inlinePlacement.js';
+import { anchorFlowBox, nodeAnchorRect, type ChromeSide, type InlineChatRecord } from '../inlinePlacement.js';
 import { useInlineChatPresence } from '../useInlineChatPresence.js';
 import { expandInlineChat, releaseFieldFocus, shownRecord } from '../useInlineElementChat.js';
 import { FrameToolbar } from './FrameToolbar.jsx';
@@ -148,6 +148,7 @@ export function FrameNode({
   });
   const barBelow = barPhase === 'below';
   const barAbove = barPhase === 'shown' || barBelow ? chromeAbove : 0;
+  const barSide: ChromeSide = barAbove === 0 ? 'none' : barBelow ? 'below' : 'above';
   const hasHeldElement = useCanvasStore((state) =>
     state.elementSelections.some((selection) => selection.frameNodeId === id),
   );
@@ -180,11 +181,11 @@ export function FrameNode({
       isNodeChat
         ? nodeAnchorRect(
             { width: width ?? 0, height: height ?? 0 },
-            barAbove,
+            { above: barSide === 'above' ? barAbove : 0, below: barSide === 'below' ? barAbove : 0 },
             zoom,
           )
         : undefined,
-    [isNodeChat, width, height, barAbove, zoom],
+    [isNodeChat, width, height, barSide, barAbove, zoom],
   );
   const inlinePresence = useInlineChatPresence(inlineChat, nodeRect ?? elementAnchorRect);
   // A boolean, so a pan tick that does not cross the line ends at the store's equality check.
@@ -713,7 +714,7 @@ export function FrameNode({
               guestZoom: inlinePresence.record.anchor === 'node' ? 1 : readGuestZoom(webviewRef.current),
               origin: { x: positionAbsoluteX, y: positionAbsoluteY },
             })}
-            frame={{ x: positionAbsoluteX, width: width ?? 0 }}
+            frame={{ x: positionAbsoluteX, width: width ?? 0, top: positionAbsoluteY, height: height ?? 0, bar: barSide }}
           />
         </ViewportPortal>
       ) : null}
