@@ -241,6 +241,7 @@ function projectCardStory(id: string, note: string | undefined, props: Partial<P
 
 export const GIT_GALLERY: Gallery = {
   id: 'git',
+  cover: 'git-gallery-project-card-ready-to-merge',
   title: 'Git status',
   subtitle: 'ONL-2172 · pill and card, on fixture props',
   categories: CATEGORIES,

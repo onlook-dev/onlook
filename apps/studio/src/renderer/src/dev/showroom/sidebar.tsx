@@ -513,19 +513,15 @@ const DESIGNS: Category = {
       id: 'sidebar-sections-open',
       title: 'A Section and what it holds',
       note: 'the caret sits left of the Section glyph, children indent under it in Canvas reading order — top to bottom, then left to right — and the nested Section carries its own caret. Only the object no Section holds can be dragged to reorder',
-      render: (context) =>
-        context?.isIsolated
-          ? <GroupedDesigns closedSectionIds={OPEN_GROUPS} />
-          : <Text size="sm" color="secondary">Open this state from the sidebar.</Text>,
+      isAlone: true,
+      render: () => <GroupedDesigns closedSectionIds={OPEN_GROUPS} />,
     },
     {
       id: 'sidebar-sections-closed',
       title: 'A Section put away',
       note: 'the caret turns and the Section keeps its own row; everything it holds, the nested Section included, is hidden',
-      render: (context) =>
-        context?.isIsolated
-          ? <GroupedDesigns closedSectionIds={CLOSED_GROUPS} />
-          : <Text size="sm" color="secondary">Open this state from the sidebar.</Text>,
+      isAlone: true,
+      render: () => <GroupedDesigns closedSectionIds={CLOSED_GROUPS} />,
     },
     {
       id: 'sidebar-working-sweep',
@@ -741,14 +737,15 @@ const FOOT: Category = {
       id,
       title,
       note,
-      render: (context?: { isIsolated?: boolean }) =>
-        context?.isIsolated ? panel : <Text size="sm" color="secondary">Open this state from the sidebar.</Text>,
+      isAlone: true,
+      render: () => panel,
     })),
   ],
 };
 
 export const SIDEBAR_GALLERY: Gallery = {
   id: 'sidebar',
+  cover: 'sidebar-designs-kinds',
   title: 'Sidebar',
   subtitle:
     'The panel’s two sections — the pages of a project, and the designs on the page you are reading.',

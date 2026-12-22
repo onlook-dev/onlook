@@ -9,7 +9,7 @@ import type { AssembledPrompt, PromptSubmitResult } from './submitPrompt.js';
 const file: ChatFileRef = { kind: 'file', id: 'file-1', mediaType: 'text/plain', name: 'notes.txt', originalSize: 5 };
 const skill: SkillAttachment = { kind: 'skill', name: 'design', description: 'Design', agent: 'claude', path: '/skills/design/SKILL.md' };
 const element = (id: string): ElementEvidence => ({ kind: 'element', id, tag: 'h1', domPath: 'h1', outerHtmlSnippet: '<h1/>', textContent: '', classes: [], frameUrl: 'http://localhost:3000/' });
-const submitted = (patch: Partial<AssembledPrompt> = {}): AssembledPrompt => ({ text: 'sent', attachments: [], context: '', images: [], evidence: [], ...patch });
+const submitted = (patch: Partial<AssembledPrompt> = {}): AssembledPrompt => ({ text: 'sent', attachments: [], context: '', images: [], evidence: [], objectIds: [], ...patch });
 
 /** A session with every commit it made and everything it did outside itself, in order. */
 function open(): { chat: ChatSession; commits: ChatSessionState[]; now: () => ChatSessionState; did: string[] } {
@@ -36,6 +36,7 @@ function sending(did: string[], submit: SendSurfaces['submit'], patch: Partial<S
       setPicking: (isPicking) => { did.push(`canvas.setPicking ${String(isPicking)}`); },
       closeInlineChat: (evidence) => { did.push(`canvas.closeInlineChat ${evidence.map((item) => item.id).join()}`); },
       removeElement: (id) => { did.push(`canvas.removeElement ${id}`); },
+      deselectObjects: (ids) => { did.push(`canvas.deselectObjects ${ids.join()}`); },
     },
     ...patch,
   };
@@ -125,7 +126,7 @@ describe('send', () => {
     chat.edit('Going out', edits([]));
     await chat.send('Going out', sending(did, async (request) => {
       did.push(`submit ${JSON.stringify([request.text, request.images?.length, request.skills?.length, request.answersQuestion])}`);
-      return { outcome: 'accepted', held: false, submitted: submitted({ images: [file], skills: [skill], evidence: [element('el-1')] }) };
+      return { outcome: 'accepted', held: false, submitted: submitted({ images: [file], skills: [skill], evidence: [element('el-1')], objectIds: ['frame-a'] }) };
     }), () => { did.push('submitting'); });
     expect(now()).toMatchObject({ composerValue: '', sendRejected: false });
     expect(did).toEqual([
@@ -140,8 +141,24 @@ describe('send', () => {
       'skill.setSelected undefined',
       'recall.setArtifacts',
       'canvas.removeElement el-1',
+      'canvas.deselectObjects frame-a',
       'attachments.dismissFailure',
     ]);
+  });
+
+  test('releases only the objects its own snapshot carried (ONL-3617)', async () => {
+    const { chat, did } = open();
+    const answer = deferred<PromptSubmitResult>();
+    const sent = chat.send('Going out', sending(did, () => answer.promise));
+    answer.settle({ outcome: 'accepted', held: false, submitted: submitted({ objectIds: ['frame-a'] }) });
+    await sent;
+    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual(['canvas.deselectObjects frame-a']);
+  });
+
+  test('a rejected send releases no object, so the draft can go again (ONL-3617)', async () => {
+    const { chat, did } = open();
+    await chat.send('Keep', sending(did, async () => ({ outcome: 'rejected' })));
+    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual([]);
   });
 
   test('holds the composer button after an accepted send, and a steer holds it afresh', async () => {
@@ -206,12 +223,31 @@ describe('send', () => {
 
   test('a held send keeps its picks until the waiting prompt leaves; the next delivered send takes them too', async () => {
     const { chat, did } = open();
-    await chat.send('a', sending(did, async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')] }) })));
+    await chat.send('a', sending(did, async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')], objectIds: ['frame-a'] }) })));
     expect(did.filter((line) => line.startsWith('canvas.removeElement'))).toEqual([]);
-    await chat.send('b', sending(did, async () => ({ outcome: 'accepted', held: false, submitted: submitted({ evidence: [element('now-1')] }) })));
+    // The live selection is the only thing that can rebuild a waiting prompt's frame context (ONL-2294).
+    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual([]);
+    await chat.send('b', sending(did, async () => ({ outcome: 'accepted', held: false, submitted: submitted({ evidence: [element('now-1')], objectIds: ['frame-b'] }) })));
     expect(did.filter((line) => line.startsWith('canvas.removeElement'))).toEqual(['canvas.removeElement held-1', 'canvas.removeElement now-1']);
+    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual(['canvas.deselectObjects frame-a', 'canvas.deselectObjects frame-b']);
     const dropped: string[] = [];
-    chat.dropHeldPicks((id) => dropped.push(id));
+    chat.dropHeldPicks((id) => dropped.push(id), (ids) => dropped.push(...ids));
+    expect(dropped).toEqual([]);
+  });
+
+  test('a held prompt the pen delivers itself releases the objects it carried (ONL-3617)', async () => {
+    const { chat, did } = open();
+    await chat.send('a', sending(did, async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')], objectIds: ['frame-a'] }) })));
+    expect(did.filter((line) => line.startsWith('canvas.deselectObjects'))).toEqual([]);
+
+    // Main's pen sends the held prompt on its own, so this is the only route that can release what it carried.
+    const dropped: string[] = [];
+    chat.dropHeldPicks((id) => dropped.push(`element ${id}`), (ids) => dropped.push(...ids.map((id) => `object ${id}`)));
+    expect(dropped).toEqual(['element held-1', 'object frame-a']);
+
+    // Once: a second exit has nothing left to release.
+    dropped.length = 0;
+    chat.dropHeldPicks((id) => dropped.push(`element ${id}`), (ids) => dropped.push(...ids.map((id) => `object ${id}`)));
     expect(dropped).toEqual([]);
   });
 });
@@ -509,19 +545,19 @@ describe('pen return', () => {
 
   test('a take that answers with nothing writes nothing, forgets the receipt, and puts the held picks back', async () => {
     const { chat, commits, did } = open();
-    await chat.send('a', sending([], async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')] }) })));
+    await chat.send('a', sending([], async () => ({ outcome: 'accepted', held: true, submitted: submitted({ evidence: [element('held-1')], objectIds: ['frame-a'] }) })));
     commits.length = 0;
     const taken: number[] = [];
     answers(async () => ({ accepted: false }));
     chat.returnPen(ready, (penId) => { taken.push(penId); chat.takePen(penId, 'pen', taking(did)); });
     // Forgotten for the round trip: the composer owns the picks from the take on.
     const during: string[] = [];
-    chat.dropHeldPicks((id) => during.push(id));
+    chat.dropHeldPicks((id) => during.push(id), (ids) => during.push(...ids));
     await settle();
     chat.returnPen(ready, (penId) => { taken.push(penId); });
     const after: string[] = [];
-    chat.dropHeldPicks((id) => after.push(id));
-    expect({ taken, during, after, did, commits }).toEqual({ taken: [3, 3], during: [], after: ['held-1'], did: [], commits: [] });
+    chat.dropHeldPicks((id) => after.push(id), (ids) => after.push(...ids));
+    expect({ taken, during, after, did, commits }).toEqual({ taken: [3, 3], during: [], after: ['held-1', 'frame-a'], did: [], commits: [] });
   });
 
   test('a take that lands is the writer of the text: a send answered afterwards does not clear it', async () => {

@@ -254,7 +254,7 @@ function ProjectTrust({ state }: { state: string }): React.JSX.Element {
 }
 
 export const CONNECTORS_GALLERY: Gallery = {
-  id: 'connectors', title: 'Connectors', categories: [
+  id: 'connectors', cover: 'connectors-calls-expanded', title: 'Connectors', categories: [
     { id: 'project', title: 'Project tools', stories: ['off', 'off-open', 'reviewed-off', 'changed', 'changed-open', 'hover', 'focus', 'definition-focus', 'connected', 'connected-open', 'details-focus', 'details-hover', 'starting', 'failed', 'node-required', 'command-not-found', 'batch-arguments', 'sync-failed', 'sync-hover', 'sync-focus', 'needs-sign-in', 'unsupported', 'codex', 'codex-starting', 'codex-connected', 'codex-unsupported', 'long', 'long-end', 'narrow-long-name', 'narrow-long-name-connected', 'url', 'url-long', 'sse', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
     { id: 'trust', title: 'Trust project tools', stories: ['first', 'one', 'long', 'long-name', 'changed', 'trusting', 'failed', 'not-trusted', 'not-trusted-hover', 'not-trusted-focus'].map((state) => ({ id: `connectors-trust-${state}`, title: state, wide: !state.startsWith('not-trusted'), render: () => <ProjectTrust state={state} /> })) },
     { id: 'calls', title: 'Connector calls', stories: ['default', 'focus', 'expanded', 'auth', 'auth-expanded'].map((state) => ({ id: `connectors-calls-${state}`, title: state, render: () => <ConnectorCalls state={state} /> })) },

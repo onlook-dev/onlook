@@ -343,11 +343,11 @@ export interface CanvasState
   /** The caller reports what the user did: a plain pick replaces, `gather` toggles membership. */
   selectFrame: (id: string, gather: boolean, options?: { reveal: true }) => void;
   deselectFrames: () => void;
+  /** Drops exactly these from the selection and leaves the rest; an id no longer selected changes nothing (ONL-3617). */
+  deselectObjects: (ids: readonly CanvasNodeId[]) => void;
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
-  /** `false` is the frame-gone outcome the caller surfaces; nothing moves. */
-  /** `reveal` zooms out, never in, until the whole node is on screen. */
-  /** The view alone: an arrival must not take over the selection (ONL-3693). */
+  /** The view alone, never the selection (ONL-3693): `false` is the frame-gone outcome the caller surfaces and nothing moves, and `reveal` zooms out, never in, until the whole node is on screen. */
   flyToFrame: (id: string, reveal?: boolean) => boolean;
   /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
   goToNode: (id: CanvasNodeId) => boolean;
@@ -874,6 +874,15 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
 
   deselectFrames: () => {
     set((state) => recomposed(composable(state, { selectedNodeIds: [] }), state.nodes));
+  },
+
+  deselectObjects: (ids) => {
+    set((state) => {
+      const dropped = new Set(ids);
+      const selectedNodeIds = state.selectedNodeIds.filter((id) => !dropped.has(id));
+      if (selectedNodeIds.length === state.selectedNodeIds.length) return state;
+      return recomposed(composable(state, { selectedNodeIds }), state.nodes);
+    });
   },
 
   hoverNode: (id) => {

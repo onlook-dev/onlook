@@ -6,10 +6,13 @@ export function shouldClearComposerText(
   return submittedRevision === currentRevision;
 }
 
+/** What an accepted send does with the canvas picks it carried: its element picks and its selected objects together. */
+export type PickSettlement = 'release' | 'hold';
+
 /**
- * A held prompt keeps the elements it was about: a take restores only its images, so the live
+ * A held prompt keeps the picks it was about: a take restores only its images, so the live
  * selection is the only thing that can rebuild its element and frame context (ONL-2294).
  */
-export function shouldClearElementPicks(held: boolean): boolean {
-  return !held;
+export function pickSettlement(held: boolean): PickSettlement {
+  return held ? 'hold' : 'release';
 }

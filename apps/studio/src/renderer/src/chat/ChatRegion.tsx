@@ -212,6 +212,7 @@ export function ChatRegion(): React.JSX.Element {
   const selectChatCanvas = useMemo(() => createChatCanvasSelector(t, artifactTitles), [artifactTitles]);
   const chatCanvas = useCanvasStore(selectChatCanvas);
   const selectFrame = useCanvasStore((state) => state.selectFrame);
+  const deselectObjects = useCanvasStore((state) => state.deselectObjects);
   // The gather-toggle on a selected member deselects it. Stable, or the composer's slot memo recomputes on every render.
   const deselectFrame = useCallback((id: string) => selectFrame(id, true), [selectFrame]);
   const workspacePath = workspace?.workspacePath;
@@ -442,7 +443,7 @@ export function ChatRegion(): React.JSX.Element {
 
   // The picks a waiting prompt carried: kept while it waits so a take can rebuild its context from
   // the live selection, and dropped the moment it leaves by any other route (ONL-2294).
-  const dropHeldPicks = useCallback((): void => model.dropHeldPicks(removeElementSelection), [model, removeElementSelection]);
+  const dropHeldPicks = useCallback((): void => model.dropHeldPicks(removeElementSelection, deselectObjects), [model, removeElementSelection, deselectObjects]);
   const isPenWaiting = session.state.pen !== undefined;
   useEffect(() => {
     if (!isPenWaiting) dropHeldPicks();
@@ -1341,7 +1342,7 @@ export function ChatRegion(): React.JSX.Element {
             attachments,
             recall,
             submit: submitChat,
-            canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection },
+            canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection, deselectObjects },
           }, onSubmitting),
           isEscapeClaimed: isPicking || elementSelections.length > 0,
           isAgentSwitching: isAgentSwitching || isSendInFlight,

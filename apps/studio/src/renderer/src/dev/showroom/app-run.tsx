@@ -14,7 +14,7 @@ function Still({ notice, focus, hover, repair, disabled, error }: { notice: RunN
 }
 
 export const APP_RUN_GALLERY: Gallery = {
-  id: 'app-run', title: 'App controls',
+  id: 'app-run', cover: 'recovery-cover-page-failed', title: 'App controls',
   categories: [{ id: 'notices', title: 'Project Chat feedback', stories: [
     ...notices.map((notice) => ({ id: notice, title: notice, render: () => <Still notice={notice} /> })),
     { id: 'hover', title: 'Dismiss hovered', render: () => <Still notice="start-waiting" hover /> },

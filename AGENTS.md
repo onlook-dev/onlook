@@ -41,6 +41,7 @@ Run from the repo root. Bun is the package manager and script runner, Turborepo 
 | `bun run test:e2e` | Builds, then runs the Playwright suite against the built Electron app. A bare `playwright test` tests the last build, not your change. |
 | `bun run test:sdk` | Tests against the real model. They spend tokens, so run them only on purpose. |
 | `bun run showroom <name>` | One renderer component on scratch state (`--list` names them). |
+| `bun run impact try <property> <value>` | Which showroom samples a custom property's new value changes, as a JSON report and a sheet of before and after pairs. `save <name>` and `against <name>` compare two states of the tree the same way. `find <name> <text>` searches the saved samples by the words they show. It runs headless, so `save <name> --only <gallery>` is how an agent looks at a component without opening a window. |
 | `bun run translate` | Translates new or changed English strings into every language with a guide in `packages/i18n/src/translate/` (`shared.md` goes with each), and prints what the run cost. `--dry-run` lists what would be sent and costs nothing; `--locale`, `--redo <key\|prefix.*>` and `--accept` are in `--help`. It spends tokens and needs `ANTHROPIC_API_KEY`. A PR doesn't wait on it: write the translations by hand (Other languages, below). |
 | `bun run build:dmg` | Builds macOS installers with `scripts/cut-dmg.ts`. |
 

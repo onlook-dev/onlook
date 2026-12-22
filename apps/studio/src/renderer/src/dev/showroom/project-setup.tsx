@@ -204,6 +204,7 @@ export const PROJECT_SETUP_GALLERY: Gallery = {
     stories: [{
       id: `project-setup-${state.id}`, title: state.id,
       ...(state.note === undefined ? {} : { note: state.note }),
+      isOpenedAlone: FOCUS_TARGET[state.id] !== undefined,
       render: () => <SectionStill {...state} />,
     }],
   })),

@@ -137,6 +137,13 @@ describe('assemblePrompt', () => {
     const assembled = assemblePrompt({ text: 'hi', context: 'hidden', images: [], elementSelections: [], frames: NO_FRAMES });
     expect(assembled?.context).toBe('hidden');
   });
+
+  it('names the objects whose chips and identity went out, so the caller releases exactly those (ONL-3617)', () => {
+    expect(assemblePrompt({ text: 'hi', images: [], elementSelections: [], frames: frames(['n1', 'n2']) })?.objectIds).toEqual(['n1', 'n2']);
+    // A selected id the document no longer holds chipped nothing and named nothing, so it is not this send's to release.
+    expect(assemblePrompt({ text: 'hi', images: [], elementSelections: [], frames: frames(['n1', 'gone']) })?.objectIds).toEqual(['n1']);
+    expect(assemblePrompt({ text: 'hi', images: [], elementSelections: [], frames: NO_FRAMES })?.objectIds).toEqual([]);
+  });
 });
 
 describe('submitPrompt', () => {

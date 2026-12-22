@@ -272,6 +272,7 @@ const CATEGORIES: Category[] = [
 
 export const COLOR_GALLERY: Gallery = {
   id: 'color',
+  cover: 'color-background',
   title: 'Color',
   subtitle: 'Every custom property the running app resolves to a color: the app’s ramps, then Astryx’s semantic tokens, each with its sRGB fallback and whether it points at another token.',
   categories: CATEGORIES,
