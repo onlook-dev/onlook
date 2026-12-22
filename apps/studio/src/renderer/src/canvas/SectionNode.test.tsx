@@ -1,5 +1,3 @@
-// The ground is no longer the node's to draw: `SectionGrounds` paints it under every design, which is what lets the name rank over them (ONL-3675).
-
 import { takeComplaints } from '../testing/dom.js';
 import { afterEach, beforeEach, expect, it } from 'bun:test';
 import { act } from 'react';
@@ -16,8 +14,8 @@ const doc: CanvasDoc = {
   schemaVersion: 1, docId: 'sections', revision: 0,
   pages: { page: { id: 'page', name: 'Explorations', order: 0 } },
   nodes: {
-    [WIDE]: { id: WIDE, kind: 'section', pageId: 'page', name: 'Phone', x: 0, y: 0, width: 900, height: 800, order: 0, content: {} },
-    [TILE]: { id: TILE, kind: 'section', pageId: 'page', name: 'Phone — light', x: 0, y: 900, width: 60, height: 40, order: 1, content: {} },
+    [WIDE]: { id: WIDE, kind: 'section', pageId: 'page', name: 'Checkout', x: 0, y: 0, width: 900, height: 800, order: 0, content: {} },
+    [TILE]: { id: TILE, kind: 'section', pageId: 'page', name: 'Order summary', x: 0, y: 900, width: 60, height: 40, order: 1, content: {} },
   },
 };
 
@@ -35,6 +33,7 @@ function Surface({ id }: { id: string }): React.JSX.Element {
 }
 
 async function mount(id: string, zoom = 1): Promise<HTMLElement> {
+  if (root) { const held = root; root = null; await act(async () => { held.unmount(); }); }
   useCanvasStore.getState().replaceDoc(doc);
   root = createRoot(container);
   await act(async () => { root!.render(<ReactFlowProvider><Surface id={id} /></ReactFlowProvider>); });
@@ -63,8 +62,6 @@ it('draws no ground of its own, so nothing in the node can cover a design', asyn
 
 it('keeps the name on a readable line once the Section is smaller than it on screen', async () => {
   expect((await mount(WIDE)).querySelector<HTMLElement>('.canvas-section-title')!.style.width).toBe('900px');
-  await act(async () => { root!.unmount(); });
-  root = null;
   expect((await mount(WIDE, 0.08)).querySelector<HTMLElement>('.canvas-section-title')!.style.width).toBe('120px');
 });
 
@@ -73,4 +70,20 @@ it('takes a press on the name alone, never on the empty band beside it', async (
   const band = node.querySelector<HTMLElement>('.canvas-section-title')!;
   expect(band.style.pointerEvents).toBe('none');
   expect(band.querySelector<HTMLElement>('[data-testid="canvas-section-name"]')!.style.pointerEvents).toBe('auto');
+});
+
+it('keeps the rename field pressable inside the band that takes no press', async () => {
+  const node = await mount(WIDE);
+  await act(async () => { node.querySelector<HTMLElement>('[data-testid="canvas-section-name"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  const band = node.querySelector<HTMLElement>('.canvas-section-title')!;
+  expect(band.style.pointerEvents).toBe('none');
+  expect(band.querySelector<HTMLElement>('.nodrag.nopan')!.style.pointerEvents).toBe('auto');
+});
+
+it('backs the name once its line reaches past the Section, and leaves it bare while it does not', async () => {
+  const name = async (zoom: number) => (await mount(WIDE, zoom)).querySelector<HTMLElement>('[data-testid="canvas-section-name"]')!;
+  expect((await name(1)).style.background).toBe('transparent');
+  const backed = await name(0.08);
+  expect(backed.style.background).toBe('var(--color-background-gray)');
+  expect(backed.style.boxShadow).toContain('var(--color-background-gray)');
 });

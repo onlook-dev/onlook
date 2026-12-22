@@ -53,6 +53,11 @@ export function sectionNameWidth(sectionWidth: number, zoom: number): number {
   return Math.max(NAME_MIN_WIDTH, sectionWidth * zoom);
 }
 
+/** Whether the floor holds the line wider than the Section is on screen, so the name reads over whatever sits beside it (ONL-3675). */
+export function isSectionNameOverhanging(sectionWidth: number, zoom: number): boolean {
+  return sectionWidth * zoom < NAME_MIN_WIDTH;
+}
+
 /** Reserve the tallest bar so wrapping a name cannot move the title. */
 export function sectionTitleLift(insets: ReturnType<typeof sectionDesignInsets>, zoom: number): number {
   const { frame, sample } = zoom >= CHROME_MIN_ZOOM ? insets.all : insets.held;

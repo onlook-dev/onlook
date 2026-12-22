@@ -871,7 +871,7 @@ export function Canvas({
         data-space-panning={isSpacePanning ? 'true' : undefined}
       >
         {/* No `<Background>`: it paints its own full-bleed fill over the container (ONL-1814). */}
-        <SectionGrounds />
+        {hasSections && <SectionGrounds />}
         <SnapGuides />
         <NodeMeasure />
         <DuplicateDragPreviews />

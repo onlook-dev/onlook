@@ -10,7 +10,8 @@ import { canvasNodeLabelText } from '../nodeLabel.js';
 import type { SectionFlowNode } from './model.js';
 import { frameRingScale } from './frame/geometry.js';
 import { plantedPositions } from './frame/bar.js';
-import { SECTION_TITLE_GAP, sectionDesignInsets, sectionNameWidth, sectionTitleLift } from './sectionTitle.js';
+import { SECTION_TITLE_GAP, isSectionNameOverhanging, sectionDesignInsets, sectionNameWidth, sectionTitleLift } from './sectionTitle.js';
+import { SECTION_FILL } from './SectionGrounds.jsx';
 import { isLoneSelectedNode, useCanvasStore } from './store.js';
 import './canvas.css';
 
@@ -31,6 +32,7 @@ export function SectionNode({ id, data, selected }: NodeProps<SectionFlowNode>):
   const drawnHeight = useCanvasStore((state) => state.gesture[id]?.height ?? state.doc?.nodes[id]?.height);
   const [isRenaming, setIsRenaming] = useState(false);
   const [shownName, setPendingName] = usePendingName(data.name);
+  const overhangs = isSectionNameOverhanging(drawnWidth ?? 0, zoom);
   const name = canvasNodeLabelText({ kind: 'section', name: shownName.trim() }, t);
   return (
     <CanvasNodeMenu nodeId={id} readZoom={() => zoom}>
@@ -50,7 +52,11 @@ export function SectionNode({ id, data, selected }: NodeProps<SectionFlowNode>):
           </div> : <button type="button" className="canvas-section-name" data-testid="canvas-section-name"
             onDoubleClick={() => setIsRenaming(true)}
             onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); setIsRenaming(true); } }}
-            style={{ display: 'inline-block', border: 0, padding: 0, margin: 0, background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'grab', pointerEvents: 'auto', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            style={{ display: 'inline-block', border: 0, padding: 0, margin: 0, color: 'inherit', font: 'inherit', cursor: 'grab', pointerEvents: 'auto', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              /* The plate reaches past the Section's own edge with the line, so the name reads over the designs it then crosses; the spread pads it without moving the text (ONL-3675). */
+              background: overhangs ? SECTION_FILL : 'transparent',
+              boxShadow: overhangs ? `0 0 0 3px ${SECTION_FILL}` : undefined,
+              borderRadius: overhangs ? 2 : undefined }}>
             {name}
           </button>}
         </div>
