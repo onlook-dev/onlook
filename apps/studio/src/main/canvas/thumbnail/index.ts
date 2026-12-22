@@ -476,6 +476,11 @@ export function thumbnailCaptureEvent(outcome: ThumbnailOutcome): TelemetryEvent
   };
 }
 
+/** Every write changes what a card draws, and an open Projects Screen is told by nothing else (ONL-3770). */
+export function announceThumbnailWritten(): void {
+  broadcastWorkspacesChanged();
+}
+
 let service: ThumbnailService | undefined;
 
 // Injected: the canvas host imports this module, so reaching back for its snapshot closes a cycle.
@@ -524,10 +529,7 @@ export function thumbnailService(): ThumbnailService {
       return renderThumbnailText(placements, deadline, wanted);
     },
     write: writeThumbnail,
-    // A cooldown write repaints a hidden grid; the next list derives its reference anyway (ONL-2471).
-    notifyWritten: (notice) => {
-      if (notice.trigger === 'leave') broadcastWorkspacesChanged();
-    },
+    notifyWritten: announceThumbnailWritten,
   });
   // Registered with the service, not on every lookup: both doors call this accessor on every edit.
   built.onOutcome((outcome) => capture('canvas_thumbnail_captured', thumbnailCaptureEvent(outcome)));

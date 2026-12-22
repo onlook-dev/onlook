@@ -3,9 +3,12 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import type { BrowserNode, CanvasDoc, CanvasNode, ImageNode, TextNode } from '@studio/events';
-import { CANVAS_TEXT_WRAP_WIDTH } from '@studio/events';
-import type { NativeImage } from 'electron';
+import { CANVAS_TEXT_WRAP_WIDTH, IPC_EMIT } from '@studio/events';
+import type { NativeImage, WebContents } from 'electron';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../../log/index.js';
+import { setRendererSource } from '../../tabs/broadcast.js';
+import { everyRenderer } from '../../window/host.js';
+import { resetWorkspaceCache } from '../../workspace/store.js';
 import type { GuestImageResult } from '../cdp.js';
 import { emptyCanvasDoc } from '../document.js';
 import { captureFrameForThumbnail } from '../gate.js';
@@ -17,6 +20,7 @@ import {
   THUMBNAIL_FAILURE_ATTEMPTS,
   THUMBNAIL_FRAME_CAP,
   THUMBNAIL_RUN_BUDGET_MS,
+  announceThumbnailWritten,
   createThumbnailService,
   drawableNodes,
   type ThumbnailCaptureInput,
@@ -179,6 +183,7 @@ function rig(
     ops?: Partial<ThumbImageOps<number>>;
     write?: (docId: string, png: Buffer) => { ok: true; mtimeMs: number } | { ok: false; reason: 'too-large' };
     snapshot?: (worktreePath: string) => Promise<{ doc: CanvasDoc | null; currentPageId?: string }>;
+    notify?: (notice: ThumbnailWriteNotice) => void;
   } = {},
 ): Rig {
   const docs = new Map<string, CanvasDoc | null>(Object.entries(options.docs ?? {}));
@@ -244,7 +249,10 @@ function rig(
         mtime += 1;
         return { ok: true as const, mtimeMs: mtime };
       }),
-    notifyWritten: (notice) => notices.push(notice),
+    notifyWritten: (notice) => {
+      notices.push(notice);
+      options.notify?.(notice);
+    },
   });
 
   return {
@@ -739,7 +747,7 @@ describe('a leave that arrives while a run is already going', () => {
     await flush();
     await flush();
 
-    // One write, and the leave is what it answers: a 'cooldown' notice would never reach the grid.
+    // One write, and the leave waiting on it is what the notice answers; the outcome keeps what started it.
     expect(it.writes).toHaveLength(1);
     expect(it.notices.map((notice) => notice.trigger)).toEqual(['leave']);
     expect(it.clock.armed()).toBe(0);
@@ -1349,6 +1357,60 @@ describe('what leaves the service', () => {
     await it.service.captureIfDirtyNow('doc-1');
 
     expect(it.notices).toHaveLength(0);
+  });
+});
+
+describe('what a write tells a Projects Screen that is already open (ONL-3770)', () => {
+  afterEach(() => {
+    setRendererSource(everyRenderer);
+    restoreWorkspaceRoot();
+  });
+
+  interface Grid {
+    received: string[];
+    isDestroyed: () => boolean;
+    send: (channel: string) => void;
+  }
+
+  function openGrid(name: string): Grid {
+    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: `thumb-announce-${name}` });
+    resetWorkspaceCache();
+    const received: string[] = [];
+    const grid: Grid = { received, isDestroyed: () => false, send: (channel) => received.push(channel) };
+    setRendererSource(() => [grid] as unknown as WebContents[]);
+    return grid;
+  }
+
+  it('refreshes the list on a cooldown write, which is the only write a tab closed beside others leaves behind', async () => {
+    const grid = openGrid('cooldown');
+    const it = rig({ docs: { 'doc-1': threeFrames('doc-1') }, notify: announceThumbnailWritten });
+
+    it.service.markDirty('doc-1');
+    await it.clock.advance(THUMBNAIL_COOLDOWN_MS);
+
+    expect(it.notices.map((notice) => notice.trigger)).toEqual(['cooldown']);
+    expect(grid.received).toEqual([IPC_EMIT.workspacesChanged]);
+  });
+
+  it('refreshes the list on a leave write too', async () => {
+    const grid = openGrid('leave');
+    const it = rig({ docs: { 'doc-1': threeFrames('doc-1') }, notify: announceThumbnailWritten });
+
+    it.service.markDirty('doc-1');
+    await it.service.captureIfDirtyNow('doc-1');
+
+    expect(it.notices.map((notice) => notice.trigger)).toEqual(['leave']);
+    expect(grid.received).toEqual([IPC_EMIT.workspacesChanged]);
+  });
+
+  it('says nothing when a run writes nothing', async () => {
+    const grid = openGrid('no-write');
+    const it = rig({ docs: { 'doc-1': docOf('doc-1') }, notify: announceThumbnailWritten });
+
+    it.service.markDirty('doc-1');
+    await it.service.captureIfDirtyNow('doc-1');
+
+    expect(grid.received).toEqual([]);
   });
 });
 
