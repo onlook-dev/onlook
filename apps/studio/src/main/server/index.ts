@@ -152,8 +152,11 @@ export interface ServerHost {
   press(intent: RunIntent, worktree?: string): void;
   /** Spawns Studio's starter and reports its port, with the book reading `starterSpawning` until the report lands. Spawns nothing while the person's Stop holds. */
   startStarter(worktreePath: string, port?: number): Promise<StarterStart>;
-  /** Not a chain step: a chained awaiter holds every later report behind the bound. */
-  awaitRunning(worktreePath: string, port: number, boundMs: number): Promise<AwaitRunningOutcome>;
+  /**
+   * Not a chain step: a chained awaiter holds every later report behind the bound.
+   * `folder` names the entry `report` seated, so an older claim on the port from another folder cannot answer for it (ONL-3720).
+   */
+  awaitRunning(worktreePath: string, port: number, boundMs: number, folder?: string): Promise<AwaitRunningOutcome>;
   /** `open` is the view registry's set, never this host's registered set (ONL-2226). */
   stopStarterExcept(open: ReadonlySet<string>): void;
   retainStarter(worktreePath: string): () => void;
@@ -163,14 +166,23 @@ export interface ServerHost {
   dispose(): void;
 }
 
+/** `released` is the seat's last event: a torn-down seat measures nothing more, so a wait on it ends then (ONL-3720). */
+type SeatEvent = { kind: 'measured'; state: ServerState } | { kind: 'released' };
+
 interface Seat {
   monitor: ServerMonitor;
   /** Never `monitor.watch` directly: a stale `lastAnswer` labels a later silent port `stranger`. */
   watch: (port: number, workspaceTelemetry?: WorkspaceTelemetryProperties) => void;
-  observers: Set<(state: ServerState) => void>;
+  observers: Set<(event: SeatEvent) => void>;
 }
 
 type SeatsByEntry = Map<string, Seat>;
+
+/** The one claimant a readiness wait follows, and the phase it starts in (ONL-3720). */
+type RunningWait =
+  | { phase: 'confirmed' }
+  | { phase: 'watching'; seat: Seat }
+  | { phase: 'unwatched' };
 
 export function createServerHost(deps: ServerHostDeps): ServerHost {
   const probe = deps.probe ?? ((port: number) => probePort(port));
@@ -303,7 +315,11 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   }
 
   function teardownSlot(seats: SeatsByEntry): void {
-    for (const seat of seats.values()) seat.monitor.stop(false);
+    for (const seat of seats.values()) {
+      seat.monitor.stop(false);
+      for (const observer of [...seat.observers]) observer({ kind: 'released' });
+      seat.observers.clear();
+    }
     seats.clear();
   }
 
@@ -428,7 +444,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         }
         portFollow.observed(state);
         broadcastFor(worktreePath);
-        for (const observer of seat.observers) observer(state);
+        for (const observer of [...seat.observers]) observer({ kind: 'measured', state });
       },
       ...(deps.onFrameState === undefined ? {} : { onFrameState: (change) => {
         wasLive ||= change.state === 'live';
@@ -450,6 +466,25 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     seats.set(entry.id, seat);
     monitor.setVisible(sameProject(worktreePath, activeWorktree));
     return seat;
+  }
+
+  /** Named by folder, never by port: several folders of one project can claim a port, and only one of them is watching it (ONL-3720). */
+  function runningWait(worktreePath: string, port: number, folder?: string): RunningWait {
+    const seats = seatsFor(worktreePath);
+    const entry = folder === undefined
+      ? serverBookEntries(worktreePath).find((candidate) => candidate.ports.some((claim) => claim.port === port))
+      : entryForFolder(worktreePath, folder);
+    const seat = entry === undefined || seats === undefined ? undefined : seats.get(entry.id);
+    if (seat === undefined) return { phase: 'unwatched' };
+    const state = seat.monitor.state;
+    return state?.status === 'running' && state.port === port
+      ? { phase: 'confirmed' }
+      : { phase: 'watching', seat };
+  }
+
+  function settledRunningWait(port: number, outcome: AwaitRunningOutcome): AwaitRunningOutcome {
+    logger.info('readiness wait settled', { port, outcome });
+    return outcome;
   }
 
   function report(
@@ -759,29 +794,26 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       broadcastFor(worktree);
     },
 
-    awaitRunning(worktreePath, port, boundMs) {
-      const seats = seatsFor(worktreePath);
-      const entry = serverBookEntries(worktreePath).find((candidate) =>
-        candidate.ports.some((p) => p.port === port),
-      );
-      const seat = entry === undefined || seats === undefined ? undefined : seats.get(entry.id);
-      if (seat === undefined) {
-        return delay(boundMs).then(() => 'timed-out' as const);
-      }
-      if (seat.monitor.state?.status === 'running' && seat.monitor.state.port === port) {
-        return Promise.resolve('running');
-      }
+    awaitRunning(worktreePath, port, boundMs, folder) {
+      const wait = runningWait(worktreePath, port, folder);
+      logger.info('readiness wait opened', { port, phase: wait.phase, bound_ms: boundMs });
+      if (wait.phase === 'confirmed') return Promise.resolve(settledRunningWait(port, 'running'));
+      if (wait.phase === 'unwatched') return delay(boundMs).then(() => settledRunningWait(port, 'timed-out'));
+      const { seat } = wait;
       return new Promise<AwaitRunningOutcome>((resolve) => {
-        const observer = (state: ServerState): void => {
-          if (state.status === 'running' && state.port === port) {
-            seat.observers.delete(observer);
-            resolve('running');
-          }
+        let settled = false;
+        const observer = (event: SeatEvent): void => {
+          if (event.kind === 'released') settle('timed-out');
+          else if (event.state.status === 'running' && event.state.port === port) settle('running');
+        };
+        const settle = (outcome: AwaitRunningOutcome): void => {
+          if (settled) return;
+          settled = true;
+          seat.observers.delete(observer);
+          resolve(settledRunningWait(port, outcome));
         };
         seat.observers.add(observer);
-        void delay(boundMs).then(() => {
-          if (seat.observers.delete(observer)) resolve('timed-out');
-        });
+        void delay(boundMs).then(() => { settle('timed-out'); });
       });
     },
 

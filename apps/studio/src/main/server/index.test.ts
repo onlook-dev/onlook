@@ -1952,6 +1952,56 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
   });
 });
 
+describe('readiness waits on the folder that reported (ONL-3720)', () => {
+  function twoFolders(name: string, port: number): { world: World; machine: Machine; app: string } {
+    const world = makeWorld(name);
+    const app = join(world.worktree, 'app');
+    mkdirSync(app, { recursive: true });
+    const stale = createServerEntry(world.worktree, { folder: world.worktree, port, ownership: 'agent-started' });
+    recordPortMeasurement(world.worktree, stale.id, port, 'dead');
+    return { world, machine: { listeners: new Map() }, app };
+  }
+
+  it('confirms a subfolder server while an older claim on its port stays dead', async () => {
+    const { world, machine, app } = twoFolders('reported-folder', 4320);
+    const { host } = makeHost(world, machine);
+    await host.openProject(world.worktree);
+    machine.listeners.set(4320, { pid: 404, cwd: app });
+    await host.report(world.worktree, app, 4320);
+
+    expect(await host.awaitRunning(world.worktree, 4320, 1_000, app)).toBe('running');
+    host.dispose();
+  });
+
+  it('does not let another folder running on the same port confirm the reported one', async () => {
+    const { world, machine, app } = twoFolders('other-folder-running', 4321);
+    const { host } = makeHost(world, machine);
+    await host.openProject(world.worktree);
+    machine.listeners.set(4321, { pid: 405, cwd: world.worktree });
+    await host.report(world.worktree, world.worktree, 4321);
+    await waitFor(() => host.snapshotFor(world.worktree).entries.some((entry) => entry.status === 'running'), 'the root folder to verify');
+
+    expect(await host.awaitRunning(world.worktree, 4321, 1_000, app)).toBe('timed-out');
+    host.dispose();
+  });
+
+  it('ends a wait when the project closes instead of holding it to the bound', async () => {
+    const bound = 60_000;
+    const world = makeWorld('closed-mid-wait');
+    const machine: Machine = { listeners: new Map() };
+    const { host } = makeHost(world, machine, {
+      delay: (ms) => ms === bound ? new Promise<void>(() => undefined) : immediately(),
+    });
+    await host.openProject(world.worktree);
+    await host.report(world.worktree, world.worktree, 4322);
+    const waiting = host.awaitRunning(world.worktree, 4322, bound, world.worktree);
+    await host.closeWorkspace(world.worktree);
+
+    expect(await waiting).toBe('timed-out');
+    host.dispose();
+  });
+});
+
 describe('N projects measured concurrently (ONL-2204)', () => {
   it('matches a symlinked server workspace to registered native selection without probing again on focus', async () => {
     const world = makeWorld('symlink-selection');
