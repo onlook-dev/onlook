@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { TabNavigation } from './navigation.js';
+import type { Tab } from './tab.js';
+import { seatedTabs, testPreviewSurface } from './test-support.js';
 
 const LIVE = ['home', 'a', 'b'];
 
@@ -133,6 +135,88 @@ describe('the navigation history', () => {
     arrive(nav, -1, (tab) => nav.tabShown(tab, LIVE));
     nav.tabShown('home', LIVE);
     expect(nav.pageShown('home', 'p7')).toBeUndefined();
+  });
+});
+
+/** The composed host with one Project Tab per id, the first of them in front, and the band's own arrows. */
+function band(ids: readonly [string, ...string[]]) {
+  const tabs = new Map(ids.map((id) => [id, { id, workspacePath: `/p/${id}`, isWorking: false } as Tab]));
+  const host = seatedTabs({
+    tabs,
+    order: [...ids],
+    hasReachedProduct: () => true,
+    persistWindows: () => undefined,
+    expand: () => ({ height: 0 }),
+    pushOnScreen: () => undefined,
+    noteActiveProjectShown: () => undefined,
+    broadcastTabs: () => undefined,
+    warm: (tab: Tab) => tab,
+    present: () => undefined,
+    forgetWarm: () => undefined,
+    assign: () => undefined,
+    dropCover: () => undefined,
+  });
+  host.activate(ids[0]);
+  const openPreview = (sourceId: string): void => {
+    host.pieces.book.previews.set('preview', { id: 'preview', sourceId, key: 20, surface: testPreviewSurface('preview') });
+    host.activate('preview');
+  };
+  return { host, openPreview };
+}
+
+describe('the band\'s arrows while a Preview is in front (ONL-3777)', () => {
+  it('steps back to the Tab the Preview came forward over, and forward to the Preview again', () => {
+    const { host, openPreview } = band(['source']);
+    openPreview('source');
+    expect(host.state()).toMatchObject({ activeId: 'preview', canGoBack: true });
+    host.navigate(-1);
+    expect(host.state().activeId).toBe('source');
+    expect(host.state().previews).toEqual([{ id: 'preview', sourceId: 'source', name: 'Home' }]);
+    expect(host.state().canGoForward).toBe(true);
+    host.navigate(1);
+    expect(host.state().activeId).toBe('preview');
+  });
+
+  it('keeps the Preview\'s place through a status change, a reorder and the Preview\'s own reload', () => {
+    const { host, openPreview } = band(['source', 'other']);
+    openPreview('source');
+    host.noteStatus('/p/other', 'done');
+    host.reorder('other', 0);
+    host.actOnPreview('preview', { kind: 'reload' });
+    expect(host.state().canGoBack).toBe(true);
+    host.navigate(-1);
+    expect(host.state().activeId).toBe('source');
+  });
+
+  it('drops the Preview\'s place when it is torn off into its own window', () => {
+    const { host, openPreview } = band(['source']);
+    openPreview('source');
+    host.actOnPreview('preview', { kind: 'detach' });
+    expect(host.state().activeId).toBe('source');
+    expect(host.state()).not.toHaveProperty('canGoForward');
+    host.navigate(1);
+    expect(host.state().activeId).toBe('source');
+  });
+
+  it('drops the Preview\'s place when it closes', () => {
+    const { host, openPreview } = band(['source']);
+    openPreview('source');
+    host.actOnPreview('preview', { kind: 'close' });
+    expect(host.state()).not.toHaveProperty('canGoForward');
+    expect(host.state()).not.toHaveProperty('previews');
+  });
+
+  it('walks Tab, Preview, Tab when the designer left the Preview for a third Tab', () => {
+    const { host, openPreview } = band(['source', 'third']);
+    openPreview('source');
+    host.activate('third');
+    const walked: (string | undefined)[] = [host.state().activeId];
+    host.navigate(-1);
+    walked.push(host.state().activeId);
+    host.navigate(-1);
+    walked.push(host.state().activeId);
+    expect(walked).toEqual(['third', 'preview', 'source']);
+    expect(host.state()).not.toHaveProperty('canGoBack');
   });
 });
 

@@ -11,7 +11,7 @@ import { testSelection } from './selection.test-support.js';
 import { SlotBook } from './slot-book.js';
 import { TabStrip, type TabStripFacts } from './strip.js';
 import type { Tab } from './tab.js';
-import { seatedTabs } from './test-support.js';
+import { seatedTabs, testPreviewSurface } from './test-support.js';
 import type { TabViewPool } from './view-pool.js';
 
 function rig(facts: Partial<TabStripFacts> = {}) {
@@ -182,25 +182,6 @@ describe('telling the renderers', () => {
 
 const RECORDED = { showFolder: true, rails: { left: true, right: false } };
 
-function previewSurface(id: string): PreviewSurface {
-  let placement: PreviewSurface['placement'] = 'attached';
-  return {
-    senderId: 10,
-    pageId: 20,
-    get placement() { return placement; },
-    state: () => ({ id, revision: 0, name: 'Home', url: 'http://localhost:3000/', phase: 'ready', placement, canGoBack: false, canGoForward: false }),
-    show: () => undefined,
-    hide: () => undefined,
-    detach: () => { placement = 'detached'; },
-    attach: () => { placement = 'attached'; },
-    focus: () => undefined,
-    layout: () => undefined,
-    refreshRecovery: () => undefined,
-    act: () => undefined,
-    dispose: () => undefined,
-  };
-}
-
 /** The source Tab with its band settled, and the Preview it opened in front. */
 function previewing(seats: Record<string, unknown> = {}) {
   const source = { id: 'source', workspacePath: '/p/source', isWorking: false };
@@ -219,7 +200,7 @@ function previewing(seats: Record<string, unknown> = {}) {
     ...seats,
   });
   host.activeId = source.id;
-  host.pieces.book.previews.set('preview', { id: 'preview', sourceId: source.id, key: 20, surface: previewSurface('preview') });
+  host.pieces.book.previews.set('preview', { id: 'preview', sourceId: source.id, key: 20, surface: testPreviewSurface('preview') });
   host.activate('preview');
   return host;
 }
@@ -254,11 +235,17 @@ describe('the band while a Preview is in front (ONL-3777)', () => {
     host.handleAction({ tabId: 'preview', slot: 'folder' });
     expect(homeVisits).toBe(1);
   });
+
+  it('draws both arrows unavailable with nothing behind the Preview', () => {
+    const state: TabsState = previewing().state();
+    expect(state).not.toHaveProperty('canGoBack');
+    expect(state).not.toHaveProperty('canGoForward');
+  });
 });
 
 const PAGE_SHOT = { url: 'http://localhost:3000/', picture: 'data:image/png;base64,page' };
 
-function holdingPreview(surface: PreviewSurface = previewSurface('preview')) {
+function holdingPreview(surface: PreviewSurface = testPreviewSurface('preview')) {
   const rigged = rig();
   rigged.enter({ id: 'a', workspacePath: '/p/a', isWorking: false });
   rigged.book.previews.set('preview', { id: 'preview', sourceId: 'a', key: 20, surface });
@@ -284,7 +271,7 @@ describe('the card a hovered chip opens (ONL-3777)', () => {
   });
 
   it('is empty for a Preview whose navigation closed, without reaching its surface', () => {
-    const closed: PreviewSurface = { ...previewSurface('preview'), state: () => { throw new Error('Preview is closed'); } };
+    const closed: PreviewSurface = { ...testPreviewSurface('preview'), state: () => { throw new Error('Preview is closed'); } };
     expect(holdingPreview(closed).strip.previewOf('preview')).toEqual({});
   });
 

@@ -201,7 +201,7 @@ export class TabHost {
   navigate(delta: -1 | 1): void {
     const place = this.pieces.navigation.step(delta);
     if (place === undefined) return;
-    if (this.pieces.book.selectedId !== place.tabId) this.activate(place.tabId, 'click');
+    if (this.pieces.activation.selection?.id !== place.tabId) this.activate(place.tabId, 'click');
     const contents = this.pieces.book.contentsFor(place.tabId);
     if (place.pageId !== undefined && contents !== undefined) send(contents, IPC_EMIT.navGoToPage, { pageId: place.pageId });
     this.pieces.strip.broadcast();

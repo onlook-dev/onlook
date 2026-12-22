@@ -5,6 +5,7 @@ import { TabWindow } from './window.js';
 import { IPC_SEND } from '@studio/events';
 import type { WebContents } from 'electron';
 import { frameOwnerFor } from './frame-owner.js';
+import type { PreviewSurface } from './preview-state.js';
 
 export function reportPresented(contents: { ipc: { emit(channel: string, ...args: unknown[]): unknown } }): void {
   const event = fromMainFrame(contents);
@@ -30,6 +31,26 @@ export function seatShownTab(presentation: TabPieces['presentation'], id: string
   const { machine } = presentation as unknown as { machine: PresentationMachine };
   if (id !== undefined) machine.dispatch({ type: 'shown', tabId: id });
   else if (machine.shown !== undefined) machine.dispatch({ type: 'forgotten', tabId: machine.shown });
+}
+
+/** A Preview's surface with no page behind it, attached until something detaches it. */
+export function testPreviewSurface(id: string): PreviewSurface {
+  let placement: PreviewSurface['placement'] = 'attached';
+  return {
+    senderId: 10,
+    pageId: 20,
+    get placement() { return placement; },
+    state: () => ({ id, revision: 0, name: 'Home', url: 'http://localhost:3000/', phase: 'ready', placement, canGoBack: false, canGoForward: false }),
+    show: () => undefined,
+    hide: () => undefined,
+    detach: () => { placement = 'detached'; },
+    attach: () => { placement = 'attached'; },
+    focus: () => undefined,
+    layout: () => undefined,
+    refreshRecovery: () => undefined,
+    act: () => undefined,
+    dispose: () => undefined,
+  };
 }
 
 type Piece = keyof TabPieces | 'host' | 'seams';
@@ -61,6 +82,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
   followSettingsRequest: ['settingsRequest', 'follow'],
   confirmClose: ['seams'], retire: ['seams'],
   handleAction: ['host'], handleCommand: ['host'], revealSettings: ['host'], takeSettingsRequest: ['host'], armSpare: ['host'], beginQuit: ['host'],
+  navigate: ['host'], actOnPreview: ['host'],
 };
 
 /**

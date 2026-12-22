@@ -80,8 +80,8 @@ export class TabStrip {
       isHome,
       ...(chrome !== undefined && chrome.tabId === selectedId ? { chrome } : {}),
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
-      ...(selection?.kind !== 'preview' && this.facts.canGoBack() ? { canGoBack: true as const } : {}),
-      ...(selection?.kind !== 'preview' && this.facts.canGoForward() ? { canGoForward: true as const } : {}),
+      ...(this.facts.canGoBack() ? { canGoBack: true as const } : {}),
+      ...(this.facts.canGoForward() ? { canGoForward: true as const } : {}),
     };
     const state = selectedId === undefined ? base : { ...base, activeId: selectedId };
     return state;
