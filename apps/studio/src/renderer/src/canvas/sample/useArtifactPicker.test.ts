@@ -11,10 +11,10 @@ afterEach(() => {
 });
 const selected: ArtifactPickResult = { outcome: 'selected', evidence: { kind: 'element', id: 'artifact:2:heading', tag: 'h1', domPath: 'html:nth-of-type(1)>body:nth-of-type(1)>h1:nth-of-type(1)', classes: [], textContent: 'Sketch', outerHtmlSnippet: '<h1>', frameUrl: 'studio-artifact://aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa/pages/index.html' }, rect: {x: 12, y: 30, width: 80, height: 24} };
 
-it('leaves the first click and shift-click on another artifact to whole-node selection', () => {
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+it('picks in an artifact whatever the canvas selection holds, and only with the select tool in design', () => {
+  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(true);
   useCanvasStore.setState({selectedNodeIds: ['other']});
-  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(true);
   useCanvasStore.setState({selectedNodeIds: ['node']});
   expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(true);
   applyArtifactPick(selected, 'node', false);
@@ -23,6 +23,23 @@ it('leaves the first click and shift-click on another artifact to whole-node sel
   expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
   useCanvasStore.setState({mode: 'design', tool: 'pan'});
   expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+  useCanvasStore.setState({tool: 'select', isExportMode: true});
+  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(false);
+});
+
+it('the first click on an unselected artifact picks the element under it instead of the node', () => {
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(true);
+  applyArtifactPick(selected, 'node', false);
+  expect(useCanvasStore.getState().elementSelections).toMatchObject([{frameNodeId: 'node', evidence: selected.evidence}]);
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+});
+
+it('the first click on an unselected artifact selects the node where the guest picks nothing', () => {
+  expect(isArtifactPickerLive(useCanvasStore.getState(), 'node')).toBe(true);
+  applyArtifactPick({outcome: 'none'}, 'node', false);
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual(['node']);
+  expect(useCanvasStore.getState().elementSelections).toHaveLength(0);
 });
 
 it('selects artifact DOM through existing bounded evidence and outline state without source mapping', () => {

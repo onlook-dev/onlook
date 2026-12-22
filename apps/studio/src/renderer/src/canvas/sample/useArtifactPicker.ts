@@ -3,15 +3,15 @@ import type { WebviewTag } from 'electron';
 import type { AnchorRect, ArtifactPickResult } from '@studio/events';
 import { useSettingsStore } from '../../settings/store.js';
 import { useCanvasStore, type CanvasState } from '../store.js';
-import { focusedFrameId } from '../elementPicking.js';
 import { isPickerLive } from '../frame/geometry.js';
 import { isGestureInFlight } from '../frame/useFramePicker.js';
 import { expandInlineChat, releaseFieldFocus, refuseGather } from '../useInlineElementChat.js';
 import { ignoreRefusal } from '../../refusal.js';
 import { studio } from '../../bridge.js';
 
-export function isArtifactPickerLive(state: Pick<CanvasState, 'mode' | 'tool' | 'isExportMode' | 'selectedNodeIds' | 'elementSelections'>, nodeId: string): boolean {
-  return isPickerLive(state) && (state.selectedNodeIds.includes(nodeId) || focusedFrameId(state) === nodeId);
+/** No selection term, as in `canPickInFrame`: a click picks in the artifact it lands in, selected or not (ONL-3698). */
+export function isArtifactPickerLive(state: Pick<CanvasState, 'mode' | 'tool' | 'isExportMode'>, _nodeId: string): boolean {
+  return isPickerLive(state);
 }
 
 export function applyArtifactPick(result: ArtifactPickResult, nodeId: string, shiftHeld: boolean): void {
