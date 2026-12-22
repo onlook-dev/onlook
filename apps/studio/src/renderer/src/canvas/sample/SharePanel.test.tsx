@@ -199,6 +199,9 @@ test('a card that says the link is still shared never also says there is no link
   const host = surface({ snapshot: { phase: 'failed', issue: 'stop' } });
   expect(phase(host)).toBe(t('canvas.share.stopFailed'));
   expect(host.textContent).not.toContain(t('canvas.share.noLink'));
+  expect(host.querySelector('.canvas-share-url')).toBeNull();
+  expect(surface({ snapshot: { phase: 'signing-in' } }).querySelector('.canvas-share-url')?.textContent).toBe(t('canvas.share.noLink'));
+  expect(surface({ snapshot: LIVE }).querySelector('.canvas-share-url')).not.toBeNull();
 });
 
 test('the link line stays text, so a screen reader reads the URL rather than a control name', () => {

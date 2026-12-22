@@ -161,13 +161,14 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
       <Text size="sm" color="secondary" style={{ flex: 1 }}>{t('canvas.share.audience')}</Text>
     </HStack>
     <ShareBody card>
-      <div className="canvas-share-url">
+      {/* A row with nothing to put in it reads as an empty field, so it goes rather than stands open (ONL-3776). */}
+      {(link !== undefined || moving || !stillShared) && <div className="canvas-share-url">
         <AnimatePresence initial={false} mode="popLayout">
         {link ? <ShareFade key={link.url}><ShareLink url={link.url} interactive={interactive} copy={copyable ? () => command('copy-url') : undefined} /></ShareFade>
           : moving ? <ShareFade key="progress"><span aria-hidden="true" className="canvas-share-progress" /></ShareFade>
-          : stillShared ? null : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
+          : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
         </AnimatePresence>
-      </div>
+      </div>}
       <HStack justify="between" align="center" className="canvas-share-strip">
         <AnimatePresence initial={false} mode="popLayout">
         <ShareFade key={`${tone}:${status}`}>
