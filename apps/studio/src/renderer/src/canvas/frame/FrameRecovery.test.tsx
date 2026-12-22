@@ -67,7 +67,7 @@ it('sends the failed address and only its Frame to Project Chat, revealing the c
   const requests: ChatSubmitRequest[] = [];
   unregister = registerChatSubmit({ submit: async (request) => {
     requests.push(request);
-    return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [] } };
+    return { outcome: 'accepted', held: false, submitted: { text: request.text, attachments: [], context: '', images: [], evidence: [], objectIds: [] } };
   } });
   useCanvasStore.setState({ hiddenRails: { left: true, right: true }, previewRails: { left: false, right: false }, chromeHidden: true });
   useExportPanel.setState({ isOpen: true });

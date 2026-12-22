@@ -117,6 +117,7 @@ const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskStat
   { id: 'port-moved', snapshot: { saved: MOVED, verified: MOVED, failure: null, state: 'running', portMoves: [{ from: 4710, to: 4720 }] } },
   { id: 'port-occupied', snapshot: { ...PROJECT_SETUP_FAILED, failure: { revision: SAVED.revision, serverId: 'web', stage: 'ready', command: SAVED.definition.servers[0]!.start, reason: t('projectSetup.failure.occupiedPort', { port: 3000 }), outputTail: '', elapsedMs: 1250 } } },
   { id: 'port-move-failed', snapshot: { ...PROJECT_SETUP_FAILED, failure: { revision: SAVED.revision, serverId: 'web', stage: 'ready', command: MOVED.definition.servers[0]!.start, reason: t('projectSetup.failure.portMove', { port: 4720 }), outputTail: '', elapsedMs: 1250 } } },
+  { id: 'app-not-seen', snapshot: { ...PROJECT_SETUP_FAILED, failure: { revision: SAVED.revision, serverId: 'web', stage: 'ready', command: SAVED.definition.servers[0]!.start, reason: t('projectSetup.failure.appNotSeen', { port: 3000, seconds: 60 }), outputTail: '', elapsedMs: 61250 } } },
   { id: 'repair-focus', snapshot: PROJECT_SETUP_FAILED },
   { id: 'repair-sending', snapshot: PROJECT_SETUP_FAILED, ask: 'sending' },
   { id: 'repair-sent', snapshot: PROJECT_SETUP_FAILED, ask: 'sent' },
@@ -203,6 +204,7 @@ export const PROJECT_SETUP_GALLERY: Gallery = {
     stories: [{
       id: `project-setup-${state.id}`, title: state.id,
       ...(state.note === undefined ? {} : { note: state.note }),
+      isOpenedAlone: FOCUS_TARGET[state.id] !== undefined,
       render: () => <SectionStill {...state} />,
     }],
   })),

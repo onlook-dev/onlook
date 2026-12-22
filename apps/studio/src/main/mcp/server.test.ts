@@ -26,12 +26,26 @@ async function start(connectionFile?: string, sessions: Pick<McpServerOptions, '
   const file = connectionFile ?? join(mkdtempSync(join(tmpdir(), 'mcp-server-')), 'mcp.json');
   if (connectionFile === undefined) roots.push(join(file, '..'));
   const server = await startMcpServer({ port: 0, connectionFile: file, build, ...sessions });
-  if (server === undefined) throw new Error('the server did not listen');
+  if (server.phase !== 'listening') throw new Error('the server did not listen');
   running.push(server);
   return { server, file };
 }
 
 const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } };
+
+it('reports an occupied port without replacing the existing connection file, then listens once the port is free', async () => {
+  const { server, file } = await start();
+  const original = readFileSync(file, 'utf8');
+  const options = { port: server.port, connectionFile: file, build };
+  expect(await startMcpServer(options)).toEqual({ phase: 'failed', failure: { port: server.port, reason: 'port-in-use' } });
+  expect(readFileSync(file, 'utf8')).toBe(original);
+  await server.close();
+  running.pop();
+  const restarted = await startMcpServer(options);
+  if (restarted.phase !== 'listening') throw new Error('the port did not become available');
+  running.push(restarted);
+  expect(restarted.port).toBe(server.port);
+});
 
 describe('which port the server listens on', () => {
   const unset = { mcpPort: undefined, stateRoot: undefined, agentHeadless: undefined };
@@ -109,7 +123,7 @@ describe('who the server answers', () => {
     roots.push(join(file, '..'));
     const ended: string[] = [];
     const server = await startMcpServer({ port: 0, connectionFile: file, build, onSessionEnd: (sessionId) => ended.push(sessionId) });
-    if (server === undefined) throw new Error('the server did not listen');
+    if (server.phase !== 'listening') throw new Error('the server did not listen');
     running.push(server);
     const client = mcpClient({ port: server.port, token: server.token });
     expect((await client.post({ method: 'DELETE', headers: { 'mcp-session-id': 'codex.abc' } })).status).toBe(200);
@@ -235,7 +249,7 @@ describe('the setup guide', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'mcp-server-')), 'mcp.json');
     roots.push(join(file, '..'));
     const server = await startMcpServer({ port: 0, connectionFile: file, build, guide });
-    if (server === undefined) throw new Error('the server did not listen');
+    if (server.phase !== 'listening') throw new Error('the server did not listen');
     running.push(server);
     return { server, file };
   }

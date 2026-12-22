@@ -2,10 +2,10 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import { app, shell } from 'electron';
 import { spawn as spawnPty, type IPty } from 'node-pty';
-import { AGENT_APP_IDS, IPC_EMIT, IPC_INVOKE, isAgentAppId, type AgentAppId, type AgentAppSignInEndCause, type AgentSignIn } from '@studio/events';
+import { AGENT_APP_IDS, IPC_EMIT, IPC_INVOKE, isAgentAppId, type AgentAppId, type AgentAppSignInEndCause, type AgentSignIn, type LocalAgentServerFailure } from '@studio/events';
 import { claudeConfigLocation } from '../claude/config-dir.js';
 import { scrubStudioSession } from '../claude/env.js';
 import { envWithout, signalGroup } from '../env/child.js';
@@ -184,6 +184,8 @@ export function spawnSignIn(path: string, args: readonly string[], options: { cw
 export interface AgentCliRun {
   code: number;
   out: string;
+  /** What the CLI printed to stderr, the last part only. */
+  err: string;
   /** Why the CLI never started, when it didn't. */
   error?: string;
 }
@@ -195,10 +197,11 @@ export function runAgentCli(path: string, args: readonly string[], options: { cw
     try {
       child = startAgentCli(path, args, options);
     } catch (error) {
-      resolve({ code: 127, out: '', error: startError(error) });
+      resolve({ code: 127, out: '', err: '', error: startError(error) });
       return;
     }
     let out = '';
+    let err = '';
     let isTimedOut = false;
     let isDone = false;
     const finish = (result: AgentCliRun): void => {
@@ -216,9 +219,12 @@ export function runAgentCli(path: string, args: readonly string[], options: { cw
     child.stdout.on('data', (chunk: string) => {
       out += chunk;
     });
-    child.stderr.resume();
-    child.once('error', (error) => finish({ code: 127, out, error: startError(error) }));
-    child.once('close', (code) => finish({ code: isTimedOut || code === null ? 1 : code, out }));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk: string) => {
+      err = (err + chunk).slice(-OUTPUT_KEPT);
+    });
+    child.once('error', (error) => finish({ code: 127, out, err, error: startError(error) }));
+    child.once('close', (code) => finish({ code: isTimedOut || code === null ? 1 : code, out, err }));
   });
 }
 
@@ -356,7 +362,7 @@ export function signInBook(onEnded: (id: AgentAppId, code: number, cause: AgentA
     live.delete(id);
     running.kill();
   };
-  const start = (id: AgentAppId, child: SignInChild, command: string, watch?: (output: string) => void, isPrinted?: (output: string) => boolean): Promise<number> => {
+  const start = (id: AgentAppId, child: SignInChild, command: string, watch?: (output: string) => void, isPrinted?: (output: string) => boolean, cli?: AgentCliFacts): Promise<number> => {
     stop(id);
     live.set(id, child);
     let output = '';
@@ -398,7 +404,7 @@ export function signInBook(onEnded: (id: AgentAppId, code: number, cause: AgentA
         clearTimeout(grace);
         const cause: AgentAppSignInEndCause = isTimedOut ? 'timed-out' : 'exited';
         const heard = isTimedOut && code === 0 ? 1 : code;
-        logger.info('agent app sign-in ended', { app: id, command, code: heard, cause, stdout: signInOutputTail(output, home) });
+        logger.info('agent app sign-in ended', { app: id, command, code: heard, cause, ...cli, stdout: signInOutputTail(output, home) });
         if (live.get(id) === child) {
           live.delete(id);
           onEnded(id, heard, cause);
@@ -434,16 +440,29 @@ interface LocalServer {
   auth: LocalAuth;
 }
 
-let localServer: LocalServer | undefined;
+type LocalStartup = { phase: 'disabled' } | { phase: 'listening'; server: LocalServer } | { phase: 'failed'; failure: LocalAgentServerFailure };
+
+let localStartup: LocalStartup | { phase: 'starting'; result: Promise<LocalStartup> } = { phase: 'disabled' };
 let localSignInsChanged: () => void = () => undefined;
 
-export function offerLocalServer(server: LocalServer): void {
-  localServer = server;
-  localSignInsChanged();
+export function offerLocalStartup(startup: Promise<LocalStartup>): Promise<LocalStartup> {
+  const result = startup.then((settled) => {
+    if (localStartup.phase === 'starting' && localStartup.result === result) {
+      localStartup = settled;
+      if (settled.phase === 'listening') localSignInsChanged();
+    }
+    return settled;
+  });
+  localStartup = { phase: 'starting', result };
+  return result;
+}
+
+function localServerNow(): LocalServer | undefined {
+  return localStartup.phase === 'listening' ? localStartup.server : undefined;
 }
 
 export function hasLocalSignIns(): boolean {
-  return (localServer?.auth.approvals().length ?? 0) > 0;
+  return (localServerNow()?.auth.approvals().length ?? 0) > 0;
 }
 
 export function onLocalSignInsChanged(listener: () => void): void {
@@ -508,9 +527,86 @@ export async function hostEnvironment(platform: NodeJS.Platform, isScratch: bool
   return { env, installs: installs ?? undefined };
 }
 
+/** Where the CLI Onlook runs came from: the PATH, a vendor's own installer, a copy inside a desktop app, the Codex Store app, or a stand-in a scratch home names. */
+type AgentCliSource = 'path' | 'installer' | 'desktop-app' | 'store-app' | 'stand-in';
+
+export interface AgentCli {
+  path: string;
+  source: AgentCliSource;
+}
+
 /** PATH first, then where the vendor's own installer puts the CLI, then the copy inside the Codex Store app. */
+export function locateAgentCli(bin: 'claude' | 'codex' | 'agy', env: Env, places: AgentAppPlaces, folders: readonly string[], installs: WindowsAppInstalls | undefined, platform: NodeJS.Platform = hostPlatform()): AgentCli | undefined {
+  const onPath = pathExecutable(bin, env, platform);
+  if (onPath !== undefined) return { path: onPath, source: 'path' };
+  const offPath = installedOffPath(bin, places, folders, platform);
+  if (offPath !== undefined) return { path: offPath, source: bin === 'claude' || !isWindows(platform) ? 'desktop-app' : 'installer' };
+  const store = bin === 'codex' ? installs?.codex : undefined;
+  return store === undefined ? undefined : { path: store, source: 'store-app' };
+}
+
+/** A CLI that failed to start once this launch is not started again: Windows refuses some installs, the Codex Store app's copy among them. */
+export function canRunAgentCli(cli: AgentCli | undefined, unstartable: ReadonlySet<string>): boolean {
+  return cli !== undefined && !unstartable.has(cli.path);
+}
+
+const unstartable = new Set<string>();
+
+const REFUSED_START = new Set(['EPERM', 'EACCES', 'UNKNOWN']);
+
+/** Only Windows refusing the file marks it: a CLI missing mid-update, or a kill that failed, is tried again. */
+export function isRefusedStart(code: string | undefined): boolean {
+  return code !== undefined && REFUSED_START.has(code);
+}
+
 export function findAgentCli(bin: 'claude' | 'codex' | 'agy', env: Env, places: AgentAppPlaces, folders: readonly string[], installs: WindowsAppInstalls | undefined, platform: NodeJS.Platform = hostPlatform()): string | undefined {
-  return pathExecutable(bin, env, platform) ?? installedOffPath(bin, places, folders, platform) ?? (bin === 'codex' ? installs?.codex : undefined);
+  return locateAgentCli(bin, env, places, folders, installs, platform)?.path;
+}
+
+/** What the log may say about the CLI Onlook ran: the kind of install, the kind of folder and file, and a Store package's version, never the path, which names the person. */
+export interface AgentCliFacts {
+  cli: AgentCliSource;
+  cli_place: 'store-alias' | 'store-package' | 'local-app-data' | 'app-data' | 'program-files' | 'applications' | 'home' | 'system' | 'other';
+  cli_type: 'exe' | 'cmd' | 'bat' | 'ps1' | 'js' | 'none' | 'other';
+  cli_package?: string;
+}
+
+const STORE_PACKAGE = /\\WindowsApps\\[\w.]+?_(\d+(?:\.\d+){1,3})_[\w~]+__\w+\\/i;
+
+export function agentCliFacts(cli: AgentCli, places: AgentAppPlaces, env: Env, platform: NodeJS.Platform = hostPlatform()): AgentCliFacts {
+  const windows = isWindows(platform);
+  const path = windows ? cli.path.toLowerCase() : cli.path;
+  const under = (root: string | undefined): boolean => {
+    if (root === undefined || root === '') return false;
+    const folder = windows ? win32.join(root.toLowerCase(), '\\') : join(root, '/');
+    return path.startsWith(folder);
+  };
+  const extension = /\.([a-z0-9]+)$/i.exec(windows ? win32.basename(cli.path) : cli.path.split('/').pop() ?? '')?.[1]?.toLowerCase();
+  const cli_type: AgentCliFacts['cli_type'] = extension === undefined ? 'none' : extension === 'exe' || extension === 'cmd' || extension === 'bat' || extension === 'ps1' || extension === 'js' ? extension : 'other';
+  const storePackage = windows ? STORE_PACKAGE.exec(cli.path)?.[1] : undefined;
+  const programFiles = [env['ProgramFiles'], env['ProgramFiles(x86)'], env['ProgramW6432'], 'C:\\Program Files'];
+  const cli_place: AgentCliFacts['cli_place'] = windows
+    ? path.includes('\\windowsapps\\') && under(places.localAppData)
+      ? 'store-alias'
+      : path.includes('\\windowsapps\\')
+        ? 'store-package'
+        : under(places.localAppData)
+          ? 'local-app-data'
+          : under(places.appData)
+            ? 'app-data'
+            : programFiles.some(under)
+              ? 'program-files'
+              : under(places.home)
+                ? 'home'
+                : 'other'
+    : under('/Applications') || under(join(places.home, 'Applications'))
+      ? 'applications'
+      : under(places.home)
+        ? 'home'
+        : /^\/(?:usr|opt|bin|sbin|nix)\//.test(path)
+          ? 'system'
+          : 'other';
+  return { cli: cli.source, cli_place, cli_type, ...(storePackage === undefined ? {} : { cli_package: storePackage }) };
 }
 
 /** Windows apps are known from the registry; elsewhere an app bundle in an Applications folder. */
@@ -518,22 +614,31 @@ export function hasAgentApp(bundle: 'Antigravity.app', folders: readonly string[
   return installs === undefined ? folders.some((folder) => existsSync(join(folder, bundle))) : installs.antigravity !== undefined;
 }
 
-async function agentAppHost(): Promise<AgentAppHost> {
+async function agentAppHost(): Promise<AgentAppHost & { localServerFailure?: LocalAgentServerFailure }> {
   const isScratch = scratchHome() !== undefined;
   const { env, installs } = await hostEnvironment(hostPlatform(), isScratch);
+  while (localStartup.phase === 'starting') await localStartup.result;
+  const startup = localStartup;
+  const localServer = localServerNow();
   const places = placesFor(env);
   const folders = appFolders(places.home);
-  const find = (bin: 'claude' | 'codex' | 'agy'): string | undefined => {
-    if (bin === 'claude' && isScratch) return scratchClaude();
-    return findAgentCli(bin, env, places, folders, installs);
+  const locate = (bin: 'claude' | 'codex' | 'agy'): AgentCli | undefined => {
+    if (bin === 'claude' && isScratch) {
+      const standIn = scratchClaude();
+      return standIn === undefined ? undefined : { path: standIn, source: 'stand-in' };
+    }
+    return locateAgentCli(bin, env, places, folders, installs);
   };
+  const find = (bin: 'claude' | 'codex' | 'agy'): string | undefined => locate(bin)?.path;
+  const canRun = (bin: 'claude' | 'codex'): boolean => canRunAgentCli(locate(bin), unstartable);
   const run = (bin: 'claude' | 'codex', args: readonly string[]): Promise<{ code: number; out: string }> => {
-    const path = find(bin);
-    if (path === undefined) return Promise.resolve({ code: 127, out: '' });
+    const cli = locate(bin);
+    if (cli === undefined) return Promise.resolve({ code: 127, out: '' });
     const argv = cliArgs(bin, args, isScratch);
     if (argv === undefined) return Promise.resolve({ code: 0, out: '' });
-    return runAgentCli(path, argv, { cwd: places.home, env: childEnv(env, places), timeoutMs: CLI_TIMEOUT_MS }).then(({ code, out, error }) => {
-      if (code !== 0) logger.warn('agent app cli failed', { bin, command: args.slice(0, 2).join(' '), code, ...(error === undefined ? {} : { error }) });
+    return runAgentCli(cli.path, argv, { cwd: places.home, env: childEnv(env, places), timeoutMs: CLI_TIMEOUT_MS }).then(({ code, out, err, error }) => {
+      if (isRefusedStart(error)) unstartable.add(cli.path);
+      if (code !== 0) logger.warn('agent app cli failed', { bin, command: args.slice(0, 2).join(' '), code, ...(error === undefined ? {} : { error }), ...agentCliFacts(cli, places, env), stderr: signInOutputTail(err, places.home) });
       return { code, out };
     });
   };
@@ -541,9 +646,11 @@ async function agentAppHost(): Promise<AgentAppHost> {
     places,
     hostedUrl: relayOf()?.serverUrl(),
     localUrl: localServer?.url,
+    ...(startup.phase === 'failed' ? { localServerFailure: startup.failure } : {}),
     signIns: localSignInsOf(localServer?.auth),
     hasTerminal: (id) => terminalSignIns(process.platform, devSwitches.noPty === '1').includes(id),
     find,
+    canRun,
     hasApp: (bundle) => hasAgentApp(bundle, folders, installs),
     shownCommand: (bin, args) => {
       const path = find(bin);
@@ -552,22 +659,28 @@ async function agentAppHost(): Promise<AgentAppHost> {
     run,
     startSignIn: (id, bin, args, { answers }) => {
       stopSignIn(id);
-      const path = find(bin);
-      if (path === undefined) return { exited: Promise.resolve(127) };
-      const cli = cliArgs(bin, args, isScratch);
-      if (cli === undefined) return { exited: Promise.resolve(0) };
+      const located = locate(bin);
+      if (located === undefined) return { exited: Promise.resolve(127) };
+      const argv = cliArgs(bin, args, isScratch);
+      if (argv === undefined) return { exited: Promise.resolve(0) };
+      const facts = agentCliFacts(located, places, env);
       const server = localServer;
       const options = { cwd: places.home, env: childEnv(env, places) };
       let child: SignInChild;
       try {
-        child = answers ? spawnTerminalSignIn(path, cli, options) : spawnSignIn(path, cli, options);
+        child = answers ? spawnTerminalSignIn(located.path, argv, options) : spawnSignIn(located.path, argv, options);
       } catch (error) {
-        logger.warn('agent app sign-in did not start', { app: id, error: error instanceof Error ? error.message : 'unknown', code: startError(error) });
+        logger.warn('agent app sign-in did not start', { app: id, error: error instanceof Error ? error.message : 'unknown', code: startError(error), ...facts });
+        if (isRefusedStart(startError(error))) unstartable.add(located.path);
         child = failedSignIn(error);
       }
-      if (!answers || server === undefined) return { exited: signIns.start(id, child, args.slice(0, 2).join(' ')) };
+      child.once('error', (error) => {
+        if (isRefusedStart(startError(error))) unstartable.add(located.path);
+      });
+      const command = args.slice(0, 2).join(' ');
+      if (!answers || server === undefined) return { exited: signIns.start(id, child, command, undefined, undefined, facts) };
       const origin = new URL(server.url).origin;
-      return { exited: signIns.start(id, child, args.slice(0, 2).join(' '), answerPrinted(id, server, child), (output) => authorizeUrlIn(output, origin) !== undefined) };
+      return { exited: signIns.start(id, child, command, answerPrinted(id, server, child), (output) => authorizeUrlIn(output, origin) !== undefined, facts) };
     },
     stopSignIn,
     isSigningIn: signIns.has,
@@ -612,7 +725,7 @@ export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'ca
 
 export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUrl'> | undefined): void {
   relayOf = relay;
-  provideOnlookAddresses(() => [localServer?.url, relayOf()?.serverUrl()]);
+  provideOnlookAddresses(() => [localServerNow()?.url, relayOf()?.serverUrl()]);
   app.on('will-quit', () => {
     for (const id of AGENT_APP_IDS) stopSignIn(id);
   });
@@ -623,12 +736,13 @@ export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUr
       connectionFile: join(stateRoot(), 'mcp.json'),
       ...(host.hostedUrl === undefined ? {} : { hostedUrl: host.hostedUrl }),
       ...(host.localUrl === undefined ? {} : { localUrl: host.localUrl }),
+      ...(host.localServerFailure === undefined ? {} : { localServerFailure: host.localServerFailure }),
     };
   });
-  handle(IPC_INVOKE.agentSignInsList, () => agentSignIns(localServer?.auth));
+  handle(IPC_INVOKE.agentSignInsList, () => agentSignIns(localServerNow()?.auth));
   handle(IPC_INVOKE.agentSignInsRevoke, (_event, clientId) => {
     if (typeof clientId !== 'string') throw new Error('unknown sign-in');
-    const isRevoked = localServer?.auth.revoke(clientId) ?? false;
+    const isRevoked = localServerNow()?.auth.revoke(clientId) ?? false;
     logger.info('agent app access removed', { app: appOfClient(clientId) ?? 'other', ok: isRevoked });
     return isRevoked;
   });

@@ -54,7 +54,8 @@ export function holdSheet(holds: ReadonlyMap<string, Hold>): string {
       ...(hold.translate === undefined ? [] : [`translate: ${String(hold.translate.x)}px ${String(hold.translate.y)}px !important;`]),
       ...(hold.opacity === undefined ? [] : [`opacity: ${String(hold.opacity)} !important;`]),
     ];
-    if (parts.length > 0) rules.push(`.react-flow__node[data-id="${attribute(id)}"] { ${parts.join(' ')} }`);
+    /* A Section's ground is painted outside its node, so holding the node alone would move the name and leave the ground behind (ONL-3675). */
+    if (parts.length > 0) rules.push(`.react-flow__node[data-id="${attribute(id)}"], [data-section-ground="${attribute(id)}"] { ${parts.join(' ')} }`);
   }
   return rules.join('\n');
 }

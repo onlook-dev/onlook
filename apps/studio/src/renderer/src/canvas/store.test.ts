@@ -2266,6 +2266,49 @@ describe('edge snapping while dragging (ONL-2044)', () => {
   });
 });
 
+describe('deselectObjects (ONL-3617)', () => {
+  it('drops exactly the named objects and leaves the rest selected', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 }), browserNode('c', { order: 2 })], 3));
+    useCanvasStore.getState().selectFrame('a', false);
+    useCanvasStore.getState().selectFrame('b', true);
+    useCanvasStore.getState().selectFrame('c', true);
+
+    useCanvasStore.getState().deselectObjects(['a', 'c']);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['b']);
+  });
+
+  it('leaves element picks alone, so a send releases the two on their own terms', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    useCanvasStore.getState().selectFrame('a', false);
+    useCanvasStore.getState().addElementSelection(evidence('picked-a'), 'a', false);
+
+    useCanvasStore.getState().deselectObjects(['a']);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+    expect(useCanvasStore.getState().elementSelections).toHaveLength(1);
+  });
+
+  it('commits nothing for an id no longer selected, so a send answered after the selection moved on is inert', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+    useCanvasStore.getState().selectFrame('b', false);
+    const before = useCanvasStore.getState();
+
+    useCanvasStore.getState().deselectObjects(['a']);
+    expect(useCanvasStore.getState()).toBe(before);
+
+    useCanvasStore.getState().deselectObjects([]);
+    expect(useCanvasStore.getState()).toBe(before);
+  });
+
+  it('releases a selection a followed chat reference made, as it does one made on the canvas (ONL-3693)', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    expect(useCanvasStore.getState().goToNode('a')).toBe(true);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['a']);
+
+    useCanvasStore.getState().deselectObjects(['a']);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  });
+});
+
 describe('the guest shield (ONL-1923)', () => {
   it('pressing a frame selects it without lifting or raising its shield — the mode decides', async () => {
     await connect(docOf([browserNode('a')], 1));
@@ -7418,6 +7461,101 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
 
     expect(currentCanvasPageId(useCanvasStore.getState())).toBe('pg_b');
     expect(useCanvasStore.getState().selectedNodeIds).toEqual(['there']);
+  });
+
+  it('selects the frame a followed reference arrives at, beside the one the person was on (ONL-3693)', async () => {
+    await connect(
+      pagedDoc([
+        browserNode('here', { pageId: 'pg_a', order: 0 }),
+        browserNode('beside', { pageId: 'pg_a', order: 1, x: 900 }),
+      ]),
+    );
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('beside')).toBe(true);
+
+    expect(selection()).toEqual(['beside']);
+    const state = useCanvasStore.getState();
+    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+  });
+
+  it('replaces the selection the person left behind when a followed reference crosses to another page (ONL-3693)', async () => {
+    await twoPages();
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('there')).toBe(true);
+
+    // The page switch drops the selection, so the frame arrived at is selected after it, never before.
+    expect(currentCanvasPageId(useCanvasStore.getState())).toBe('pg_b');
+    expect(selection()).toEqual(['there']);
+  });
+
+  it('replaces a gathered selection, so the next prompt names the frame arrived at and no other (ONL-3693)', async () => {
+    await connect(
+      pagedDoc([
+        browserNode('here', { pageId: 'pg_a', order: 0 }),
+        browserNode('beside', { pageId: 'pg_a', order: 1, x: 900 }),
+        browserNode('third', { pageId: 'pg_a', order: 2, x: 1800 }),
+      ]),
+    );
+    useCanvasStore.getState().selectFrame('here', false);
+    useCanvasStore.getState().selectFrame('beside', true);
+    expect(selection()).toEqual(['here', 'beside']);
+
+    expect(useCanvasStore.getState().goToNode('third')).toBe(true);
+
+    expect(selection()).toEqual(['third']);
+  });
+
+  it('leaves the selection alone for a reference the document no longer holds (ONL-3693)', async () => {
+    await twoPages();
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('gone')).toBe(false);
+
+    expect(selection()).toEqual(['here']);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
+  it('selects nothing when the page the view lands on is not the one holding the frame (ONL-3693)', async () => {
+    // A page renamed to a rule is refused, so the view lands below it and the frame is on neither.
+    await connect({
+      schemaVersion: 1,
+      docId: DOC_ID,
+      revision: 1,
+      pages: {
+        pg_a: { id: 'pg_a', name: 'Checkout', order: 0 },
+        pg_rule: { id: 'pg_rule', name: '---', order: 1 },
+        pg_c: { id: 'pg_c', name: 'Settings', order: 2 },
+      },
+      nodes: Object.fromEntries(
+        [
+          browserNode('here', { pageId: 'pg_a', order: 0 }),
+          browserNode('ruled', { pageId: 'pg_rule', order: 1, x: 900, y: 400 }),
+          browserNode('below', { pageId: 'pg_c', order: 2 }),
+        ].map((node) => [node.id, node]),
+      ),
+    });
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('ruled')).toBe(true);
+
+    expect(currentCanvasPageId(useCanvasStore.getState())).toBe('pg_c');
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  });
+
+  it('selects the Sample an artifact chip takes the person to (ONL-3693)', async () => {
+    await connect(
+      docOf([
+        browserNode('here'),
+        { id: 'art', pageId: 'pg_main', kind: 'sample', name: 'Launch card', order: 1, x: 900, y: 0, width: 1200, height: 630, content: { sampleId: 'artifact-a', title: 'Launch card' } } as CanvasNode,
+      ]),
+    );
+    useCanvasStore.getState().selectFrame('here', false);
+
+    expect(useCanvasStore.getState().goToNode('art')).toBe(true);
+
+    expect(selection()).toEqual(['art']);
   });
 
   it('reports an off-page frame’s console lines, buffered before and after the switch', async () => {

@@ -7,7 +7,7 @@ import { artifactChipId, planDraftRestore, restoreArtifactReferences, type Compo
 import { limitCardReports, nextLimitReset, type LiveErrors } from './limitCopy.js';
 import { draftAfterTake, focusesOnTake, penReturnStep, withoutWorkspace, type PenReceipt, type PenReturnRead } from './penRow.js';
 import { silenceReport, type SilenceReport } from './silenceReport.js';
-import { shouldClearComposerText, shouldClearElementPicks } from './submissionSettlement.js';
+import { pickSettlement, shouldClearComposerText } from './submissionSettlement.js';
 import type { PromptSubmitResult } from './submitPrompt.js';
 import type { ChatSubmitRequest } from './submitRegistry.js';
 import type { AttachmentsHandle } from './useAttachments.js';
@@ -15,8 +15,14 @@ import type { PromptRecallHandle } from './usePromptRecall.js';
 import type { SkillComposerHandle } from './useSkillComposer.js';
 import type { ComposerSource } from './ComposerValue.js';
 
-/** One prompt at a time, from any surface: `sending` from the submit until main's answer (ONL-2455). */
-type SendPhase = 'idle' | 'sending';
+/** One prompt at a time, from any surface: `sending` until main's answer (ONL-2455), then `held`, where the press that sent cannot stop the turn (ONL-3722). */
+type SendPhase = 'idle' | 'sending' | 'held';
+
+/** Long enough to cover the second press of a double-tap, short enough that a deliberate Stop barely waits (ONL-3722). */
+export const SEND_SETTLE_MS = 1_000;
+
+/** The chat a turn was started from; an answer carrying an older one holds nothing (ONL-3722). */
+type ChatRun = number;
 
 /** `request` until main answers the switch, `restore` while the refill it held puts the draft back. */
 type SwitchPhase = 'idle' | 'request' | 'restore';
@@ -100,6 +106,7 @@ interface SendCanvas {
   setPicking: (isPicking: boolean) => void;
   closeInlineChat: (evidence: readonly ElementEvidence[]) => void;
   removeElement: (id: string) => void;
+  deselectObjects: (ids: readonly string[]) => void;
 }
 
 /** The render the send was pressed in: what it carries is that render's, and so is what it clears. */
@@ -124,6 +131,10 @@ export interface ChatSession {
   /** Text placed with no revision: a send in flight still clears it. */
   put: (value: string) => void;
   send: (text: string, surfaces: SendSurfaces, onSubmitting?: () => void) => Promise<void>;
+  /** The chat as it stands, to be read before a round trip and handed back to `holdAfterStart` (ONL-3722). */
+  run: () => ChatRun;
+  /** A turn started from the composer's own button, Resume included: it holds the button for a beat so a second press cannot stop that turn (ONL-3722). */
+  holdAfterStart: (run: ChatRun) => void;
   /** One prompt at a time, and none while the agent is being switched. */
   submit: (run: (inFlight: { current: boolean }) => Promise<PromptSubmitResult>) => Promise<PromptSubmitResult>;
   /** Asks main for the other agent; a second ask, or one while the chat is busy, is dropped. An agent that is not ready opens its setup. */
@@ -159,7 +170,10 @@ export interface ChatSession {
   dismissNotice: (errorId: string) => void;
   setSignInAside: (turnId: string) => void;
   /** Dropped the moment the waiting prompt leaves by any route but a take (ONL-2294). */
-  dropHeldPicks: (removeElement: (id: string) => void) => void;
+  dropHeldPicks: (
+    removeElement: (id: string) => void,
+    deselectObjects: (ids: readonly string[]) => void,
+  ) => void;
 }
 
 /** Owns the chat's composer and what is in flight on it. `commit` receives every changed state, and nothing when a write changes nothing. */
@@ -167,8 +181,9 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
   let state = INITIAL_CHAT_SESSION;
   /** Moves on every write that makes the text someone's own, so a late answer can tell it was overtaken. */
   let revision = 0;
-  /** The picks a waiting prompt carried: kept while it waits so a take can rebuild its context from the live selection (ONL-2294). */
+  /** The picks and objects a waiting prompt carried: kept while it waits so a take can rebuild its context from the live selection (ONL-2294). */
   let heldPicks: string[] = [];
+  let heldObjects: string[] = [];
   let penReturned: PenReceipt = {};
   let reportedSilence: number | undefined;
   const reportedLimits = new Set<string>();
@@ -204,9 +219,14 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
     set({ composerValue: value });
   };
 
-  const dropHeldPicks = (removeElement: (id: string) => void): void => {
+  const dropHeldPicks = (
+    removeElement: (id: string) => void,
+    deselectObjects: (ids: readonly string[]) => void,
+  ): void => {
     const ids = heldPicks.splice(0);
     for (const id of ids) removeElement(id);
+    const objects = heldObjects.splice(0);
+    if (objects.length > 0) deselectObjects(objects);
   };
 
   const inFlight = {
@@ -216,6 +236,20 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
     set current(value: boolean) {
       set({ send: value ? 'sending' : 'idle' });
     },
+  };
+
+  let chatRun: ChatRun = 0;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+  const releaseHold = (): void => {
+    clearTimeout(holdTimer);
+    holdTimer = undefined;
+    if (state.send === 'held') set({ send: 'idle' });
+  };
+  const holdAfterStart = (run: ChatRun): void => {
+    if (run !== chatRun) return;
+    clearTimeout(holdTimer);
+    set({ send: 'held' });
+    holdTimer = setTimeout(releaseHold, SEND_SETTLE_MS);
   };
 
   return {
@@ -248,7 +282,8 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
     send: async (text, { unsupportedPdf, skill, attachments, recall, submit, canvas }, onSubmitting) => {
       if (unsupportedPdf !== undefined) return;
       if (skill.standing === 'gone') { set({ sendRejected: true }); return; }
-      if (switching === undefined && state.send === 'idle') onSubmitting?.();
+      const sendRun = chatRun;
+      if (switching === undefined && state.send !== 'sending') onSubmitting?.();
       skill.onSendSettled();
       const submittedRevision = revision;
       set({ sendRejected: false });
@@ -262,6 +297,7 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
         if (result.outcome === 'rejected' || result.outcome === 'failed') set({ sendRejected: true });
         return;
       }
+      holdAfterStart(sendRun);
       // The prompt it qualified is gone; what it could not restore is no longer the composer's news.
       recall.clearMissing();
 
@@ -279,16 +315,22 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
       skill.setSelected((current) => result.submitted.skills?.[0] === current ? undefined : current);
       const sentArtifacts = new Set((result.submitted.artifacts ?? []).map(artifactChipId));
       recall.setArtifacts((refs) => refs.filter((artifact) => !sentArtifacts.has(artifactChipId(artifact))));
-      if (shouldClearElementPicks(result.held)) {
+      if (pickSettlement(result.held) === 'release') {
         // Any earlier waiting prompt was joined into this one, so its picks go too.
-        dropHeldPicks(canvas.removeElement);
+        dropHeldPicks(canvas.removeElement, canvas.deselectObjects);
         for (const item of result.submitted.evidence) canvas.removeElement(item.id);
+        // This send's own snapshot, so an object selected while it was pending stays for the next prompt (ONL-3617).
+        canvas.deselectObjects(result.submitted.objectIds);
       } else {
         const ids = result.submitted.evidence.map((item) => item.id);
         heldPicks = [...new Set([...heldPicks, ...ids])];
+        // Main's pen delivers a held prompt itself, so only this list can release what it carried (ONL-3617).
+        heldObjects = [...new Set([...heldObjects, ...result.submitted.objectIds])];
       }
       attachments.dismissFailure();
     },
+    run: () => chatRun,
+    holdAfterStart,
     submit: (run) => switching !== undefined ? Promise.resolve({ outcome: 'in-flight' }) : run(inFlight),
     switchTo: (harness, ready, failed, manual, surfaces) => {
       if (switching !== undefined || surfaces.facts.current.busy) return;
@@ -325,8 +367,10 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
       if (phase === 'request' && switchingDraft !== undefined) switchingDraft = draft;
     },
     leave: () => {
+      chatRun += 1;
       switching = undefined;
       switchingDraft = undefined;
+      releaseHold();
       set({ switch: 'idle', pendingRefill: undefined });
     },
     refill: (pending, chat, recall) => {
@@ -382,7 +426,9 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
       // Forgotten before the call, never after: the pen's absence arrives on its own channel, and
       // the composer owns these picks from here (ONL-2294).
       const picks = heldPicks;
+      const objects = heldObjects;
       heldPicks = [];
+      heldObjects = [];
       void studio()
         .agentCommand({ type: 'pen.take', penId, auto: by === 'pen' })
         .then((acceptance) => {
@@ -391,6 +437,7 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
           const draft = draftAfterTake(composer.current, acceptance.taken);
           if (draft === null) {
             heldPicks = picks;
+            heldObjects = objects;
             // Not recorded as returned, so a later state change can try again (ONL-2519).
             penReturned = withoutWorkspace(penReturned, workspace.current);
             return;

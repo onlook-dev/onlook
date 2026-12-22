@@ -343,11 +343,14 @@ export interface CanvasState
   /** The caller reports what the user did: a plain pick replaces, `gather` toggles membership. */
   selectFrame: (id: string, gather: boolean, options?: { reveal: true }) => void;
   deselectFrames: () => void;
+  /** Drops exactly these from the selection and leaves the rest; an id no longer selected changes nothing (ONL-3617). */
+  deselectObjects: (ids: readonly CanvasNodeId[]) => void;
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
-  /** `false` is the frame-gone outcome the caller surfaces; nothing moves. */
-  /** `reveal` zooms out, never in, until the whole node is on screen. */
+  /** The view alone, never the selection (ONL-3693): `false` is the frame-gone outcome the caller surfaces and nothing moves, and `reveal` zooms out, never in, until the whole node is on screen. */
   flyToFrame: (id: string, reveal?: boolean) => boolean;
+  /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
+  goToNode: (id: CanvasNodeId) => boolean;
   noteFitted: () => void;
   noteFlownTo: () => void;
   beginInspiration: (frameId: CanvasNodeId) => void;
@@ -873,6 +876,15 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     set((state) => recomposed(composable(state, { selectedNodeIds: [] }), state.nodes));
   },
 
+  deselectObjects: (ids) => {
+    set((state) => {
+      const dropped = new Set(ids);
+      const selectedNodeIds = state.selectedNodeIds.filter((id) => !dropped.has(id));
+      if (selectedNodeIds.length === state.selectedNodeIds.length) return state;
+      return recomposed(composable(state, { selectedNodeIds }), state.nodes);
+    });
+  },
+
   hoverNode: (id) => {
     if (get().hoveredNodeId !== id) set({ hoveredNodeId: id });
   },
@@ -890,6 +902,14 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     // Before the request: the centre resolves against the composed array, so a node off the current page would answer success and move nothing (ONL-2488).
     get().setCurrentPage(resolveNodePageId(doc, node), 'link');
     set((current) => ({ flyTo: { id, seq: (current.flyTo?.seq ?? 0) + 1, ...(reveal ? { reveal } : {}) } }));
+    return true;
+  },
+
+  goToNode: (id) => {
+    // Selected after the move, never before: the move may switch page, and a page switch drops the selection (ONL-3693).
+    if (!get().flyToFrame(id)) return false;
+    // Only what the view arrived at: a page Onlook refuses to open lands on another one, and a selection there names an object nobody can see (ONL-2488).
+    if (get().nodes.some((node) => node.id === id)) get().selectFrame(id, false);
     return true;
   },
 

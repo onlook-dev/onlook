@@ -103,6 +103,7 @@ const bellStories: Story[] = BELL_STATES.map((state) => ({
 
 export const NOTIFICATIONS_GALLERY: Gallery = {
   id: 'notifications',
+  cover: 'notification-picker-two-tone',
   title: 'Agent sound',
   categories: [
     { id: 'bell', title: 'Chat header', stories: bellStories },

@@ -938,6 +938,12 @@ const CLIP_IMAGE = `data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="144" height="112"><rect width="144" height="112" fill="#f4f1ea"/><rect x="14" y="14" width="96" height="9" rx="2" fill="#2a2622"/><rect x="14" y="31" width="70" height="5" rx="2" fill="#8a837a"/><rect x="14" y="54" width="70" height="26" rx="3" fill="#ffffff" stroke="#2a2622" stroke-width="2"/><rect x="26" y="64" width="46" height="6" rx="2" fill="#2a2622"/></svg>',
 )}`;
 const PICTURE_LOADS = createPictureLoads({ resolve: () => Promise.resolve(null), peek: ({ id }) => (id === CLIP_ID ? CLIP_IMAGE : null) });
+/** A title the length the tool allows, on the narrowest card there is: one with a picture (ONL-3045). */
+const CAPPED_TASKS = [
+  { title: 'Give the See our bread buttons a warmer, solid fill at night', line: 'A warm fill, so it leads the eye before the menu does' },
+  { title: 'Tighten the four promises', line: 'Shorter lines under each promise, quicker to scan on a phone' },
+  { title: 'Rewrite the bakery story', line: 'Same voice as the new line' },
+];
 const PICTURE_TASKS = [
   { title: 'Make the button solid', line: 'A warm fill, so it leads' },
   { title: 'Tighten the four promises', line: 'Shorter lines, quicker to scan' },
@@ -1016,6 +1022,8 @@ const nextTasks: Category = {
     { id: 'chat-next-tasks-pictures-sketches', title: 'pictures, every sketch: button, row, story (ONL-2977)', render: () => <LivePanel state={panelState([...NEXT_EDITED, picturedOffer([{ skeleton: 'button' }, { skeleton: 'row' }, { skeleton: 'story' }])], false, 'steer')} pictures height={560} /> },
     { id: 'chat-next-tasks-pictures-gone', title: 'pictures, a clip whose bytes are gone: that task shows as text (ONL-2977)', render: () => <LivePanel state={panelState([...NEXT_EDITED, picturedOffer([{ clip: GONE_ID }, { skeleton: 'row' }, { clip: CLIP_ID }])], false, 'steer')} pictures height={560} /> },
     { id: 'chat-next-tasks-pictures-long', title: 'pictures, long text: the fade stops at the tile (ONL-2977)', render: () => <LivePanel state={panelState([...NEXT_EDITED, picturedOffer([{ clip: CLIP_ID }, { skeleton: 'row' }, { skeleton: 'story' }], LONG_TASKS)], false, 'steer')} pictures height={560} /> },
+    { id: 'chat-next-tasks-capped-title', title: 'a title as long as the tool allows, beside a picture: it wraps instead of running off the card (ONL-3045)', render: () => <LivePanel state={panelState([...NEXT_EDITED, picturedOffer([{ clip: CLIP_ID }, { skeleton: 'row' }, { skeleton: 'story' }], CAPPED_TASKS)], false, 'steer')} pictures height={560} /> },
+    { id: 'chat-next-tasks-capped-title-picked', title: 'the same title after a tap: the picked card keeps every word (ONL-3045)', render: () => <LivePanel state={panelState([...NEXT_EDITED, picturedOffer([{ clip: CLIP_ID }, { skeleton: 'row' }, { skeleton: 'story' }], CAPPED_TASKS)], false, 'steer')} pictures picked={0} height={560} /> },
     {
       id: 'chat-next-tasks-tapped',
       title: 'tapped: the task sends as the designer’s message, drawn as no bubble',
@@ -1859,6 +1867,7 @@ const streamingScroll: Category = {
 
 export const CHAT_GALLERY: Gallery = {
   id: 'chat',
+  cover: 'touched-file-preview-image',
   title: 'Chat',
   subtitle: 'packages/chat-ui, exhaustive over its exports, on fixture props',
   categories: [TOUCHED_FILES_CATEGORY, TOUCHED_FILE_PREVIEW_CATEGORY, SKILLS_LIST_CATEGORY, SKILLS_EMPTY_CATEGORY, SKILLS_TOKEN_CATEGORY, SKILLS_NOTICE_CATEGORY, SKILLS_SENT_CATEGORY, FILES_SKILLS_CATEGORY, chips, pills, shimmer, toolRows, {
@@ -1870,6 +1879,7 @@ export const CHAT_GALLERY: Gallery = {
           {...tool(`artifact-read-${status}`, 'read', 'mcp__studio__read_artifact', 'read artifact', status), result: 'Untrusted artifact page content'},
           {...tool(`artifact-edit-${status}`, 'edit', 'mcp__studio__set_artifact', 'set artifact', status), result: 'The artifact was updated'},
         ]}
+        turnPhase={status === 'failed' ? 'failed' : status === 'completed' ? 'succeeded' : 'running'}
         strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop}
       />,
     })),

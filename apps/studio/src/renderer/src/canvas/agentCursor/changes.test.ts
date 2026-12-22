@@ -18,9 +18,15 @@ describe("what an outside agent's change did to the page (ONL-3478)", () => {
 
   test('holds each object by its id, and holds nothing when nothing is held', () => {
     const css = holdSheet(new Map([['a"b', { translate: { x: -5, y: 7 } }], ['c', { opacity: 0 }]]));
-    expect(css).toContain('.react-flow__node[data-id="a\\"b"] { translate: -5px 7px !important; }');
-    expect(css).toContain('.react-flow__node[data-id="c"] { opacity: 0 !important; }');
+    expect(css).toContain('.react-flow__node[data-id="a\\"b"], [data-section-ground="a\\"b"] { translate: -5px 7px !important; }');
+    expect(css).toContain('.react-flow__node[data-id="c"], [data-section-ground="c"] { opacity: 0 !important; }');
     expect(holdSheet(new Map())).toBe('');
+  });
+
+  test("holds a Section's ground with its node, which no longer carries it (ONL-3675)", () => {
+    const css = holdSheet(new Map([['s', { translate: { x: 4, y: 0 } }]]));
+    expect(css).toContain('[data-section-ground="s"]');
+    expect(css.split('\n')).toHaveLength(1);
   });
 
   test('takes hold of a Frame by its title bar', () => {

@@ -46,11 +46,11 @@ function initialize(): void {
       noteReport: noteSetupReport,
       placeFrame: (cwd, claim, signal) => placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), claim),
       preview: (cwd, port, folder) => projectSetupService().resolvePreview(cwd, port, folder),
-      failure: (kind, reason) => {
-        switch (kind) {
+      failure: (failure) => {
+        switch (failure.kind) {
           case 'hostUnavailable': return t('projectSetup.failure.hostUnavailable');
-          case 'bookNotReady': return t('projectSetup.failure.bookNotReady');
-          case 'frameNotPlaced': return t('projectSetup.failure.frameNotPlaced', { reason: reason ?? '' });
+          case 'appNotSeen': return t('projectSetup.failure.appNotSeen', { port: failure.port, seconds: failure.seconds });
+          case 'frameNotPlaced': return t('projectSetup.failure.frameNotPlaced', { reason: failure.reason });
         }
       },
     }),

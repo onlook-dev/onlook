@@ -265,6 +265,7 @@ const CATEGORIES: Category[] = [
           id,
           title: `${percent}% context · ${count === 0 ? 'context only' : count === 1 ? 'one limit' : count === 2 ? 'two limits' : 'four limits'}`,
           note: 'The open menu at the 280px minimum Project Chat width. Select this story to open it.',
+          isOpenedAlone: true,
           render: () => <PanelStory id={id} percent={percent} count={count} />,
         };
       })),
@@ -319,12 +320,14 @@ const CATEGORIES: Category[] = [
         return {
           id,
           title: `${percent}% context · ${count === 1 ? 'one limit' : 'four limits'} · hover`,
+          isOpenedAlone: true,
           render: () => <PanelStory id={id} percent={percent} count={count} surface="hover" />,
         };
       })),
       {
         id: 'usage-focus-critical-4',
         title: 'Keyboard focus · four limits',
+        isOpenedAlone: true,
         render: () => <PanelStory id="usage-focus-critical-4" percent={92} count={4} surface="focus" />,
       },
     ],
@@ -333,6 +336,7 @@ const CATEGORIES: Category[] = [
 
 export const USAGE_GALLERY: Gallery = {
   id: 'usage',
+  cover: 'usage-tooltip-critical',
   title: 'Usage meter',
   subtitle: 'The composer ring — props in, pixels out. No session, no SDK, no plan.',
   categories: CATEGORIES,

@@ -13,6 +13,45 @@ export function canSubmitComposer(
   return isConnected && (text.trim().length > 0 || hasPayload);
 }
 
+type ComposerAction = 'send' | 'resume' | 'stop';
+
+export interface ComposerActionState {
+  isTurnRunning: boolean;
+  /** The last turn ended on a stop, so the button offers to pick it up again. */
+  isInterrupted: boolean;
+  canResume: boolean;
+  hasDraft: boolean;
+  isConnected: boolean;
+  isComposerRestoring: boolean;
+  isAgentSwitching: boolean;
+  /** The person's own send has not settled yet, so Stop is not theirs to press (ONL-3722). */
+  isSendSettling: boolean;
+}
+
+export interface ComposerActionView {
+  action: ComposerAction;
+  isDisabled: boolean;
+  /** Filled while there is something to send or a turn to stop; quiet while the button waits. */
+  isFilled: boolean;
+  /** The Stop beside a draft, which was never the button the send was pressed on (ONL-3722). */
+  isSeparateStopShown: boolean;
+}
+
+/** One button, one action: a press lands on Stop only once the person's own send has settled (ONL-3722). */
+export function resolveComposerAction(state: ComposerActionState): ComposerActionView {
+  const isResume = state.isInterrupted && !state.isTurnRunning && !state.hasDraft && state.canResume;
+  const canSubmit =
+    !state.isComposerRestoring && !state.isAgentSwitching && state.isConnected && (isResume || state.hasDraft);
+  const isTurnStoppable = state.isTurnRunning && !state.isSendSettling;
+  const action: ComposerAction = isTurnStoppable && !state.hasDraft ? 'stop' : isResume ? 'resume' : 'send';
+  return {
+    action,
+    isDisabled: action !== 'stop' && !canSubmit,
+    isFilled: isTurnStoppable || canSubmit,
+    isSeparateStopShown: state.isTurnRunning && state.hasDraft,
+  };
+}
+
 export interface ComposerEnterState {
   key: string;
   shiftKey: boolean;

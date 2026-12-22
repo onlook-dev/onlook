@@ -84,12 +84,18 @@ export interface ProjectSetupDeps {
   installationChecked?: (cwd: string, reused: boolean) => void;
   diagnostics?: (cwd: string, measurement: Partial<PreviewDiagnostics>, reset?: boolean) => void;
   serverExited?: (cwd: string) => void;
-  report: (cwd: string, folder: string, port: number, signal: AbortSignal) => Promise<void>;
+  report: (cwd: string, folder: string, port: number, signal: AbortSignal) => Promise<ProjectSetupReportRefusal | void>;
   movePort?: (cwd: string, from: number, to: number, signal: AbortSignal) => Promise<() => Promise<void>>;
   installTimeoutMs?: number;
   readyTimeoutMs?: number;
   stopGraceMs?: number;
   identifyRetryMs?: number;
+}
+
+/** What `report` refuses a run with: a reason already in the reader's language, and the fact analytics records for it. */
+export interface ProjectSetupReportRefusal {
+  reason: string;
+  code?: SetupRunFailureReason;
 }
 
 export function redactSetupOutput(text: string, env: NodeJS.ProcessEnv): string {
@@ -384,6 +390,12 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       };
       throw failure;
     };
+    const reportServer = async (folder: string, port: number): Promise<void> => {
+      const refusal = await untilAborted(deps.report(cwd, folder, port, controller.signal), controller.signal);
+      if (!refusal) return;
+      logger.warn('setup report refused', { port, code: refusal.code ?? 'unknown' });
+      fail(stage, command, refusal.reason, currentHandle, refusal.code);
+    };
     try {
       measure({}, true);
       await untilAborted(ensureWslEnvironment(cwd), controller.signal);
@@ -480,7 +492,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (ownership === 'unknown') { failureReason = 'listener_unseen'; throw new Error(t('projectSetup.failure.listenerUnseen', { port: server.port })); }
           if (ownership !== 'ours') { failureReason = 'listener_foreign'; throw new Error(t('projectSetup.failure.unverifiedListener')); }
           check();
-          if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+          if (moves.length === 0) await reportServer(folder, server.port);
           check();
           if (existing.exit || existing.error) fail('start', command, existing.error ?? t('projectSetup.failure.earlyExit'), existing);
           requestedHandles.set(server.id, existing);
@@ -513,7 +525,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (remembered) endpoints.delete(remembered);
           endpoints.add(endpoint);
           requestedEndpoints.set(server.id, endpoint);
-          if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+          if (moves.length === 0) await reportServer(folder, server.port);
           check();
           continue;
         }
@@ -525,7 +537,9 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         live.add(handle);
         launched.add(handle);
         stage = 'ready';
-        const deadline = Date.now() + (deps.readyTimeoutMs ?? 60000);
+        logger.info('setup server launched', { port: server.port });
+        const launchedAt = Date.now();
+        const deadline = launchedAt + (deps.readyTimeoutMs ?? 60000);
         let ready = false;
         while (Date.now() < deadline) {
           check();
@@ -542,9 +556,10 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           }
           await delay(100);
         }
+        logger.info('setup server port probed', { port: server.port, answered: ready, waited_ms: Date.now() - launchedAt });
         if (!ready) fail('ready', command, t('projectSetup.failure.readinessTimeout'), handle, 'readiness_timeout');
         check();
-        if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+        if (moves.length === 0) await reportServer(folder, server.port);
         check();
         if (handle.exit || handle.error) fail('start', command, handle.error ?? t('projectSetup.failure.earlyExit'), handle);
         requestedHandles.set(server.id, handle);
@@ -606,7 +621,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           command = substitutePort(server.start, server.port);
           stage = 'ready';
           const folder = containedPath(cwd, server.cwd);
-          await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+          await reportServer(folder, server.port);
           check();
           const endpoint = requestedEndpoints.get(server.id);
           const identity = await identityOf(server.port, folder, controller.signal);

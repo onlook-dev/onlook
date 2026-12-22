@@ -8,6 +8,7 @@ import { emptyState, foldSessionState, type CanvasDoc, type ChatFileRef, type Co
 import type { AgentSessionHandle } from './useAgentSession.js';
 import { NO_LIVE_ERRORS } from './limitCopy.js';
 import { deferred } from '../testing/bridge.js';
+import { SEND_SETTLE_MS } from './chatSession.js';
 import { submitChatPrompt } from './submitRegistry.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
 import { useNextTasksOfferStore } from '../sidebar/footStore.js';
@@ -260,6 +261,59 @@ describe('ChatRegion: send', () => {
     expect(trace).toEqual(['canvas refusal null', saved({ text: '', images: [] }), 'canvas picking false']);
   });
 
+  it('a selected frame rides the prompt it was attached to and not the next one (ONL-3617)', async () => {
+    const { useCanvasStore } = await import('../canvas/store.js');
+    const send = mock<AgentSessionHandle['send']>((...args) => { trace.push(`session.send ${JSON.stringify(args)}`); return accepted(); });
+    const chat = await mount({ session: { send } });
+    await act(async () => { useCanvasStore.setState({ doc, currentPageId: 'page', selectedNodeIds: [], elementSelections: [], nodes: [], mode: 'design', leftPanelView: 'designs' }); });
+    await act(async () => useCanvasStore.getState().selectFrame('frame-b', false));
+    expect(panel?.composerAttachments).toEqual([{ kind: 'frame', name: 'frame-b' }]);
+
+    await chat.type('Make this header bigger');
+    trace.length = 0;
+    await act(async () => { await panel?.onSend('Make this header bigger'); });
+    expect(trace).toContain(`session.send ${JSON.stringify(['Make this header bigger', [{ kind: 'frame', name: 'frame-b' }], 'The user currently has canvas frame "frame-b" (id frame-b) selected.', { answersQuestion: true }])}`);
+    expect(panel?.composerAttachments).toEqual([]);
+
+    await chat.type('How do I put this on my phone');
+    trace.length = 0;
+    await act(async () => { await panel?.onSend('How do I put this on my phone'); });
+    expect(trace).toContain(`session.send ${JSON.stringify(['How do I put this on my phone', [], '', { answersQuestion: true }])}`);
+  });
+
+  it('a frame selected while the send was in flight stays attached to the next prompt (ONL-3617)', async () => {
+    const { useCanvasStore } = await import('../canvas/store.js');
+    const answer = deferred<{ accepted: boolean }>();
+    const chat = await mount({ session: { send: () => answer.promise as never } });
+    await act(async () => { useCanvasStore.setState({ doc, currentPageId: 'page', selectedNodeIds: [], elementSelections: [], nodes: [], mode: 'design', leftPanelView: 'designs' }); });
+    await act(async () => useCanvasStore.getState().selectFrame('frame-a', false));
+
+    await chat.type('Change this one');
+    let first: Promise<void> | void;
+    await act(async () => { first = panel?.onSend('Change this one'); });
+    // Swapped mid-flight: the answer owns the snapshot it sent, not whatever is selected when it lands.
+    await act(async () => useCanvasStore.getState().selectFrame('frame-b', false));
+    await act(async () => { answer.settle({ accepted: true }); await first; });
+
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['frame-b']);
+    expect(panel?.composerAttachments).toEqual([{ kind: 'frame', name: 'frame-b' }]);
+  });
+
+  it('leaves the turn running when Send is pressed again right after it was sent', async () => {
+    const chat = await mount();
+    await chat.type('Make the hero bigger');
+    await act(async () => { await panel?.onSend('Make the hero bigger'); });
+    await chat.state({ isStreaming: true });
+    const button = (): HTMLButtonElement => chat.container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!;
+    expect(button().getAttribute('aria-label')).toBe('Send');
+    await act(async () => button().click());
+    expect(trace).not.toContain('session.interrupt');
+    await beat(SEND_SETTLE_MS + 20);
+    expect(button().getAttribute('aria-label')).toBe('Stop');
+    await act(async () => button().click());
+    expect(trace).toContain('session.interrupt');
+  });
+
   it('an answer that lands after the project changed leaves the new composer alone', async () => {
     const { useWorkspaceStore } = await import('../workspace/store.js');
     const answer = deferred<{ accepted: boolean }>();
@@ -272,6 +326,22 @@ describe('ChatRegion: send', () => {
     await act(async () => { answer.settle({ accepted: true }); await first; });
     expect(panel?.composerValue).toBe('For the other project');
     expect(panel?.isAgentSwitching).toBe(false);
+    expect(panel?.isSendSettling).toBe(false);
+  });
+
+  it.each([
+    ['a send', async (): Promise<void> => { await panel?.onSend('For the first project'); }],
+    ['a resume', async (): Promise<void> => { await panel?.onResume?.('play-button'); }],
+  ])('%s accepted after the project changed holds nothing in the new chat', async (_what, start) => {
+    const { useWorkspaceStore } = await import('../workspace/store.js');
+    const answer = deferred<{ accepted: boolean }>();
+    const chat = await mount({ session: { send: () => answer.promise as never, resume: () => answer.promise as never } });
+    await chat.type('For the first project');
+    let started: Promise<void> | void;
+    await act(async () => { started = start(); });
+    await act(async () => useWorkspaceStore.setState({ workspace: { workspacePath: '/other' } as never }));
+    await act(async () => { answer.settle({ accepted: true }); await started; });
+    expect(panel?.isSendSettling).toBe(false);
   });
 });
 

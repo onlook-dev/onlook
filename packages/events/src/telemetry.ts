@@ -292,6 +292,7 @@ export interface RendererTelemetryEventMap {
     worktreePath: string;
     state: string;
     action: string;
+    route?: 'agent' | 'native';
   };
 
   /** A press the pen is holding until the turn ends (ONL-2379). */
@@ -305,6 +306,8 @@ export interface RendererTelemetryEventMap {
     worktreePath: string;
     from_state: string;
     to_state: string;
+    action?: string;
+    route?: 'agent' | 'native';
     outcome: GitPillOutcome;
     failure_class?: GitPrFailure;
     duration_ms: number;

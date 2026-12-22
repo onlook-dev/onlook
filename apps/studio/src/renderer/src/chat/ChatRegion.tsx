@@ -209,6 +209,7 @@ export function ChatRegion(): React.JSX.Element {
   const selectChatCanvas = useMemo(() => createChatCanvasSelector(t, artifactTitles), [artifactTitles]);
   const chatCanvas = useCanvasStore(selectChatCanvas);
   const selectFrame = useCanvasStore((state) => state.selectFrame);
+  const deselectObjects = useCanvasStore((state) => state.deselectObjects);
   // The gather-toggle on a selected member deselects it. Stable, or the composer's slot memo recomputes on every render.
   const deselectFrame = useCallback((id: string) => selectFrame(id, true), [selectFrame]);
   const workspacePath = workspace?.workspacePath;
@@ -255,7 +256,7 @@ export function ChatRegion(): React.JSX.Element {
     session.sessionCwd !== undefined && isComposerConnected(session.connection.status),
   );
   const openLocalLink = useCanvasStore((state) => state.openLocalLink);
-  const flyToFrame = useCanvasStore((state) => state.flyToFrame);
+  const goToNode = useCanvasStore((state) => state.goToNode);
   const hoverNode = useCanvasStore((state) => state.hoverNode);
   const showToast = useToast();
 
@@ -289,23 +290,23 @@ export function ChatRegion(): React.JSX.Element {
   const toolFrameLinks = useMemo<ToolFrameLinks>(() => ({
     icon: WindowGlyph,
     onActivate: (frameId) => {
-      if (!flyToFrame(frameId)) showToast({ body: t('chat.frameLink.gone'), type: 'info' });
+      if (!goToNode(frameId)) showToast({ body: t('chat.frameLink.gone'), type: 'info' });
     },
     onHover: (frameId, isHovered) => hoverNode(isHovered ? frameId : null),
-  }), [flyToFrame, hoverNode, showToast]);
+  }), [goToNode, hoverNode, showToast]);
 
   const activateFrameByName = useCallback(
     (name: string): boolean => {
       const id = frameIdForName(name);
-      if (id !== undefined && flyToFrame(id)) return true;
+      if (id !== undefined && goToNode(id)) return true;
       // Silence on a dead chip reads as broken.
       showToast({ body: t('chat.frameLink.gone'), type: 'info' });
       return false;
     },
-    [frameIdForName, flyToFrame, showToast],
+    [frameIdForName, goToNode, showToast],
   );
 
-  /** A sent artifact chip centres the canvas on the first node showing that artifact on this page (ONL-2593). */
+  /** A sent artifact chip takes the canvas to the first node showing that artifact on this page (ONL-2593). */
   const activateArtifact = useCallback(
     (artifactId: string, pagePath: string | undefined): boolean => {
       const canvas = useCanvasStore.getState();
@@ -314,11 +315,11 @@ export function ChatRegion(): React.JSX.Element {
         candidate.pageId === canvas.currentPageId &&
         candidate.content.sampleId === artifactId &&
         (pagePath === undefined || candidate.content.pagePath === undefined || candidate.content.pagePath === pagePath));
-      if (node !== undefined && flyToFrame(node.id)) return true;
+      if (node !== undefined && goToNode(node.id)) return true;
       showToast({ body: t('chat.artifactLink.gone'), type: 'info' });
       return false;
     },
-    [flyToFrame, showToast],
+    [goToNode, showToast],
   );
 
   const openLink = useCallback((href: string): void => {
@@ -326,7 +327,7 @@ export function ChatRegion(): React.JSX.Element {
     const link = parseFrameLink(href);
     if (link !== null) {
       const isThisProject = link.repoIdentity === workspace?.repoIdentity;
-      if (!isThisProject || !flyToFrame(link.frameId)) {
+      if (!isThisProject || !goToNode(link.frameId)) {
         showToast({ body: t('chat.frameLink.gone'), type: 'info' });
       }
       return;
@@ -351,7 +352,7 @@ export function ChatRegion(): React.JSX.Element {
     if (scheme !== 'http:' && scheme !== 'https:') return;
     if (localPort(href) !== null || matchServerPort(useServerStore.getState().entries, href) !== undefined) openLocalLink(href);
     else window.open(href, '_blank', 'noopener,noreferrer');
-  }, [workspace?.repoIdentity, flyToFrame, openLocalLink, showToast]);
+  }, [workspace?.repoIdentity, goToNode, openLocalLink, showToast]);
 
   useEffect(() => {
     if (DEV_CWD) session.startSession(DEV_CWD);
@@ -439,7 +440,7 @@ export function ChatRegion(): React.JSX.Element {
 
   // The picks a waiting prompt carried: kept while it waits so a take can rebuild its context from
   // the live selection, and dropped the moment it leaves by any other route (ONL-2294).
-  const dropHeldPicks = useCallback((): void => model.dropHeldPicks(removeElementSelection), [model, removeElementSelection]);
+  const dropHeldPicks = useCallback((): void => model.dropHeldPicks(removeElementSelection, deselectObjects), [model, removeElementSelection, deselectObjects]);
   const isPenWaiting = session.state.pen !== undefined;
   useEffect(() => {
     if (!isPenWaiting) dropHeldPicks();
@@ -526,6 +527,7 @@ export function ChatRegion(): React.JSX.Element {
   }, [model, switchPhase, manualDraft, manualPayload.current]);
   useEffect(() => {
     model.leave();
+    return () => model.leave();
   }, [model, workspacePath]);
   const refusal = newChatRefusalFor(session.state);
   const newChatRefusal =
@@ -1206,13 +1208,15 @@ export function ChatRegion(): React.JSX.Element {
   const rowHarness = harnessId ?? 'claude';
   const claudePlan = setupClaude.plan ?? setupClaudeSettled?.plan;
   const resumeTurn = useCallback(async (method: ResumeMethod) => {
+    const run = model.run();
     try {
       const acceptance = await session.resume(method);
       if (!acceptance.accepted) showToast({ body: t('chat.resume.notDelivered'), type: 'info' });
+      else model.holdAfterStart(run);
     } catch {
       showToast({ body: t('chat.resume.notDelivered'), type: 'info' });
     }
-  }, [session.resume, showToast]);
+  }, [model, session.resume, showToast]);
   const continueTurn = useCallback(() => void resumeTurn('error-line'), [resumeTurn]);
   const failureContext = useMemo(
     () => ({
@@ -1301,10 +1305,11 @@ export function ChatRegion(): React.JSX.Element {
             attachments,
             recall,
             submit: submitChat,
-            canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection },
+            canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection, deselectObjects },
           }, onSubmitting),
           isEscapeClaimed: isPicking || elementSelections.length > 0,
           isAgentSwitching: isAgentSwitching || isSendInFlight,
+          isSendSettling: chat.send !== 'idle',
         },
         transcript: {
           ...PANEL_ICONS,

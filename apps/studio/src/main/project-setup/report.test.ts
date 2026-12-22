@@ -10,13 +10,20 @@ import { resetServerBookCache, serverBookEntries } from '../server/book.js';
 import { createCancelToken } from '../workspace/cancel.js';
 import { placeFirstFrame } from '../workspace/create-project.js';
 import { awaitStartOutcome, noteSetupReport, resetSetupSignals } from '../workspace/setup-signals.js';
-import { createProjectSetupReport } from './report.js';
+import { createProjectSetupReport, type ProjectSetupReportFailure } from './report.js';
 import { createProjectSetupService } from './runner.js';
 import { createSetupState } from './state.js';
 import { canonicalPath } from '../lib/canonical-path.js';
 
 afterEach(resetSetupSignals);
 afterAll(() => { restoreWorkspaceRoot(); cleanupTempFixtures(); });
+
+function localizedFailure(failure: ProjectSetupReportFailure): string {
+  const detail = failure.kind === 'appNotSeen'
+    ? `:${String(failure.port)}:${String(failure.seconds)}`
+    : failure.kind === 'frameNotPlaced' && failure.reason ? `:${failure.reason}` : '';
+  return `localized:${failure.kind}${detail}`;
+}
 
 function fixture(name: string, measuredLive = true, frameFails = false, previewUrl?: string) {
   const root = canonicalPath(makeWorkspaceRoot({ name: `setup-report-${name}` }));
@@ -61,7 +68,7 @@ function fixture(name: string, measuredLive = true, frameFails = false, previewU
     noteReport: async (project, preview, signal) => { calls.push('setup-report'); return noteSetupReport(project, preview, signal); },
     placeFrame: (_project, preview, signal) => place(preview, signal),
     preview: (_project, port) => previewUrl === undefined ? { kind: 'port', port } : { kind: 'manual', port, url: previewUrl },
-    failure: (kind, reason) => `localized:${kind}${reason ? `:${reason}` : ''}`,
+    failure: localizedFailure,
   });
   return { cwd, host, report, place, calls, frameStates, doc: () => doc };
 }
@@ -86,13 +93,13 @@ describe('main setup reporting composition', () => {
         return new Promise((resolve) => { finishStale = resolve; });
       },
       placeFrame: async (_cwd, claim) => { placed.push(claim); return { kind: 'not-placed', reason: 'fixture refusal' }; },
-      failure: (kind) => kind,
+      failure: (failure) => failure.kind,
     });
     const stale = report('/project', '/project/web', 49000, staleController.signal);
     await reporting;
     staleController.abort();
     await expect(stale).rejects.toThrow();
-    await expect(report('/project', '/project/web', 49000, new AbortController().signal)).rejects.toThrow('frameNotPlaced');
+    expect(await report('/project', '/project/web', 49000, new AbortController().signal)).toEqual({ reason: 'frameNotPlaced' });
     finishStale({ kind: 'no-setup' });
     await Promise.resolve();
     expect(resolved).toEqual([['/project', 49000, '/project/web'], ['/project', 49000, '/project/web']]);
@@ -157,11 +164,12 @@ describe('main setup reporting composition', () => {
     } finally { token.cancel(); item.host.dispose(); }
   });
 
-  it('rejects measured readiness failure before notifying setup or creating a Frame', async () => {
+  it('refuses a measured readiness failure before notifying setup or creating a Frame, naming the port and the wait', async () => {
     const item = fixture('dead-book', false);
     try {
       await item.host.openProject(item.cwd);
-      await expect(item.report(item.cwd, item.cwd, 49000, new AbortController().signal)).rejects.toThrow('localized:bookNotReady');
+      expect(await item.report(item.cwd, item.cwd, 49000, new AbortController().signal))
+        .toEqual({ reason: 'localized:appNotSeen:49000:60', code: 'app_not_seen' });
       expect(serverBookEntries(item.cwd)[0]?.ports[0]?.measured).toBe('dead');
       expect(item.calls).toEqual([]);
       expect(Object.values(item.doc().nodes)).toEqual([]);
@@ -188,7 +196,8 @@ describe('main setup reporting composition', () => {
         expect(result.ok).toBe(false);
         expect(result.snapshot.verified).toBeNull();
         expect(result.snapshot.state).toBe('failed');
-        expect(result.snapshot.failure?.reason).toContain(failure === 'book' ? 'localized:bookNotReady' : 'localized:frameNotPlaced');
+        expect(result.snapshot.failure?.reason).toContain(failure === 'book' ? 'localized:appNotSeen:49000:60' : 'localized:frameNotPlaced');
+        expect(result.snapshot.failure?.stage).toBe('ready');
         if (failure === 'frame') {
           expect(serverBookEntries(item.cwd)[0]?.ports[0]?.measured).toBe('live');
           expect(item.host.snapshotFor(item.cwd).entries[0]?.status).toBe('running');
@@ -202,18 +211,36 @@ describe('main setup reporting composition', () => {
     }
   });
 
-  it('rejects absent server hosts and pre-canceled reports without any Frame work', async () => {
+  it('refuses absent server hosts and rejects pre-canceled reports without any Frame work', async () => {
     const report = createProjectSetupReport({
       host: () => undefined,
       telemetryProperties: () => undefined,
       noteReport: async () => { throw new Error('not reached'); },
       placeFrame: async () => { throw new Error('not reached'); },
       preview: (_cwd, port) => ({ kind: 'port', port }),
-      failure: (kind) => `localized:${kind}`,
+      failure: (failure) => `localized:${failure.kind}`,
     });
-    await expect(report('/project', '/project', 49000, new AbortController().signal)).rejects.toThrow('localized:hostUnavailable');
+    expect(await report('/project', '/project', 49000, new AbortController().signal)).toEqual({ reason: 'localized:hostUnavailable' });
     const controller = new AbortController();
     controller.abort();
     await expect(report('/project', '/project', 49000, controller.signal)).rejects.toThrow();
+  });
+
+  it('confirms readiness through the folder it reported, not the port alone', async () => {
+    const waits: unknown[] = [];
+    const report = createProjectSetupReport({
+      host: () => ({
+        report: async () => undefined,
+        awaitRunning: async (cwd, port, boundMs, folder) => { waits.push([cwd, port, boundMs, folder]); return 'timed-out'; },
+      }),
+      telemetryProperties: () => undefined,
+      noteReport: async () => { throw new Error('not reached'); },
+      placeFrame: async () => { throw new Error('not reached'); },
+      preview: (_cwd, port) => ({ kind: 'port', port }),
+      failure: localizedFailure,
+    });
+    expect(await report('/project', '/project/web', 49000, new AbortController().signal))
+      .toEqual({ reason: 'localized:appNotSeen:49000:60', code: 'app_not_seen' });
+    expect(waits).toEqual([['/project', 49000, 60_000, '/project/web']]);
   });
 });

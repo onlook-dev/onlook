@@ -3,7 +3,7 @@ import { NEXT_TASK_SKETCH_BOX, type NextTaskPicture as Picture, type NextTaskSke
 import { placeNextTasks, type NextTaskPictures } from '@studio/chat-ui';
 import { REPLAY_BLOCK_ATTRIBUTE } from '../replay/derive.js';
 import { peekImage, resolveImage } from './imageCache.js';
-import { clipsToTrack, createPictureLoads, type PictureLoads } from './nextTaskPictures.js';
+import { clipsToTrack, createPictureLoads, type Clips, type PictureLoads } from './nextTaskPictures.js';
 
 const TILE_WIDTH = 72;
 const TILE_HEIGHT = 56;
@@ -71,7 +71,7 @@ export function sketchShapeStyle(shape: NextTaskSketchShape): CSSProperties {
 }
 
 /** `null` where the task shows as text: a clip whose bytes are gone or were given up on (ONL-2977). */
-export function NextTaskPicture({ picture, read }: { picture: Picture; read: PictureLoads['read'] }): ReactNode {
+export function NextTaskPicture({ picture, read }: { picture: Picture; read: Clips['read'] }): ReactNode {
   if ('sketch' in picture) {
     return (
       <div style={TILE} data-testid="next-task-picture" data-picture="sketch" aria-hidden>
@@ -106,14 +106,14 @@ export function appPictureLoads(): PictureLoads {
 
 export function useNextTaskPictures(loads: PictureLoads, items: readonly TranscriptItem[], isStreaming: boolean): NextTaskPictures {
   const cards = useMemo(() => placeNextTasks(items, isStreaming), [items, isStreaming]);
-  const version = useSyncExternalStore(loads.subscribe, loads.version);
-  useEffect(() => loads.track(clipsToTrack(cards)), [loads, cards, version]);
+  const clips = useSyncExternalStore(loads.subscribe, loads.clips);
+  useEffect(() => loads.track(clipsToTrack(cards)), [loads, cards, clips]);
   useEffect(() => () => loads.track([]), [loads]);
   return useMemo(
     () => ({
-      draw: (task) => (task.picture === undefined ? null : <NextTaskPicture picture={task.picture} read={loads.read} />),
-      isSettled: (clip) => loads.read(clip) !== undefined,
+      draw: (task) => (task.picture === undefined ? null : <NextTaskPicture picture={task.picture} read={clips.read} />),
+      isSettled: (clip) => clips.read(clip) !== undefined,
     }),
-    [loads, version],
+    [clips],
   );
 }
