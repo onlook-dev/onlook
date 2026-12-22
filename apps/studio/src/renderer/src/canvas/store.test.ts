@@ -105,6 +105,7 @@ import { seedableSelectionsForFrame, selectionEvidence, type AddOutcome } from '
 import {
   dismissInlineChat,
   closeInlineChatCarrying,
+  latchInlineChat,
   refuseGather,
   submitInlineChat,
 } from './useInlineElementChat.js';
@@ -4124,6 +4125,7 @@ describe('an inline send across frames (ONL-2477)', () => {
     expect(record?.anchorId).toBe('picked');
     expect(record?.anchor).toBeUndefined();
     expect(record?.draft).toBe('Hold on');
+    expect(record?.placement).toBe('above');
   });
 
   it('carries every frame the elements came from, once each, and counts them', async () => {
@@ -4429,6 +4431,33 @@ describe('the inline bubble’s momentary record (ONL-2455)', () => {
     expect(useCanvasStore.getState().elementSelections.map((s) => s.evidence.id)).toEqual([
       'elsewhere',
     ]);
+  });
+
+  it('a re-anchor onto another frame chooses its side again, draft standing (ONL-3698)', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+    useCanvasStore.getState().addElementSelection(evidence('picked'), 'a', false);
+    open('picked');
+
+    useCanvasStore.getState().addElementSelection(evidence('over-there'), 'b', false);
+
+    expect(useCanvasStore.getState().inlineChat).toMatchObject({
+      anchorId: 'over-there',
+      draft: 'Tighten this',
+      expanded: true,
+      entry: 'orb',
+    });
+    expect(useCanvasStore.getState().inlineChat?.placement).toBeNull();
+  });
+
+  it('latches the new frame’s side on its first paint, so it is never drawn on the old one (ONL-3698)', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
+    useCanvasStore.getState().addElementSelection(evidence('picked'), 'a', false);
+    open('picked');
+
+    useCanvasStore.getState().addElementSelection(evidence('over-there'), 'b', false);
+    latchInlineChat('below');
+
+    expect(useCanvasStore.getState().inlineChat?.placement).toBe('below');
   });
 
   it('refuses a deselection of the anchor, so a shift-click on it strands nothing', async () => {
