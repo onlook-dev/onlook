@@ -8,6 +8,7 @@ import type {
   AgentAppSignIn,
   AgentAppSignInEnd,
   AgentSignIn,
+  LocalAgentServerFailure,
   OutsideAgentAppShown,
   OutsideAgentClientKind,
   OutsideAgentSetupEntryPoint,
@@ -46,6 +47,7 @@ export interface AgentAppsState {
   localSignIns: AgentSignIn[];
   /** Approvals with a Remove running. */
   removingSignIns: string[];
+  localServerFailure?: LocalAgentServerFailure | undefined;
   isPrimed: boolean;
   /** Where the setup showing now was reached from; telemetry's entry point, and null while no setup surface shows. */
   entryPoint: OutsideAgentSetupEntryPoint | null;
@@ -352,7 +354,7 @@ export async function listAgentApps(): Promise<boolean> {
       const rows = snapshot.rows.map((row) => ((settledAt.get(row.id) ?? 0) > startedAt ? state.rows.find((item) => item.id === row.id) ?? row : row));
       const current = rows.filter((row) => row.entry === 'current').map((row) => row.id);
       const signIns = Object.fromEntries(Object.entries(state.signIns).filter(([id]) => current.includes(id as AgentAppId)));
-      return { rows, connectionFile: snapshot.connectionFile, hostedUrl: snapshot.hostedUrl, localUrl: snapshot.localUrl, isPrimed: true, signIns, failures: failuresStillTrue(state.failures, state.rows, rows) };
+      return { rows, connectionFile: snapshot.connectionFile, hostedUrl: snapshot.hostedUrl, localUrl: snapshot.localUrl, localServerFailure: snapshot.localServerFailure, isPrimed: true, signIns, failures: failuresStillTrue(state.failures, state.rows, rows) };
     });
     return true;
   } catch {
