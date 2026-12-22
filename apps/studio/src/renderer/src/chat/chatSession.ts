@@ -15,15 +15,14 @@ import type { PromptRecallHandle } from './usePromptRecall.js';
 import type { SkillComposerHandle } from './useSkillComposer.js';
 import type { ComposerSource } from './ComposerValue.js';
 
-/**
- * One prompt at a time, from any surface: `sending` from the submit until main's answer (ONL-2455),
- * then `held` for a beat, which is how long a press that was aimed at Send cannot stop the turn it
- * started (ONL-3722). A steer while held takes `sending` again and holds afresh.
- */
+/** One prompt at a time, from any surface: `sending` until main's answer (ONL-2455), then `held`, where the press that sent cannot stop the turn (ONL-3722). */
 type SendPhase = 'idle' | 'sending' | 'held';
 
 /** Long enough to cover the second press of a double-tap, short enough that a deliberate Stop barely waits (ONL-3722). */
 export const SEND_SETTLE_MS = 1_000;
+
+/** The chat a turn was started from; an answer carrying an older one holds nothing (ONL-3722). */
+type ChatRun = number;
 
 /** `request` until main answers the switch, `restore` while the refill it held puts the draft back. */
 type SwitchPhase = 'idle' | 'request' | 'restore';
@@ -131,8 +130,10 @@ export interface ChatSession {
   /** Text placed with no revision: a send in flight still clears it. */
   put: (value: string) => void;
   send: (text: string, surfaces: SendSurfaces, onSubmitting?: () => void) => Promise<void>;
+  /** The chat as it stands, to be read before a round trip and handed back to `holdAfterStart` (ONL-3722). */
+  run: () => ChatRun;
   /** A turn started from the composer's own button, Resume included: it holds the button for a beat so a second press cannot stop that turn (ONL-3722). */
-  holdAfterStart: () => void;
+  holdAfterStart: (run: ChatRun) => void;
   /** One prompt at a time, and none while the agent is being switched. */
   submit: (run: (inFlight: { current: boolean }) => Promise<PromptSubmitResult>) => Promise<PromptSubmitResult>;
   /** Asks main for the other agent; a second ask, or one while the chat is busy, is dropped. An agent that is not ready opens its setup. */
@@ -227,21 +228,18 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
     },
   };
 
-  /** Moves when the chat leaves its project, so an answer from an older one holds nothing (ONL-3722). */
-  let chatRun = 0;
+  let chatRun: ChatRun = 0;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
-  const holdAfterStart = (): void => {
-    clearTimeout(holdTimer);
-    set({ send: 'held' });
-    holdTimer = setTimeout(() => {
-      holdTimer = undefined;
-      if (state.send === 'held') set({ send: 'idle' });
-    }, SEND_SETTLE_MS);
-  };
   const releaseHold = (): void => {
     clearTimeout(holdTimer);
     holdTimer = undefined;
     if (state.send === 'held') set({ send: 'idle' });
+  };
+  const holdAfterStart = (run: ChatRun): void => {
+    if (run !== chatRun) return;
+    clearTimeout(holdTimer);
+    set({ send: 'held' });
+    holdTimer = setTimeout(releaseHold, SEND_SETTLE_MS);
   };
 
   return {
@@ -289,7 +287,7 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
         if (result.outcome === 'rejected' || result.outcome === 'failed') set({ sendRejected: true });
         return;
       }
-      if (sendRun === chatRun) holdAfterStart();
+      holdAfterStart(sendRun);
       // The prompt it qualified is gone; what it could not restore is no longer the composer's news.
       recall.clearMissing();
 
@@ -317,6 +315,7 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
       }
       attachments.dismissFailure();
     },
+    run: () => chatRun,
     holdAfterStart,
     submit: (run) => switching !== undefined ? Promise.resolve({ outcome: 'in-flight' }) : run(inFlight),
     switchTo: (harness, ready, failed, manual, surfaces) => {

@@ -164,8 +164,12 @@ describe('send', () => {
     chat.edit('Keep', edits([]));
     await chat.send('Keep', sending(did, async () => ({ outcome: 'rejected' })));
     expect(now().send).toBe('idle');
-    chat.holdAfterStart();
+    chat.holdAfterStart(chat.run());
     expect(now().send).toBe('held');
+    const left = chat.run();
+    chat.leave();
+    chat.holdAfterStart(left);
+    expect(now().send).toBe('idle');
   });
 
   test('text retyped while the send was in flight is kept: the revision moved, whatever the words', async () => {

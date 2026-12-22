@@ -879,12 +879,7 @@ export function ChatPanel({
                 </ChatMessageBubble>
               </ChatMessage>
             )}
-            {state.interrupted === true && !state.isStreaming ? (
-              <HStack className={ROW_CLASS} data-testid="chat-turn-stopped" role="status">
-                <ToolRowStyles />
-                <ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnStopped}</ShimmerText>
-              </HStack>
-            ) : null}
+            {state.interrupted === true && !state.isStreaming ? <TurnLine testId="turn-stopped" text={strings.turnStopped} /> : null}
             {state.pen !== undefined && penActions !== undefined ? (
               <PenRow
                 pen={state.pen}
@@ -1212,6 +1207,16 @@ function drawnCalls(calls: readonly ToolCallView[], inSetupTurn: boolean, lines:
 }
 
 
+/** The pair of one-line turn notes, "Work stopped" and "Work resumed", which read as one (ONL-3722). */
+function TurnLine({ testId, text }: { testId: string; text: string }): ReactNode {
+  return (
+    <HStack className={ROW_CLASS} data-testid={testId}>
+      <ToolRowStyles />
+      <ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{text}</ShimmerText>
+    </HStack>
+  );
+}
+
 const PIN_BACKING: CSSProperties = { position: 'absolute', inset: 0, zIndex: 'var(--studio-layer-behind)', pointerEvents: 'none', opacity: 'var(--stuck, 0)', background: 'var(--color-background-body)' };
 
 // Default shallow equality on purpose: a custom comparator would hide an unstable prop instead of surfacing it.
@@ -1390,7 +1395,7 @@ const TranscriptRow = memo(function TranscriptRow({
         </div>
       );
       // The resume prompt is matched by its exact English text, so it never goes through the catalog or a translation (ONL-2665).
-      if (item.origin === 'studio' && item.text === 'continue') return <HStack className={ROW_CLASS} data-testid="turn-resumed"><ToolRowStyles /><ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnResumed}</ShimmerText></HStack>;
+      if (item.origin === 'studio' && item.text === 'continue') return <TurnLine testId="turn-resumed" text={strings.turnResumed} />;
       if (item.origin === 'suggestion' && sentTask?.kind === 'pinned') {
         return chosenTask === null ? null : (
           <>

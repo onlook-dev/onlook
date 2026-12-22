@@ -30,7 +30,7 @@ it.each([
     await render(state, '');
     expect(container.querySelector('[data-testid="chat-send"]')?.getAttribute('aria-label')).toBe('Stop');
     expect(container.querySelector('[data-testid="chat-stop"]')).toBeNull();
-    expect(container.querySelector('[data-testid="chat-turn-stopped"]')).toBeNull();
+    expect(container.querySelector('[data-testid="turn-stopped"]')).toBeNull();
     await render(state, 'Change the heading');
     expect(container.querySelector('[data-testid="chat-turn-status"]')).toBeNull();
     const compacting = projection.append([{ ...stamp(4), type: 'turn.status', turnId: 'setup', status: 'compacting' }]);
@@ -52,7 +52,7 @@ it.each([
     await render({ ...state, isStreaming: false, interrupted: true, turnProgress: undefined }, '');
     expect(container.querySelector('[data-testid="chat-send"]')?.getAttribute('aria-label')).toBe('Resume work');
     expect(container.querySelector('[data-testid="chat-stop"]')).toBeNull();
-    expect(container.querySelector('[data-testid="chat-turn-stopped"]')?.textContent).toBe('Work stopped');
+    expect(container.querySelector('[data-testid="turn-stopped"]')?.textContent).toBe('Work stopped');
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!.click());
     expect(resumes).toBe(1);
     expect(stops).toBe(1);

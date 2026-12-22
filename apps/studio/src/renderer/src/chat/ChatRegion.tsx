@@ -1207,10 +1207,11 @@ export function ChatRegion(): React.JSX.Element {
   const rowHarness = harnessId ?? 'claude';
   const claudePlan = setupClaude.plan ?? setupClaudeSettled?.plan;
   const resumeTurn = useCallback(async (method: ResumeMethod) => {
+    const run = model.run();
     try {
       const acceptance = await session.resume(method);
       if (!acceptance.accepted) showToast({ body: t('chat.resume.notDelivered'), type: 'info' });
-      else model.holdAfterStart();
+      else model.holdAfterStart(run);
     } catch {
       showToast({ body: t('chat.resume.notDelivered'), type: 'info' });
     }

@@ -288,6 +288,22 @@ describe('ChatRegion: send', () => {
     await act(async () => { answer.settle({ accepted: true }); await first; });
     expect(panel?.composerValue).toBe('For the other project');
     expect(panel?.isAgentSwitching).toBe(false);
+    expect(panel?.isSendSettling).toBe(false);
+  });
+
+  it.each([
+    ['a send', async (): Promise<void> => { await panel?.onSend('For the first project'); }],
+    ['a resume', async (): Promise<void> => { await panel?.onResume?.('play-button'); }],
+  ])('%s accepted after the project changed holds nothing in the new chat', async (_what, start) => {
+    const { useWorkspaceStore } = await import('../workspace/store.js');
+    const answer = deferred<{ accepted: boolean }>();
+    const chat = await mount({ session: { send: () => answer.promise as never, resume: () => answer.promise as never } });
+    await chat.type('For the first project');
+    let started: Promise<void> | void;
+    await act(async () => { started = start(); });
+    await act(async () => useWorkspaceStore.setState({ workspace: { workspacePath: '/other' } as never }));
+    await act(async () => { answer.settle({ accepted: true }); await started; });
+    expect(panel?.isSendSettling).toBe(false);
   });
 });
 

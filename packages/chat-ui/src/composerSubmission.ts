@@ -37,11 +37,7 @@ export interface ComposerActionView {
   isSeparateStopShown: boolean;
 }
 
-/**
- * One button, one action. A press lands on Stop only once the person's own send has settled:
- * before that the button keeps its just-sent face, so a second press cannot end the turn the
- * first one started (ONL-3722).
- */
+/** One button, one action: a press lands on Stop only once the person's own send has settled (ONL-3722). */
 export function resolveComposerAction(state: ComposerActionState): ComposerActionView {
   const isResume = state.isInterrupted && !state.isTurnRunning && !state.hasDraft && state.canResume;
   const canSubmit =
