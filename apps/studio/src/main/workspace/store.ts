@@ -114,6 +114,16 @@ const sharedFile = defineDomain<RegistryState>({
   name: 'workspaces',
   version: 4,
   fallback: () => ({ workspaces: {}, archivedRepos: {}, workspaceNames: {}, workspaceOrder: [] }),
+  readCurrent: (data) => {
+    const saved = data as Partial<RegistryState> | null | undefined;
+    return {
+      ...saved,
+      workspaces: saved?.workspaces ?? {},
+      archivedRepos: saved?.archivedRepos ?? {},
+      workspaceNames: saved?.workspaceNames ?? {},
+      workspaceOrder: saved?.workspaceOrder ?? [],
+    };
+  },
   // Under the workspace root, not the state root: one `rm` takes the worktrees and the record of them together.
   root: workspaceRoot,
   migrate: (data, from) => {

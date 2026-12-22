@@ -1,5 +1,11 @@
 /** The Studio tool names `packages/chat-ui` reads; every other verb lives in `main/agent-host/tool-names.ts` (ONL-2181). */
 export const STUDIO_TOOL_SERVER = 'studio';
+export const SHARE_CANVAS_ITEM_TOOL_NAME = 'share_canvas_item';
+export const SHARE_CANVAS_ITEM_TOOL = `mcp__${STUDIO_TOOL_SERVER}__${SHARE_CANVAS_ITEM_TOOL_NAME}`;
+
+export function isShareCanvasItemTool(name: string): boolean {
+  return name === SHARE_CANVAS_ITEM_TOOL_NAME || name === SHARE_CANVAS_ITEM_TOOL;
+}
 export const RENAME_PROJECT_TOOL_NAME = 'rename_project';
 export const RENAME_PROJECT_TOOL = `mcp__${STUDIO_TOOL_SERVER}__${RENAME_PROJECT_TOOL_NAME}`;
 export const SUGGEST_NEXT_TASKS_TOOL_NAME = 'suggest_next_tasks';

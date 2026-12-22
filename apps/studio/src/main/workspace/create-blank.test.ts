@@ -106,6 +106,18 @@ function expectNoPathIn(root: string, recorder: Recorder): void {
 }
 
 describe('the full sequence, offline and keyless', () => {
+  it('creates a blank Project when the workspace envelope has no data', async () => {
+    const root = useOwnWorkspaceRoot('missing-workspace-data');
+    writeFileSync(join(root, 'workspaces.json'), JSON.stringify({ version: 4 }));
+
+    const result = await createBlankProject({ entryPoint: 'projects' }, makeRecorder().deps);
+
+    if (!result.ok) throw new Error(`stage ${result.stage}: ${result.detail ?? ''}`);
+    resetWorkspaceCache();
+    expect(knownProject(result.workspace.workspacePath)?.origin).toBe('blank');
+    expect(listWorkspaces()).toHaveLength(1);
+  });
+
   it('explains missing Git without raw output or machine checks and records its cause', async () => {
     const root = useOwnWorkspaceRoot('git-missing');
     const recorder = makeRecorder({ diagnoseFailure: async () => { throw new Error('must not diagnose known missing Git'); } });

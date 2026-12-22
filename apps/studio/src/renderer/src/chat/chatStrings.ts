@@ -2,6 +2,7 @@ import type { ChatStrings } from '@studio/chat-ui';
 import type { HarnessId } from '@studio/events';
 import { t } from '@studio/i18n';
 import { failureStrings } from './failureStrings.js';
+import { formatFileSize } from './fileSize.js';
 import { penRowStrings } from './penRow.js';
 import { toolLineStrings } from './toolLineStrings.js';
 
@@ -41,6 +42,15 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
     },
     feedbackSent: { running: t('chat.feedback.running'), done: t('chat.feedback.done'), failed: t('chat.feedback.failed') },
     toolAwaitingApproval: t('chat.tool.awaiting'),
+    shareRequest: {
+      namedQuestion: name => t('chat.shareRequest.namedQuestion', { name }),
+      question: t('chat.shareRequest.question'),
+      audience: t('chat.shareRequest.audience'),
+      share: t('chat.shareRequest.share'),
+      decline: t('chat.shareRequest.decline'),
+      notShared: t('canvas.share.notShared'),
+      withdrawn: t('chat.shareRequest.withdrawn'),
+    },
     toolAwaitingAnswer: t('chat.tool.asking'),
     toolDenied: t('chat.tool.denied'),
     toolCanceled: t('chat.tool.canceled'),
@@ -51,7 +61,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
       discard_or_switch: t('chat.permission.destructive.discardOrSwitch'),
     },
     imageAttachmentLabel: t('chat.image.label'),
-    fileSizeLabel: (bytes) => t('chat.attach.size', { bytes }),
+    fileSizeLabel: formatFileSize,
     imageAlt: t('chat.image.alt'),
     imageUnavailable: t('chat.image.unavailable'),
     toolVerbs: {

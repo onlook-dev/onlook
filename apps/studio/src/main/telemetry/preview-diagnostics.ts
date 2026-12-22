@@ -1,4 +1,4 @@
-type PreviewFailureCause = 'unknown' | 'install_failed' | 'prepare_failed' | 'process_exited' | 'process_error' | 'readiness_timeout' | 'port_occupied' | 'listener_foreign' | 'listener_unseen' | 'reported_port_mismatch' | 'user_stop' | 'server_down' | 'not_started' | 'start_turn_no_report' | 'start_request_failed';
+type PreviewFailureCause = 'unknown' | 'install_failed' | 'prepare_failed' | 'process_exited' | 'process_error' | 'readiness_timeout' | 'port_occupied' | 'listener_foreign' | 'listener_unseen' | 'app_not_seen' | 'reported_port_mismatch' | 'user_stop' | 'server_down' | 'not_started' | 'start_turn_no_report' | 'start_request_failed';
 
 export interface PreviewDiagnostics {
   cause: PreviewFailureCause;

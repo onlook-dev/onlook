@@ -22,6 +22,7 @@ export interface DomainSpec<T> {
   name: string;
   version: number;
   fallback: () => T;
+  readCurrent?: (data: unknown) => T;
   readFuture?: (data: unknown) => T;
   /** `fromVersion` 0 is a pre-envelope file, the whole parsed value as `data`; throwing quarantines it. */
   migrate?: (data: unknown, fromVersion: number) => T;
@@ -84,7 +85,9 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
       return { value, migrated: false };
     }
     const { version, data } = decoded;
-    if (version === spec.version) return { value: data as T, migrated: false };
+    if (version === spec.version) {
+      return { value: spec.readCurrent === undefined ? data as T : spec.readCurrent(data), migrated: false };
+    }
     if (!spec.migrate) throw new Error('unversioned file with no migration');
     return { value: spec.migrate(data, version), migrated: true };
   };

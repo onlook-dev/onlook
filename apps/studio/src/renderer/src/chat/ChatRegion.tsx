@@ -255,7 +255,7 @@ export function ChatRegion(): React.JSX.Element {
     session.sessionCwd !== undefined && isComposerConnected(session.connection.status),
   );
   const openLocalLink = useCanvasStore((state) => state.openLocalLink);
-  const flyToFrame = useCanvasStore((state) => state.flyToFrame);
+  const goToNode = useCanvasStore((state) => state.goToNode);
   const hoverNode = useCanvasStore((state) => state.hoverNode);
   const showToast = useToast();
 
@@ -289,23 +289,23 @@ export function ChatRegion(): React.JSX.Element {
   const toolFrameLinks = useMemo<ToolFrameLinks>(() => ({
     icon: WindowGlyph,
     onActivate: (frameId) => {
-      if (!flyToFrame(frameId)) showToast({ body: t('chat.frameLink.gone'), type: 'info' });
+      if (!goToNode(frameId)) showToast({ body: t('chat.frameLink.gone'), type: 'info' });
     },
     onHover: (frameId, isHovered) => hoverNode(isHovered ? frameId : null),
-  }), [flyToFrame, hoverNode, showToast]);
+  }), [goToNode, hoverNode, showToast]);
 
   const activateFrameByName = useCallback(
     (name: string): boolean => {
       const id = frameIdForName(name);
-      if (id !== undefined && flyToFrame(id)) return true;
+      if (id !== undefined && goToNode(id)) return true;
       // Silence on a dead chip reads as broken.
       showToast({ body: t('chat.frameLink.gone'), type: 'info' });
       return false;
     },
-    [frameIdForName, flyToFrame, showToast],
+    [frameIdForName, goToNode, showToast],
   );
 
-  /** A sent artifact chip centres the canvas on the first node showing that artifact on this page (ONL-2593). */
+  /** A sent artifact chip takes the canvas to the first node showing that artifact on this page (ONL-2593). */
   const activateArtifact = useCallback(
     (artifactId: string, pagePath: string | undefined): boolean => {
       const canvas = useCanvasStore.getState();
@@ -314,11 +314,11 @@ export function ChatRegion(): React.JSX.Element {
         candidate.pageId === canvas.currentPageId &&
         candidate.content.sampleId === artifactId &&
         (pagePath === undefined || candidate.content.pagePath === undefined || candidate.content.pagePath === pagePath));
-      if (node !== undefined && flyToFrame(node.id)) return true;
+      if (node !== undefined && goToNode(node.id)) return true;
       showToast({ body: t('chat.artifactLink.gone'), type: 'info' });
       return false;
     },
-    [flyToFrame, showToast],
+    [goToNode, showToast],
   );
 
   const openLink = useCallback((href: string): void => {
@@ -326,7 +326,7 @@ export function ChatRegion(): React.JSX.Element {
     const link = parseFrameLink(href);
     if (link !== null) {
       const isThisProject = link.repoIdentity === workspace?.repoIdentity;
-      if (!isThisProject || !flyToFrame(link.frameId)) {
+      if (!isThisProject || !goToNode(link.frameId)) {
         showToast({ body: t('chat.frameLink.gone'), type: 'info' });
       }
       return;
@@ -351,7 +351,7 @@ export function ChatRegion(): React.JSX.Element {
     if (scheme !== 'http:' && scheme !== 'https:') return;
     if (localPort(href) !== null || matchServerPort(useServerStore.getState().entries, href) !== undefined) openLocalLink(href);
     else window.open(href, '_blank', 'noopener,noreferrer');
-  }, [workspace?.repoIdentity, flyToFrame, openLocalLink, showToast]);
+  }, [workspace?.repoIdentity, goToNode, openLocalLink, showToast]);
 
   useEffect(() => {
     if (DEV_CWD) session.startSession(DEV_CWD);

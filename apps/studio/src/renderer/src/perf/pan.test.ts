@@ -53,6 +53,34 @@ describe('the pan window', () => {
     expect(createPanWindow().summarize(CONTEXT)).toMatchObject({ p50_interval_ms: 0, p95_interval_ms: 0, p99_interval_ms: 0 });
   });
 
+  it('closes a gesture whose end never arrives once the camera has been still', () => {
+    const window = createPanWindow();
+    window.begin(START, 0);
+    for (let at = 0; at <= 160; at += 16) { window.move(at); window.frame(at); }
+    for (let at = 176; at <= 60_000 && window.isOpen(); at += 16) window.frame(at);
+    expect(window.isOpen()).toBe(false);
+    expect(window.summarize(CONTEXT)).toMatchObject({ gestures: 1, frames: 12, pan_intervals: 11, max_interval_ms: 16 });
+  });
+
+  it('keeps a drag the person holds still before and during it', () => {
+    const window = createPanWindow();
+    const drag = window.begin({ ...START, kind: 'drag' }, 0);
+    for (let at = 0; at < 1_200; at += 16) window.frame(at);
+    for (let at = 1_200; at <= 1_700; at += 16) { window.move(at); window.frame(at); }
+    for (let at = 1_716; at < 3_200; at += 16) window.frame(at);
+    for (let at = 3_200; at <= 3_700; at += 16) { window.move(at); window.frame(at); }
+    window.end(drag);
+    expect(window.summarize(CONTEXT)).toMatchObject({ gestures: 1, drag_gestures: 1, gesture_ms: 3_696 });
+  });
+
+  it('summarizes a window holding more frame intervals than a call can take as arguments', () => {
+    const window = createPanWindow();
+    window.begin(START, 0);
+    for (let at = 0; at <= 1_200_000; at += 1) { window.move(at); window.frame(at); }
+    window.end();
+    expect(window.summarize(CONTEXT)).toMatchObject({ pan_intervals: 1_200_000, max_interval_ms: 1 });
+  });
+
   it('ignores frames and moves outside a gesture and tolerates duplicate end', () => {
     const window = createPanWindow();
     window.frame(0);

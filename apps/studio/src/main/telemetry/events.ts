@@ -88,7 +88,7 @@ export type BlankCreationCause =
   | 'never_running'
   | 'unknown';
 
-export type SetupRunFailureReason = 'port_occupied' | 'listener_foreign' | 'listener_unseen' | 'readiness_timeout';
+export type SetupRunFailureReason = 'port_occupied' | 'listener_foreign' | 'listener_unseen' | 'readiness_timeout' | 'app_not_seen';
 
 export type HeldPromptOutcome = 'released' | 'sent' | 'taken' | 'returned' | 'discarded';
 

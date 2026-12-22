@@ -1,4 +1,5 @@
-import { isStarterServedProject, studioStarterEntry, type StarterControl, type StarterStart } from '../server/index.js';
+import { isStarterServedProject, starterDemandFacts, type StarterControl, type StarterStart } from '../server/index.js';
+import { resolveStarterDemand } from '../server/starter-demand.js';
 
 export interface StarterRestartDeps {
   starter: Pick<StarterControl, 'portFor' | 'isPresent'> | undefined;
@@ -8,18 +9,13 @@ export interface StarterRestartDeps {
 
 export type StarterRestartOutcome = 'spawned' | 'already-running' | 'absent' | 'stopped';
 
-function previousStarterPort(worktreePath: string): number | undefined {
-  return studioStarterEntry(worktreePath)?.ports.at(-1)?.port;
-}
-
 export async function restartStarterOnOpen(
   worktreePath: string,
   deps: StarterRestartDeps,
 ): Promise<StarterRestartOutcome> {
   const { starter, isBlankProject = isStarterServedProject } = deps;
-  if (starter === undefined || !isBlankProject(worktreePath)) return 'absent';
-  if (starter.portFor(worktreePath) !== undefined) return 'already-running';
-  const previous = previousStarterPort(worktreePath);
-  if (previous === undefined || !starter.isPresent(worktreePath)) return 'absent';
-  return (await deps.start(worktreePath, previous)) === 'stopped' ? 'stopped' : 'spawned';
+  const answer = resolveStarterDemand(starterDemandFacts(worktreePath, starter, isBlankProject));
+  if (answer.phase === 'running') return 'already-running';
+  if (answer.act === 'prompt') return 'absent';
+  return (await deps.start(worktreePath, answer.port)) === 'stopped' ? 'stopped' : 'spawned';
 }

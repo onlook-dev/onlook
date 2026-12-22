@@ -9,6 +9,7 @@ import {
   type TranscriptItem,
 } from './events.js';
 import { isRepairAskInPersonsWords } from './project-setup.js';
+import { isShareCanvasItemTool } from './studio-tools.js';
 import { createTouchedFilesProjection } from './touched-files.js';
 
 /** An allowlist, so a new event type defaults to leaving a standing notice alone (ONL-2491). */
@@ -519,6 +520,7 @@ export function createSessionProjection(): SessionProjection {
       case 'permission.requested': {
         const v = editTool(e.toolCallId);
         if (!v) break;
+        delete v.shareRequestOutcome;
         v.permission = {
           requestId: e.requestId,
           title: e.title,
@@ -535,6 +537,10 @@ export function createSessionProjection(): SessionProjection {
       case 'permission.resolved': {
         const v = editTool(e.toolCallId);
         if (!v) break;
+        if (isShareCanvasItemTool(v.name)) {
+          if (v.permission?.requestId !== e.requestId) break;
+          v.shareRequestOutcome = e.outcome;
+        }
         if (e.answers !== undefined && v.permission?.questions !== undefined) v.answeredQuestions = { questions: v.permission.questions, answers: e.answers };
         if (e.dismissed === true && v.permission?.questions !== undefined) {
           v.dismissedQuestions = v.permission.questions;

@@ -1856,6 +1856,77 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     host.dispose();
   });
 
+  it('a Start press on a running starter shows it, asking no agent and spawning nothing (ONL-3283)', async () => {
+    const world = makeWorld('starter-press-already-running');
+    const machine: Machine = {
+      listeners: new Map([[4310, { pid: 90, cwd: world.worktree }]]),
+    };
+    const starter = makeStarter(machine, new Map([[world.worktree, 4310]]));
+    const { host, emitted } = makeHost(world, machine, { starter });
+    const intents: string[] = [];
+    observeStartIntent((worktree) => { intents.push(worktree); });
+    try {
+      await host.openProject(world.worktree);
+      await host.report(world.worktree, world.worktree, 4310);
+      await waitFor(() => lastEntry(emitted)?.status === 'running', 'the starter to verify');
+      const entryId = lastEntry(emitted)?.entryId ?? '';
+      const spawnsBefore = starter.calls.length;
+
+      host.press({ press: 'start' });
+      await immediately();
+
+      expect(intents).toEqual([]);
+      expect(starter.calls.slice(spawnsBefore)).toEqual([]);
+      expect(emitted.at(-1)?.pending ?? false).toBe(false);
+      expect(lastEntry(emitted)?.status).toBe('running');
+      expect(lastEntry(emitted)?.ownership).toBe('studio-started');
+      expect(serverBookEntries(world.worktree)).toHaveLength(1);
+
+      recordPortMeasurement(world.worktree, entryId, 4310, 'unverified');
+      host.press({ press: 'start' });
+      await waitFor(() => lastEntry(emitted)?.ports[0]?.measured === 'live', 'the stale book to measure the starter again');
+
+      expect(intents).toEqual([]);
+      expect(starter.calls.slice(spawnsBefore)).toEqual([]);
+      expect(emitted.at(-1)?.pending ?? false).toBe(false);
+      expect(serverBookEntries(world.worktree)).toHaveLength(1);
+    } finally {
+      observeStartIntent(() => undefined);
+      host.dispose();
+    }
+  });
+
+  it('a Start naming another server leaves the running starter alone and still asks the agent (ONL-3283)', async () => {
+    const world = makeWorld('starter-press-names-other');
+    const machine: Machine = {
+      listeners: new Map([[4310, { pid: 90, cwd: world.worktree }]]),
+    };
+    const starter = makeStarter(machine, new Map([[world.worktree, 4310]]));
+    const { host, emitted } = makeHost(world, machine, { starter });
+    const intents: string[] = [];
+    observeStartIntent((worktree) => { intents.push(worktree); });
+    try {
+      await host.openProject(world.worktree);
+      await host.report(world.worktree, world.worktree, 4310);
+      await waitFor(() => lastEntry(emitted)?.status === 'running', 'the starter to verify');
+      const api = join(world.worktree, 'api');
+      mkdirSync(api, { recursive: true });
+      const other = createServerEntry(world.worktree, { folder: api, port: 4000, ownership: 'agent-started' });
+      const spawnsBefore = starter.calls.length;
+
+      host.press({ press: 'start', entryIds: [other.id] });
+      await immediately();
+
+      expect(intents).toHaveLength(1);
+      expect(emitted.at(-1)?.pending).toBe(true);
+      expect(starter.calls.slice(spawnsBefore)).toEqual([]);
+      expect(starter.portFor(world.worktree)).toBe(4310);
+    } finally {
+      observeStartIntent(() => undefined);
+      host.dispose();
+    }
+  });
+
   it('a Start press with server.mjs present but no `studio-started` entry is a prompt, never a spawn', async () => {
     const world = makeWorld('starter-press-no-entry');
     const machine: Machine = { listeners: new Map() };
@@ -1948,6 +2019,76 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     host.stopStarterExcept(new Set());
     await immediately();
     expect(starter.calls).toEqual(['stop main']);
+    host.dispose();
+  });
+});
+
+describe('readiness waits on the folder that reported (ONL-3720)', () => {
+  /** Long enough that a wait which answers only at the bound hangs the case instead of passing it. */
+  const BOUND = 60_000;
+
+  function staleClaim(name: string, port: number): { world: World; machine: Machine; app: string } {
+    const world = makeWorld(name);
+    const app = join(world.worktree, 'app');
+    mkdirSync(app, { recursive: true });
+    const stale = createServerEntry(world.worktree, { folder: world.worktree, port, ownership: 'agent-started' });
+    recordPortMeasurement(world.worktree, stale.id, port, 'dead');
+    return { world, machine: { listeners: new Map() }, app };
+  }
+
+  function hostHolding(world: World, machine: Machine, overrides: Partial<ServerHostDeps> = {}): ServerHost {
+    return makeHost(world, machine, {
+      delay: (ms) => ms === BOUND ? new Promise<void>(() => undefined) : immediately(),
+      ...overrides,
+    }).host;
+  }
+
+  it('confirms a subfolder server while an older claim on its port stays dead', async () => {
+    const { world, machine, app } = staleClaim('reported-folder', 4320);
+    const host = hostHolding(world, machine);
+    await host.openProject(world.worktree);
+    machine.listeners.set(4320, { pid: 404, cwd: app });
+    await host.report(world.worktree, app, 4320);
+
+    expect(await host.awaitRunning(world.worktree, 4320, BOUND, app)).toBe('running');
+    host.dispose();
+  });
+
+  it('answers at once for a folder nothing measures, rather than holding it to the bound', async () => {
+    const { world, machine, app } = staleClaim('other-folder-running', 4321);
+    const host = hostHolding(world, machine);
+    await host.openProject(world.worktree);
+    machine.listeners.set(4321, { pid: 405, cwd: world.worktree });
+    await host.report(world.worktree, world.worktree, 4321);
+    await waitFor(() => host.snapshotFor(world.worktree).entries.some((entry) => entry.status === 'running'), 'the root folder to verify');
+
+    expect(await host.awaitRunning(world.worktree, 4321, BOUND, app)).toBe('timed-out');
+    host.dispose();
+  });
+
+  it('ends a wait when the project closes instead of holding it to the bound', async () => {
+    const world = makeWorld('closed-mid-wait');
+    const machine: Machine = { listeners: new Map() };
+    const host = hostHolding(world, machine);
+    await host.openProject(world.worktree);
+    await host.report(world.worktree, world.worktree, 4322);
+    const waiting = host.awaitRunning(world.worktree, 4322, BOUND, world.worktree);
+    await host.closeWorkspace(world.worktree);
+
+    expect(await waiting).toBe('timed-out');
+    host.dispose();
+  });
+
+  it('ends a wait when the starter it followed is retired for another port', async () => {
+    const world = makeWorld('starter-retired-mid-wait');
+    const machine: Machine = { listeners: new Map() };
+    const host = hostHolding(world, machine, { starter: makeStarter(machine, new Map([[world.worktree, 4323]])) });
+    await host.openProject(world.worktree);
+    await host.report(world.worktree, world.worktree, 4323);
+    const waiting = host.awaitRunning(world.worktree, 4323, BOUND, world.worktree);
+    await host.report(world.worktree, world.worktree, 4324);
+
+    expect(await waiting).toBe('timed-out');
     host.dispose();
   });
 });

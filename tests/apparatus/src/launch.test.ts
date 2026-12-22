@@ -52,6 +52,22 @@ afterEach(() => {
 });
 
 describe('a launch', () => {
+  it('never hands the launched Electron the flag that makes it run as Node', () => {
+    const previous = process.env['ELECTRON_RUN_AS_NODE'];
+    process.env['ELECTRON_RUN_AS_NODE'] = '1';
+    const hasIt = (env: Record<string, string>): boolean =>
+      Object.keys(env).some((key) => key.toUpperCase() === 'ELECTRON_RUN_AS_NODE');
+    try {
+      expect(hasIt(plan().launch.processEnv)).toBe(false);
+      expect(hasIt(plan({ env: { ELECTRON_RUN_AS_NODE: '1' } }).launch.processEnv)).toBe(false);
+      // Windows keeps whatever spelling reached it.
+      expect(hasIt(plan({ env: { Electron_Run_As_Node: '1' } }).launch.processEnv)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env['ELECTRON_RUN_AS_NODE'];
+      else process.env['ELECTRON_RUN_AS_NODE'] = previous;
+    }
+  });
+
   for (const telemetryConsent of [undefined, 'unanswered'] as const) {
     it(`the agent launcher ${telemetryConsent === undefined ? 'defaults to refusal' : 'can leave consent unanswered'} before starting Electron`, async () => {
       const tree = mkdtempSync(join(tmpdir(), 'launch-consent-'));

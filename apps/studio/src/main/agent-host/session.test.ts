@@ -21,7 +21,8 @@ import { initializeProjectSetup, resetProjectSetupForTesting } from '../project-
 import { createSetupState, emptyRecord, versionDefinition } from '../project-setup/state.js';
 import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { APPSERVER_APPROVAL_TOOLS } from './appserver/tools.js';
-import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, SHARE_CANVAS_ITEM_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
+import { createShareTool, type ShareTool } from './share-tool.js';
 import { t } from '@studio/i18n';
 import { writeFileSync } from 'node:fs';
 import { WINDOWS_ADVERSARIAL_COMMANDS } from './windows-shell.test-cases.js';
@@ -576,6 +577,7 @@ function makeSession(
     cwd?: string;
     projectSetup?: ProjectSetupToolSinks;
     onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
+    shareCanvasItem?: ShareTool;
     allowRules?: readonly string[];
     onState?: (state: BackendState) => void;
     onEvent?: (event: StudioEvent) => void;
@@ -599,6 +601,7 @@ function makeSession(
     ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.projectSetup === undefined ? {} : { projectSetup: options.projectSetup }),
     ...(options.onDeleteProjectFile === undefined ? {} : { onDeleteProjectFile: options.onDeleteProjectFile }),
+    ...(options.shareCanvasItem === undefined ? {} : { shareCanvasItem: options.shareCanvasItem }),
     ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
     ...(options.allowRules === undefined ? {} : { allowRules: options.allowRules }),
     ...(options.placement === undefined ? {} : { placement: options.placement }),
@@ -956,6 +959,31 @@ async function connectStudioServer(server: McpSdkServerConfigWithInstance) {
   transport.onmessage?.({ jsonrpc: '2.0', method: 'notifications/initialized' });
   return request;
 }
+
+describe('Claude session Sample sharing', () => {
+  it('returns declined without sharing, and withdraws a pending proposal if the turn ends', async () => {
+    const publish = jest.fn(async () => true);
+    const { sdk, session, emitted } = openLiveTurn({ shareCanvasItem: createShareTool(async () => publish) });
+    const ask = (id: string) => sdk.canUseTool(SHARE_CANVAS_ITEM_TOOL, { nodeId: 'sample' }, {
+      signal: new AbortController().signal, toolUseID: id, requestId: id,
+    });
+    const decline = ask('decline');
+    await drain();
+    expect(ofType(emitted, 'permission.requested').map((event) => event.requestId)).toEqual(['decline']);
+    expect(publish).not.toHaveBeenCalled();
+    expect(session.respond('decline', 'deny')).toBe(true);
+    expect(await decline).toMatchObject({ behavior: 'deny', message: 'declined' });
+
+    const withdrawn = ask('withdraw').catch((error: unknown) => error);
+    await drain();
+    expect(ofType(emitted, 'permission.requested').map((event) => event.requestId)).toEqual(['decline', 'withdraw']);
+    sdk.push(RESULT_OK);
+    await drain();
+    expect(session.respond('withdraw', 'allow')).toBe(false);
+    expect(await withdrawn).toEqual(new Error('Tool use aborted'));
+    expect(publish).not.toHaveBeenCalled();
+  });
+});
 
 describe('Claude session project file deletion', () => {
   it('uses approved canonical paths for aliased batch rows, outcomes and notices', async () => {
