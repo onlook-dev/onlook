@@ -245,7 +245,9 @@ function ProjectTrust({ state }: { state: string }): React.JSX.Element {
   const changed = state.startsWith('changed');
   const tools = (changed
     ? [{ ...TRUST_TOOLS[0]!, command: ['npx', 'palette-mcp', '--write'], change: 'changed' as const }, { name: 'deploy', url: 'https://tools.example.com/mcp', change: 'new' as const }, TRUST_TOOLS[1]!]
-    : state === 'one' ? [TRUST_TOOLS[0]!] : state === 'long'
+    : state === 'one' ? [TRUST_TOOLS[0]!] : state === 'long-name'
+      ? [{ name: 'design-system-component-and-design-token-server-for-the-shared-library', command: ['npx', 'palette-mcp'] }, ...TRUST_TOOLS]
+      : state === 'long'
       ? [{ name: 'design-system', command: ['node', 'tools/design-system/component-and-design-token-server.js', '--collection=component-library', '--theme=violet'] }, ...TRUST_TOOLS]
       : TRUST_TOOLS).map((tool) => trustTool(tool, changed));
   return <div ref={root}><TrustProjectTools isOpen isInline project="jade-plover" tools={tools} changedSince={changed} {...(state === 'trusting' ? { answering: 'trust' as const } : {})} hasFailed={state === 'failed'} onDecide={noop} /></div>;
@@ -254,7 +256,7 @@ function ProjectTrust({ state }: { state: string }): React.JSX.Element {
 export const CONNECTORS_GALLERY: Gallery = {
   id: 'connectors', title: 'Connectors', categories: [
     { id: 'project', title: 'Project tools', stories: ['off', 'off-open', 'reviewed-off', 'changed', 'changed-open', 'hover', 'focus', 'definition-focus', 'connected', 'connected-open', 'details-focus', 'details-hover', 'starting', 'failed', 'node-required', 'command-not-found', 'batch-arguments', 'sync-failed', 'sync-hover', 'sync-focus', 'needs-sign-in', 'unsupported', 'codex', 'codex-starting', 'codex-connected', 'codex-unsupported', 'long', 'long-end', 'narrow-long-name', 'narrow-long-name-connected', 'url', 'url-long', 'sse', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
-    { id: 'trust', title: 'Trust project tools', stories: ['first', 'one', 'long', 'changed', 'trusting', 'failed', 'not-trusted', 'not-trusted-hover', 'not-trusted-focus'].map((state) => ({ id: `connectors-trust-${state}`, title: state, wide: !state.startsWith('not-trusted'), render: () => <ProjectTrust state={state} /> })) },
+    { id: 'trust', title: 'Trust project tools', stories: ['first', 'one', 'long', 'long-name', 'changed', 'trusting', 'failed', 'not-trusted', 'not-trusted-hover', 'not-trusted-focus'].map((state) => ({ id: `connectors-trust-${state}`, title: state, wide: !state.startsWith('not-trusted'), render: () => <ProjectTrust state={state} /> })) },
     { id: 'calls', title: 'Connector calls', stories: ['default', 'focus', 'expanded', 'auth', 'auth-expanded'].map((state) => ({ id: `connectors-calls-${state}`, title: state, render: () => <ConnectorCalls state={state} /> })) },
     { id: 'menu', title: 'Inventory', stories: ['default', 'expanded', 'loading', 'empty', 'unavailable', 'hover', 'focus', 'adding', 'awaiting-sign-in', 'sign-in-failed', 'needs-sign-in', 'failed', 'rows-hover', 'rows-focus', 'rows-sign-in', 'rows-sign-in-failed', 'rows-starting', 'rows-cloud', 'rows-cloud-handoff', 'rows-longest', 'rows-added', 'rows-settled'].map((state) => ({ id: `connectors-menu-${state}`, title: state, render: () => <Menu state={state} /> })).concat([{ id: 'connectors-menu-rows-cloud-return', title: 'rows-cloud-return', render: () => <CloudReturn /> }]) },
     { id: 'states', title: 'Approved design states', stories: DESIGN_STATES.map((state) => ({ id: `connectors-states-${state.id}`, title: state.id, render: () => <DesignState state={state} /> })) },

@@ -167,9 +167,12 @@
 
 .chat-project-trust-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--spacing-1);
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   color: var(--color-on-dark);
   font-size: var(--text-supporting-size);
   line-height: var(--text-supporting-leading);
