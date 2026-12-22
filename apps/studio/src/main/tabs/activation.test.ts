@@ -25,7 +25,7 @@ function rig() {
         get placement() { return placement; },
         state: () => ({ id, name, url, placement, phase: 'ready', revision: 0, canGoBack: false, canGoForward: false }),
         show: () => { log.push(`show:${id}`); }, hide: () => { log.push(`hide:${id}`); },
-        detach: () => { placement = 'detached'; }, attach: () => { placement = 'attached'; },
+        detach: drop => { placement = 'detached'; log.push(`detach:${id}:${drop?.at === undefined ? 'centred' : `${drop.at.x},${drop.at.y}`}`); }, attach: () => { placement = 'attached'; },
         focus: () => { log.push(`focus:${id}`); }, layout: () => undefined,
         refreshRecovery: () => undefined,
         act: action => { log.push(action.kind); }, dispose: () => { log.push(`dispose:${id}`); },
@@ -178,6 +178,64 @@ describe('a press on a Tab', () => {
     const { activation, log } = rig();
     activation.activate('gone');
     expect(log).toEqual([]);
+  });
+});
+
+describe('a Preview torn off by drag', () => {
+  const dropped = { by: 'drag', at: { x: 320, y: 180, width: 1100, height: 760 } } as const;
+  const detaches = (log: string[]): string[] => log.filter(event => event.startsWith('detach:'));
+  const open = () => {
+    const parts = rig();
+    parts.enter({ id: 'source', workspacePath: '/project', isWorking: false, view: parts.view(1) });
+    parts.activation.activate('source');
+    parts.activation.openPreview('source', 10, 'Home', 'https://example.com/', '/project');
+    return { ...parts, id: parts.activation.selection!.id };
+  };
+
+  it('places its window at the drop point, where the toolbar button keeps the centred default', () => {
+    const { activation, id, log } = open();
+    activation.actOnPreview(id, { kind: 'detach' }, dropped);
+    activation.openPreview('source', 11, 'About', 'https://example.com/about', '/project');
+    const byControl = activation.selection!.id;
+    activation.actOnPreview(byControl, { kind: 'detach' });
+    expect(detaches(log)).toEqual([`detach:${id}:320,180`, `detach:${byControl}:centred`]);
+  });
+
+  it('on a Preview already in a window creates no second window', () => {
+    const { activation, id, log } = open();
+    activation.actOnPreview(id, { kind: 'detach' }, dropped);
+    activation.actOnPreview(id, { kind: 'detach' }, { ...dropped, at: { ...dropped.at, x: 900 } });
+    expect(detaches(log)).toEqual([`detach:${id}:320,180`]);
+  });
+
+  it('on a Preview a quit already disposed does nothing and throws nothing', () => {
+    const { activation, book, id, log } = open();
+    activation.actOnPreview(id, { kind: 'detach' }, dropped);
+    activation.disposePreviews();
+    expect(log).toContain(`dispose:${id}`);
+    expect(() => { activation.actOnPreview(id, { kind: 'detach' }, { ...dropped, at: { ...dropped.at, x: 900 } }); }).not.toThrow();
+    expect(detaches(log)).toEqual([`detach:${id}:320,180`]);
+    expect(book.previews.size).toBe(0);
+  });
+
+  it('leaves the selection on its source Tab, and closing its window ends the Preview', () => {
+    const { activation, book, id, log } = open();
+    activation.actOnPreview(id, { kind: 'detach' }, dropped);
+    expect(activation.selection).toEqual({ kind: 'tab', id: 'source' });
+    expect(book.previews.has(id)).toBe(true);
+    activation.closePreview(id);
+    expect(book.previews.size).toBe(0);
+    expect(activation.selection).toEqual({ kind: 'tab', id: 'source' });
+    expect(log).toContain(`dispose:${id}`);
+  });
+
+  it('closes with the source Tab it was opened from', () => {
+    const { activation, book, id, log } = open();
+    activation.actOnPreview(id, { kind: 'detach' }, dropped);
+    book.remove('source');
+    activation.reconcilePreviews();
+    expect(book.previews.size).toBe(0);
+    expect(log).toContain(`dispose:${id}`);
   });
 });
 

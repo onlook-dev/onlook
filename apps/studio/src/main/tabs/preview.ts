@@ -22,13 +22,10 @@ import type { TabActivation } from './activation.js';
 import type { TabBook } from './book.js';
 import { loadAuxiliaryPage } from './load.js';
 import { previewRecovery } from './preview-recovery.js';
-import { placePreview, PreviewNavigation, type Placement, type PlacementEvent, type PreviewSurface } from './preview-state.js';
+import { placePreview, PreviewNavigation, type Drop, type Placement, type PlacementEvent, type PreviewSurface } from './preview-state.js';
 import type { TabWindow } from './window.js';
 
 const PREVIEW_WINDOW = { width: 1100, height: 760 } as const;
-
-/** Set and taken inside one synchronous detach: a `PreviewAction` carries no drop point, because the preview's own view can send one (ONL-3777). */
-let tornId: string | undefined;
 
 export class PreviewViews implements PreviewSurface {
   private readonly toolbar: WebContentsView;
@@ -190,17 +187,15 @@ export class PreviewViews implements PreviewSurface {
     this.refresh();
   }
 
-  detach(): void {
+  detach(drop?: Drop): void {
     if (this.position.kind !== 'tab') return;
-    const torn = tornId === this.id;
-    const dropped = torn ? boundsAtDrop(electron.screen.getCursorScreenPoint(), PREVIEW_WINDOW, electron.screen.getAllDisplays().map(display => display.workArea)) : undefined;
-    const window = new electron.BaseWindow({ ...PREVIEW_WINDOW, ...dropped, minWidth: 480, minHeight: 320, title: this.name, ...auxiliaryWindowOptions(PREVIEW_TAB_HEIGHT) });
+    const window = new electron.BaseWindow({ ...PREVIEW_WINDOW, ...drop?.at, minWidth: 480, minHeight: 320, title: this.name, ...auxiliaryWindowOptions(PREVIEW_TAB_HEIGHT) });
     markAuxiliaryWindow(window);
     window.on('resize', () => this.layout());
     window.once('closed', () => { if (this.position.kind === 'window' && this.position.window === window) this.closed(); });
     this.move({ kind: 'detach', window });
     showAuxiliaryWindow(window);
-    capture('preview_window_changed', { placement: 'window', by: torn ? 'drag' : 'control' });
+    capture('preview_window_changed', { placement: 'window', by: drop?.by ?? 'control' });
   }
 
   attach(): void {
@@ -242,6 +237,7 @@ export function openPreview(book: TabBook, activation: TabActivation, sender: El
 
 export function tearOffPreview(book: TabBook, activation: TabActivation, id: string): void {
   if (!flagOn('preview-window') || book.previews.get(id)?.surface.placement !== 'attached') return;
-  tornId = id;
-  try { activation.actOnPreview(id, { kind: 'detach' }); } finally { tornId = undefined; }
+  const workAreas = electron.screen.getAllDisplays().map(display => display.workArea);
+  const at = boundsAtDrop(electron.screen.getCursorScreenPoint(), PREVIEW_WINDOW, workAreas);
+  activation.actOnPreview(id, { kind: 'detach' }, { by: 'drag', ...(at === undefined ? {} : { at }) });
 }
