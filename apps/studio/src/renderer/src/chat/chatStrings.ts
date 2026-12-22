@@ -13,6 +13,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
     composerSend: t('chat.composer.send'),
     composerStop: t('chat.composer.stop'),
     turnResumed: t('chat.turn.resumed'),
+    turnStopped: t('chat.turn.stopped'),
     nextTasksLabel: t('chat.nextTasks.label'),
     setupRunning: t('chat.setup.running'),
     setupEnded: t('chat.setup.ended'),

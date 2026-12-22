@@ -87,6 +87,7 @@ import { around } from './fill.js';
 import {
   canSubmitComposer,
   isComposerConnected,
+  resolveComposerAction,
   resolveComposerEnter,
   resolveComposerRecall,
   resolveComposerEscape,
@@ -179,6 +180,8 @@ export interface ChatPanelProps {
   composerEditVersion?: string;
   isComposerRestoring?: boolean;
   isAgentSwitching?: boolean;
+  /** The person's own send is still settling: the button keeps its just-sent face, so a second press cannot stop the turn the first one started (ONL-3722). */
+  isSendSettling?: boolean;
   onRestoreComposer?: (prompt: RetryPrompt, isDraft: boolean) => void;
   onRecallStart?: () => void;
   recallHandleRef?: RefObject<RecallHandle | null>;
@@ -509,6 +512,7 @@ export function ChatPanel({
   composerEditVersion,
   isComposerRestoring = false,
   isAgentSwitching = false,
+  isSendSettling = false,
   onRestoreComposer,
   onRecallStart,
   recallHandleRef,
@@ -875,6 +879,12 @@ export function ChatPanel({
                 </ChatMessageBubble>
               </ChatMessage>
             )}
+            {state.interrupted === true && !state.isStreaming ? (
+              <HStack className={ROW_CLASS} data-testid="chat-turn-stopped" role="status">
+                <ToolRowStyles />
+                <ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnStopped}</ShimmerText>
+              </HStack>
+            ) : null}
             {state.pen !== undefined && penActions !== undefined ? (
               <PenRow
                 pen={state.pen}
@@ -976,9 +986,17 @@ export function ChatPanel({
         <div data-testid="chat-composer-box" style={{ position: 'relative' }}>
         <ComposerSlot render={composerValueSlot} value={composerValue} synchronize={synchronizeRecall}>{(composerValue) => {
           const hasDraft = canSubmitComposer(true, composerValue, hasComposerPayload);
-          const isResume = state.interrupted === true && !state.isStreaming && !hasDraft && onResume !== undefined;
-          const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || hasDraft);
-          const action = state.isStreaming && !hasDraft ? 'stop' : isResume ? 'resume' : 'send';
+          const { action, isDisabled: isActionDisabled, isFilled, isSeparateStopShown } = resolveComposerAction({
+            isTurnRunning: state.isStreaming,
+            isInterrupted: state.interrupted === true,
+            canResume: onResume !== undefined,
+            hasDraft,
+            isConnected,
+            isComposerRestoring,
+            isAgentSwitching,
+            isSendSettling,
+          });
+          const isResume = action === 'resume';
           return (
         <ChatComposer
           {...(composerRootRef ? { ref: composerRootRef } : {})}
@@ -1104,7 +1122,7 @@ export function ChatPanel({
               >
                 {composerSlots.actions}
                 <HStack gap={2} style={{ marginInlineStart: 'auto' }}>
-                {state.isStreaming && action === 'send' ? <Button data-testid="chat-stop" label={strings.composerStop} isIconOnly variant="secondary" size="md" icon={getIcon('stop')} onClick={onInterrupt} style={SEND_BUTTON_CIRCLE} /> : null}
+                {isSeparateStopShown ? <Button data-testid="chat-stop" label={strings.composerStop} isIconOnly variant="secondary" size="md" icon={getIcon('stop')} onClick={onInterrupt} style={SEND_BUTTON_CIRCLE} /> : null}
                 {/* Only Resume needs saying: the play glyph alone does not tell what it continues (ONL-2744). */}
                 <Tooltip content={strings.composerResume} placement="start" isEnabled={isResume && !state.isStreaming}>
                   <Button
@@ -1114,20 +1132,18 @@ export function ChatPanel({
                     variant={action === 'stop' ? 'secondary' : 'primary'}
                     size="md"
                     icon={<MorphGlyph id={action} size={16}>{action === 'stop' ? getIcon('stop') : action === 'resume' ? (composerSlots.resumeIcon ?? getIcon('chevronRight')) : (composerSlots.sendIcon ?? getIcon('arrowUp'))}</MorphGlyph>}
-                    isDisabled={action !== 'stop' && !canSend}
+                    isDisabled={isActionDisabled}
                     onClick={() => {
                       if (action === 'stop') {
                         onInterrupt();
                         return;
                       }
-                      if (!canSend) return;
+                      if (isActionDisabled) return;
                       finishRecall(isResume ? 'abandon' : 'send');
                       if (isResume) void onResume?.('play-button');
                       else void sendPrompt(composerValue.trim());
                     }}
-                    style={
-                      state.isStreaming || canSend ? SEND_BUTTON_CIRCLE : SEND_BUTTON_QUIET
-                    }
+                    style={isFilled ? SEND_BUTTON_CIRCLE : SEND_BUTTON_QUIET}
                   />
                 </Tooltip>
                 </HStack>

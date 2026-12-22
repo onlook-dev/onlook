@@ -8,6 +8,7 @@ import { emptyState, foldSessionState, type CanvasDoc, type ChatFileRef, type Co
 import type { AgentSessionHandle } from './useAgentSession.js';
 import { NO_LIVE_ERRORS } from './limitCopy.js';
 import { deferred } from '../testing/bridge.js';
+import { SEND_SETTLE_MS } from './chatSession.js';
 import { submitChatPrompt } from './submitRegistry.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
 import { useNextTasksOfferStore } from '../sidebar/footStore.js';
@@ -258,6 +259,21 @@ describe('ChatRegion: send', () => {
     await act(async () => { await panel?.onSend('Go'); });
     expect(panel?.composerStatus).toBeUndefined();
     expect(trace).toEqual(['canvas refusal null', saved({ text: '', images: [] }), 'canvas picking false']);
+  });
+
+  it('leaves the turn running when Send is pressed again right after it was sent', async () => {
+    const chat = await mount();
+    await chat.type('Make the hero bigger');
+    await act(async () => { await panel?.onSend('Make the hero bigger'); });
+    await chat.state({ isStreaming: true });
+    const button = (): HTMLButtonElement => chat.container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!;
+    expect(button().getAttribute('aria-label')).toBe('Send');
+    await act(async () => button().click());
+    expect(trace).not.toContain('session.interrupt');
+    await beat(SEND_SETTLE_MS + 20);
+    expect(button().getAttribute('aria-label')).toBe('Stop');
+    await act(async () => button().click());
+    expect(trace).toContain('session.interrupt');
   });
 
   it('an answer that lands after the project changed leaves the new composer alone', async () => {
