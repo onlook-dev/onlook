@@ -4,7 +4,7 @@ import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MAX_PROJECT_TABS, type TabPreview } from '@studio/events';
 
-import { previewTab, TabStrip, type TabStripProps } from './TabStrip.js';
+import { forgetClosedCards, previewTab, TabStrip, type TabStripProps } from './TabStrip.js';
 
 const noop = (): void => {};
 
@@ -43,6 +43,17 @@ describe('which hovered tab opens a preview', () => {
     expect(admitted('other', { editingId: 'other' })).toBeUndefined();
     expect(admitted('other', { pressedId: 'other' })).toBeUndefined();
     expect(admitted('other', { isBlocked: true })).toBeUndefined();
+  });
+});
+
+describe('the cards the strip keeps warm (ONL-3777)', () => {
+  it('forgets a closed Preview’s card and keeps every chip that is still there', () => {
+    const cache = new Map<string, TabPreview>([
+      ['project', { previewUrl: 'studio-thumb://doc/1' }],
+      ['preview', { previewUrl: 'data:image/png;base64,page' }],
+    ]);
+    forgetClosedCards(cache, ['project']);
+    expect([...cache]).toEqual([['project', { previewUrl: 'studio-thumb://doc/1' }]]);
   });
 });
 

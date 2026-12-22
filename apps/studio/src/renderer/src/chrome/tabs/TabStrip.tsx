@@ -88,6 +88,12 @@ export function previewTab(state: {
   return hoveredId;
 }
 
+/** A Preview's card carries a picture of its page, which nothing else holds once the chip is gone (ONL-3777). */
+export function forgetClosedCards(cache: Map<string, TabPreview>, ids: readonly string[]): void {
+  const open = new Set(ids);
+  for (const id of cache.keys()) if (!open.has(id)) cache.delete(id);
+}
+
 const HOVER_HREF = 'studio-tab-strip-hover';
 
 /** Positional: `TAB_SHORTCUTS` binds ⌘9 to the ninth tab, not the last (ONL-2211). */
@@ -271,6 +277,7 @@ export function TabStrip({
   });
   // Warmed ahead of any hover, so the first card paints with its image.
   useEffect(() => {
+    forgetClosedCards(previewCache.current, ids);
     if (onPreview === undefined) return;
     for (const id of ids) {
       void onPreview(id).then((preview) => previewCache.current.set(id, preview), () => undefined);

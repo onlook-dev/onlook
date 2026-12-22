@@ -14,6 +14,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { gitStatusCadence } from '../git-status/cadence.js';
 import { readGitPillDefaults } from '../git-status/defaults.js';
 import { gitStatusRowFor } from '../git-status/store.js';
+import { pageShot } from '../images/page-shot.js';
 import { renameProjectByUser } from '../workspace/rename.js';
 import { listWorkspaces } from '../workspace/store.js';
 import type { TabBook } from './book.js';
@@ -88,7 +89,10 @@ export class TabStrip {
 
   previewOf(tabId: string): TabPreview {
     const path = this.book.tabById(tabId)?.workspacePath;
-    if (path === undefined) return {};
+    if (path === undefined) {
+      const picture = pageShot(tabId)?.picture;
+      return picture === undefined ? {} : { previewUrl: picture };
+    }
     const thumb = projectThumbnail(path);
     const row = gitStatusRowFor(path);
     return {

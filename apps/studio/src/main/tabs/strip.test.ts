@@ -1,7 +1,10 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import type { WebContents } from 'electron';
 import { IPC_EMIT, MAX_PROJECT_TABS, type ChromeSlotsPush, type TabsState } from '@studio/events';
+import * as thumbnails from '../canvas/thumbnail/index.js';
 import * as access from '../cloud/access.js';
+import * as gitStatus from '../git-status/store.js';
+import * as shots from '../images/page-shot.js';
 import { TabBook } from './book.js';
 import type { PreviewSurface } from './preview-state.js';
 import { testSelection } from './selection.test-support.js';
@@ -250,5 +253,50 @@ describe('the band while a Preview is in front (ONL-3777)', () => {
     const host = previewing({ goHome: () => { homeVisits += 1; } });
     host.handleAction({ tabId: 'preview', slot: 'folder' });
     expect(homeVisits).toBe(1);
+  });
+});
+
+const PAGE_SHOT = { url: 'http://localhost:3000/', picture: 'data:image/png;base64,page' };
+
+function holdingPreview(surface: PreviewSurface = previewSurface('preview')) {
+  const rigged = rig();
+  rigged.enter({ id: 'a', workspacePath: '/p/a', isWorking: false });
+  rigged.book.previews.set('preview', { id: 'preview', sourceId: 'a', key: 20, surface });
+  return rigged;
+}
+
+describe('the card a hovered chip opens (ONL-3777)', () => {
+  it('carries the picture stored for that Preview, with no edited time and no git facts', () => {
+    const { strip } = holdingPreview();
+    const stored = spyOn(shots, 'pageShot').mockImplementation((id: string) => (id === 'preview' ? PAGE_SHOT : undefined));
+    try {
+      const card = strip.previewOf('preview');
+      expect(card).toEqual({ previewUrl: PAGE_SHOT.picture });
+      expect(card).not.toHaveProperty('editedAt');
+      expect(card).not.toHaveProperty('git');
+    } finally {
+      stored.mockRestore();
+    }
+  });
+
+  it('is empty for a Preview that stored no picture', () => {
+    expect(holdingPreview().strip.previewOf('preview')).toEqual({});
+  });
+
+  it('is empty for a Preview whose navigation closed, without reaching its surface', () => {
+    const closed: PreviewSurface = { ...previewSurface('preview'), state: () => { throw new Error('Preview is closed'); } };
+    expect(holdingPreview(closed).strip.previewOf('preview')).toEqual({});
+  });
+
+  it('still carries a Project Tab’s thumbnail and when it was edited', () => {
+    const { strip } = holdingPreview();
+    const thumb = spyOn(thumbnails, 'projectThumbnail').mockReturnValue({ url: 'studio-thumb://doc/1', mtimeMs: Date.UTC(2026, 0, 2, 3, 4, 5) });
+    const row = spyOn(gitStatus, 'gitStatusRowFor').mockReturnValue(undefined);
+    try {
+      expect(strip.previewOf('a')).toEqual({ previewUrl: 'studio-thumb://doc/1', editedAt: '2026-01-02T03:04:05.000Z' });
+    } finally {
+      thumb.mockRestore();
+      row.mockRestore();
+    }
   });
 });

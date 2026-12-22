@@ -173,6 +173,26 @@ const CATEGORIES: Category[] = [
           </div>
         ),
       },
+      {
+        id: 'tabs-preview-page-shot',
+        title: 'A Preview’s page',
+        note: 'the picture alone — a Preview has no edited time and no git pill (ONL-3777)',
+        render: () => (
+          <div style={{ width: 280, height: 240, transform: 'translateZ(0)' }}>
+            <TabPreviewCard name="Home" left={8} now={0} preview={{ previewUrl: PREVIEW_IMAGE }} />
+          </div>
+        ),
+      },
+      {
+        id: 'tabs-preview-no-page-shot',
+        title: 'A Preview with no picture',
+        note: 'the empty well, never a wrong or flat-coloured image',
+        render: () => (
+          <div style={{ width: 280, height: 240, transform: 'translateZ(0)' }}>
+            <TabPreviewCard name="Home" left={8} now={0} preview={{}} />
+          </div>
+        ),
+      },
     ],
   },
   {
