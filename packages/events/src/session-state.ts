@@ -134,7 +134,8 @@ export function createSessionProjection(): SessionProjection {
     streamingIndices.add(items.length);
   };
   let openToolGroup: number | null = null;
-  let activeToolTurn: { id: string; groups: number[] } | undefined;
+  /** `id` stays absent until a turn claims the groups: codex opens steps before `turn/started` names the turn (ONL-2383). */
+  let activeToolTurn: { id?: string; groups: number[] } | undefined;
   /** Keyed per stream: sub-agent blocks interleave with the root's, and one shared index left two parallel `Task` thoughts settling each other. */
   const openThinking = new Map<string, number>();
   const streamKey = (parentToolUseId?: string): string => parentToolUseId ?? 'root';
@@ -163,6 +164,15 @@ export function createSessionProjection(): SessionProjection {
 
   const closeToolGroup = (): void => {
     openToolGroup = null;
+  };
+
+  const settleToolTurn = (phase: 'succeeded' | 'failed'): void => {
+    for (const index of activeToolTurn?.groups ?? []) {
+      const group = items[index];
+      if (group?.kind === 'tools') replaceItem(index, { ...group, turnPhase: phase }, false);
+      if (phase === 'succeeded' && openToolGroup === index) closeToolGroup();
+    }
+    activeToolTurn = undefined;
   };
 
   const settleOne = (key: string): void => {
@@ -239,7 +249,7 @@ export function createSessionProjection(): SessionProjection {
 
       case 'session.ended':
         pendingSuggestion = undefined;
-        activeToolTurn = undefined;
+        settleToolTurn('failed');
         if (e.reason === 'interrupted') state.interrupted = !dismissedSinceUser;
         else if (e.reason === 'error') state.interrupted = false;
         else state.interrupted ??= false;
@@ -250,7 +260,7 @@ export function createSessionProjection(): SessionProjection {
 
       case 'session.boundary':
         pendingSuggestion = undefined;
-        activeToolTurn = undefined;
+        settleToolTurn('failed');
         closeToolGroup();
         settleThinking(undefined, true);
         appendItem({ kind: 'boundary', id: e.eventId, message: e.message });
@@ -293,7 +303,10 @@ export function createSessionProjection(): SessionProjection {
       case 'turn.started':
         if (pendingSuggestion?.turnId !== e.turnId) pendingSuggestion = undefined;
         if (activeToolTurn?.id !== e.turnId) {
-          activeToolTurn = { id: e.turnId, groups: [] };
+          const unclaimed = activeToolTurn !== undefined && activeToolTurn.id === undefined ? activeToolTurn.groups : undefined;
+          // A turn this one supersedes never reported success, and codex drops a live turn without ending it (ONL-2519).
+          if (activeToolTurn !== undefined && unclaimed === undefined) settleToolTurn('failed');
+          activeToolTurn = { id: e.turnId, groups: unclaimed ?? [] };
         }
         state.interrupted = false;
         dismissedSinceUser = false;
@@ -472,8 +485,9 @@ export function createSessionProjection(): SessionProjection {
         if (openToolGroup == null) {
           settleThinking(e.parentToolUseId);
           openToolGroup = items.length;
-          activeToolTurn?.groups.push(openToolGroup);
-          appendItem({ kind: 'tools', id: e.eventId, calls: [view] });
+          activeToolTurn ??= { groups: [] };
+          activeToolTurn.groups.push(openToolGroup);
+          appendItem({ kind: 'tools', id: e.eventId, calls: [view], turnPhase: 'running' });
         } else {
           const g = items[openToolGroup];
           if (g && g.kind === 'tools') {
@@ -560,15 +574,8 @@ export function createSessionProjection(): SessionProjection {
             replaceItem(rowIndex, { ...row, suggestionOutcome: 'succeeded' });
           }
         }
-        if (activeToolTurn?.id === e.turnId) {
-          if (turnSucceeded) {
-            for (const index of activeToolTurn.groups) {
-              const group = items[index];
-              if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true }, false);
-              if (openToolGroup === index) closeToolGroup();
-            }
-          }
-          activeToolTurn = undefined;
+        if (activeToolTurn !== undefined && (activeToolTurn.id === undefined || activeToolTurn.id === e.turnId)) {
+          settleToolTurn(turnSucceeded ? 'succeeded' : 'failed');
         }
         state.interrupted = (e.stopReason === 'interrupted' || e.stopReason === 'aborted') && !dismissedSinceUser;
         // No cumulative cost is projected: the SDK's `total_cost_usd` restarts on a resumed session.

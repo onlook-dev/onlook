@@ -168,8 +168,8 @@ it('publishes a successful tool-only turn without invalidating transcript placem
     { ...base, seq: 3, eventId: 'end-tool', type: 'tool.end', toolCallId: 'command', status: 'failed', result: 'Failed' },
   ]);
   const after = projection.append([{ ...base, seq: 4, eventId: 'end-turn', type: 'turn.ended', turnId: 'turn', stopReason: 'completed' }]);
-  expect(before.items[0]).not.toHaveProperty('turnSucceeded');
-  expect(after.items[0]).toMatchObject({ kind: 'tools', turnSucceeded: true });
+  expect(before.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'running' });
+  expect(after.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'succeeded' });
   expect(transcriptStructureOf(after.items)).toBe(transcriptStructureOf(before.items));
 });
 
@@ -187,7 +187,7 @@ it('publishes the suggestion outcome and tool group success together for their t
   expect(stale.items).toBe(before.items);
   expect(after.items).toMatchObject([
     { kind: 'user', text: 'Add a contact form', suggestionOutcome: 'succeeded' },
-    { kind: 'tools', turnSucceeded: true },
+    { kind: 'tools', turnPhase: 'succeeded' },
   ]);
   expect(transcriptStructureOf(after.items)).not.toBe(transcriptStructureOf(before.items));
 });
