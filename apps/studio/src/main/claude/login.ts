@@ -5,8 +5,9 @@ import { KILL_GRACE_MS } from '../env/cli.js';
 import type { Env } from '../env/shell-env.js';
 import type { OpenExternal } from './env.js';
 
-/** The CLI's own output as a non-TTY child; an SDK bump can change it. */
-const VISIT_MARKER = 'visit: ';
+/** The CLI's own output as a non-TTY child; an SDK bump can change it. 2.1.337 moved the URL to the next line (ONL-3781). */
+const VISIT_MARKER = 'visit:';
+const URL_SHAPE = /^[a-z][a-z0-9+.-]*:\/\//i;
 const HYPERLINK_TARGET = /\x1b\]8;[^;\x07\x1b]*;([^\x07\x1b]+)(?:\x07|\x1b\\)/;
 const TERMINAL_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g;
 const INVALID_CODE_MARKER = 'Invalid code';
@@ -21,6 +22,9 @@ const LOGIN_URL_TIMEOUT_MS = 30_000;
 const STDOUT_CAP = 64 * 1024;
 
 export type ClaudeLoginOutcome = 'exited' | 'cancelled' | 'abandoned';
+
+/** One run's phase, in order: `rejected` is the only ending before `active`, and an outcome the only ending after it. */
+type LoginPhase = 'reading' | 'expecting-url' | 'active' | 'rejected' | ClaudeLoginOutcome;
 
 export interface ClaudeLoginHandle {
   /** Carries single-use PKCE state: it reaches `openPage()` and no log line or emit. */
@@ -75,8 +79,8 @@ export function validateLoginUrl(candidate: string): string | undefined {
 }
 
 /** A hyperlink-capable `TERM_PROGRAM` makes the CLI wrap the URL in OSC 8 even on a pipe; the target is the URL it signed. */
-function loginUrlFromVisitLine(rest: string): string {
-  return HYPERLINK_TARGET.exec(rest)?.[1] ?? rest.replace(TERMINAL_SEQUENCE, '').trim();
+function loginUrlIn(text: string): string {
+  return HYPERLINK_TARGET.exec(text)?.[1] ?? text.replace(TERMINAL_SEQUENCE, '').trim();
 }
 
 export const spawnLoginChild: LoginSpawn = (bin, args, options) => startChild(bin, args, options) as unknown as LoginChild;
@@ -100,9 +104,8 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
       return;
     }
 
-    let started = false;
-    let settled = false;
-    let exited = false;
+    let phase: LoginPhase = 'reading';
+    let childExited = false;
     let exitCode: number | null = null;
     let loginFailed = false;
     let stdoutBuffer = '';
@@ -117,31 +120,34 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
     let abandon: ReturnType<typeof setTimeout> | undefined;
 
     const kill = (): void => {
-      if (exited) return;
+      if (childExited) return;
       signal(child, 'SIGTERM');
       escalate = setTimeout(() => {
-        if (!exited) signal(child, 'SIGKILL');
+        if (!childExited) signal(child, 'SIGKILL');
       }, graceMs);
       escalate.unref?.();
     };
 
-    const settle = (outcome: ClaudeLoginOutcome): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(abandon);
-      settleCompleted(outcome);
-    };
+    const beforeStart = (): boolean => phase === 'reading' || phase === 'expecting-url';
 
-    const fail = (error: Error): void => {
-      if (started) return;
-      started = true;
+    const toRejected = (error: Error): void => {
+      if (!beforeStart()) return;
+      phase = 'rejected';
       clearTimeout(urlTimer);
       kill();
       rejectStart(error);
     };
 
+    const toFinished = (outcome: ClaudeLoginOutcome): void => {
+      if (phase !== 'active') return;
+      phase = outcome;
+      clearTimeout(abandon);
+      settleCompleted(outcome);
+      if (outcome !== 'exited') kill();
+    };
+
     const urlTimer = setTimeout(() => {
-      fail(new Error('the sign-in child printed no login page'));
+      toRejected(new Error('the sign-in child printed no login page'));
     }, options.urlTimeoutMs ?? LOGIN_URL_TIMEOUT_MS);
     urlTimer.unref?.();
 
@@ -155,16 +161,14 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
       submitCode: (code) => {
         const clean = sanitizeCode(code);
         if (clean === undefined) return false;
-        if (exited || settled) return false;
+        if (phase !== 'active') return false;
         const { stdin } = child;
         if (stdin.writableEnded || stdin.destroyed) return false;
         stdin.write(`${clean}\n`);
         return true;
       },
       cancel: () => {
-        if (settled) return;
-        settle('cancelled');
-        kill();
+        toFinished('cancelled');
       },
       onRejected: (cb) => {
         rejectedListeners.push(cb);
@@ -175,17 +179,42 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
       },
     };
 
-    const start = (url: string): void => {
-      if (started) return;
-      started = true;
+    const toActive = (url: string): void => {
+      if (!beforeStart()) return;
+      phase = 'active';
       clearTimeout(urlTimer);
       authUrl = url;
-      abandon = setTimeout(() => {
-        settle('abandoned');
-        kill();
-      }, options.abandonMs ?? LOGIN_ABANDON_MS);
+      abandon = setTimeout(() => toFinished('abandoned'), options.abandonMs ?? LOGIN_ABANDON_MS);
       abandon.unref?.();
       resolveStart(handle);
+    };
+
+    const takeUrl = (candidate: string): void => {
+      const valid = validateLoginUrl(candidate);
+      if (valid === undefined) {
+        toRejected(new Error('the sign-in child printed a login page Studio does not recognise'));
+        return;
+      }
+      toActive(valid);
+    };
+
+    const takeStdoutLine = (line: string): void => {
+      if (phase === 'expecting-url') {
+        const next = loginUrlIn(line);
+        if (next === '') return;
+        if (URL_SHAPE.test(next)) {
+          takeUrl(next);
+          return;
+        }
+        // A line that is no URL at all was never the page, so an unrelated line ending in the marker cannot swallow it (ONL-3781).
+        phase = 'reading';
+      }
+      if (phase !== 'reading') return;
+      const at = line.indexOf(VISIT_MARKER);
+      if (at === -1) return;
+      const sameLine = loginUrlIn(line.slice(at + VISIT_MARKER.length));
+      if (sameLine === '') phase = 'expecting-url';
+      else takeUrl(sameLine);
     };
 
     const readStdoutLines = (): void => {
@@ -193,15 +222,7 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
       while (newline !== -1) {
         const line = stdoutBuffer.slice(0, newline);
         stdoutBuffer = stdoutBuffer.slice(newline + 1);
-        const at = line.indexOf(VISIT_MARKER);
-        if (at !== -1 && authUrl === undefined) {
-          const valid = validateLoginUrl(loginUrlFromVisitLine(line.slice(at + VISIT_MARKER.length)));
-          if (valid === undefined) {
-            fail(new Error('the sign-in child printed a login page Studio does not recognise'));
-            return;
-          }
-          start(valid);
-        }
+        takeStdoutLine(line);
         newline = stdoutBuffer.indexOf('\n');
       }
     };
@@ -233,12 +254,12 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
     child.stdin.on('error', () => undefined);
     // Spawn failure (ENOENT) never fires `exit`.
     child.on('error', (error) => {
-      exited = true;
-      fail(error);
-      settle('exited');
+      childExited = true;
+      toRejected(error);
+      toFinished('exited');
     });
     child.on('exit', (code) => {
-      exited = true;
+      childExited = true;
       exitCode = code;
       clearTimeout(escalate);
       // A trailing partial stderr line still carries the verdict.
@@ -246,8 +267,8 @@ export function startClaudeLogin(options: StartClaudeLoginOptions): Promise<Clau
         stderrBuffer += '\n';
         readStderrLines();
       }
-      fail(new Error('the sign-in child exited before printing a login page'));
-      settle('exited');
+      toRejected(new Error('the sign-in child exited before printing a login page'));
+      toFinished('exited');
     });
   });
 }

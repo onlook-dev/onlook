@@ -67,7 +67,7 @@ function rig(defaultName = 'Safari') {
     env: { PATH: '/usr/bin', TMPDIR: '/fixture/unchanged', BROWSER: '/fixture/original' },
     spawn: (...args) => {
       spawns.push(args);
-      queueMicrotask(() => child.stdout.write('visit: https://claude.com/oauth?state=fixture\n'));
+      queueMicrotask(() => child.stdout.write('visit:\nhttps://claude.com/oauth?state=fixture\n'));
       return child;
     },
     signal: () => undefined,

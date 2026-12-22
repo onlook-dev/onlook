@@ -11,7 +11,9 @@ import {
 
 const AUTH_URL =
   'https://claude.com/cai/oauth/authorize?code=true&client_id=fixture&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=fixture';
-const PROMPT = `Opening browser to sign in…\nIf the browser didn't open, visit: ${AUTH_URL}\nPaste code here if prompted > `;
+/** Claude Code 2.1.337 and later; `SAME_LINE_PROMPT` is every CLI before it (ONL-3781). */
+const PROMPT = `Opening browser to sign in…\nIf the browser didn't open, visit:\n${AUTH_URL}\nPaste code here if prompted > `;
+const SAME_LINE_PROMPT = `Opening browser to sign in…\nIf the browser didn't open, visit: ${AUTH_URL}\nPaste code here if prompted > `;
 const INVALID_CODE = 'Invalid code. Please make sure the full code was copied.\n';
 const LOGIN_FAILED = 'Login failed: Request failed with status code 400\n';
 
@@ -116,7 +118,7 @@ describe('startClaudeLogin', () => {
     ]);
   });
 
-  it('the measured three-line chunk yields the URL, and nothing is opened on the happy path', async () => {
+  it('the measured chunk yields the URL, and nothing is opened on the happy path', async () => {
     const { child, opened, handle } = rig();
     child.stdout.write(PROMPT);
     const login = await handle;
@@ -125,28 +127,62 @@ describe('startClaudeLogin', () => {
     expect(login.loginFailed()).toBe(false);
   });
 
-  it('a chunk split across two data events still yields the URL', async () => {
+  it('a CLI that prints the URL on the visit line itself still yields the URL', async () => {
     const { child, handle } = rig();
-    child.stdout.write('Opening browser to sign in…\n');
-    child.stdout.write(`If the browser didn't open, visit: ${AUTH_URL.slice(0, 40)}`);
-    await tick();
-    child.stdout.write(`${AUTH_URL.slice(40)}\nPaste code here if prompted > `);
+    child.stdout.write(SAME_LINE_PROMPT);
     expect((await handle).authUrl).toBe(AUTH_URL);
   });
 
-  it('a URL the CLI wraps in a terminal hyperlink yields the link target exactly as signed', async () => {
+  it('a chunk split across two data events still yields the URL, on either line and at either break', async () => {
+    for (const prompt of [PROMPT, SAME_LINE_PROMPT]) {
+      for (const at of [prompt.indexOf(AUTH_URL), prompt.indexOf(AUTH_URL) + 40]) {
+        const { child, handle } = rig();
+        child.stdout.write(prompt.slice(0, at));
+        await tick();
+        child.stdout.write(prompt.slice(at));
+        expect((await handle).authUrl).toBe(AUTH_URL);
+      }
+    }
+  });
+
+  it('a blank line between the visit line and the URL still yields the URL', async () => {
+    const { child, handle } = rig();
+    child.stdout.write(`If the browser didn't open, visit:\n\n   \n${AUTH_URL}\n`);
+    expect((await handle).authUrl).toBe(AUTH_URL);
+  });
+
+  it('a URL the CLI wraps in a terminal hyperlink yields the link target exactly as signed, on either line', async () => {
     const coloured = `\x1b[94m${AUTH_URL}\x1b[39m`;
     for (const end of ['\x07', '\x1b\\']) {
+      const link = `\x1b]8;;${AUTH_URL}${end}${coloured}\x1b]8;;${end}`;
+      for (const body of [`visit:\n${link}\n`, `visit: ${link}\n`]) {
+        const { child, handle } = rig();
+        child.stdout.write(`Opening browser to sign in…\nIf the browser didn't open, ${body}Paste code here if prompted > `);
+        expect((await handle).authUrl).toBe(AUTH_URL);
+      }
+    }
+  });
+
+  it('a coloured URL with no hyperlink yields the URL, on either line', async () => {
+    for (const body of [`visit:\n\x1b[94m${AUTH_URL}\x1b[39m\n`, `visit: \x1b[94m${AUTH_URL}\x1b[39m\n`]) {
       const { child, handle } = rig();
-      child.stdout.write(`Opening browser to sign in…\nIf the browser didn't open, visit: \x1b]8;;${AUTH_URL}${end}${coloured}\x1b]8;;${end}\nPaste code here if prompted > `);
+      child.stdout.write(`If the browser didn't open, ${body}`);
       expect((await handle).authUrl).toBe(AUTH_URL);
     }
   });
 
-  it('a coloured URL with no hyperlink yields the URL', async () => {
+  it('a visit line whose next line is not a known login page fails the handle and kills the child', async () => {
     const { child, handle } = rig();
-    child.stdout.write(`If the browser didn't open, visit: \x1b[94m${AUTH_URL}\x1b[39m\n`);
-    expect((await handle).authUrl).toBe(AUTH_URL);
+    child.stdout.write("If the browser didn't open, visit:\nhttps://evil.test/login\n");
+    expect(await rejection(handle)).toBeInstanceOf(Error);
+    expect(child.signals).toEqual(['SIGTERM']);
+  });
+
+  it('a visit line with no URL after it at all fails at the URL bound', async () => {
+    const { child, handle } = rig({ urlTimeoutMs: 20 });
+    child.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\n");
+    expect(await rejection(handle)).toBeInstanceOf(Error);
+    expect(child.signals).toEqual(['SIGTERM']);
   });
 
   it('a hyperlink whose target is not a known host fails even when its text is', async () => {
@@ -178,6 +214,50 @@ describe('startClaudeLogin', () => {
   it('a child that prints nothing within the URL bound fails the handle', async () => {
     const { child, handle } = rig({ urlTimeoutMs: 10 });
     expect(await rejection(handle)).toBeInstanceOf(Error);
+    expect(child.signals).toEqual(['SIGTERM']);
+  });
+
+  it('a child that exits after the visit line but before the URL fails the handle', async () => {
+    const { child, handle } = rig();
+    child.stdout.write("Opening browser to sign in…\nIf the browser didn't open, visit:\n");
+    await tick();
+    child.exit(1);
+    expect(await rejection(handle)).toBeInstanceOf(Error);
+  });
+
+  it('a spawn error after the visit line but before the URL fails the handle with the error itself', async () => {
+    const { child, handle } = rig();
+    child.stdout.write("If the browser didn't open, visit:\n");
+    await tick();
+    const gone = new Error('the child went away');
+    child.emit('error', gone);
+    expect(await rejection(handle)).toBe(gone);
+  });
+
+  it('an unrelated line ending in the marker does not swallow the real login page', async () => {
+    const { child, handle } = rig();
+    child.stdout.write('An update is ready. To read what changed, visit:\nthe release notes in your browser\n');
+    child.stdout.write(PROMPT);
+    expect((await handle).authUrl).toBe(AUTH_URL);
+  });
+
+  it('a second visit line after the handle is active changes nothing', async () => {
+    const { child, handle } = rig();
+    child.stdout.write(PROMPT);
+    const login = await handle;
+    child.stdout.write("\nIf the browser didn't open, visit:\nhttps://evil.test/login\n");
+    await tick();
+    expect(login.authUrl).toBe(AUTH_URL);
+    expect(child.signals).toEqual([]);
+    login.cancel();
+  });
+
+  it('a URL printed after the URL bound has already failed the handle changes nothing', async () => {
+    const { child, handle } = rig({ urlTimeoutMs: 10 });
+    child.stdout.write("If the browser didn't open, visit:\n");
+    expect(await rejection(handle)).toBeInstanceOf(Error);
+    child.stdout.write(`${AUTH_URL}\n`);
+    await tick();
     expect(child.signals).toEqual(['SIGTERM']);
   });
 
