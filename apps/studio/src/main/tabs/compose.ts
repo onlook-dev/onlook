@@ -54,8 +54,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
   const tabsChanged = (): void => {
     pieces.activation.reconcilePreviews();
     // An attached Preview is a place of its own, under the selection's id rather than `book.selectedId`, which is undefined for one (ONL-3777).
-    const attached = [...pieces.book.previews.values()].filter((record) => record.surface.placement === 'attached').map((record) => record.id);
-    navigation.tabShown(pieces.activation.selection?.id, [...pieces.book.tabIds, ...attached]);
+    navigation.tabShown(pieces.activation.selection?.id, [...pieces.book.tabIds, ...pieces.book.attachedPreviews().map(record => record.id)]);
     pieces.views.presentRecovery();
     pieces.strip.broadcast();
   };
@@ -97,7 +96,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     },
     raisePreview: () => {
       const selected = activation.selection;
-      if (selected?.kind === 'preview') book.previews.get(selected.id)?.surface.show();
+      if (selected?.kind === 'preview') book.previews.get(selected.id)?.surface.raise();
     },
   });
   const views = new TabViewPool(book, window, {

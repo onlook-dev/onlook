@@ -42,6 +42,7 @@ export function testPreviewSurface(id: string): PreviewSurface {
     get placement() { return placement; },
     state: () => ({ id, revision: 0, name: 'Home', url: 'http://localhost:3000/', phase: 'ready', placement, canGoBack: false, canGoForward: false }),
     show: () => undefined,
+    raise: () => undefined,
     hide: () => undefined,
     detach: () => { placement = 'detached'; },
     attach: () => { placement = 'attached'; },

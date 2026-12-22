@@ -73,7 +73,8 @@ export class PreviewViews implements PreviewSurface {
       if (mainFrame && code !== -3 && current.phase === 'loading' && target === current.url) this.navigation.finish(current.run, 'failed');
       this.refresh();
     });
-    this.page.webContents.on('render-process-gone', () => { this.navigation.failed(); this.refresh(); });
+    // The picture outlives the page that posed for it, so a card would offer a working page the Preview no longer shows (ONL-3777).
+    this.page.webContents.on('render-process-gone', () => { this.shots.forget(); this.navigation.failed(); this.refresh(); });
     this.toolbar.webContents.on('did-finish-load', () => this.refresh());
     this.toolbar.webContents.once('destroyed', closed);
     this.page.webContents.once('destroyed', closed);
@@ -143,15 +144,24 @@ export class PreviewViews implements PreviewSurface {
     else if (action.kind === 'forward' && history.canGoForward()) history.goForward();
   }
 
-  /** Read before `placePreview`, which answers the same state for a `show` that was already shown, and which `raiseChrome()` re-enters for a freeze cover (ONL-3777). */
-  show(): void {
-    const wasShown = this.position.kind === 'window' || (this.position.kind === 'tab' && this.position.shown);
-    this.position = placePreview(this.position, { kind: 'show' });
+  private get isShown(): boolean { return this.position.kind === 'window' || (this.position.kind === 'tab' && this.position.shown); }
+
+  /** Puts the two views back on top without reaching for a picture: a band that grew over them is not a new moment (ONL-3777). */
+  raise(): void {
     const owner = this.owner;
     if (owner === undefined || owner.isDestroyed()) return;
     owner.contentView.addChildView(this.page);
     owner.contentView.addChildView(this.toolbar);
     this.layout();
+  }
+
+  /** `wasShown` is read before `placePreview`, which answers the same state for a `show` that was already shown. */
+  show(): void {
+    const wasShown = this.isShown;
+    this.position = placePreview(this.position, { kind: 'show' });
+    const owner = this.owner;
+    if (owner === undefined || owner.isDestroyed()) return;
+    this.raise();
     if (wasShown) this.shots.takeIfNone(); else this.shots.take();
   }
 
@@ -159,8 +169,7 @@ export class PreviewViews implements PreviewSurface {
 
   private compositedPage(): WebContents | undefined {
     if (this.position.kind === 'disposed' || this.page.webContents.isDestroyed()) return undefined;
-    const shown = this.position.kind === 'window' || this.position.shown;
-    return shown && this.navigation.state.phase !== 'failed' ? this.page.webContents : undefined;
+    return this.isShown && this.navigation.state.phase !== 'failed' ? this.page.webContents : undefined;
   }
 
   layout(): void {
@@ -169,7 +178,7 @@ export class PreviewViews implements PreviewSurface {
     const body = this.position.kind === 'tab' ? this.primary.body : { ...owner.getContentBounds(), x: 0, y: 0 };
     const height = PREVIEW_TOOLBAR_HEIGHT + (this.position.kind === 'window' ? PREVIEW_TAB_HEIGHT : 0);
     const failed = this.navigation.state.phase === 'failed';
-    const shown = this.position.kind === 'window' || this.position.shown;
+    const shown = this.isShown;
     this.toolbar.setBounds({ ...body, height: failed ? body.height : height });
     this.page.setBounds({ ...body, y: body.y + height, height: Math.max(0, body.height - height) });
     this.toolbar.setVisible(shown);

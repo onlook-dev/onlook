@@ -16,8 +16,9 @@ const ONBOARDING_SLOTS: ChromeSlots = { blendsIntoScreen: true };
 /** The ground below the band, so the seam between them is what the still shows. */
 const SCREEN_BELOW = 96;
 
-function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindowFocused = true, updateInteraction = false, gitInteraction = false, windowControls = 'leading' }: {
+function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindowFocused = true, updateInteraction = false, gitInteraction = false, windowControls = 'leading', canGoBack = false }: {
   slots: ChromeSlots;
+  canGoBack?: boolean;
   isHome: boolean;
   update?: UpdateState;
   interaction?: 'hover' | 'focus';
@@ -42,6 +43,7 @@ function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindow
       isHome={isHome}
       isWindowFocused={isWindowFocused}
       windowControls={windowControls}
+      canGoBack={canGoBack}
       slots={slots}
       onSelectTab={noop}
       onCloseTab={noop}
@@ -96,6 +98,12 @@ export const TOPBAR_GALLERY: Gallery = {
         { id: 'windows-disabled', title: 'Switching Project', render: () => <Band slots={{ showFolder: false }} isHome={false} windowControls="trailing" /> },
         { id: 'windows-error', title: 'Update error', render: () => <Band slots={ONBOARDING_SLOTS} isHome windowControls="trailing" update={{ status: 'error' }} /> },
         { id: 'windows-empty', title: 'Onboarding', render: () => <Band slots={ONBOARDING_SLOTS} isHome windowControls="trailing" /> },
+      ],
+    },
+    {
+      id: 'preview-band', title: 'Band · a Preview in front',
+      stories: [
+        { id: 'preview-band-cluster', title: 'Folder and a live back arrow, both toggles inert', render: () => <Band slots={{ showFolder: true }} isHome={false} canGoBack /> },
       ],
     },
     {

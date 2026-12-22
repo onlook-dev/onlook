@@ -1,5 +1,6 @@
 import type { NativeImage, WebContents } from 'electron';
 import { withDeadline } from '../../lib/with-deadline.js';
+import { wholeFrameClip } from '../canvas/clip.js';
 import { CARD_THUMBNAIL_SLOT } from '../canvas/thumbnail/bounds.js';
 
 const PAINTED = 'new Promise(resolve => { if (document.readyState === "loading") { resolve(false); return; } requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); })';
@@ -33,12 +34,11 @@ export async function whenPainted(page: WebContents): Promise<boolean> {
   return await within(page.executeJavaScriptInIsolatedWorld(999, [{ code: PAINTED }]), 1500).catch(() => null) === true;
 }
 
-/** A capture is marked 1x on this Electron pin, so the crop is in the image's own pixels and needs no scale conversion (ONL-3777). */
+/** The crop is taken from the image's own size, so a capture at any density fills the well rather than letterboxing onto it (ONL-2994). */
 export function cardShot(image: NativeImage): string {
-  const size = image.getSize();
-  const width = Math.round(Math.min(size.width, size.height * SHOT_ASPECT));
+  const clip = wholeFrameClip(image.getSize(), SHOT_ASPECT);
   return image
-    .crop({ x: 0, y: 0, width, height: Math.round(width / SHOT_ASPECT) })
+    .crop({ x: 0, y: 0, width: Math.round(clip.width), height: Math.round(clip.height) })
     .resize({ width: PAGE_SHOT_SIZE.width, height: PAGE_SHOT_SIZE.height, quality: 'best' })
     .toDataURL();
 }
@@ -67,7 +67,7 @@ export class PageShots {
     void this.capture(false);
   }
 
-  /** For a moment that recurs: a page whose markup is empty until its app mounts settles before it has painted anything. */
+  /** For a moment that recurs: a page whose markup is empty until its app mounts settles before it has painted anything (ONL-3777). */
   takeIfNone(): void {
     void this.capture(true);
   }

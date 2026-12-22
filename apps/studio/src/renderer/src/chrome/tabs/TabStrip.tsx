@@ -6,6 +6,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
 import { tabShortcutGlyph } from '../../shortcuts/glyphs.js';
+import { useLatestRef } from '../../useLatestRef.js';
 
 import { PlusIcon } from '../../icons/glyphs.js';
 import { t } from '@studio/i18n';
@@ -275,14 +276,20 @@ export function TabStrip({
     pressedId,
     isBlocked: isDragActive || isNewMenuOpen,
   });
-  // Warmed ahead of any hover, so the first card paints with its image.
+  // Warmed ahead of any hover, so the first card paints with its image. A Preview's picture rides as its own
+  // bytes, so it is asked for once until the chip leaves the strip; the hover below still refetches it.
+  const openIds = useLatestRef(ids);
+  const previewIds = useMemo(() => new Set(tabs.filter((tab) => tab.isPreview === true).map((tab) => tab.id)), [tabs]);
   useEffect(() => {
     forgetClosedCards(previewCache.current, ids);
     if (onPreview === undefined) return;
     for (const id of ids) {
-      void onPreview(id).then((preview) => previewCache.current.set(id, preview), () => undefined);
+      if (previewIds.has(id) && previewCache.current.has(id)) continue;
+      void onPreview(id).then((preview) => {
+        if (openIds.current.includes(id)) previewCache.current.set(id, preview);
+      }, () => undefined);
     }
-  }, [ids, activeTabId, onPreview]);
+  }, [ids, activeTabId, onPreview, openIds, previewIds]);
   useEffect(() => {
     if (previewTarget === undefined) {
       setShownPreview(undefined);
@@ -301,13 +308,13 @@ export function TabStrip({
     void grown.then(() => { if (isCurrent) place(cached ?? {}); });
     const requested = onPreview?.(previewTarget) ?? Promise.resolve({});
     void Promise.all([requested.catch(() => cached ?? {}), grown]).then(([fresh]) => {
-      previewCache.current.set(previewTarget, fresh);
+      if (openIds.current.includes(previewTarget)) previewCache.current.set(previewTarget, fresh);
       if (isCurrent) place(fresh);
     }, () => undefined);
     return () => {
       isCurrent = false;
     };
-  }, [previewTarget, onPreview, previewExpansion]);
+  }, [previewTarget, onPreview, previewExpansion, openIds]);
   const previewName = shownPreview === undefined ? undefined : byId.get(shownPreview.tabId)?.name;
 
   useLayoutEffect(() => {

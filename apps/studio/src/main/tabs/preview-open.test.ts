@@ -12,6 +12,7 @@ const guest = { id: 20, hostWebContents: sender, session: framesSession(), isDes
 const lookup = spyOn(electron.webContents, 'fromId');
 // The shared mock refuses real display queries, so the drop point and work areas are injected here.
 let cursor = { x: 320, y: 180 };
+const realScreen = { getAllDisplays: electron.screen.getAllDisplays, getCursorScreenPoint: electron.screen.getCursorScreenPoint };
 Object.assign(electron.screen, {
   getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }],
   getCursorScreenPoint: () => cursor,
@@ -36,6 +37,7 @@ beforeEach(() => {
 afterAll(() => {
   if (savedFlags === undefined) delete process.env['STUDIO_FLAGS']; else process.env['STUDIO_FLAGS'] = savedFlags;
   lookup.mockRestore();
+  Object.assign(electron.screen, realScreen);
 });
 
 test('the default-off gate performs zero native lookups or opens', () => {
