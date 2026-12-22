@@ -85,6 +85,13 @@ export function readProjectConnectors(cwd: string): ProjectServer[] {
   } catch { return []; }
 }
 
+function changeSince(answered: Record<string, string> | undefined, server: ProjectServer): 'new' | 'changed' | undefined {
+  if (answered === undefined) return undefined;
+  const previous = answered[server.id];
+  if (previous === undefined) return 'new';
+  return previous === server.fingerprint ? undefined : 'changed';
+}
+
 type SyncState = { phase: 'idle'; version: number } | { phase: 'failed'; version: number; fingerprint: string; errors: Record<string, string>; unattributed: boolean } | { phase: 'applying'; version: number; done: Promise<void> } | { phase: 'closed'; version: number };
 type RuntimeKnowledge = ({ phase: 'confirmed' } | { phase: 'uncertain' }) & { applied: Record<string, McpServerConfig>; possibleDefinitions: Map<string, string | null> };
 interface TrustDecision { fingerprint: string; trusted: boolean; servers: Record<string, string> }
@@ -136,35 +143,34 @@ export class ProjectConnectors {
 
   /** What the person last answered for this project, against the version of the file they read (ONL-3563). */
   get trust(): ConnectorInventory['projectTrust'] {
-    // Nothing to answer for a file whose servers none of the agents can run.
-    if (!this.servers.some((server) => server.config !== undefined && this.apply !== undefined && this.supports(server.config))) return undefined;
+    if (this.apply === undefined || !this.servers.some((server) => server.config !== undefined && this.supports(server.config))) return undefined;
     const fingerprint = this.fileFingerprint;
     if (this.decision?.fingerprint === fingerprint) return { fingerprint, decided: true, trusted: this.decision.trusted, changedSince: false };
-    // A project whose tools were approved one by one keeps them, and is never asked about that same file.
+    // A project whose tools were approved one by one keeps them, and is never asked about that version of the file.
     if (this.decision === undefined && Object.keys(this.approvals).length > 0) return { fingerprint, decided: true, trusted: true, changedSince: false };
     return { fingerprint, decided: false, trusted: false, changedSince: this.decision !== undefined };
   }
 
-  /** Answers for every server at once. Declining leaves the servers an earlier version of the file already had. */
+  /** Answers for every server at once: trusting turns them all on, refusing turns them all off. */
   decide(fingerprint: string, trusted: boolean): boolean {
     if (this.state.phase === 'closed' || this.apply === undefined || typeof trusted !== 'boolean') return false;
     try {
       this.read();
       if (this.servers.length === 0 || this.fileFingerprint !== fingerprint) return false;
       const decision: TrustDecision = { fingerprint, trusted, servers: Object.fromEntries(this.servers.map((server) => [server.id, server.fingerprint])) };
-      const approvals = { ...this.approvals };
+      const approvals: Record<string, string> = {};
       if (trusted) {
         for (const server of this.servers) if (server.config !== undefined && this.supports(server.config)) approvals[server.id] = server.fingerprint;
         if (!this.save(approvals, decision)) return false;
-        this.approvals = approvals;
-        this.decision = decision;
         this.persistence = 'saved';
       } else {
-        this.decision = decision;
+        // Taken even when the write fails, as turning one server off is: a refusal must stop them now, not next launch.
         try {
-          if (!this.save()) this.persistence = 'pending';
+          if (!this.save(approvals, decision)) this.persistence = 'pending';
         } catch { this.persistence = 'pending'; }
       }
+      this.approvals = approvals;
+      this.decision = decision;
       this.changed();
       return true;
     } catch { return false; }
@@ -286,29 +292,26 @@ export class ProjectConnectors {
     await this.synchronize();
   }
 
-  /** What every published inventory carries about the project file, beside its rows. */
   get notes(): Pick<ConnectorInventory, 'projectError' | 'projectTrust'> {
     const trust = this.trust;
     return { ...(this.failure === undefined ? {} : { projectError: this.failure }), ...(trust === undefined ? {} : { projectTrust: trust }) };
   }
 
-  private changeSinceDecision(server: ProjectServer): 'new' | 'changed' | undefined {
-    const decided = this.decision?.servers;
-    if (decided === undefined || this.decision?.fingerprint === this.fileFingerprint) return undefined;
-    const previous = decided[server.id];
-    if (previous === undefined) return 'new';
-    return previous === server.fingerprint ? undefined : 'changed';
+  /** The servers the last answer covered, only while the file has changed since that answer (ONL-3563). */
+  private get answeredServers(): Record<string, string> | undefined {
+    return this.decision === undefined || this.decision.fingerprint === this.fileFingerprint ? undefined : this.decision.servers;
   }
 
   inventory(runtime: readonly AgentConnector[]): AgentConnector[] {
     const retired = [...this.retained.values()].filter((server) => !this.servers.some((current) => current.id === server.id));
+    const answered = this.answeredServers;
     return [...this.servers, ...retired].map((server) => {
       const present = this.servers.includes(server);
       const supported = present && this.apply !== undefined && server.config !== undefined && this.supports(server.config);
       const enabled = supported && this.approvals[server.id] === server.fingerprint;
       const current = JSON.stringify(this.runtime.applied[server.id]) === JSON.stringify(server.config) ? runtime.find((candidate) => candidate.id === server.id) : undefined;
       const error = (this.state.phase === 'failed' ? this.state.errors[server.id] : undefined) ?? (enabled && current?.state === 'failed' ? t('chat.connectors.project.applyFailed') : undefined);
-      const change = this.changeSinceDecision(server);
+      const change = changeSince(answered, server);
       return { id: server.id, name: server.name, state: error !== undefined ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', ...(error === undefined ? {} : { error }), project: { fingerprint: server.fingerprint, ...(server.definition === undefined ? {} : { definition: server.definition }), ...(server.host === undefined ? {} : { host: server.host }), enabled, supported, ...(change === undefined ? {} : { change }) } };
     });
   }

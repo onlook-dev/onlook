@@ -55,7 +55,7 @@ export interface PendingApproval {
   readonly cwd?: string;
   readonly reason?: string;
   readonly mcp?: { server: string; tool: string; arguments: unknown };
-  /** The name codex knows the server by, which for a project server is its id; beside `mcp` so no id reaches the transcript. */
+  /** The name codex knows the server by, which for a project server is its id. */
   readonly serverName?: string;
 }
 

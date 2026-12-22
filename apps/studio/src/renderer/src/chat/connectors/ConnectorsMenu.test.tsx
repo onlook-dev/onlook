@@ -565,6 +565,19 @@ describe('project tools nobody has trusted', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
+  it('counts a tool the refusal has not stopped yet in that row, and leaves the person’s own connectors alone', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const running = { id: 'project-running', name: 'Still running', state: 'connected' as const, project: { fingerprint: 'running', definition: commandDefinition(['node', 'run.js']), enabled: true, supported: true } };
+    const own = { id: 'figma', name: 'Figma', featured: 'figma' as const, state: 'connected' as const };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [own, ...tools, running], projectTrust: { fingerprint: 'file', decided: true, trusted: false, changedSince: false } }} defaultExpanded onAdd={() => {}} onAct={() => {}} onReview={() => {}} />));
+      expect(container.querySelector('[data-testid="chat-project-trust-summary"]')!.textContent).toContain('3 tools are off');
+      expect(container.textContent).not.toContain('Still running');
+      expect(container.textContent).toContain('Figma');
+    } finally { await act(async () => root.unmount()); }
+  });
+
   it('shows each tool again once the project is trusted', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);

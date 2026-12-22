@@ -742,4 +742,28 @@ describe('trusting a project file', () => {
     await given.controller.synchronize();
     expect(given.calls.at(-1) ?? {}).toEqual({});
   });
+
+  it('stops a trusted file’s tools on refusal even when the answer cannot be saved, and saves it on the retry', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const fingerprint = given.controller.trust!.fingerprint;
+    expect(given.controller.decide(fingerprint, true)).toBe(true);
+    await given.controller.synchronize();
+    expect(Object.keys(given.calls.at(-1) ?? {})).toHaveLength(1);
+    const write = spyOn(stateFiles, 'writeStateFile').mockReturnValue(false);
+    try {
+      expect(given.controller.decide(fingerprint, false)).toBe(true);
+      expect(given.controller.trust).toMatchObject({ decided: true, trusted: false });
+      expect(given.row().project?.enabled).toBe(false);
+      expect(given.controller.allowsTool(`mcp__${given.row().id}__anything`)).toBe(false);
+      await given.controller.synchronize().catch(() => undefined);
+      expect(given.calls.at(-1) ?? {}).toEqual({});
+      expect(given.row().error).toBe('Couldn’t update project tools.');
+    } finally { write.mockRestore(); }
+    expect(given.controller.retry(given.row().id)).toBe(true);
+    await given.controller.synchronize();
+    const reopened = new ProjectConnectors(given.cwd, given.apply, given.root);
+    await reopened.synchronize();
+    expect(reopened.trust).toMatchObject({ decided: true, trusted: false });
+  });
 });

@@ -19,7 +19,7 @@ import { useProjectsStore } from '../projects/store.js';
 import { useRecentConnectors } from './connectors/useRecentConnectors.js';
 import { useReviewedProjectConnectors } from './connectors/useReviewedProjectConnectors.js';
 import { TrustProjectTools, type ProjectTool } from './connectors/TrustProjectTools.js';
-import { isTrustSheetOpen, trustSheetTransition } from './connectors/trustSheet.js';
+import { isTrustSheetOpen, trustSheetFailed, trustSheetTransition } from './connectors/trustSheet.js';
 import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHeight.js';
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
@@ -709,7 +709,7 @@ export function ChatRegion(): React.JSX.Element {
   }, [session.state.connectors]);
   const projectTrust = hasConnectors ? session.state.connectors?.projectTrust : undefined;
   const [trustSheet, dispatchTrustSheet] = useReducer(trustSheetTransition, { phase: 'closed' });
-  const projectTools = useMemo(() => (projectTrust === undefined ? [] : (session.state.connectors?.servers ?? []).filter((server): server is ProjectTool => server.project?.supported === true && server.project.definition !== undefined)), [projectTrust, session.state.connectors]);
+  const projectTools = useMemo(() => (session.state.connectors?.servers ?? []).filter((server): server is ProjectTool => server.project?.supported === true && server.project.definition !== undefined), [session.state.connectors]);
   const decideProjectTrust = useCallback((fingerprint: string, trusted: boolean): void => {
     dispatchTrustSheet({ type: 'decide', trusted });
     studio().telemetryEvent({ event: 'connector_action', properties: { action: trusted ? 'trust-project' : 'distrust-project' } });
@@ -1286,7 +1286,8 @@ export function ChatRegion(): React.JSX.Element {
           project={workspace === null ? '' : workspaceDisplayName(workspace)}
           tools={projectTools}
           changedSince={projectTrust.changedSince}
-          isDeciding={trustSheet.phase === 'sending' && trustSheet.trusted}
+          {...(trustSheet.phase === 'sending' ? { answering: trustSheet.trusted ? 'trust' as const : 'decline' as const } : {})}
+          hasFailed={trustSheetFailed(trustSheet, projectTrust)}
           onDecide={(trusted) => decideProjectTrust(projectTrust.fingerprint, trusted)}
         />
       )}

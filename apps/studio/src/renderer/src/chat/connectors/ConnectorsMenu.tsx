@@ -127,7 +127,7 @@ function ProjectConnectorRow({ server, known, changed, onAct }: { server: AgentC
 /** Until the project's tools are trusted, the file is one row: no part of it is offered before the sheet is answered (ONL-3563). */
 function ProjectTrustSummary({ count, known, onReview }: { count: number; known: boolean; onReview?: () => void }): React.JSX.Element {
   return <div className="chat-project-connector" data-testid="chat-project-trust-summary">
-    <Item as="div" className="chat-connector-row" label={<span style={NAME}>{t('chat.connectors.project.source')}</span>} endContent={<span role="status" data-testid="chat-connectors-state" style={{ ...DETAIL_TEXT, color: `var(--menu-detail-color, ${QUIET})` }}>{t('chat.connectors.trust.notTrusted')}</span>} data-testid="chat-connectors-row" data-state="off" style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }} />
+    <Item as="div" className="chat-connector-row" label={<span style={NAME}>{t('chat.connectors.trust.fromFile')}</span>} endContent={<span role="status" data-testid="chat-connectors-state" style={{ ...DETAIL_TEXT, color: `var(--menu-detail-color, ${QUIET})` }}>{t('chat.connectors.trust.notTrusted')}</span>} data-testid="chat-connectors-row" data-state="off" style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }} />
     <div className="chat-project-trust-summary" style={DETAIL_TEXT}>
       <span>{count === 1 ? t('chat.connectors.trust.offOne') : t('chat.connectors.trust.off', { count })}</span>
       {onReview !== undefined && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} data-testid="chat-project-trust-review" onClick={onReview}>{t('chat.connectors.trust.review')}</button>}
@@ -149,13 +149,14 @@ export function ConnectorsMenu({ agent, inventory, recentIds, reviewedProjectDef
   const untrusted = trust?.decided === true && !trust.trusted;
   const others = untrusted ? inventoried.filter((server) => server.project?.supported !== true) : inventoried;
   const untrustedCount = untrusted ? inventoried.length - others.length : 0;
-  const rowCount = others.length + (untrusted ? 1 : 0);
   const loading = inventory === undefined;
   const heading = t('chat.connectors.menu.heading', { agent: t(AGENT_KEYS[agent]) });
   /* Past this share a status wraps to a second line; the name keeps the rest of the row (ONL-3181). */
   const statusMax = CONNECTORS_MENU_WIDTH / 2;
   const hintMax = Math.round(CONNECTORS_MENU_WIDTH * 0.42);
-  const names = untrusted ? [t('chat.connectors.project.source'), ...others.map((server) => server.name)] : others.map((server) => server.name);
+  const names = others.map((server) => server.name);
+  if (untrusted) names.unshift(t('chat.connectors.trust.fromFile'));
+  const rowCount = names.length;
   const hint = names.length === 0 ? t('chat.connectors.menu.none') : names.slice(0, 3).join(', ');
   const more = names.length > 3 ? t('chat.connectors.menu.otherMore', { count: names.length - 3 }) : undefined;
   return (

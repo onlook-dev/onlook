@@ -981,6 +981,7 @@ export class AppServerSession implements AgentBackend {
       return;
     }
     if (revoked || this.projectRuntimeState.phase !== 'active') {
+      if (revoked) this.declineProjectApprovals();
       void this.stopProjectRuntime().then(async () => {
         try { await this.projectConnectors?.synchronize(); } catch {}
         this.publishProjectInventory();
@@ -999,7 +1000,6 @@ export class AppServerSession implements AgentBackend {
     const servers = this.projectRuntimeState.phase === 'failed' ? this.projectRuntimeState.servers : this.projectInventory();
     const operation = { phase: 'stopping' as const, owner, done: stopped.promise, servers };
     this.projectRuntimeState = operation;
-    this.declineProjectApprovals();
     this.transport = undefined;
     let closing: Promise<void>;
     try { closing = owner?.close() ?? Promise.resolve(); }
@@ -1575,7 +1575,9 @@ export class AppServerSession implements AgentBackend {
     if (pending.mcp === undefined || name === undefined || this.projectConnectors?.owns(name) !== true) return false;
     // Held across the check: reading the project file again can retire the runtime, and the answer owes the transport that asked.
     const transport = this.transport;
-    if (this.projectConnectors.allowsTool(`mcp__${name}__${pending.mcp.tool}`)) return false;
+    const allowed = this.projectConnectors.allowsTool(`mcp__${name}__${pending.mcp.tool}`);
+    // A card parked on a runtime the same read retired has no transport to answer, so the call is refused instead.
+    if (allowed && this.projectRuntimeState.phase === 'active' && this.transport !== undefined) return false;
     transport?.respond(pending.requestId, decisionResult('decline', pending.method));
     if (this.projectRuntimeState.phase === 'active') {
       this.log.ensureToolStart(pending.itemId, 'mcpToolCall', pending.mcp, 'in_progress', { source: 'permission', approvalOnly: true });
@@ -1586,6 +1588,7 @@ export class AppServerSession implements AgentBackend {
 
   /** Turning a tool off answers the call already waiting on it, instead of leaving it for the runtime's own stop. */
   private declineProjectApprovals(): void {
+    if (this.transport === undefined) return;
     for (const [requestId, pending] of [...this.pendingApprovals]) {
       if (pending.mcp === undefined || pending.serverName === undefined || this.projectConnectors?.owns(pending.serverName) !== true) continue;
       this.pendingApprovals.delete(requestId);

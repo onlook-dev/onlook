@@ -666,6 +666,38 @@ describe('warm connector inventory', () => {
     closeRelease.resolve();
   });
 
+  it('leaves a waiting project tool call to the person when nothing it runs was turned off', async () => {
+    const cwd = mkdtempSync(join(scratch, 'kept-approval-'));
+    const path = join(cwd, '.mcp.json');
+    writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
+    const approvals = new ProjectConnectors(cwd, async () => {});
+    await approvals.synchronize();
+    const row = approvals.inventory([])[0]!;
+    approvals.approve(row.id, { ...row.project!, enabled: true });
+    approvals.close();
+    const closeRelease = Promise.withResolvers<void>();
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: row.id, authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method), () => false, () => closeRelease.promise);
+    const { emitted, onEvent, event } = observedEvents();
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'kept-approval-capture-')), connect: wire.connect, onEvent, onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(async () => { closeRelease.resolve(); await session.close(); });
+    session.open();
+    await event((entry) => entry.type === 'session.settings' && entry.connectors?.servers[0]?.state === 'connected');
+    session.prompt('Use the palette');
+    await wire.replied('turn/start');
+    wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    await wire.ask('mcpServer/elicitation/request', 'waiting-call', { serverName: row.id, message: 'Read the palette?', mode: 'form', _meta: { codex_approval_kind: 'mcp_tool_call', connector_name: 'Palette tools', tool_name: 'read_palette', tool_params: {} }, requestedSchema: { type: 'object', properties: {}, required: [] } });
+    expect(ofType(emitted, 'permission.requested').filter((entry) => entry.toolName === 'mcpToolCall')).toHaveLength(1);
+    writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' }, added: { command: 'node', args: ['added.js'] } } }));
+    const reader = new ProjectConnectors(cwd, async () => {});
+    await reader.synchronize();
+    const addition = reader.inventory([]).find((entry) => entry.name === 'added')!;
+    reader.close();
+    expect(session.actOnConnector(addition.id, { ...addition.project!, enabled: true })).toBe(true);
+    expect(wire.answered.some((answer) => answer.id === 'waiting-call')).toBe(false);
+    expect(wire.closed).toBe(false);
+    closeRelease.resolve();
+  });
+
   it.each(['disable', 'edit', 'remove'] as const)('stops the owning runtime on %s before publishing Off and cold resumes the approved current configuration', async (change) => {
     const cwd = mkdtempSync(join(scratch, 'revoked-runtime-'));
     const path = join(cwd, '.mcp.json');

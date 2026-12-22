@@ -2,12 +2,11 @@ import '../../testing/dom.js';
 import { describe, expect, it, mock } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { AgentConnector } from '@studio/events';
 import { TrustProjectTools, type ProjectTool } from './TrustProjectTools.js';
-import { isTrustSheetOpen, trustSheetTransition, type TrustSheet } from './trustSheet.js';
+import { isTrustSheetOpen, trustSheetFailed, trustSheetTransition, type TrustSheet } from './trustSheet.js';
 
 function tool(name: string, command: [string, ...string[]], change?: 'new' | 'changed'): ProjectTool {
-  const definition: NonNullable<AgentConnector['project']>['definition'] = { kind: 'command', command: command[0], args: command.slice(1), environment: [] };
+  const definition: ProjectTool['project']['definition'] = { kind: 'command', command: command[0], args: command.slice(1), environment: [] };
   return { id: `project-${name}`, name, state: 'off', project: { fingerprint: `${name}-1`, definition, enabled: false, supported: true, ...(change === undefined ? {} : { change }) } };
 }
 
@@ -62,6 +61,26 @@ describe('trust project tools sheet', () => {
       expect(given.onDecide).toHaveBeenLastCalledWith(true);
     } finally { await act(async () => given.root.unmount()); }
   });
+
+  it('takes no second answer while one is on its way, Escape included', async () => {
+    const given = await sheet({ answering: 'trust' });
+    try {
+      const decline = given.container.querySelector<HTMLButtonElement>('[data-testid="chat-project-trust-decline"]')!;
+      expect(decline.disabled).toBe(true);
+      expect(given.container.querySelector<HTMLButtonElement>('[data-testid="chat-project-trust-accept"]')!.disabled).toBe(true);
+      await act(async () => decline.click());
+      await act(async () => { given.container.querySelector('[data-testid="chat-project-trust"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(given.onDecide).not.toHaveBeenCalled();
+    } finally { await act(async () => given.root.unmount()); }
+  });
+
+  it('says the answer did not stick instead of the note when the host refused it', async () => {
+    const given = await sheet({ hasFailed: true });
+    try {
+      expect(given.container.querySelector('[data-testid="chat-project-trust-failed"]')?.textContent).toContain('Couldn’t update project tools.');
+      expect(given.container.textContent).not.toContain('You can change this later');
+    } finally { await act(async () => given.root.unmount()); }
+  });
 });
 
 describe('when the sheet asks', () => {
@@ -88,7 +107,17 @@ describe('when the sheet asks', () => {
     const sending = trustSheetTransition(reopened, { type: 'decide', trusted: true });
     expect(trustSheetTransition(sending, { type: 'ask', fingerprint: 'file-2' })).toBe(sending);
     const refused = trustSheetTransition(sending, { type: 'answered', accepted: false });
-    expect(refused).toEqual({ phase: 'open', fingerprint: decided.fingerprint });
+    expect(refused).toEqual({ phase: 'open', fingerprint: decided.fingerprint, failed: true });
+    expect(trustSheetFailed(refused, decided)).toBe(true);
     expect(trustSheetTransition({ phase: 'closed' }, { type: 'answered', accepted: true })).toEqual({ phase: 'closed' });
+  });
+
+  it('asks about the file that is there now rather than reporting a failure against the one that moved on', () => {
+    const refused = trustSheetTransition(trustSheetTransition({ phase: 'closed' }, { type: 'ask', fingerprint: 'file-1' }), { type: 'decide', trusted: true });
+    const stale = trustSheetTransition(refused, { type: 'answered', accepted: false });
+    const moved = { fingerprint: 'file-2', decided: false };
+    expect(trustSheetFailed(stale, moved)).toBe(false);
+    expect(isTrustSheetOpen(stale, moved)).toBe(true);
+    expect(isTrustSheetOpen(stale, { fingerprint: 'file-2', decided: true })).toBe(false);
   });
 });

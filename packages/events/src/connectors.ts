@@ -10,7 +10,7 @@ export type ProjectConnectorDefinition =
   | { kind: 'command'; command: string; args: string[]; environment: { name: string; value: string }[] }
   | { kind: 'url'; url: string; headers: string[] };
 
-/** `fingerprint` covers every server the project file names, so any edit to it asks again. */
+/** `fingerprint` covers every server the project file names, so an answer stands only for the set it was read against. */
 export interface ProjectConnectorTrust {
   fingerprint: string;
   decided: boolean;
