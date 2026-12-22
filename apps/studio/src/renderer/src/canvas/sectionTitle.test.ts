@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { sectionDesignInsets, sectionTitleLift } from './sectionTitle.js';
+import { sectionDesignInsets, sectionNameWidth, sectionTitleLift } from './sectionTitle.js';
 
 const section = { id: 'section', type: 'section', position: { x: 0, y: 0 }, width: 900, height: 800 };
 const frame = { id: 'frame', type: 'frame', position: { x: 24, y: 48 }, width: 390, height: 720 };
@@ -30,6 +30,13 @@ test('keeps nested titles on separate rows when a Frame is close to the inner to
   const nodes = [section, inner, child];
   const lift = (id: string) => sectionTitleLift(sectionDesignInsets(nodes, id, null), 0.2);
   expect(lift(section.id)).toBe(lift(inner.id));
+});
+
+test('holds the name on a readable line once the Section shrinks past it (ONL-3675)', () => {
+  expect(sectionNameWidth(section.width, 1)).toBe(900);
+  expect(sectionNameWidth(section.width, 0.5)).toBe(450);
+  expect(sectionNameWidth(section.width, 0.08)).toBe(120);
+  expect(sectionNameWidth(0, 1)).toBe(120);
 });
 
 test('ignores a resting Frame below the zoom where its bar is hidden', () => {

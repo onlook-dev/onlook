@@ -5,6 +5,9 @@ import { ARTIFACT_LABEL_ABOVE, CHROME_GAP, CHROME_MIN_ZOOM, CHROME_WRAP_HEIGHT }
 export const SECTION_TITLE_GAP = 6;
 const DESIGN_LABEL_CLEARANCE = 2;
 
+/** Screen px: about eighteen characters, so a Section zoomed down to a tile still says which one it is (ONL-3675). */
+const NAME_MIN_WIDTH = 120;
+
 interface LayoutNode {
   id: string;
   type?: string;
@@ -43,6 +46,11 @@ export function sectionDesignInsets(
     }
   }
   return insets;
+}
+
+/** The name's line, in screen px, which the counter-scaled band carries as its own width. */
+export function sectionNameWidth(sectionWidth: number, zoom: number): number {
+  return Math.max(NAME_MIN_WIDTH, sectionWidth * zoom);
 }
 
 /** Reserve the tallest bar so wrapping a name cannot move the title. */

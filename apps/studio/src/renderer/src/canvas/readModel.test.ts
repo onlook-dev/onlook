@@ -91,14 +91,16 @@ describe('the sections flag (ONL-2661)', () => {
 });
 
 describe('the kind dispatch (ONL-2568)', () => {
-  it('paints outer sections behind inner sections even when the outer section was created last', () => {
+  it('ranks a Section over every design, outer behind inner, even when the outer section was created last (ONL-3675)', () => {
     const inner: CanvasNode = { ...node('inner', 'pg_a', 1), kind: 'section', content: {}, width: 600, height: 500 };
     const outer: CanvasNode = { ...inner, id: 'outer', order: 2, width: 1000, height: 800 };
     const input = inputOf(docOf([inner, outer, node('child', 'pg_a', 0)]), 'pg_a');
     input.measured = { inner: { width: 500, height: 400 } };
     const result = composeCanvasNodes(input);
-    expect(result.find((item) => item.id === 'outer')!.zIndex).toBeLessThan(result.find((item) => item.id === 'inner')!.zIndex!);
-    expect(result.find((item) => item.id === 'inner')!.zIndex).toBeLessThan(result.find((item) => item.id === 'child')!.zIndex!);
+    const rank = (id: string) => result.find((item) => item.id === id)!.zIndex!;
+    expect(rank('outer')).toBeLessThan(rank('inner'));
+    // The Section node carries its name and handles; `SectionGrounds` paints the ground under every design.
+    expect(rank('child')).toBeLessThan(rank('outer'));
     expect(result.find((item) => item.id === 'inner')!.width).toBe(600);
     expect(result.find((item) => item.id === 'inner')!.height).toBe(500);
   });

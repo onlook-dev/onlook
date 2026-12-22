@@ -10,6 +10,7 @@ import { useFrameZoomStyle } from './frame/useFrameZoomStyle.js';
 import { beginCameraMotion, endCameraMotion, noteCameraMotion, useCameraMotionLifetime } from './cameraMotion.js';
 import { useCaptureReveal } from './useCaptureReveal.js';
 import { SectionNode } from './SectionNode.jsx';
+import { SectionGrounds } from './SectionGrounds.jsx';
 import { CanvasPaneMenu } from './menu/CanvasPaneMenu.jsx';
 import { useFlag } from '../flags/store.js';
 import { useSurface } from '../activation/useSurface.js';
@@ -870,6 +871,7 @@ export function Canvas({
         data-space-panning={isSpacePanning ? 'true' : undefined}
       >
         {/* No `<Background>`: it paints its own full-bleed fill over the container (ONL-1814). */}
+        <SectionGrounds />
         <SnapGuides />
         <NodeMeasure />
         <DuplicateDragPreviews />

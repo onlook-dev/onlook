@@ -2,7 +2,7 @@ import { useInsertionEffect, type CSSProperties, type ReactNode } from 'react';
 import { charKeys } from './charKeys.js';
 import { t } from '@studio/i18n';
 import { ARTIFACT_ACCENT_ATTRS } from '../artifactAccent.js';
-import { SECTION_FILL } from '../SectionNode.jsx';
+import { SECTION_FILL } from '../SectionGrounds.jsx';
 import './toolPreview.css';
 
 const LOOP = '3.6s';
