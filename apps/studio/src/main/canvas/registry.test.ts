@@ -31,6 +31,21 @@ const fixtureDoc = (): CanvasDoc =>
   ) as CanvasDoc;
 
 describe('the canvas registry — minting, proven first', () => {
+  it.each([{ version: 1 }, { version: 1, data: {} }, { version: 1, data: null }])(
+    'assigns and keeps a Canvas ID when current registry data lacks documents (%j)',
+    (file) => {
+      const root = useOwnWorkspaceRoot('missing-canvas-documents');
+      writeFileSync(join(root, 'canvas-registry.json'), JSON.stringify(file));
+      const worktree = join(root, 'project');
+
+      const id = canvasDocIdFor(worktree);
+
+      expect(id.length).toBeGreaterThan(0);
+      resetCanvasRegistryCache();
+      expect(canvasDocIdFor(worktree)).toBe(id);
+    },
+  );
+
   it('keeps a saved Canvas association when a failed read recovers before an update', () => {
     const root = useOwnWorkspaceRoot('read-recovery');
     const worktree = join(root, 'repo', 'project');

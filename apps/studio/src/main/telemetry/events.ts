@@ -163,6 +163,7 @@ export type OutsideAgentTool =
   | 'remove_frames'
   | 'evaluate_in_frame'
   | 'read_frame'
+  | 'read_sample'
   | 'capture_frame'
   | 'undo_canvas'
   | 'redo_canvas'

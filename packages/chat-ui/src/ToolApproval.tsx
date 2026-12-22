@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { IconType } from '@astryxdesign/core/Icon';
 import { Button } from '@astryxdesign/core/Button';
-import { VStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
-import { asksQuestion } from '@studio/events';
+import { asksQuestion, isShareCanvasItemTool } from '@studio/events';
 import type { PermissionOption, QuestionAnswers, QuestionAnswerInput, ToolCallView } from '@studio/events';
 import { baseName, classifyToolCalls, type ToolLineContext } from './tool-rows/classify.js';
 import { connectorNameFor } from './tool-rows/lines.js';
@@ -45,6 +45,9 @@ export function ApprovalRequest({
 }): ReactNode {
   const permission = call.permission;
   if (!permission) return null;
+  if (isShareCanvasItemTool(call.name)) {
+    return <ShareApprovalRequest permission={permission} strings={strings.shareRequest} onRespond={onRespond} />;
+  }
   const server = call.name.startsWith('mcp__') ? call.name.split('__')[1] : undefined;
   const name = server?.startsWith('project-') ? connectorNameFor(server, lines?.connectors) : undefined;
   const description = server?.startsWith('project-')
@@ -123,6 +126,39 @@ export function ApprovalRequest({
   );
 }
 
+function ShareApprovalRequest({ permission, strings, onRespond }: {
+  permission: Permission;
+  strings: ChatStrings['shareRequest'];
+  onRespond: RespondToPermission;
+}): ReactNode {
+  const heading = useId();
+  const description = useId();
+  const title = permission.description?.trim();
+  const share = permission.options.find(option => option.kind === 'allow_once');
+  const decline = permission.options.find(option => option.kind === 'reject_once');
+  return (
+    <VStack
+      role="group"
+      aria-labelledby={heading}
+      aria-describedby={description}
+      gap={2}
+      padding={3}
+      data-testid="permission-request"
+      data-request-id={permission.requestId}
+      style={{ border: 'var(--border-width) solid var(--color-border)', borderRadius: 'var(--radius-container)' }}
+    >
+      <Text id={heading} style={{ overflowWrap: 'anywhere' }}>{title ? strings.namedQuestion(title) : strings.question}</Text>
+      <Text id={description} size="sm" color="secondary">{strings.audience}</Text>
+      <HStack gap={2} justify="end" style={{ flexWrap: 'wrap' }}>
+        {decline && <Button size="sm" variant="secondary" label={strings.decline} data-testid={handleFor(decline)}
+          onClick={() => onRespond(permission.requestId, decline.optionId)} />}
+        {share && <Button size="sm" variant="primary" label={strings.share} data-testid={handleFor(share)}
+          onClick={() => onRespond(permission.requestId, share.optionId)} />}
+      </HStack>
+    </VStack>
+  );
+}
+
 export type SubjectRow = Pick<ToolRowProps, 'verb' | 'target' | 'status' | 'detail' | 'defaultOpen'>;
 
 /** Verb over basename, `completed` rather than `running`: the request is parked on the user, not underway. */
@@ -169,7 +205,7 @@ export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs:
 function spokenSubject(call: ToolCallView, lines: ToolLineContext, verbs: ChatStrings['toolVerbs']): { verb: string; target?: string } {
   const running: ToolCallView = { ...call, displayStatus: 'in_progress', fileActivity: undefined };
   const node = classifyToolCalls([running], lines)[0];
-  if (node === undefined || node.kind === 'answered' || node.kind === 'dismissed' || node.kind === 'feedback') return { verb: lines.strings.other.running };
+  if (node === undefined || node.kind === 'answered' || node.kind === 'dismissed' || node.kind === 'feedback' || node.kind === 'share-decision') return { verb: lines.strings.other.running };
   if (node.kind === 'row') {
     const verb = node.sentence ?? verbs[node.verb].running;
     return node.target === undefined || node.target === '' ? { verb } : { verb, target: node.target };

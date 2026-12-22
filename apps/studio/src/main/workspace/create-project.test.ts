@@ -1,5 +1,5 @@
 import { t } from '@studio/i18n';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import type { WebContents } from 'electron';
@@ -501,6 +501,24 @@ describe('the sequence', () => {
 
     const seeded = join(expectKind(state, 'live').workspace.workspacePath, 'index.js');
     expect(await Bun.file(seeded).text()).toBe(project.pushedContent);
+  });
+
+  it('imports a folder when current workspace data is missing maps', async () => {
+    const root = useOwnWorkspaceRoot('missing-workspace-maps');
+    const { path } = makeGitRepo({ name: 'import-missing-maps', remote: false });
+    const data = { workspaceNames: { 'fixture-repo': 'Saved name' } };
+    const registry = join(root, 'workspaces.json');
+    writeFileSync(registry, JSON.stringify({ version: 4, data }));
+    expect(listWorkspaces()).toEqual([]);
+
+    const recorder = makeRecorder({ register: rememberProject }, { cut: 'real' });
+    const state = await createProject({ sourcePath: path, entryPoint: 'projects' }, recorder.deps);
+    const { workspacePath } = expectKind(state, 'live').workspace;
+
+    resetWorkspaceCache();
+    expect(knownProject(workspacePath)).toBeDefined();
+    expect(listWorkspaces()).toHaveLength(1);
+    expect(JSON.parse(await Bun.file(registry).text())).toMatchObject({ version: 4, data });
   });
 
   it('a repo with no remote cuts from local main with no upstream and no push target', async () => {

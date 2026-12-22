@@ -4,32 +4,53 @@ import { defineDomain } from '../state/store.js';
 import { normalizePath, workspaceRoot } from '../workspace/store.js';
 import type { CanvasDocLoad, CanvasDocumentStore } from './adapter.js';
 
+const missingDocuments = Symbol('missingDocuments');
+
 interface CanvasRegistryState {
   documents: Record<string, CanvasDocId>;
+  [missingDocuments]?: boolean;
 }
 
 const domain = defineDomain<CanvasRegistryState>({
   name: 'canvas-registry',
   version: 1,
   fallback: () => ({ documents: {} }),
+  readCurrent: (data) => {
+    const saved = data as Partial<CanvasRegistryState> | null | undefined;
+    return { ...saved, documents: saved?.documents ?? {}, [missingDocuments]: saved?.documents == null };
+  },
   root: workspaceRoot,
 });
+
+function bindCanvasDoc(key: string, docId: CanvasDocId, replace: boolean): CanvasDocId {
+  let repairing = false;
+  try {
+    domain.update((state) => {
+      repairing = state[missingDocuments] === true;
+      if (!replace) docId = state.documents[key] ?? docId;
+      return { documents: { ...state.documents, [key]: docId } };
+    });
+  } catch (error) {
+    if (repairing) resetCanvasRegistryCache();
+    throw error;
+  }
+  return docId;
+}
 
 export function canvasDocIdFor(worktreePath: string): CanvasDocId {
   const key = normalizePath(worktreePath);
   const existing = domain.read().documents[key];
   if (existing !== undefined) return existing;
-  let docId: CanvasDocId = randomUUID();
-  domain.update((state) => {
-    docId = state.documents[key] ?? docId;
-    return { documents: { ...state.documents, [key]: docId } };
-  });
-  return docId;
+  return bindCanvasDoc(key, randomUUID(), false);
 }
 
 /** Never mints: asking about a project is not opening it. */
 export function knownCanvasDocId(worktreePath: string): CanvasDocId | undefined {
   return domain.read().documents[normalizePath(worktreePath)];
+}
+
+export function hasMissingCanvasDocuments(): boolean {
+  return domain.read()[missingDocuments] === true;
 }
 
 export function worktreeForCanvasDoc(docId: CanvasDocId): string | undefined {
@@ -41,8 +62,7 @@ export function worktreeForCanvasDoc(docId: CanvasDocId): string | undefined {
 }
 
 export function rebindCanvasDoc(worktreePath: string, docId: CanvasDocId): void {
-  const key = normalizePath(worktreePath);
-  domain.update((state) => ({ documents: { ...state.documents, [key]: docId } }));
+  bindCanvasDoc(normalizePath(worktreePath), docId, true);
 }
 
 /** The association only; the file is `deleteCanvasDocFiles`' (ONL-2152). */

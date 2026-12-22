@@ -109,7 +109,7 @@ export async function noteSetupReport(cwd: string, preview: PreviewClaim, signal
     frame = await first.place(preview, placementSignal);
   } catch (err) {
     logger.warn('first frame not authored', { error: err });
-    frame = { kind: 'not-placed', reason: 'Onlook hit an error placing it' };
+    frame = { kind: 'not-placed', reason: t('projectSetup.failure.placeError') };
   }
   if (placementSignal.aborted) frame = { kind: 'not-placed', reason: t('projectSetup.failure.canceled') };
   for (const waiter of waiters) settle(record, waiter, { kind: 'reported', preview, frame });

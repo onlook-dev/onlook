@@ -49,6 +49,14 @@ type GesturePhase = { phase: 'idle' } | { phase: 'active'; owner: PanOwner; gest
 
 /** A wheel gesture ends some time after its last move (React Flow waits for the wheel to go quiet); frames after the last move are not the pan's. */
 const TAIL_ALLOWANCE_MS = 20;
+/** A wheel or pinch whose end never arrives closes once the camera has been still this long; a drag ends on the window's mouseup instead, and may be held still. */
+const STILL_GESTURE_MS = 1_000;
+
+function largest(values: readonly number[]): number {
+  let most = 0;
+  for (const value of values) if (value > most) most = value;
+  return most;
+}
 
 function percentile(sorted: readonly number[], rank: number): number {
   if (sorted.length === 0) return 0;
@@ -95,7 +103,9 @@ export function createPanWindow(): PanWindow {
       return state.owner;
     },
     frame(at) {
-      if (state.phase === 'active') state.gesture.frameTimes.push(at);
+      if (state.phase !== 'active') return;
+      if (state.gesture.kind !== 'drag' && at - state.gesture.end > STILL_GESTURE_MS) close();
+      else state.gesture.frameTimes.push(at);
     },
     end: close,
     noteLongFrame(frame) {
@@ -147,12 +157,12 @@ export function createPanWindow(): PanWindow {
         zoom_p50_interval_ms: Math.round(percentile(sortedZoom, 0.5)),
         zoom_p95_interval_ms: Math.round(percentile(sortedZoom, 0.95)),
         zoom_p99_interval_ms: Math.round(percentile(sortedZoom, 0.99)),
-        max_interval_ms: Math.round(Math.max(0, ...intervals)),
+        max_interval_ms: Math.round(largest(intervals)),
         loaf_count: loafs.count,
         loaf_blocking_ms: Math.round(loafs.blockingMs),
         style_layout_ms: Math.round(loafs.styleLayoutMs),
-        frames_on_page: Math.max(0, ...gestures.map((gesture) => gesture.framesOnPage)),
-        frames_visible_max: Math.max(0, ...gestures.map((gesture) => gesture.framesVisible)),
+        frames_on_page: largest(gestures.map((gesture) => gesture.framesOnPage)),
+        frames_visible_max: largest(gestures.map((gesture) => gesture.framesVisible)),
         frames_visible_mean:
           gestures.length === 0
             ? 0

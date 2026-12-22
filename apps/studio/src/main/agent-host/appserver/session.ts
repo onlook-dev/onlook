@@ -196,6 +196,7 @@ export class AppServerSession implements AgentBackend {
   private readonly runTool?: (tool: string, args: unknown) => Promise<DynamicToolResult>;
   /** The signal a running tool holds; a Stop aborts it and arms a fresh one for whatever comes next (ONL-3400). */
   private toolCancels = new AbortController();
+  private shareTurn?: AbortController;
   private readonly toolTitles: Record<string, string>;
   private transport?: SessionTransport;
   private skills: AgentSkill[] = [];
@@ -566,7 +567,7 @@ export class AppServerSession implements AgentBackend {
         this.log.endTool(parkedTool.callId, 'denied', { errorMessage: 'The user declined this action.' });
         this.transport?.respond(parkedTool.requestId, {
           success: false,
-          contentItems: [{ type: 'inputText', text: 'The user declined this action.' }],
+          contentItems: [{ type: 'inputText', text: parkedTool.share ? 'declined' : 'The user declined this action.' }],
         });
       }
       return true;
@@ -761,6 +762,8 @@ export class AppServerSession implements AgentBackend {
    * for them, and a fold with no `permission.resolved` leaves a card nothing can answer (ONL-2190).
    */
   private settleParked(): void {
+    this.shareTurn?.abort();
+    this.shareTurn = undefined;
     for (const [requestId, pending] of this.pendingApprovals) {
       this.retire(requestId, pending.itemId);
     }
@@ -1503,9 +1506,11 @@ export class AppServerSession implements AgentBackend {
   private async onHostTool(call: HostToolCall): Promise<void> {
     let share: { run: PreparedShare; signal: AbortSignal } | undefined;
     if (call.tool === SHARE_CANVAS_ITEM_TOOL_NAME) {
-      const signal = this.toolCancels.signal;
+      const signal = this.isTurnLive && !this.interruptPending
+        ? AbortSignal.any([this.toolCancels.signal, (this.shareTurn ??= new AbortController()).signal])
+        : AbortSignal.abort();
       const args = call.args as { nodeId?: unknown } | undefined;
-      const run = await this.opts.tools?.shareCanvasItem?.prepare(args?.nodeId, signal).catch(() => undefined);
+      const run = signal.aborted ? undefined : await this.opts.tools?.shareCanvasItem?.prepare(args?.nodeId, signal).catch(() => undefined);
       if (!run || signal.aborted) {
         this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: 'Share is unavailable.' }] });
         return;

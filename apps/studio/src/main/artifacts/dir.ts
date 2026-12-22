@@ -1,5 +1,5 @@
 /** Shared with the protocol handler without a cycle through `store.ts` (ONL-2568). */
-import { lstatSync, mkdirSync, realpathSync, renameSync, statSync, type Stats } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, statSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { type ArtifactId, isArtifactId } from '@studio/events';
 import { stateRoot } from '../state/root.js';
@@ -20,14 +20,43 @@ function statIfPresent(path: string): Stats | undefined {
   }
 }
 
-/** Move everything in one rename. A failed move leaves the old root available for the next attempt. */
-export function migrateSamplesDirectory(): void {
+export function migrateSamplesDirectory(remember: (ids: readonly ArtifactId[]) => void): void {
   const { legacy, canonical } = sampleRoots();
   try {
-    if (statIfPresent(legacy)?.isDirectory() && statIfPresent(canonical) === undefined && canWriteArtifactIndex()) {
+    if (!statIfPresent(legacy)?.isDirectory() || !canWriteArtifactIndex()) return;
+    const target = canonicalDirectory(canonical);
+    const entries = readdirSync(legacy, { withFileTypes: true });
+    const records = entries.flatMap((entry) => {
+      const id = entry.name.replace(/\.previous$/, '');
+      return entry.isDirectory() && isArtifactId(id) ? [{ id, name: entry.name }] : [];
+    });
+    if (target === undefined && entries.length === records.length) {
       renameSync(legacy, canonical);
+      return;
     }
+    const moves = records.filter(({ id }) => !occupied(canonical, id));
+    if (moves.length > 0) {
+      mkdirSync(canonical, { recursive: true });
+      const ids = [...new Set(moves.map(({ id }) => id))];
+      remember(ids);
+      const names = new Set(moves.map(({ name }) => name));
+      for (const id of ids) moveRecord(legacy, canonical, id, names);
+    }
+    if (moves.length === entries.length) rmdirSync(legacy);
   } catch { return; }
+}
+
+function moveRecord(legacy: string, canonical: string, id: ArtifactId, names: ReadonlySet<string>): void {
+  const backup = `${id}.previous`;
+  const hasBackup = names.has(backup);
+  if (hasBackup) renameSync(join(legacy, backup), join(canonical, backup));
+  if (!names.has(id)) return;
+  try {
+    renameSync(join(legacy, id), join(canonical, id));
+  } catch (error) {
+    if (hasBackup) renameSync(join(canonical, backup), join(legacy, backup));
+    throw error;
+  }
 }
 
 export function sampleDirectories(): string[] {
