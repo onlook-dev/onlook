@@ -23,13 +23,14 @@ mock.module('../ipc/bridge.js', () => ({
   handle: (channel: string, handler: (project: unknown, request: unknown, event: unknown) => unknown) => { handlers.set(channel, handler); },
   on: () => {},
 }));
+let signedIn = true;
 mock.module('../ipc/project-scope.js', () => ({ senderProject: () => owned === undefined ? undefined : { key: 'k', root: owned, canvasDocument: undefined } }));
 mock.module('../telemetry/index.js', () => ({ capture: (event: string, properties: unknown) => { captured.push({ event, properties }); } }));
 mock.module('./host.js', () => ({ snapshotOf: async () => ({ doc }) }));
 mock.module('./share-source.js', () => ({ canvasShareSource: () => ({ revision: async () => undefined, capture: async () => ({ ok: false, reason: 'unavailable' }) }) }));
 mock.module('../cloud/share.js', () => ({
   onCanvasSharingChanged: () => {},
-  canvasSharing: () => ({ epoch: 1, share: async (target: CanvasShareTarget) => {
+  canvasSharing: (admitSignedOut?: boolean) => (signedIn || admitSignedOut === true ? { epoch: 1, share: async (target: CanvasShareTarget) => {
     targets.push(target);
     const listeners = new Set<() => void>();
     return {
@@ -37,7 +38,7 @@ mock.module('../cloud/share.js', () => ({
       subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
       command: async (command: ShareCommand) => { commands.push(command); },
     };
-  } }),
+  } } : undefined),
 }));
 
 const commands: ShareCommand[] = [];
@@ -88,5 +89,21 @@ it('refuses a gesture from a view whose Project is not the node’s', async () =
     expect(await copy({ key: 'k', root: ROOT, canvasDocument: undefined }, { nodeId: 'sample' }, { sender }) as ShareCopyAnswer).toEqual({ outcome: 'refused' });
   } finally {
     owned = ROOT;
+  }
+});
+
+it('answers the signed-out reason without opening a session, and admits the signed-out read', async () => {
+  handlers.clear();
+  registerCanvasShareCopyHandler();
+  const copy = handlers.get(IPC_INVOKE.canvasShareCopy);
+  if (copy === undefined) throw new Error('the Copy link channel was not registered');
+  const { sender } = fakeSender();
+  const opened = targets.length;
+  signedIn = false;
+  try {
+    expect(await copy({ key: 'k', root: ROOT, canvasDocument: undefined }, { nodeId: 'sample' }, { sender }) as ShareCopyAnswer).toEqual({ outcome: 'signed-out' });
+    expect(targets).toHaveLength(opened);
+  } finally {
+    signedIn = true;
   }
 });

@@ -47,7 +47,7 @@ export const CANVAS_SHARE_GALLERY: Gallery = {
     { id: 'switch-on', title: 'Switched back on while the takedown runs', render: () => <Panel snapshot={sharedLong} stopping /> },
     { id: 'stopped', title: 'Stopped, and stopped by moderation', wide: true, render: () => <Row><Panel snapshot={{ phase: 'taken-down' }} /><Panel snapshot={{ phase: 'disabled', reason: 'disabled-by-onlook' }} /></Row> },
     { id: 'still-shared', title: 'Switching off did not take', render: () => <Panel snapshot={shared} notice="still-shared" /> },
-    { id: 'still-shared-retry', title: 'Still shared, with a way to try again', wide: true, render: () => <Row><Panel snapshot={stopIgnored} notice="still-shared" /><Panel snapshot={stopFailed} notice="still-shared" /></Row> },
+    { id: 'still-shared-retry', title: 'Still shared, with a way to try again', wide: true, render: () => <Row><Panel snapshot={stopIgnored} notice="still-shared" /><Panel snapshot={stopFailed} /></Row> },
     { id: 'resumed', title: 'Switched back on, still live', render: () => <Panel snapshot={shared} /> },
     { id: 'other', title: 'Frame and retirement', wide: true, render: () => <Row><Panel snapshot={{ phase: 'not-shared' }} frame /><Panel snapshot={{ phase: 'taking-down' }} /><Panel snapshot={{ phase: 'taken-down' }} /><Panel snapshot={{ phase: 'signing-in' }} /></Row> },
     { id: 'interaction', title: 'Focus and hover', wide: true, render: () => <Row><Focused selector={'[role="switch"]'}><Panel snapshot={{ phase: 'not-shared' }} /></Focused><Focused selector={'[role="switch"]'} hover><Panel snapshot={{ phase: 'not-shared' }} /></Focused></Row> },

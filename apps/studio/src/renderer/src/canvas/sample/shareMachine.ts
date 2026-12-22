@@ -115,7 +115,8 @@ function shareReducer(state: ShareState, event: ShareEvent): ShareState {
       return { ...base(state), phase: 'settled', snapshot: keepLink(snapshot, held), notice: null };
     }
     case 'commanded': {
-      if (state.phase !== 'settled' || state.sending !== null) return state;
+      /** Cancel is the one press issued while another command is in flight: it is all a sign-in offers (ONL-3776). */
+      if (state.phase !== 'settled' || (state.sending !== null && event.command !== 'cancel')) return state;
       const allowed = allows(state.snapshot, event.command);
       if (!allowed && sent(event.command) !== 'copy') return state;
       return { ...state, owner: state.owner + 1, copied: 0, sending: { command: event.command, allowed } };
@@ -296,7 +297,8 @@ export function createShareController({ key, memory, runner, fixPrompt, onFixDon
   }
 
   async function send(command: ShareSend, owner: number): Promise<void> {
-    const ok = await runner.command({ requestId: store.getState().requestId, command: sent(command) }).catch(() => false);
+    const ok = await runner.command({ requestId: store.getState().requestId, command: sent(command) })
+      .catch((error: unknown) => { ignoreRefusal('canvas', `share ${sent(command)}`)(error); return false; });
     if (!running) return;
     const before = store.getState();
     const held = before.owner === owner && before.sending?.command === command;
@@ -377,7 +379,8 @@ export function createShareController({ key, memory, runner, fixPrompt, onFixDon
     const requestId = state.requestId;
     const publishedRevision = state.snapshot.publishedRevision;
     reading = true;
-    const outOfDate = await runner.command({ requestId, command: 'refresh' }).catch(() => false);
+    const outOfDate = await runner.command({ requestId, command: 'refresh' })
+      .catch((error: unknown) => { ignoreRefusal('canvas', 'share refresh')(error); return false; });
     reading = false;
     if (running && store.getState().requestId === requestId) dispatch({ type: 'observed', publishedRevision, outOfDate });
   }

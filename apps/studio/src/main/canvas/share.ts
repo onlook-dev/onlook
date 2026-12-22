@@ -3,7 +3,7 @@ import type { CanvasSnapshot, ShareCopyAnswer, ShareFinding, ShareIssue, ShareLi
 import type { OnlookClient } from '../cloud/client.js';
 import type { CanvasNode } from '@studio/events';
 import type { CanvasShareSource } from '../cloud/share-contract.js';
-import { safeLink } from './share-link.js';
+import { safeFindings, safeLink } from './share-link.js';
 
 type Share = NonNullable<OnlookClient['shareCanvasItem']>;
 type Availability = { epoch: number; share: Share };
@@ -23,7 +23,7 @@ const REFUSED = { outcome: 'refused' } as const;
 function answerOf(snapshot: ShareSnapshot, published: boolean): ShareAnswer {
   switch (snapshot.phase) {
     case 'shared': return { outcome: 'shared', link: safeLink(snapshot), published };
-    case 'needs-review': return { outcome: 'needs-review', findings: snapshot.findings };
+    case 'needs-review': return { outcome: 'needs-review', findings: safeFindings(snapshot.findings) };
     case 'disabled': return { outcome: 'disabled' };
     case 'failed': return { outcome: 'failed', issue: snapshot.issue };
     default: return REFUSED;
@@ -99,7 +99,7 @@ export function createShareCopy(deps: {
     const { nodeId, senderId } = call;
     if (typeof nodeId !== 'string' || !nodeId || nodeId.length > 128 || !deps.offered() || !call.owns()) return answer(REFUSED);
     if (!deps.signedIn()) return answer({ outcome: 'signed-out' });
-    const key = JSON.stringify([senderId, nodeId]);
+    const key = String(senderId);
     if (owners.has(key)) return answer(REFUSED);
     const token = randomUUID();
     owners.set(key, token);

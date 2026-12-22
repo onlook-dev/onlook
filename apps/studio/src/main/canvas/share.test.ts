@@ -61,6 +61,11 @@ it('answers the link of an item already live without publishing for it', async (
   expect(test.commands).toEqual([]);
 });
 
+it('keeps only the findings the catalog has words for', async () => {
+  const test = fixture({ start: { phase: 'needs-review', findings: ['machine-path', 'nonsense' as never] } });
+  expect(await (await test.prepare('sample'))?.()).toEqual({ outcome: 'needs-review', findings: ['machine-path'] });
+});
+
 it('answers review with its findings instead of publishing', async () => {
   const test = fixture({ start: { phase: 'needs-review', findings: ['machine-path', 'local-address'] } });
   const prepared = await test.prepare('sample');
@@ -159,10 +164,20 @@ it('runs one publish for two gestures on the same node, and answers the second r
   expect(test.copied).toHaveLength(1);
 });
 
-it('keeps a gesture on another node of its own', async () => {
+it('takes one gesture after another, on the same node or a different one', async () => {
   const test = copyFixture();
   expect([await test.call('sample'), await test.call('frame')].map(answer => answer.outcome)).toEqual(['copied', 'copied']);
   expect(test.runs()).toBe(2);
+});
+
+it('refuses a gesture on another node while one from the same view is still running', async () => {
+  let release: ((answer: ShareAnswer) => void) | undefined;
+  const test = copyFixture({ answer: () => new Promise<ShareAnswer>(resolve => { release = resolve; }) });
+  const first = test.call('sample');
+  expect(await test.call('frame')).toEqual({ outcome: 'refused' });
+  release?.({ outcome: 'shared', link: { url: LIVE.url, publishedRevision: 'revision' }, published: true });
+  expect(await first).toEqual({ outcome: 'copied', published: true });
+  expect(test.runs()).toBe(1);
 });
 
 it('copies nothing when the answer carries no link', async () => {

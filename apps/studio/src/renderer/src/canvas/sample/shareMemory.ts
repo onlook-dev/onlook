@@ -58,6 +58,7 @@ export const shareMemory: ShareMemory = {
 function memory(): ShareMemory {
   if (held === undefined) {
     held = createShareMemory();
+    /** One memory per renderer, so its subscription is dropped only when the Tab goes (ONL-3776). */
     followProjectChanges(held);
   }
   return held;

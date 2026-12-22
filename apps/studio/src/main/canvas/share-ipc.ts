@@ -24,11 +24,20 @@ export function registerCanvasShareCopyHandler(): void {
   });
 
   handle(IPC_INVOKE.canvasShareCopy, (project, request, { sender }) => {
+    const offer = canvasSharing();
     const owns = (): boolean => !sender.isDestroyed() && senderProject(sender.id)?.root === project.root;
+    /** Signing out mid-gesture must stop the capture too, or the item publishes under the session the person just ended (ONL-3776). */
+    const authorized = (): boolean => owns() && offer !== undefined && canvasSharing()?.epoch === offer.epoch;
     const prepare = createCanvasShare({
       available: canvasSharing,
       snapshot: snapshotOf,
-      source: (root, docId, node, signal) => canvasShareSource(sender, root, docId, node, signal),
+      source: (root, docId, node, signal) => {
+        const input = canvasShareSource(sender, root, docId, node, signal);
+        return {
+          revision: () => authorized() ? input.revision() : Promise.resolve(undefined),
+          capture: (active) => authorized() ? input.capture(active) : Promise.resolve({ ok: false, reason: 'stale' }),
+        };
+      },
     });
     return copy({
       senderId: sender.id,

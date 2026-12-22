@@ -35,7 +35,6 @@ export function shareHandoffMemory(memory: ShareMemory): ShareMemory {
   return { ...memory, peek: (key) => takeShareHandoff(key) ?? memory.peek(key) };
 }
 
-/** The snapshot a Copy link answer hands the panel, or `undefined` when the panel resolves its own. */
 export function shareRemedySnapshot(answer: ShareCopyAnswer): ShareSnapshot | undefined {
   switch (answer.outcome) {
     case 'needs-review': return answer.findings.length === 0 ? undefined : { phase: 'needs-review', findings: answer.findings };
@@ -45,12 +44,12 @@ export function shareRemedySnapshot(answer: ShareCopyAnswer): ShareSnapshot | un
   }
 }
 
-/** Reselects the node the gesture acted on and opens its Share panel, seeded with the reason already in hand. */
+/** Reselects the node the gesture acted on, which the caller has not done (ONL-3776). */
 export function openShareRemedy(answer: ShareCopyAnswer, target: ShareHandoffTarget): void {
   if (answer.outcome === 'copied' || answer.outcome === 'refused') return;
   const snapshot = shareRemedySnapshot(answer);
   if (snapshot === undefined) forgetShareHandoff();
   else rememberShareHandoff(target, snapshot);
-  useCanvasStore.setState({ selectedNodeIds: [target.nodeId] });
+  useCanvasStore.getState().selectFrame(target.nodeId, false);
   openExportPanel();
 }

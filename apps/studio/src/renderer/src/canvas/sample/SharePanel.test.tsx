@@ -8,7 +8,7 @@ import { FADE } from '@studio/chat-ui';
 import { t } from '@studio/i18n';
 import type { ShareSnapshot } from '@studio/events';
 import { ShareLink, SharePanelSurface, shareUrlStyle } from './SharePanel.js';
-import { SHARE_CLICK_TRAVEL_PX, type ShareNotice } from './shareMachine.js';
+import { SHARE_CLICK_TRAVEL_PX, type ShareNotice, type SharePress } from './shareMachine.js';
 
 const LINK = { url: 'https://example.test/s/one', publishedRevision: 'r1' };
 const LIVE: ShareSnapshot = { phase: 'shared', ...LINK };
@@ -173,7 +173,7 @@ test('the link reads on one line, cut by a fade rather than an ellipsis or a wra
   }
 });
 
-test('a long link gets the same box as a short one, so nothing below it moves', () => {
+test('the link line takes the same class and inline style whatever the link’s length', () => {
   const short = line(surface({ snapshot: LIVE }));
   const long = line(surface({ snapshot: LONG }));
   expect(long.textContent).not.toBe(short.textContent);
@@ -195,7 +195,7 @@ test('the audience line carries one glyph and no menu affordance', () => {
 });
 
 test('a card that says the link is still shared never also says there is no link yet', () => {
-  const host = surface({ snapshot: { phase: 'failed', issue: 'stop' }, notice: 'still-shared' });
+  const host = surface({ snapshot: { phase: 'failed', issue: 'stop' } });
   expect(phase(host)).toBe(t('canvas.share.stopFailed'));
   expect(host.textContent).not.toContain(t('canvas.share.noLink'));
 });
@@ -219,7 +219,7 @@ test('the link line offers no copy affordance while the panel is still checking'
 const pointer = (type: string, point: { x: number; y: number }): MouseEvent =>
   new MouseEvent(type, { bubbles: true, clientX: point.x, clientY: point.y });
 
-/** happy-dom carries no font loader, and the one-line measurement awaits `document.fonts.ready`. */
+/** happy-dom carries no font loader, and the one-line measurement awaits `document.fonts.ready` (ONL-3776). */
 function measurable(collapsed: boolean): () => void {
   const fonts = document as unknown as { fonts?: unknown };
   const ownFonts = fonts.fonts;
@@ -251,6 +251,41 @@ async function pressing(gesture: (url: HTMLElement) => void, over: { interactive
 }
 
 const at = { x: 40, y: 12 };
+
+async function pressing2(over: Parameters<typeof surface>[0], gesture: (host: HTMLElement) => void): Promise<SharePress[]> {
+  const sent: SharePress[] = [];
+  const restore = measurable(true);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <SharePanelSurface snapshot={undefined} outOfDate={false} pending={false} copied={false} fix={noop} {...over} command={(value) => { sent.push(value); }} />));
+    await act(async () => gesture(host));
+    return sent;
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    restore();
+  }
+}
+
+test('the switch sends the command its state offers, including back on mid-takedown', async () => {
+  expect(await pressing2({ snapshot: LIVE }, (host) => toggle(host).click())).toEqual(['stop']);
+  expect(await pressing2({ snapshot: undefined, stopping: true }, (host) => toggle(host).click())).toEqual(['resume']);
+  expect(await pressing2({ snapshot: LIVE, stopping: true }, (host) => toggle(host).click())).toEqual(['stop']);
+  expect(await pressing2({ snapshot: { phase: 'not-shared' } }, (host) => toggle(host).click())).toEqual(['share']);
+});
+
+test('the Copy link button and the link line send different presses', async () => {
+  expect(await pressing2({ snapshot: LIVE }, (host) => control(host, t('canvas.share.copy'))!.click())).toEqual(['copy']);
+  expect(await pressing2({ snapshot: LIVE }, (host) => {
+    const url = line(host);
+    url.dispatchEvent(pointer('pointerdown', at));
+    url.dispatchEvent(pointer('click', at));
+  })).toEqual(['copy-url']);
+});
+
 
 test('a click that stayed where it started copies the link once', async () => {
   expect(await pressing((url) => {

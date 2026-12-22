@@ -1,4 +1,10 @@
-import type { ShareLink, ShareSnapshot } from '@studio/events';
+import type { ShareFinding, ShareLink, ShareSnapshot } from '@studio/events';
+
+/** A provider snapshot is untrusted data, so a finding it names is kept only when the catalog has words for it (ONL-3776). */
+export function safeFindings(findings: readonly ShareFinding[]): readonly ShareFinding[] {
+  return findings.filter(finding =>
+    finding === 'machine-path' || finding === 'local-address' || finding === 'credential-like' || finding === 'visible-frame-data');
+}
 
 /** The one rule both share paths answer by: an `https:` URL carrying no credentials, or no link at all (ONL-3776). */
 export function safeLink(link: ShareLink | undefined): ShareLink | undefined {
@@ -24,8 +30,7 @@ export function safeSnapshot(snapshot: ShareSnapshot): ShareSnapshot {
     }
     case 'needs-review': {
       const live = safeLink(snapshot.live);
-      return { phase: snapshot.phase, findings: snapshot.findings.filter(finding =>
-        finding === 'machine-path' || finding === 'local-address' || finding === 'credential-like' || finding === 'visible-frame-data'), ...(live ? { live } : {}) };
+      return { phase: snapshot.phase, findings: safeFindings(snapshot.findings), ...(live ? { live } : {}) };
     }
     case 'failed': return { phase: snapshot.phase, issue: snapshot.issue };
     case 'disabled': return { phase: snapshot.phase, reason: 'disabled-by-onlook' };

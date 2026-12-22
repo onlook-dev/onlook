@@ -80,7 +80,7 @@ it('shows Share and Copy link only while the signed-in provider supports it', as
   });
 });
 
-it('offers Copy link for a Sketch as well as a Frame', async () => {
+it('offers Copy link for a Sample as well as a Frame', async () => {
   await sharing(async (trigger) => {
     await act(async () => openMenu(trigger));
     expect(labelled('Copy link')).toBe(true);

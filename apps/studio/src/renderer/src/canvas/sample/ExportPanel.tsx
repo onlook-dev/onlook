@@ -196,7 +196,13 @@ export function ExportPanel({ submitShareFix }: { submitShareFix(nodeId: string,
     if (running.current) return;
     running.current = true;
     const epoch = exportPanelEpoch;
-    const current = (): boolean => epoch === exportPanelEpoch;
+    const owned = targets.map((target) => target.nodeId);
+    /** A cleared selection leaves the run its targets, but a different one belongs to a different export (ONL-3776). */
+    const current = (): boolean => {
+      if (epoch !== exportPanelEpoch) return false;
+      const live = useCanvasStore.getState().selectedNodeIds;
+      return live.length === 0 || (live.length === owned.length && owned.every((id) => live.includes(id)));
+    };
     const report = (outcome: ArtifactExportBatchOutcome): void => {
       studio().telemetryEvent({ event: 'artifact_export_batch', properties: { outcome, artifact_count: targets.length, format_count: formats.length } });
     };
