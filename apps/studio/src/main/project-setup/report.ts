@@ -4,7 +4,7 @@ import type { WorkspaceTelemetryProperties } from '../telemetry/events.js';
 import type { FirstFrameAnswer } from '../workspace/setup-signals.js';
 import { untilAborted, type ProjectSetupReportRefusal } from './runner.js';
 
-const RUNNING_BOUND_MS = 60_000;
+const ANSWER_BOUND_MS = 60_000;
 
 export type ProjectSetupReportFailure =
   | { kind: 'hostUnavailable' }
@@ -28,9 +28,9 @@ export function createProjectSetupReport(deps: ProjectSetupReportDeps) {
     await untilAborted(host.report(cwd, folder, port, deps.telemetryProperties(cwd), signal), signal);
     signal.throwIfAborted();
     // The folder, not the port alone: another folder of this project can claim the port without watching it (ONL-3720).
-    if (await untilAborted(host.awaitRunning(cwd, port, RUNNING_BOUND_MS, folder), signal) !== 'running') {
+    if (await untilAborted(host.awaitRunning(cwd, port, ANSWER_BOUND_MS, folder), signal) !== 'running') {
       return {
-        reason: deps.failure({ kind: 'appNotSeen', port, seconds: Math.round(RUNNING_BOUND_MS / 1000) }),
+        reason: deps.failure({ kind: 'appNotSeen', port, seconds: Math.round(ANSWER_BOUND_MS / 1000) }),
         code: 'app_not_seen',
       };
     }

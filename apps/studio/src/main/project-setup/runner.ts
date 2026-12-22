@@ -92,7 +92,7 @@ export interface ProjectSetupDeps {
   identifyRetryMs?: number;
 }
 
-/** A report the server book refused, already in the reader's language, with the fact analytics records for it. */
+/** What `report` refuses a run with: a reason already in the reader's language, and the fact analytics records for it. */
 export interface ProjectSetupReportRefusal {
   reason: string;
   code?: SetupRunFailureReason;

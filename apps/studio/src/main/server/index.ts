@@ -317,7 +317,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   function teardownSlot(seats: SeatsByEntry): void {
     for (const seat of seats.values()) {
       seat.monitor.stop(false);
-      for (const observer of [...seat.observers]) observer({ kind: 'released' });
+      for (const observer of seat.observers) observer({ kind: 'released' });
       seat.observers.clear();
     }
     seats.clear();
@@ -444,7 +444,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         }
         portFollow.observed(state);
         broadcastFor(worktreePath);
-        for (const observer of [...seat.observers]) observer({ kind: 'measured', state });
+        for (const observer of seat.observers) observer({ kind: 'measured', state });
       },
       ...(deps.onFrameState === undefined ? {} : { onFrameState: (change) => {
         wasLive ||= change.state === 'live';
@@ -798,7 +798,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       const wait = runningWait(worktreePath, port, folder);
       logger.info('readiness wait opened', { port, phase: wait.phase, bound_ms: boundMs });
       if (wait.phase === 'confirmed') return Promise.resolve(settledRunningWait(port, 'running'));
-      if (wait.phase === 'unwatched') return delay(boundMs).then(() => settledRunningWait(port, 'timed-out'));
+      // Answered now, not at the bound: nothing in this project measures the port, so no later observation could change it (ONL-3720).
+      if (wait.phase === 'unwatched') return Promise.resolve(settledRunningWait(port, 'timed-out'));
       const { seat } = wait;
       return new Promise<AwaitRunningOutcome>((resolve) => {
         let settled = false;
