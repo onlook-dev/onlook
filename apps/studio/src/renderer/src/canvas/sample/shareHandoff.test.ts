@@ -90,3 +90,9 @@ it('leaves the selection and the panel alone when the link was copied or the ges
     expect(panelOpening(() => { openShareRemedy(answer, TARGET); })).toEqual({ selected: ['elsewhere'], isOpen: false });
   }
 });
+
+it('leaves a live seed alone when another node reads first', () => {
+  rememberShareHandoff({ docId: 'doc', nodeId: 'wanted' }, { phase: 'disabled', reason: 'disabled-by-onlook' });
+  expect(takeShareHandoff({ docId: 'doc', nodeId: 'other' })).toBeUndefined();
+  expect(takeShareHandoff({ docId: 'doc', nodeId: 'wanted' })).toEqual({ phase: 'disabled', reason: 'disabled-by-onlook' });
+});

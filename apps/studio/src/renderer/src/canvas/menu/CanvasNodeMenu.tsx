@@ -114,6 +114,9 @@ function moveToPage(selection: CanvasMenuSelection, pageId: CanvasPageId): void 
   );
 }
 
+/** Both of the gesture's toasts carry this, so "Copied" replaces "Preparing the link" rather than stacking beside it (ONL-3776). */
+const COPY_TOAST = 'canvas-share-copy';
+
 /** The gesture outlives the menu it was chosen from, so its progress and outcome go to the toast lane (ONL-3776). */
 function useShareCopyGesture(): (nodeId: CanvasNodeId) => void {
   const showToast = useToast();
@@ -122,10 +125,10 @@ function useShareCopyGesture(): (nodeId: CanvasNodeId) => void {
     if (working.current) return;
     working.current = true;
     const docId = useCanvasStore.getState().doc?.docId ?? '';
-    showToast({ body: t('canvas.share.copyWorking'), type: 'info' });
+    showToast({ body: t('canvas.share.copyWorking'), type: 'info', uniqueID: COPY_TOAST });
     void studio().canvasShareCopy({ nodeId }).then((answer) => {
       working.current = false;
-      if (answer.outcome === 'copied') showToast({ body: t('canvas.share.copied'), type: 'info' });
+      if (answer.outcome === 'copied') showToast({ body: t('canvas.share.copied'), type: 'info', uniqueID: COPY_TOAST });
       else openShareRemedy(answer, { docId, nodeId });
     }, (error: unknown) => {
       working.current = false;

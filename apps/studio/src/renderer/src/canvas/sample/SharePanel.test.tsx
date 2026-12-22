@@ -194,6 +194,12 @@ test('the audience line carries one glyph and no menu affordance', () => {
   expect(row.querySelectorAll('svg')).toHaveLength(1);
 });
 
+test('a card that says the link is still shared never also says there is no link yet', () => {
+  const host = surface({ snapshot: { phase: 'failed', issue: 'stop' }, notice: 'still-shared' });
+  expect(phase(host)).toBe(t('canvas.share.stopFailed'));
+  expect(host.textContent).not.toContain(t('canvas.share.noLink'));
+});
+
 test('the link line stays text, so a screen reader reads the URL rather than a control name', () => {
   const url = line(surface({ snapshot: LIVE }));
   expect(url.getAttribute('role')).toBeNull();

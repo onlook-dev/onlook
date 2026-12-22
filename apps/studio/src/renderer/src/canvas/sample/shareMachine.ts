@@ -1,5 +1,6 @@
 import { shareCommands, shareLink, type CanvasShareView, type ShareCommand, type ShareFinding, type ShareSnapshot, type StudioEvent } from '@studio/events';
 import { createStore } from 'zustand/vanilla';
+import { ignoreRefusal } from '../../refusal.js';
 import type { ShareMemory, ShareMemoryKey } from './shareMemory.js';
 
 export const SHARE_COPIED_FOR_MS = 2_000;
@@ -412,7 +413,7 @@ export function createShareController({ key, memory, runner, fixPrompt, onFixDon
         drop('copied');
         drop('notice');
         drop('deadline');
-        void runner.command({ requestId, command: 'close' }).catch(() => false);
+        void runner.command({ requestId, command: 'close' }).catch(ignoreRefusal('canvas', 'share close'));
       };
     },
     command,

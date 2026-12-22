@@ -84,7 +84,7 @@ export function ShareLink({ url, interactive, copy }: { url: string; interactive
   const shown = url.slice('https://'.length);
   const [line, overflows] = useOverflows<HTMLElement>(shown);
   const press = useRef<ShareUrlPress | null>(null);
-  {/* The line stays text to a screen reader, which reads the URL out; the Copy link button is the named control (ONL-3776). */}
+  // The line stays text to a screen reader, which reads the URL out; the Copy link button is the named control (ONL-3776).
   const gesture = !interactive ? {} : {
     onPointerDown: (event: React.PointerEvent) => { press.current = { x: event.clientX, y: event.clientY, dragged: false }; },
     onPointerMove: (event: React.PointerEvent) => {
@@ -161,7 +161,8 @@ export function SharePanelSurface({ snapshot, isFrame = false, outOfDate, pendin
       <div className="canvas-share-url">
         <AnimatePresence initial={false} mode="popLayout">
         {link ? <ShareFade key={link.url}><ShareLink url={link.url} interactive={interactive} copy={() => command('copy-url')} /></ShareFade>
-          : moving ? <ShareFade key="progress"><span aria-hidden="true" className="canvas-share-progress" /></ShareFade> : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
+          : moving ? <ShareFade key="progress"><span aria-hidden="true" className="canvas-share-progress" /></ShareFade>
+          : stillShared ? null : <ShareFade key="no-link"><Text size="sm" color="secondary">{t('canvas.share.noLink')}</Text></ShareFade>}
         </AnimatePresence>
       </div>
       <HStack justify="between" align="center" className="canvas-share-strip">

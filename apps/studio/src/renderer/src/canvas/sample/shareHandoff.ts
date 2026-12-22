@@ -3,7 +3,7 @@ import { useCanvasStore } from '../store.js';
 import { openExportPanel } from './exportPanelState.js';
 import type { ShareMemory } from './shareMemory.js';
 
-/** The panel a gesture opens mounts in the same frame; a seed left behind by a closed Tab is not used. */
+/** The panel a gesture opens mounts in the same frame; a seed left behind by a closed Tab is not used (ONL-3776). */
 export const SHARE_HANDOFF_FOR_MS = 10_000;
 
 export interface ShareHandoffTarget {
@@ -19,9 +19,11 @@ export function rememberShareHandoff(target: ShareHandoffTarget, snapshot: Share
 
 export function takeShareHandoff(target: ShareHandoffTarget, now = Date.now()): ShareSnapshot | undefined {
   const seed = held;
+  if (seed === undefined) return undefined;
+  const live = now < seed.until;
+  if (live && (seed.target.docId !== target.docId || seed.target.nodeId !== target.nodeId)) return undefined;
   held = undefined;
-  if (seed === undefined || seed.target.docId !== target.docId || seed.target.nodeId !== target.nodeId) return undefined;
-  return now < seed.until ? seed.snapshot : undefined;
+  return live ? seed.snapshot : undefined;
 }
 
 export function forgetShareHandoff(): void {
