@@ -70,6 +70,41 @@ function ProjectTitle(): React.JSX.Element {
   };
 
   return (
+    <ProjectTitleView
+      title={title}
+      displayTitle={displayTitle}
+      {...(workspace && workspace.history !== 'none' && typeof branchName === 'string' && branchName !== ''
+        ? {
+            branch: {
+              name: branchName,
+              detail: isBlankWorkspace(workspace)
+                // A blank project's folder is Studio's own, so its drawn name means nothing to the designer (ONL-2744).
+                ? t('sidebar.projectTitle.blankDetail')
+                : t('sidebar.projectTitle.copyDetail', { codebase: workspace.sourceRepoName, base: workspace.baseBranch }),
+            },
+          }
+        : {})}
+      isRenaming={isRenaming}
+      onBeginRename={() => setIsRenaming(true)}
+      onCommitRename={commit}
+      onCancelRename={() => setIsRenaming(false)}
+    />
+  );
+}
+
+export interface ProjectTitleViewProps {
+  /** The name a rename starts from; absent before a project lands. */
+  title: string | undefined;
+  displayTitle: string | undefined;
+  branch?: { name: string; detail: string };
+  isRenaming: boolean;
+  onBeginRename: () => void;
+  onCommitRename: (name: string) => void;
+  onCancelRename: () => void;
+}
+
+export function ProjectTitleView({ title, displayTitle, branch, isRenaming, onBeginRename, onCommitRename, onCancelRename }: ProjectTitleViewProps): React.JSX.Element {
+  return (
     <VStack
       gap={0}
       width="100%"
@@ -83,8 +118,8 @@ function ProjectTitle(): React.JSX.Element {
           label={t('sidebar.projectTitle.rename')}
           testId="sidebar-project-title-input"
           style={TITLE_FIELD}
-          onCommit={commit}
-          onCancel={() => setIsRenaming(false)}
+          onCommit={onCommitRename}
+          onCancel={onCancelRename}
           />
         </Text>
       ) : (
@@ -94,24 +129,21 @@ function ProjectTitle(): React.JSX.Element {
           color="primary"
           maxLines={1}
           data-panel-project-name
-          onDoubleClick={title === undefined ? undefined : () => setIsRenaming(true)}
+          onDoubleClick={title === undefined ? undefined : onBeginRename}
           style={{ cursor: 'default', userSelect: 'none' }}
         >
           {displayTitle ?? '\u00a0'}
         </Text>
       )}
-      {workspace && workspace.history !== 'none' && typeof branchName === 'string' && branchName !== '' ? (
+      {branch !== undefined ? (
         <Tooltip
-          content={isBlankWorkspace(workspace)
-            // A blank project's folder is Studio's own, so its drawn name means nothing to the designer (ONL-2744).
-            ? t('sidebar.projectTitle.blankDetail')
-            : t('sidebar.projectTitle.copyDetail', { codebase: workspace.sourceRepoName, base: workspace.baseBranch })}
+          content={branch.detail}
           placement="below"
           alignment="center"
         >
           <Text type="supporting" color="secondary" style={BRANCH_LINE} data-testid="sidebar-project-branch">
             <BranchIcon style={BRANCH_GLYPH} aria-hidden="true" />
-            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{branchName}</span>
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{branch.name}</span>
           </Text>
         </Tooltip>
       ) : (

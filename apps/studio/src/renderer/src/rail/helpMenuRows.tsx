@@ -6,7 +6,7 @@ import { t } from '@studio/i18n';
 import { openReport } from '../report/store.js';
 import { openTipsOnKeys } from '../tips/store.js';
 import { openTour } from '../tour/store.js';
-import { helpMenuItems, ONLOOK_DOCS_URL } from './helpMenu.js';
+import { helpMenuItems, ONLOOK_DOCS_URL, type HelpMenuItem } from './helpMenu.js';
 import { useRailMenu, type RailMenu } from './useRailMenu.js';
 import { studio } from '../bridge.js';
 
@@ -23,20 +23,36 @@ export function chooseHelp(action: HelpAction, entryPoint: 'rail' | 'menu' = 'ra
 /** Help's menu, which the rail's foot and the canvas's floating control both open. */
 export function useHelpMenu(placement: LayerPlacement): RailMenu & { rows: React.ReactNode } {
   const menu = useRailMenu({ label: t('rail.help'), testId: 'help-menu', placement });
+  const { hide } = menu;
   return {
     ...menu,
-    rows: helpMenuItems().map((item) => (
-      <MenuRow
-        key={item.action}
-        label={t(item.label)}
-        isSelected={false}
-        testId="help-menu-item"
-        value={item.action}
-        onClick={() => {
-          menu.hide();
-          chooseHelp(item.action);
+    rows: (
+      <HelpMenuRows
+        items={helpMenuItems()}
+        onChoose={(action) => {
+          hide();
+          chooseHelp(action);
         }}
       />
-    )),
+    ),
   };
+}
+
+export function HelpMenuRows({ items, onChoose }: { items: readonly HelpMenuItem[]; onChoose: (action: HelpAction) => void }): React.JSX.Element {
+  return (
+    <>
+      {items.map((item) => (
+        <MenuRow
+          key={item.action}
+          label={t(item.label)}
+          isSelected={false}
+          testId="help-menu-item"
+          value={item.action}
+          onClick={() => {
+            onChoose(item.action);
+          }}
+        />
+      ))}
+    </>
+  );
 }

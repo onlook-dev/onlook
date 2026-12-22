@@ -37,17 +37,29 @@ function useOfferedCommands(): readonly AppCommand[] {
 
 const keyStyle = (): 'mac' | 'windows' => (studio().windowControls === 'trailing' ? 'windows' : 'mac');
 
-function Row({ item, onChosen }: { item: LogoMenuItem; onChosen: () => void }): React.JSX.Element {
+interface LogoMenuRowsProps {
+  groups: readonly LogoMenuGroup[];
+  /** Closing the menu closes the flyout inside it. */
+  isOpen: boolean;
+  keyStyle: 'mac' | 'windows';
+  onChoose: (command: AppCommand) => void;
+}
+
+/** The menu's rows alone, so they draw without a menu to open. */
+export function LogoMenuRows({ groups, isOpen, keyStyle, onChoose }: LogoMenuRowsProps): React.JSX.Element {
+  return <>{groups.map((group) => <Group key={group.id} group={group} isOpen={isOpen} keyStyle={keyStyle} onChoose={onChoose} />)}</>;
+}
+
+function Row({ item, keyStyle, onChoose }: { item: LogoMenuItem } & Pick<LogoMenuRowsProps, 'keyStyle' | 'onChoose'>): React.JSX.Element {
   return (
     <MenuRow
       label={t(item.label)}
       isSelected={false}
-      {...(item.keys === undefined ? {} : { keys: comboText(item.keys, keyStyle()) })}
+      {...(item.keys === undefined ? {} : { keys: comboText(item.keys, keyStyle) })}
       testId="rail-logo-menu-item"
       value={item.command}
       onClick={() => {
-        onChosen();
-        studio().runAppCommand({ command: item.command });
+        onChoose(item.command);
       }}
     />
   );
@@ -56,12 +68,9 @@ function Row({ item, onChosen }: { item: LogoMenuItem; onChosen: () => void }): 
 function Group({
   group,
   isOpen,
-  onChosen,
-}: {
-  group: LogoMenuGroup;
-  isOpen: boolean;
-  onChosen: () => void;
-}): React.JSX.Element {
+  keyStyle,
+  onChoose,
+}: { group: LogoMenuGroup } & Omit<LogoMenuRowsProps, 'groups'>): React.JSX.Element {
   const rule = group.hasRuleAbove ? (
     <Divider isFullBleed style={MENU_DIVIDER} data-testid="rail-logo-menu-rule" />
   ) : null;
@@ -70,7 +79,7 @@ function Group({
       <>
         {rule}
         {group.items.map((item) => (
-          <Row key={item.command} item={item} onChosen={onChosen} />
+          <Row key={item.command} item={item} keyStyle={keyStyle} onChoose={onChoose} />
         ))}
       </>
     );
@@ -85,7 +94,7 @@ function Group({
         row={<MenuRow label={label} isSelected={false} hasPopout onClick={() => undefined} />}
       >
         {group.items.map((item) => (
-          <Row key={item.command} item={item} onChosen={onChosen} />
+          <Row key={item.command} item={item} keyStyle={keyStyle} onChoose={onChoose} />
         ))}
       </Submenu>
     </>
@@ -104,7 +113,7 @@ export function LogoMenu(): React.JSX.Element {
     placement: 'end',
     hasSubmenus: true,
   });
-  const { triggerRef } = menu;
+  const { triggerRef, hide } = menu;
 
   return (
     <>
@@ -124,9 +133,15 @@ export function LogoMenu(): React.JSX.Element {
         />
       </Tooltip>
       {menu.render(
-        logoMenuGroups(offered, keyStyle()).map((group) => (
-          <Group key={group.id} group={group} isOpen={menu.isOpen} onChosen={menu.hide} />
-        )),
+        <LogoMenuRows
+          groups={logoMenuGroups(offered, keyStyle())}
+          isOpen={menu.isOpen}
+          keyStyle={keyStyle()}
+          onChoose={(command) => {
+            hide();
+            studio().runAppCommand({ command });
+          }}
+        />,
       )}
     </>
   );

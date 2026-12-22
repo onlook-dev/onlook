@@ -94,16 +94,31 @@ const ROW_WORKING_PULSE = `
 const CARET_TUCK = 4;
 
 /** The caret beside a Section row, not inside it: a row is a `<button>`, which may not hold another one. */
-function RowCaret({ id, isOpen, depth, isSelected }: {
-  id: string;
+function RowCaret({ id, ...look }: Pick<RowCaretViewProps, 'isOpen' | 'depth' | 'isSelected'> & { id: string }): React.JSX.Element {
+  const toggleSectionClosed = useCanvasStore((state) => state.toggleSectionClosed);
+  const hoverNode = useCanvasStore((state) => state.hoverNode);
+  const isHighlighted = useCanvasStore((state) => state.hoveredNodeId === id);
+  return (
+    <RowCaretView
+      {...look}
+      isHighlighted={isHighlighted}
+      onToggle={() => { toggleSectionClosed(id); }}
+      onHoverChange={(isHovered) => { hoverNode(isHovered ? id : null); }}
+    />
+  );
+}
+
+interface RowCaretViewProps {
   isOpen: boolean;
   depth: number;
   /** A Section is never element-focused, so selection alone decides its ink. */
   isSelected: boolean;
-}): React.JSX.Element {
-  const toggleSectionClosed = useCanvasStore((state) => state.toggleSectionClosed);
-  const hoverNode = useCanvasStore((state) => state.hoverNode);
-  const isHighlighted = useCanvasStore((state) => state.hoveredNodeId === id);
+  isHighlighted: boolean;
+  onToggle: () => void;
+  onHoverChange: (isHovered: boolean) => void;
+}
+
+export function RowCaretView({ isOpen, depth, isSelected, isHighlighted, onToggle, onHoverChange }: RowCaretViewProps): React.JSX.Element {
   return (
     <button
       type="button"
@@ -111,15 +126,13 @@ function RowCaret({ id, isOpen, depth, isSelected }: {
       aria-expanded={isOpen}
       aria-label={t(isOpen ? 'sidebar.section.hide' : 'sidebar.section.show')}
       className="design-row-caret"
-      onClick={() => {
-        toggleSectionClosed(id);
-      }}
+      onClick={onToggle}
       /* The caret covers the box its row reserves, so without these the row un-lights as the pointer reaches its only control. */
       onMouseEnter={() => {
-        hoverNode(id);
+        onHoverChange(true);
       }}
       onMouseLeave={() => {
-        hoverNode(null);
+        onHoverChange(false);
       }}
       style={{
         position: 'absolute',
@@ -146,8 +159,51 @@ function RowCaret({ id, isOpen, depth, isSelected }: {
 }
 
 /** One row of the Designs list — one node of any kind; `designRow.ts` owns its glyph and label. */
-export function DesignRow({ id, facts, label, isSelected, isWorking, phase, depth, reservesCaret }: {
-  id: string;
+function DesignRow({ id, ...look }: DesignRowLook & { id: string }): React.JSX.Element {
+  const { facts } = look;
+  const selectFrame = useCanvasStore((state) => state.selectFrame);
+  const hoverNode = useCanvasStore((state) => state.hoverNode);
+  const beginRename = useCanvasStore((state) => state.beginRename);
+  const renameFrame = useCanvasStore((state) => state.renameFrame);
+  const endRename = useCanvasStore((state) => state.endRename);
+  const isHighlighted = useCanvasStore((state) => state.hoveredNodeId === id);
+  const isRenaming = useCanvasStore((state) => state.renamingFrameId === id);
+  const isFocused = useCanvasStore((state) => focusedFrameId(state) === id);
+  const isArriving = useCanvasStore((state) => state.inspiration?.frameId === id);
+  return (
+    <DesignRowView
+      {...look}
+      id={id}
+      isHighlighted={isHighlighted}
+      isFocused={isFocused}
+      isRenaming={isRenaming}
+      isArriving={isArriving}
+      onSelect={(isGathering) => {
+        selectFrame(id, isGathering, !isRenaming && facts.kind === 'browser' ? { reveal: true } : undefined);
+      }}
+      // The store refuses non-document ids, so no per-row guard is needed here.
+      onBeginRename={() => {
+        beginRename(id);
+      }}
+      // The canvas draws its hover ring on the frame this row names.
+      onHoverChange={(isHovered) => {
+        hoverNode(isHovered ? id : null);
+      }}
+      onCommitRename={(name) => {
+        // An artifact's row renames the artifact, the one name it shows (ONL-2593).
+        if (facts.kind === 'sample') {
+          endRename();
+          void renameArtifactTitle(facts.sampleId, name);
+          return;
+        }
+        renameFrame(id, name);
+      }}
+      onCancelRename={endRename}
+    />
+  );
+}
+
+interface DesignRowLook {
   /** What this row's kind needs — the glyph, the accent and the label all read it. */
   facts: DesignRowFacts;
   /** Resolved against the whole list, since a title two sketches share needs its tag (ONL-2568). */
@@ -161,20 +217,31 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
   depth: number;
   /** True while the list holds a caret somewhere, so every glyph in it lines up under the ones that have one. */
   reservesCaret: boolean;
-}): React.JSX.Element {
-  const selectFrame = useCanvasStore((state) => state.selectFrame);
-  const hoverNode = useCanvasStore((state) => state.hoverNode);
-  const beginRename = useCanvasStore((state) => state.beginRename);
-  const renameFrame = useCanvasStore((state) => state.renameFrame);
-  const endRename = useCanvasStore((state) => state.endRename);
+}
+
+export interface DesignRowViewProps extends DesignRowLook {
+  id: string;
   /** The shared hover — true whether the pointer is on this row OR its frame. */
-  const isHighlighted = useCanvasStore((state) => state.hoveredNodeId === id);
-  const isRenaming = useCanvasStore((state) => state.renamingFrameId === id);
+  isHighlighted: boolean;
   /** The frame the element selections were picked in (ONL-2455). */
-  const isFocused = useCanvasStore((state) => focusedFrameId(state) === id);
+  isFocused: boolean;
+  isRenaming: boolean;
+  /** Draws nothing while its Frame is still flying in. */
+  isArriving: boolean;
+  /** `isGathering` is shift: it adds to the shared multi-selection (ONL-2043). */
+  onSelect: (isGathering: boolean) => void;
+  onBeginRename: () => void;
+  onHoverChange: (isHovered: boolean) => void;
+  onCommitRename: (name: string) => void;
+  onCancelRename: () => void;
+}
+
+export function DesignRowView({
+  id, facts, label, isSelected, isWorking, phase, depth, reservesCaret, isHighlighted, isFocused, isRenaming, isArriving,
+  onSelect, onBeginRename, onHoverChange, onCommitRename, onCancelRename,
+}: DesignRowViewProps): React.JSX.Element {
   /** ONE accent treatment: selected and element-focused paint the same row, never two competing ones. */
   const isAccented = isSelected || isFocused;
-  const isArriving = useCanvasStore((state) => state.inspiration?.frameId === id);
 
   /** Enabled only while the name is cut off: a tooltip that repeats a label you can already read is noise. */
   const rowRef = useRef<HTMLElement | null>(null);
@@ -218,20 +285,15 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
       gap={ROW_GAP}
       vAlign="center"
       width="100%"
-      // The row reports the modifier, never the verb: shift gathers into the shared multi-selection (ONL-2043).
       onClick={(event) => {
-        selectFrame(id, event.shiftKey, !isRenaming && facts.kind === 'browser' ? { reveal: true } : undefined);
+        onSelect(event.shiftKey);
       }}
-      // The store refuses non-document ids, so no per-row guard is needed here.
-      onDoubleClick={() => {
-        beginRename(id);
-      }}
-      // The canvas draws its hover ring on the frame this row names.
+      onDoubleClick={onBeginRename}
       onMouseEnter={() => {
-        hoverNode(id);
+        onHoverChange(true);
       }}
       onMouseLeave={() => {
-        hoverNode(null);
+        onHoverChange(false);
       }}
       /* The frame SELECTION alone — element focus tints, and joins no selection (ONL-2455). */
       aria-current={isSelected ? 'true' : undefined}
@@ -253,14 +315,14 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
         /* Follows the row's ink so the pulse floor matches it. */
         ...(isAccented
           ? {
-              ['--studio-row-ink-rest' as string]: SELECTED_INK,
+              '--studio-row-ink-rest': SELECTED_INK,
               /* Accent pair on the accented row only, the same pair ShimmerText gets. */
-              ['--studio-row-pulse-floor' as string]: 'var(--color-accent)',
-              ['--studio-row-pulse-crest' as string]: SELECTED_INK,
+              '--studio-row-pulse-floor': 'var(--color-accent)',
+              '--studio-row-pulse-crest': SELECTED_INK,
             }
           : {}),
         /* On the row: ShimmerText's wrapper is the icon's sibling, so the icon would not inherit it. */
-        ['--studio-shimmer-phase' as string]: phase,
+        '--studio-shimmer-phase': phase,
       } as React.CSSProperties}
     >
       {/* The caret's box, held open whether or not this row has one, so every glyph in the list sits on one line; a list with no caret in it reserves nothing (ONL-2661). */}
@@ -279,16 +341,8 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
           name={facts.kind === 'sample' ? label : facts.name}
           testId="sidebar-frame-rename"
           emptyName={designRowEmptyName(facts)}
-          onCommit={(name) => {
-            // An artifact's row renames the artifact, the one name it shows (ONL-2593).
-            if (facts.kind === 'sample') {
-              endRename();
-              void renameArtifactTitle(facts.sampleId, name);
-              return;
-            }
-            renameFrame(id, name);
-          }}
-          onCancel={endRename}
+          onCommit={onCommitRename}
+          onCancel={onCancelRename}
         />
       ) : (
         <ShimmerText
@@ -378,8 +432,6 @@ export function DesignsList(): React.JSX.Element {
   const { rows, stack, reservesCaret, selectedId } = useCanvasStore(selectDesigns);
   const artifacts = useArtifactListing((state) => state.records);
   const artifactTitles = useMemo(() => new Map((artifacts ?? []).map((artifact) => [artifact.id, artifact.title])), [artifacts]);
-  /** The designs list has scrolled — the heading's hairline turns on. */
-  const [isScrolled, setIsScrolled] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const labelOf = canvasNodeLabeller(rows.map((row) => row.facts), t, artifactTitles);
   const reorderFrame = useCanvasStore((state) => state.reorderFrame);
@@ -405,14 +457,61 @@ export function DesignsList(): React.JSX.Element {
   }, [selectedId]);
 
   return (
+    <DesignsListView
+      isEmpty={rows.length === 0}
+      scrollerRef={scrollerRef}
+      onClickCapture={(event) => {
+        if (drag.wasDrag()) event.stopPropagation();
+      }}
+    >
+      {rows.map((row, index) => {
+        /* The gap a Section's contents span belongs to the top-level row below them. */
+        const dropRow = row.dropIndex;
+        const isDragSource = dropRow !== -1;
+        // Always drawn while dragging, at the gap nearest the pointer — even the dragged row's own, where the drop is no move.
+        const mark =
+          drag.drag === null || !isDragSource
+            ? null
+            : dropMarkFor(drag.drag.index, dropRow, stack.length);
+        /* `isAtListEnd` is the scroller's own edge, which a Section's rows sit past, so it reads the rendered list and not the reorderable one. */
+        const dropMark =
+          mark === null
+            ? null
+            : { ...mark, isAtListEnd: mark.edge === 'before' ? index === 0 : index === rows.length - 1 };
+        return (
+          <DesignListItem
+            key={row.id}
+            row={row}
+            label={labelOf(row.facts)}
+            phase={index}
+            reservesCaret={reservesCaret}
+            isDragging={drag.drag?.id === row.id}
+            dropEdge={dropMark?.edge ?? null}
+            isAtListEnd={dropMark?.isAtListEnd ?? false}
+            beginDrag={beginDrag}
+          />
+        );
+      })}
+    </DesignsListView>
+  );
+}
+
+export function DesignsListView({ isEmpty, scrollerRef, onClickCapture, children }: {
+  isEmpty: boolean;
+  scrollerRef?: React.Ref<HTMLDivElement>;
+  onClickCapture?: (event: React.MouseEvent) => void;
+  /** The rows, one per design. */
+  children?: React.ReactNode;
+}): React.JSX.Element {
+  /** The designs list has scrolled — the heading's hairline turns on. */
+  const [isScrolled, setIsScrolled] = useState(false);
+  return (
     <VStack
       gap={0}
       width="100%"
       data-testid="sidebar-designs"
       // On the section, not the rows: a drag released over another row clicks their common ancestor, which no row sees.
-      onClickCapture={(event: React.MouseEvent) => {
-        if (drag.wasDrag()) event.stopPropagation();
-      }}
+      onClickCapture={onClickCapture}
       style={{ flex: '1 0 0', minHeight: 0 }}
     >
       {/* The transparent border reserves the hairline's half-pixel, so the list does not jump when the line appears. */}
@@ -435,7 +534,7 @@ export function DesignsList(): React.JSX.Element {
           {t('sidebar.designs')}
         </Text>
       </HStack>
-      {rows.length === 0 ? (
+      {isEmpty ? (
         <DesignsEmptyState />
       ) : (
         <VStack
@@ -456,34 +555,7 @@ export function DesignsList(): React.JSX.Element {
             setIsScrolled(e.currentTarget.scrollTop > 0);
           }}
         >
-          {rows.map((row, index) => {
-            /* The gap a Section's contents span belongs to the top-level row below them. */
-            const dropRow = row.dropIndex;
-            const isDragSource = dropRow !== -1;
-            // Always drawn while dragging, at the gap nearest the pointer — even the dragged row's own, where the drop is no move.
-            const mark =
-              drag.drag === null || !isDragSource
-                ? null
-                : dropMarkFor(drag.drag.index, dropRow, stack.length);
-            /* `isAtListEnd` is the scroller's own edge, which a Section's rows sit past, so it reads the rendered list and not the reorderable one. */
-            const dropMark =
-              mark === null
-                ? null
-                : { ...mark, isAtListEnd: mark.edge === 'before' ? index === 0 : index === rows.length - 1 };
-            return (
-              <DesignListItem
-                key={row.id}
-                row={row}
-                label={labelOf(row.facts)}
-                phase={index}
-                reservesCaret={reservesCaret}
-                isDragging={drag.drag?.id === row.id}
-                dropEdge={dropMark?.edge ?? null}
-                isAtListEnd={dropMark?.isAtListEnd ?? false}
-                beginDrag={beginDrag}
-              />
-            );
-          })}
+          {children}
         </VStack>
       )}
     </VStack>
