@@ -303,8 +303,10 @@ export function createSessionProjection(): SessionProjection {
       case 'turn.started':
         if (pendingSuggestion?.turnId !== e.turnId) pendingSuggestion = undefined;
         if (activeToolTurn?.id !== e.turnId) {
-          const unclaimed = activeToolTurn !== undefined && activeToolTurn.id === undefined ? activeToolTurn.groups : [];
-          activeToolTurn = { id: e.turnId, groups: unclaimed };
+          const unclaimed = activeToolTurn !== undefined && activeToolTurn.id === undefined ? activeToolTurn.groups : undefined;
+          // A turn this one supersedes never reported success, and codex drops a live turn without ending it (ONL-2519).
+          if (activeToolTurn !== undefined && unclaimed === undefined) settleToolTurn('failed');
+          activeToolTurn = { id: e.turnId, groups: unclaimed ?? [] };
         }
         state.interrupted = false;
         dismissedSinceUser = false;

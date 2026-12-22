@@ -106,6 +106,10 @@ describe('runs of steps condense into their own activity', () => {
       call('running', 'Bash', { status: 'in_progress', displayStatus: 'in_progress', input: { command: 'echo ready' } }),
     ], 'running');
     expect(markup).not.toContain('1 failed');
+    // The running step's own headline, not the settled summary: a count is not the only wrong answer.
+    expect(markup).toContain('>Running </span>');
+    expect(markup).toContain('>2 commands</span>');
+    expect(markup).not.toContain('Ran 2 steps');
     expect(markup).toContain('data-status="running"');
   });
 

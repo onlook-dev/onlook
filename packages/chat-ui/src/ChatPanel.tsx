@@ -1580,7 +1580,7 @@ const TranscriptRow = memo(function TranscriptRow({
           {calls.length > 0 ? (
             <ToolCalls
               calls={calls}
-              turnPhase={item.turnPhase ?? 'running'}
+              turnPhase={item.turnPhase}
               strings={strings}
               chevronIcon={chevronIcon}
               onRespond={onRespond}

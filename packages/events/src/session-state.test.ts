@@ -49,12 +49,41 @@ it('settles a tool group opened before its turn was named, and names the phase o
   ));
   expect(claimed.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'succeeded' });
 
+  const unowned = foldSessionState(log(
+    { type: 'tool.start', toolCallId: 'early', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'turn.ended', turnId: 'late', stopReason: 'failed' },
+  ));
+  expect(unowned.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'failed' });
+
   const dropped = foldSessionState(log(
     { type: 'turn.started', turnId: 'gone' },
     { type: 'tool.start', toolCallId: 'step', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
     { type: 'session.ended', reason: 'error' },
   ));
   expect(dropped.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'failed' });
+
+  const bounded = foldSessionState(log(
+    { type: 'turn.started', turnId: 'lost' },
+    { type: 'tool.start', toolCallId: 'step', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'session.boundary', message: 'This conversation cannot continue.', threadId: 'thread' },
+  ));
+  expect(bounded.items[0]).toMatchObject({ kind: 'tools', turnPhase: 'failed' });
+});
+
+it('settles a turn superseded without an ending, so its failed step keeps its count', () => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'dropped' },
+    { type: 'tool.start', toolCallId: 'one', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'message.user', turnId: 'next', text: 'Try again' },
+    { type: 'turn.started', turnId: 'next' },
+    { type: 'tool.start', toolCallId: 'two', kind: 'other', name: 'Bash', title: 'Bash', status: 'completed' },
+    { type: 'turn.ended', turnId: 'next', stopReason: 'completed' },
+  ));
+  expect(state.items).toMatchObject([
+    { kind: 'tools', turnPhase: 'failed' },
+    { kind: 'user' },
+    { kind: 'tools', turnPhase: 'succeeded' },
+  ]);
 });
 
 it('tracks pending progress from turn acceptance, survives empty blocks, and keeps the current owner', () => {
