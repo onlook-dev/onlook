@@ -99,7 +99,10 @@ export class PageShots {
           if (!live()) return;
           run.phase = 'waiting';
         }
-        if (!await whenPainted(page) || !live()) return;
+        // One pixel first: a view only starts answering animation frames once a capture has asked it to (ONL-2304).
+        if (await within(page.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true, stayAwake: true }), 1500) === null || !live()) return;
+        if (!await whenPainted(page)) { if (!live()) return; continue; }
+        if (!live()) return;
         run.phase = 'capturing';
         const image = await within(page.capturePage(undefined, { stayHidden: true, stayAwake: true }), 1500);
         if (image === null || !live()) return;

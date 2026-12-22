@@ -35,7 +35,12 @@ function fixture() {
   const page = {
     isDestroyed: () => false,
     getURL: () => url,
-    capturePage: () => { captures += 1; return capture(); },
+    // `answer` stands for the picture, so it is asked only for a whole frame; the one-pixel call before each just wakes the surface.
+    capturePage: (rect?: unknown) => {
+      if (rect !== undefined) return Promise.resolve(inked());
+      captures += 1;
+      return capture();
+    },
     executeJavaScriptInIsolatedWorld: async () => painted,
   } as unknown as WebContents;
   let composited: WebContents | undefined = page;
