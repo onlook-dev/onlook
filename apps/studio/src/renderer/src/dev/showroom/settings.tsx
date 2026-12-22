@@ -241,7 +241,7 @@ function ModalStill({ id, initial, hasProject = true, snapshot, sheet = false }:
 }
 
 function modalCategory(id: string, title: string, note: string, props: Omit<ModalStillProps, 'id'>): Category {
-  return { id, title, stories: [{ id: `settings-gallery-${id}`, title, note, wide: true, render: () => <ModalStill id={id} {...props} /> }] };
+  return { id, title, stories: [{ id: `settings-gallery-${id}`, title, note, wide: true, isOpenedAlone: props.sheet === true, render: () => <ModalStill id={id} {...props} /> }] };
 }
 
 function rowStory(id: ReadinessFixtureId): Story {
@@ -291,6 +291,7 @@ const CATEGORIES: Category[] = [
       ...[false, true].flatMap((value) => (['hover', 'focus', 'nav-hover', 'nav-focus'] as const).map((state) => ({
         id: `settings-experimental-${value ? 'on' : 'off'}-${state}`,
         title: `${value ? 'On' : 'Off'} ${state}`,
+        isOpenedAlone: state.endsWith('focus'),
         render: () => <ExperimentalStill value={value} state={state} />,
       }))),
     ]),

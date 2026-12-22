@@ -146,10 +146,11 @@ export function goneSince(captures: readonly Pick<Capture, 'gallery' | 'before' 
   return earlier.flatMap(([gallery, shots]) => [...shots.keys()].map((id) => ({ gallery, id }))).filter((sample) => !now.has(nameOf(sample)));
 }
 
-const REPORT_ENTRIES = ['before', 'after', 'sheet.png', 'view.html', 'report.json'];
+const REPORT_SIDES = ['before', 'after'];
+const REPORT_ENTRIES = [...REPORT_SIDES, 'sheet.png', 'view.html', 'report.json'];
 
 /** Other tools write a report.json too, so ours says whose it is. */
-export const REPORT_MARK = { writtenBy: 'bun run impact' };
+const REPORT_MARK = { writtenBy: 'bun run impact' };
 
 function isOurReport(file: string): boolean {
   try {
@@ -159,10 +160,24 @@ function isOurReport(file: string): boolean {
   }
 }
 
+const heldIn = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).filter((name) => name !== '.DS_Store') : []);
+const isShot = (name: string): boolean => name.includes('__') && name.endsWith('.png');
+
 /** A folder `impact` may write over: an empty one, or one that holds an earlier report and nothing else. */
 export function isReportFolder(dir: string): boolean {
-  const held = existsSync(dir) ? readdirSync(dir).filter((name) => name !== '.DS_Store') : [];
-  return held.length === 0 || (held.every((name) => REPORT_ENTRIES.includes(name)) && isOurReport(join(dir, 'report.json')));
+  const held = heldIn(dir);
+  if (held.length === 0) return true;
+  if (!held.every((name) => REPORT_ENTRIES.includes(name)) || !isOurReport(join(dir, 'report.json'))) return false;
+  return REPORT_SIDES.every((side) => heldIn(join(dir, side)).every(isShot));
+}
+
+export function writeReport(dir: string, report: object = {}): void {
+  writeFileSync(join(dir, 'report.json'), `${JSON.stringify({ ...REPORT_MARK, ...report }, null, 2)}\n`);
+}
+
+function refuseFolder(out: string): number {
+  console.error(`impact: ${out} holds something other than a report. Name an empty folder with --out.`);
+  return 1;
 }
 
 function readSaved(dir: string, only: readonly string[] | undefined): Map<string, Shots> {
@@ -185,10 +200,7 @@ async function run(options: Options): Promise<number> {
   }
   if (command.kind === 'find') return find(savedDir as string, command.name, command.text, options.limit);
   const out = resolve(options.out ?? (command.kind === 'try' ? join(SCRATCH, 'try') : join(SCRATCH, 'against', command.name)));
-  if (command.kind !== 'save' && !isReportFolder(out)) {
-    console.error(`impact: ${out} holds something other than a report. Name an empty folder with --out.`);
-    return 1;
-  }
+  if (command.kind !== 'save' && !isReportFolder(out)) return refuseFolder(out);
   const browser = await chromium.launch();
   let lab: Awaited<ReturnType<typeof startLab>> | undefined;
   try {
@@ -267,10 +279,12 @@ async function run(options: Options): Promise<number> {
       }
     }
 
+    // Again, since a capture takes minutes and someone may have used the folder.
+    if (!isReportFolder(out)) return refuseFolder(out);
     mkdirSync(out, { recursive: true });
     // First, so a run cut short leaves a folder the next one still knows for its own.
-    writeFileSync(join(out, 'report.json'), `${JSON.stringify(REPORT_MARK)}\n`);
-    for (const side of ['before', 'after']) {
+    writeReport(out);
+    for (const side of REPORT_SIDES) {
       rmSync(join(out, side), { recursive: true, force: true });
       mkdirSync(join(out, side), { recursive: true });
     }
@@ -313,7 +327,7 @@ async function run(options: Options): Promise<number> {
       view,
       shots: out,
     };
-    writeFileSync(join(out, 'report.json'), `${JSON.stringify({ ...REPORT_MARK, ...report, differences: changed.map((sample) => ({ gallery: sample.gallery, id: sample.id, ...sample.difference })) }, null, 2)}\n`);
+    writeReport(out, { ...report, differences: changed.map((sample) => ({ gallery: sample.gallery, id: sample.id, ...sample.difference })) });
     console.log(JSON.stringify(report, null, 2));
     return 0;
   } finally {

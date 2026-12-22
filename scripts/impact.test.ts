@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileOf, goneSince, groupByGallery, isReportFolder, parseArgs, REPORT_MARK, sampleOf, USAGE, type Changed } from './impact.js';
+import { fileOf, goneSince, groupByGallery, isReportFolder, parseArgs, sampleOf, USAGE, writeReport, type Changed } from './impact.js';
 import { notCaptured, splitsByCategory, type Difference } from './impact-capture.js';
 import { findSamples } from './impact-find.js';
 import { cropOf, pickPairs } from './impact-sheet.js';
@@ -92,8 +92,14 @@ test('isReportFolder is false for a folder that holds something else', () => {
       writeFileSync(join(dir, 'report.json'), theirs);
       expect(isReportFolder(dir)).toBe(false);
     }
-    writeFileSync(join(dir, 'report.json'), JSON.stringify(REPORT_MARK));
+    writeReport(dir);
     expect(isReportFolder(dir)).toBe(true);
+    writeReport(dir, { changed: 2 });
+    writeFileSync(join(dir, 'before', 'settings__row.png'), '');
+    expect(isReportFolder(dir)).toBe(true);
+    writeFileSync(join(dir, 'before', 'photo.jpg'), '');
+    expect(isReportFolder(dir)).toBe(false);
+    rmSync(join(dir, 'before', 'photo.jpg'));
     writeFileSync(join(dir, 'notes.txt'), '');
     expect(isReportFolder(dir)).toBe(false);
   } finally {
