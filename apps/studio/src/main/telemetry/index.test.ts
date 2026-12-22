@@ -136,7 +136,9 @@ describe('analytics consent', () => {
         expect(await captureDurable('frame_tool_armed', {})).toBe('queued');
         const paths = pendingBatches();
         expect(paths).toHaveLength(transition === 'telemetry reset and reinit' ? 2 : 1);
-        const saved = paths.map((path) => readBatch(path));
+        // Two launches in one millisecond list either way round, while the replay always sends the batch it restored from disk first.
+        const replayed = paths.includes(original[0]!) ? [original[0]!, ...paths.filter((path) => path !== original[0])] : paths;
+        const saved = replayed.map((path) => readBatch(path));
         expect(saved.every((batch) => batch !== undefined)).toBe(true);
         if (transition === 'consent withdrawal and regrant') {
           expect(batchGrant(paths[0]!)).not.toBe(originalGrant);

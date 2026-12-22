@@ -97,10 +97,15 @@ test('the chrome view and a guest are refused on every Project channel before th
   const scoped = (rows: Record<string, InvokeRow | SendRow>) => Object.values(rows).filter((row) => row.scope !== undefined).map((row) => row.name);
   const invokeNames = scoped(CHANNELS.invoke);
   const sendNames = scoped(CHANNELS.send);
+  expect(invokeNames).toContain(IPC_INVOKE.githubProject);
+  expect(invokeNames).toContain(IPC_INVOKE.cancelGithubProject);
   expect(invokeNames).toContain(IPC_INVOKE.previewOpen);
+  expect(invokeNames).toContain(IPC_INVOKE.canvasShare);
+  expect(invokeNames).toContain(IPC_INVOKE.canvasCapturePage);
   expect(invokeNames).toContain(IPC_INVOKE.projectSetupPreviewUrl);
+  expect(invokeNames).toContain(IPC_INVOKE.canvasShareCommand);
   expect(invokeNames).toContain(IPC_INVOKE.canvasShareSignIn);
-  expect(invokeNames.length + sendNames.length).toBe(46);
+  expect(invokeNames.length + sendNames.length).toBe(48);
   let reached = 0;
   for (const channel of invokeNames) {
     (handle as unknown as (channel: string, handler: () => void, declined: () => void) => void)(channel, () => { reached += 1; }, () => { reached += 1; });
@@ -115,6 +120,19 @@ test('the chrome view and a guest are refused on every Project channel before th
     send(from(chrome)); send(from(guest)); send(from(owner, {} as Electron.WebFrameMain));
   }
   expect(reached).toBe(0);
+});
+
+test('GitHub cancellation answers void and reaches only the sending view’s Project', async () => {
+  const seen: { root: string; id: string }[] = [];
+  handle(IPC_INVOKE.cancelGithubProject, (project, request) => {
+    seen.push({ root: project.root, id: request.id });
+  }, () => {});
+  const invoke = invokes.get(IPC_INVOKE.cancelGithubProject)!;
+  const request = { id: '00000000-0000-4000-8000-000000000001' };
+  expect(await invoke(from(owner), request)).toBeUndefined();
+  expect(await invoke(from(other), request)).toBeUndefined();
+  expect(await invoke(from(bare), request)).toBeUndefined();
+  expect(seen).toEqual([{ root: own, id: request.id }, { root: foreign, id: request.id }]);
 });
 
 test('a channel that answers with or without a Project hands its handler the sender\'s own, or none', async () => {

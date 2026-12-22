@@ -72,12 +72,63 @@ function SectionScene({ state }: { state: SectionState }): React.JSX.Element {
       : <ReactFlowProvider><Canvas /></ReactFlowProvider>}</div>;
 }
 
+const ZOOM_BANDS = [
+  { id: 'near', zoom: 0.35, title: 'Sections at 0.35 zoom' },
+  { id: 'out', zoom: 0.16, title: 'Sections one step out, 0.16 zoom' },
+  { id: 'far', zoom: 0.08, title: 'Sections at the far end, 0.08 zoom' },
+] as const;
+
+function zoomDoc(docId: string): CanvasDoc {
+  const section = (id: string, name: string, x: number, y: number, order: number) => ({
+    id, kind: 'section' as const, pageId: 'sections', name, x, y, width: 520, height: 620, order, content: {},
+  });
+  const frame = (id: string, name: string, x: number, y: number, order: number) => ({
+    id, kind: 'browser' as const, pageId: 'sections', name, x: x + 40, y: y + 60, width: 440, height: 520, order, content: { homeUrl: 'about:blank' },
+  });
+  return {
+    schemaVersion: 1, docId, revision: 0,
+    pages: { sections: { id: 'sections', name: 'Explorations', order: 0 } },
+    nodes: {
+      // Two Sections share a top edge and a third sits below one of them: the name of each reaches over a neighbour once it holds its screen size (ONL-3675).
+      checkout: section('checkout', 'Checkout — compact', 0, 0, 0),
+      'checkout-frame': frame('checkout-frame', 'Narrow', 0, 0, 3),
+      summary: section('summary', 'Order summary', 600, 0, 1),
+      'summary-frame': frame('summary-frame', 'Wide', 600, 0, 4),
+      receipt: section('receipt', 'Receipt', 0, 680, 2),
+      'receipt-frame': frame('receipt-frame', 'Printable', 0, 680, 5),
+    },
+  };
+}
+
+/** Section names hold their size on screen, so a zoomed-out canvas is where they meet their neighbours (ONL-3675). */
+function SectionZoomScene({ band }: { band: (typeof ZOOM_BANDS)[number] }): React.JSX.Element {
+  const wanted = `showroom-sections-zoom-${band.id}`;
+  const docId = useCanvasStore((canvas) => canvas.doc?.docId);
+  useLayoutEffect(() => {
+    seedFlags({ sections: true, connectors: false, 'blank-first-moment': true });
+    if (docId === wanted) return;
+    useCanvasStore.setState({ currentPageId: null, pageArrival: { phase: 'entered', restoredPageId: null }, restoredViewport: null, tool: 'select', mode: 'design', leftPanelView: 'designs' });
+    useCanvasStore.getState().replaceDoc(zoomDoc(wanted));
+    useCanvasStore.getState().deselectFrames();
+    useCanvasStore.setState({ viewportRequest: { camera: { x: 340, y: 44, zoom: band.zoom }, seq: 1 } });
+  }, [docId, wanted, band.zoom]);
+  return <div style={{ width: 900, height: 480, position: 'relative', background: 'var(--studio-ground)' }}>
+    <ReactFlowProvider><Canvas /></ReactFlowProvider>
+  </div>;
+}
+
+const elsewhere = <Text size="sm" color="secondary">Open this state from the sidebar.</Text>;
+
 export const CANVAS_SECTIONS: Category = {
   id: 'sections', title: 'Sections and Canvas commands',
-  stories: (['default', 'selected', 'nested', 'name-focus', 'renaming', 'menu-empty', 'menu-populated', 'node-menu', 'tool-focus', 'tool-hover', 'surfaces', 'flag-off'] as const).map((state) => ({
-    id: `canvas-sections-${state}`, title: state, wide: true,
-    render: (context) => context?.isIsolated
-      ? <SectionScene state={state} />
-      : <Text size="sm" color="secondary">Open this state from the sidebar.</Text>,
-  })),
+  stories: [
+    ...(['default', 'selected', 'nested', 'name-focus', 'renaming', 'menu-empty', 'menu-populated', 'node-menu', 'tool-focus', 'tool-hover', 'surfaces', 'flag-off'] as const).map((state) => ({
+      id: `canvas-sections-${state}`, title: String(state), wide: true,
+      render: (context?: { isIsolated: boolean }) => context?.isIsolated ? <SectionScene state={state} /> : elsewhere,
+    })),
+    ...ZOOM_BANDS.map((band) => ({
+      id: `canvas-sections-zoom-${band.id}`, title: String(band.title), wide: true,
+      render: (context?: { isIsolated: boolean }) => context?.isIsolated ? <SectionZoomScene band={band} /> : elsewhere,
+    })),
+  ],
 };

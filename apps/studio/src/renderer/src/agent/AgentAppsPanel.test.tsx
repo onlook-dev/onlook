@@ -34,7 +34,7 @@ async function renderPanel(): Promise<{ text: string; query: (sel: string) => El
 const occurrences = (text: string, part: string): number => text.split(part).length - 1;
 
 afterEach(() => {
-  useAgentAppsStore.setState({ rows: [], hostedUrl: undefined, localUrl: undefined, connectionFile: undefined, busy: [], failures: {}, signIns: {} });
+  useAgentAppsStore.setState({ rows: [], hostedUrl: undefined, localUrl: undefined, localServerFailure: undefined, connectionFile: undefined, busy: [], failures: {}, signIns: {} });
   seedFlags({ cloudMcp: false });
 });
 
@@ -60,6 +60,26 @@ test('with a server the list carries no notice and the prompt row offers its pro
   try {
     expect(occurrences(panel.text, NOTICE)).toBe(0);
     expect(panel.query('[data-testid="agent-app-diy-show"]')).toHaveLength(1);
+  } finally {
+    await panel.unmount();
+  }
+});
+
+test.each([
+  ['port-in-use', 'onboarding.agentApps.portInUse'],
+  ['port-blocked', 'onboarding.agentApps.portBlocked'],
+  ['other', 'onboarding.agentApps.serverStartFailed'],
+] as const)('explains %s instead of saying MCP is missing', async (reason, key) => {
+  const port = 47820;
+  useAgentAppsStore.setState({
+    rows: [{ id: 'codex', isInstalled: true, entry: 'none', blocker: 'no-server' }],
+    localServerFailure: { port, reason },
+  });
+  const panel = await renderPanel();
+  try {
+    expect(panel.query('[data-testid="agent-apps-no-server"]').map((notice) => notice.textContent)).toEqual([t(key, { port })]);
+    expect(panel.text).not.toContain(NOTICE);
+    expect(panel.query('[data-testid$="-action"]')).toHaveLength(0);
   } finally {
     await panel.unmount();
   }

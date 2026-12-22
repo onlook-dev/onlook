@@ -27,6 +27,13 @@ const byReadingOrder = (first: CanvasFlowNode, second: CanvasFlowNode): number =
   first.position.x - second.position.x ||
   first.id.localeCompare(second.id);
 
+/** The order the list arrives in: every object in front, a Section last whatever rank the Canvas paints its name at (ONL-3675). */
+export function frontFirstDesigns(nodes: readonly CanvasFlowNode[]): CanvasFlowNode[] {
+  return [...nodes].sort((first, second) =>
+    Number(first.type === SECTION_NODE_TYPE) - Number(second.type === SECTION_NODE_TYPE) ||
+    (second.zIndex ?? 0) - (first.zIndex ?? 0));
+}
+
 /** The Designs list as a tree: the top level in the order it arrives, each Section's children in Canvas reading order, and a closed Section's children not at all. */
 export function designTreeRows(
   frontFirst: readonly CanvasFlowNode[],

@@ -159,6 +159,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: import('./studio-tools.js').StudioToolSinks['onSaveAttachment'];
   onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
+  onGithubProject?: import('./studio-tools.js').StudioToolSinks['onGithubProject'];
   placement?: 'in-place';
 }
 
@@ -1295,6 +1296,7 @@ export class AgentSession {
             ...(this.opts.onSaveAttachment ? { onSaveAttachment: this.opts.onSaveAttachment } : {}),
             ...(this.opts.onSendFeedback ? { onSendFeedback: this.opts.onSendFeedback } : {}),
             ...(this.opts.onDeleteProjectFile ? { onDeleteProjectFile: this.opts.onDeleteProjectFile } : {}),
+            ...(this.opts.onGithubProject ? { onGithubProject: this.opts.onGithubProject } : {}),
             ...(this.opts.shareCanvasItem ? { shareCanvasItem: this.opts.shareCanvasItem } : {}),
             onArtifact: (verb, input) => this.opts.onArtifact?.(verb, input) ??
               Promise.resolve({ ok: false as const, reason: 'No project is attached to this artifact session.' }),

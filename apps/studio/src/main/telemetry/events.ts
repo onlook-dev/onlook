@@ -1248,6 +1248,10 @@ export interface TelemetryEventMap {
 
   process_gone: ProcessGone;
 
+  outside_agent_server_start_failed: {
+    reason: 'port-in-use' | 'port-blocked' | 'other';
+  };
+
   outside_agent_connected: {
     client_kind: OutsideAgentClientKind;
     /** Onlook had no record of this app connecting on this Mac before; absent when the record began after apps could already connect and doesn't have this one. */
@@ -1465,7 +1469,7 @@ export interface TelemetryEventMap {
   publish_triggered: {
     project_id: string;
     export_type: 'pr' | 'push' | 'merge';
-    route: 'agent';
+    route: 'agent' | 'native';
   };
 
   code_exported: {
