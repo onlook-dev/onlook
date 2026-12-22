@@ -213,7 +213,6 @@ function Updates(): React.JSX.Element {
   );
 }
 
-const OPEN_FROM_SIDEBAR = <Text size="sm" color="secondary">Open this state from the sidebar.</Text>;
 
 const PANEL_STATES: { id: string; title: string; note: string; panel: React.JSX.Element }[] = [
   { id: 'sidebar-status-panel', title: 'In the Sidebar, while the agent works', note: 'no line for work in progress: the frame and the chat show it', panel: <InPanel state={WORKING} /> },
@@ -250,7 +249,8 @@ export const AGENT_STATUS: Category = {
       id,
       title,
       note,
-      render: (context?: { isIsolated?: boolean }) => (context?.isIsolated ? panel : OPEN_FROM_SIDEBAR),
+      isAlone: true,
+      render: () => panel,
     })),
   ],
 };

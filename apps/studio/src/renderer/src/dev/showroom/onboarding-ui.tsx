@@ -446,21 +446,22 @@ function FirstRunStill({ surface, state, isolated }: { surface: 'login' | 'role'
   </div>;
 }
 
-const firstRun: Category = {
-  id: 'first-run',
-  title: 'First-run screens and interaction states',
-  stories: ([
-    ['login', ['default', 'hover', 'focus', 'email-focus', 'email-hover', 'email-pending', 'pending', 'error']],
-    ['role', ['default', 'selected', 'other']],
-    ['survey', ['default', 'selected', 'other', 'hover', 'focus']],
-    ['agents', ['default', 'selected', 'hover', 'focus']],
-    /* `switching` is the same step inside a project, where only a codebase is on offer. */
-    ['import', ['default', 'hover', 'focus', 'switching']],
-  ] as const).flatMap(([surface, states]) => states.map((state) => ({
+/* One category to a screen: each still holds a WebGL context, and a page can keep only so many alive. */
+const firstRun: Category[] = ([
+  ['login', ['default', 'hover', 'focus', 'email-focus', 'email-hover', 'email-pending', 'pending', 'error']],
+  ['role', ['default', 'selected', 'other']],
+  ['survey', ['default', 'selected', 'other', 'hover', 'focus']],
+  ['agents', ['default', 'selected', 'hover', 'focus']],
+  /* `switching` is the same step inside a project, where only a codebase is on offer. */
+  ['import', ['default', 'hover', 'focus', 'switching']],
+] as const).map(([surface, states]) => ({
+  id: `first-run-${surface}`,
+  title: `First-run ${surface} screen and interaction states`,
+  stories: states.map((state) => ({
     id: `first-run-${surface}-${state}`, title: `${surface} · ${state}`, wide: true,
     render: (context) => <FirstRunStill surface={surface} state={state} isolated={context?.isIsolated === true} />,
-  }))),
-};
+  })),
+}));
 
 function ChatGptStartupStill({ failure, mode }: { failure: 'home' | 'exited' | 'crashed' | 'connection' | 'timeout'; mode: 'default' | 'hover' | 'focus' }): React.JSX.Element {
   const message = t(`onboarding.setup.codex.detail.${failure}`);
@@ -485,5 +486,5 @@ export const ONBOARDING_UI_GALLERY: Gallery = {
   id: 'onboarding-ui',
   title: 'Onboarding',
   subtitle: 'packages/onboarding-ui on the board’s fixtures; strings through the catalog',
-  categories: [firstRun, rows, tiles, connect, dialogs, chat, browsers, failedChecks, failedCheckAliases, chatGptStartup, terminalFailure],
+  categories: [...firstRun, rows, tiles, connect, dialogs, chat, browsers, failedChecks, failedCheckAliases, chatGptStartup, terminalFailure],
 };

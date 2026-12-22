@@ -1859,6 +1859,7 @@ const streamingScroll: Category = {
 
 export const CHAT_GALLERY: Gallery = {
   id: 'chat',
+  cover: 'touched-file-preview-image',
   title: 'Chat',
   subtitle: 'packages/chat-ui, exhaustive over its exports, on fixture props',
   categories: [TOUCHED_FILES_CATEGORY, TOUCHED_FILE_PREVIEW_CATEGORY, SKILLS_LIST_CATEGORY, SKILLS_EMPTY_CATEGORY, SKILLS_TOKEN_CATEGORY, SKILLS_NOTICE_CATEGORY, SKILLS_SENT_CATEGORY, FILES_SKILLS_CATEGORY, chips, pills, shimmer, toolRows, {

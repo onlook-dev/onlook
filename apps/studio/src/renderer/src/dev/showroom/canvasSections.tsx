@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { Text } from '@astryxdesign/core/Text';
 import type { CanvasDoc } from '@studio/events';
 import { Canvas } from '../../canvas/Canvas.js';
 import { seedFlags } from '../../flags/store.js';
@@ -75,9 +74,7 @@ function SectionScene({ state }: { state: SectionState }): React.JSX.Element {
 export const CANVAS_SECTIONS: Category = {
   id: 'sections', title: 'Sections and Canvas commands',
   stories: (['default', 'selected', 'nested', 'name-focus', 'renaming', 'menu-empty', 'menu-populated', 'node-menu', 'tool-focus', 'tool-hover', 'surfaces', 'flag-off'] as const).map((state) => ({
-    id: `canvas-sections-${state}`, title: state, wide: true,
-    render: (context) => context?.isIsolated
-      ? <SectionScene state={state} />
-      : <Text size="sm" color="secondary">Open this state from the sidebar.</Text>,
+    id: `canvas-sections-${state}`, title: state, wide: true, isAlone: true,
+    render: () => <SectionScene state={state} />,
   })),
 };

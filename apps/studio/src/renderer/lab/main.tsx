@@ -90,7 +90,8 @@ createRoot(container).render(
   <StrictMode>
     <AstryxLanguage>
       {hash.startsWith('#showroom') ? (
-        <Showroom galleries={GALLERIES} initial={showroomTarget} />
+        /* `?impact` is a capture, which measures samples in the document; a reader gets the canvas. */
+        <Showroom galleries={GALLERIES} initial={showroomTarget} isCanvas={!LAB_PARAMS.has('impact')} hasCode />
       ) : (
         <WindowFrame>
           {/* `?screen=login` shows the sign-in page on its own. */}

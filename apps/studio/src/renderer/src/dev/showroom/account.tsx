@@ -128,7 +128,7 @@ export function accountGallery(): Gallery {
   const openIds = ['menu-open', 'menu-open-connecting', 'menu-open-offline', 'menu-open-no-name', 'menu-open-long', 'menu-open-refused', 'rail-menu-open', 'rail-menu-open-connecting'];
   const pick = (ids: readonly string[]): Story[] => ids.map((id) => story(byId.get(id)!));
   return {
-    id: 'account', title: 'Onlook account', subtitle: 'The Projects sidebar’s footer row, and the same account as one avatar in the editor rail.',
+    id: 'account', cover: 'account-menu-open', title: 'Onlook account', subtitle: 'The Projects sidebar’s footer row, and the same account as one avatar in the editor rail.',
     frame: (children) => <>
       <style>{`[data-account-still='hover'] [data-testid='onlook-account-trigger'] { background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover)); } [data-account-still='focus'] [data-testid='onlook-account-trigger'] { outline: 2px solid var(--color-accent); outline-offset: 1px; }`}</style>
       {children}

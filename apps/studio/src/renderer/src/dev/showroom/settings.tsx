@@ -374,6 +374,7 @@ const CATEGORIES: Category[] = [
 
 export const SETTINGS_GALLERY: Gallery = {
   id: 'settings',
+  cover: 'settings-gallery-modal-global',
   title: 'Settings',
   subtitle: 'The modal, the pane and every row from fixtures alone.',
   categories: CATEGORIES,

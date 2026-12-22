@@ -333,6 +333,7 @@ const CATEGORIES: Category[] = [
 
 export const USAGE_GALLERY: Gallery = {
   id: 'usage',
+  cover: 'usage-tooltip-critical',
   title: 'Usage meter',
   subtitle: 'The composer ring — props in, pixels out. No session, no SDK, no plan.',
   categories: CATEGORIES,

@@ -127,6 +127,22 @@ Opens the app in a named first-run state on scratch state, with a visible window
 
 The design lab: the app's chrome in a browser on `http://localhost:5273`, or the next free port, with `window.studio` faked. `LAB_PORT` sets the port. See `apps/studio/src/renderer/lab/`.
 
+### `impact`
+
+Shows which showroom samples a styling change reaches. It renders every sample in a headless browser on the design lab, which it starts itself unless `--url` names one that is running. A sample the showroom draws only on its own page is opened there. The browser is Playwright's own: `bunx playwright install chromium` downloads it once.
+
+- `impact try <property> <value>` sets a custom property on the showroom's root element and compares each sample with and without it. Nothing in the tree changes.
+- `impact save <name>` keeps a shot of every sample as the tree is now, and `impact against <name>` compares the tree with those shots. This pair covers a change a custom property can't express: a theme edit, a component change, a dependency bump. Saving under a name again replaces everything kept there, even when `--only` names fewer galleries.
+- `impact find <name> <text>` searches the samples kept under `<name>` by the words they show and by their names, and prints each match with the path of its shot. `save` records the words. Every term has to match; the whole phrase ranks first.
+
+It prints a JSON report: how many samples changed and which, by gallery, and as `removed` the ones that no longer draw anything. The report, the before and after shot of each changed sample, a shot of each one that is new since the save, `sheet.png` (a few pairs of before and after, most changed first) and `view.html` (every pair, on a surface a person pans and zooms) go to `.scratch/impact/`. `--only <gallery,gallery>` limits the run, and the other options are in the usage it prints with no arguments.
+
+A sample counts as `unsteady`, and isn't compared, when two captures of it differ with nothing changed between them, or when it doesn't return to its first look once `try` puts the value back. `save` captures everything twice, on separate page loads, and lists what differed. A sample listed as `empty` draws nothing inside its own box, as one that only opens a menu does.
+
+The page's clock is stopped while it is captured, so a sample driven by timers draws the same thing each run. A sample that draws from a worker or from `Math.random()` still differs between runs. The tour's picture of the app, which the first-run screens show beside their form, is one of these, so it is hidden and `impact` never reports a change to it.
+
+`impact save <name> --only <gallery>` is also how to look at samples without opening a window. It writes one PNG for each, at `.scratch/impact/saved/<name>/<gallery>__<sample>.png`.
+
 ### `reset:identity`
 
 Removes every account record and session file that the signed app and a development build can write, always together, so the next launch asks you to sign in again. It honours `STUDIO_STATE_ROOT`.
