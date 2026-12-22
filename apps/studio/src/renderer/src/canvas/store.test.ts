@@ -2298,6 +2298,15 @@ describe('deselectObjects (ONL-3617)', () => {
     useCanvasStore.getState().deselectObjects([]);
     expect(useCanvasStore.getState()).toBe(before);
   });
+
+  it('releases a selection a followed chat reference made, as it does one made on the canvas (ONL-3693)', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    expect(useCanvasStore.getState().goToNode('a')).toBe(true);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['a']);
+
+    useCanvasStore.getState().deselectObjects(['a']);
+    expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  });
 });
 
 describe('the guest shield (ONL-1923)', () => {

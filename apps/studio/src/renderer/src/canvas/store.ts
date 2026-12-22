@@ -347,9 +347,7 @@ export interface CanvasState
   deselectObjects: (ids: readonly CanvasNodeId[]) => void;
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
-  /** `false` is the frame-gone outcome the caller surfaces; nothing moves. */
-  /** `reveal` zooms out, never in, until the whole node is on screen. */
-  /** The view alone: an arrival must not take over the selection (ONL-3693). */
+  /** The view alone, never the selection (ONL-3693): `false` is the frame-gone outcome the caller surfaces and nothing moves, and `reveal` zooms out, never in, until the whole node is on screen. */
   flyToFrame: (id: string, reveal?: boolean) => boolean;
   /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
   goToNode: (id: CanvasNodeId) => boolean;
