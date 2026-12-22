@@ -125,6 +125,7 @@ export function FrameNode({
     return frameChromeLayout({
       frameWidth: (width ?? 0) * viewZoom,
       isSelected: selected,
+      isFocused,
       hasName,
       clearanceAbove: clearanceAbove(state.nodes, id, planted) * viewZoom,
     });

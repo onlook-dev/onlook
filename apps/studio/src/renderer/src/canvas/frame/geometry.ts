@@ -65,8 +65,10 @@ export function leadingControlSurplus(frame: { canGoBack: boolean; canGoForward:
 const CHROME_COMPACT_BELOW = 300;
 const SELECTED_CHROME_COMPACT_BELOW = 160;
 
-export function isChromeCompact(frameScreenWidth: number, isSelected = false): boolean {
-  return frameScreenWidth < (isSelected ? SELECTED_CHROME_COMPACT_BELOW : CHROME_COMPACT_BELOW);
+/** `isFocused`: an element inside the Frame is picked, which no longer selects it, so it holds the selected Frame's threshold (ONL-3698). */
+export function isChromeCompact(frameScreenWidth: number, isSelected = false, isFocused = false): boolean {
+  const below = isSelected || isFocused ? SELECTED_CHROME_COMPACT_BELOW : CHROME_COMPACT_BELOW;
+  return frameScreenWidth < below;
 }
 
 const CHROME_BAR_HEIGHT = 24;
@@ -134,8 +136,8 @@ export function chromeScale(zoom: number): number {
 // Below this the counter-scaled bars are a wall over postage-stamp frames.
 export const CHROME_MIN_ZOOM = 0.18;
 
-export function isChromeVisible(frame: { zoom: number; isSelected: boolean }): boolean {
-  return frame.isSelected || frame.zoom >= CHROME_MIN_ZOOM;
+export function isChromeVisible(frame: { zoom: number; isSelected: boolean; isFocused: boolean }): boolean {
+  return frame.isSelected || frame.isFocused || frame.zoom >= CHROME_MIN_ZOOM;
 }
 
 export function frameRingScale(zoom: number): number {

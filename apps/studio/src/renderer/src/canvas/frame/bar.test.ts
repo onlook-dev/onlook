@@ -115,11 +115,12 @@ describe("a Frame bar's phase", () => {
     }
   });
 
-  it('leaves a Frame too small on screen to carry one, unless it is selected', () => {
+  // A pick clears the whole-Frame selection, and the bar is where the user picks it up again (ONL-3698).
+  it('leaves a Frame too small on screen to carry one, unless it is selected or armed', () => {
     const tiny = { ...resting, clearanceAbove: Infinity, zoom: CHROME_MIN_ZOOM / 2 };
     expect(frameBarPhase(tiny)).toBe('small');
     expect(frameBarPhase({ ...tiny, isHovered: true })).toBe('small');
-    expect(frameBarPhase({ ...tiny, isFocused: true })).toBe('small');
+    expect(frameBarPhase({ ...tiny, isFocused: true })).toBe('shown');
     expect(frameBarPhase({ ...tiny, isSelected: true })).toBe('shown');
   });
 });
@@ -150,7 +151,7 @@ describe('an ⌥-drag source', () => {
 });
 
 describe("the chrome layout a Frame's width leaves room for", () => {
-  const held = { hasName: true, clearanceAbove: Infinity };
+  const held = { hasName: true, clearanceAbove: Infinity, isFocused: false };
 
   it('keeps the page title beside the name while the Frame is wide', () => {
     expect(frameChromeLayout({ ...held, frameWidth: 320, isSelected: false })).toBe('full');
@@ -161,6 +162,15 @@ describe("the chrome layout a Frame's width leaves room for", () => {
   it('gives a held narrow Frame its own name beside the controls', () => {
     expect(frameChromeLayout({ ...held, frameWidth: 200, isSelected: true })).toBe('name-with-controls');
     expect(frameChromeLayout({ ...held, frameWidth: 200, isSelected: false })).toBe('wrapped');
+  });
+
+  // A pick clears the whole-Frame selection, so the armed Frame keeps the layout the selected one had (ONL-3698).
+  it('gives an armed Frame the layout a selected one has, at every width', () => {
+    for (const frameWidth of [320, 299, 200, 160, 159, 150]) {
+      expect(frameChromeLayout({ ...held, frameWidth, isSelected: false, isFocused: true }))
+        .toBe(frameChromeLayout({ ...held, frameWidth, isSelected: true }));
+    }
+    expect(frameChromeLayout({ ...held, frameWidth: 200, isSelected: false, isFocused: true })).toBe('name-with-controls');
   });
 
   it('drops the controls once even a held Frame is too narrow for them', () => {
@@ -177,10 +187,10 @@ describe("the chrome layout a Frame's width leaves room for", () => {
 
   it('wraps the name only where the gap above fits a taller bar, and only with a name to show', () => {
     const fits = BAR_CLEARANCE + chromeBarHeight(true) - chromeBarHeight(false);
-    expect(frameChromeLayout({ hasName: true, clearanceAbove: fits, frameWidth: 150, isSelected: false })).toBe('wrapped');
-    expect(frameChromeLayout({ hasName: true, clearanceAbove: fits - 1, frameWidth: 150, isSelected: false })).toBe('compact');
-    expect(frameChromeLayout({ hasName: true, clearanceAbove: fits - 1, frameWidth: 150, isSelected: true })).toBe('compact');
-    expect(frameChromeLayout({ hasName: false, clearanceAbove: Infinity, frameWidth: 150, isSelected: false })).toBe('compact');
+    expect(frameChromeLayout({ ...held, clearanceAbove: fits, frameWidth: 150, isSelected: false })).toBe('wrapped');
+    expect(frameChromeLayout({ ...held, clearanceAbove: fits - 1, frameWidth: 150, isSelected: false })).toBe('compact');
+    expect(frameChromeLayout({ ...held, clearanceAbove: fits - 1, frameWidth: 150, isSelected: true })).toBe('compact');
+    expect(frameChromeLayout({ ...held, hasName: false, frameWidth: 150, isSelected: false })).toBe('compact');
   });
 
   it('asks the bar for the saved name wherever the page title no longer fits', () => {

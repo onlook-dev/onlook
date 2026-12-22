@@ -141,7 +141,7 @@ export function SampleNodeSurface({
       style={{ position: 'absolute', inset: 0 }}
     >
       {/* The frame's URL-bar rule, so the name stays put to be clicked; focus counts as a click into the guest. */}
-      {(isChromeVisible({ zoom, isSelected: isSelected || isFocused }) || isHovered) && (
+      {(isChromeVisible({ zoom, isSelected, isFocused }) || isHovered) && (
         <div
           data-testid="canvas-artifact-label"
           style={{
