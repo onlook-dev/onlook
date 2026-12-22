@@ -63,6 +63,33 @@ describe('briefing() carries the voice', () => {
   });
 });
 
+describe('the talking lines (ONL-3695)', () => {
+  const ASKS_FOR_A_LINE = 'Before your first tool call in a turn';
+  const BOUNDS_IT = 'the only step you announce';
+
+  it('bounds the first-line rule in every voice the agent is given', () => {
+    const voices = [
+      voice({ ask: {} }),
+      voice({ ask: askMethod('claude') }),
+      voice({ ask: askMethod('codex') }),
+      voice({ ask: {}, mode: 'design' }),
+      voice({ ask: {}, mode: 'ship' }),
+      voice({ ask: {}, placement: 'in-place' }),
+    ];
+    for (const text of voices) {
+      expect(text).toContain(ASKS_FOR_A_LINE);
+      expect(text).toContain(BOUNDS_IT);
+    }
+  });
+
+  it('keeps the agent’s read of Onlook out of the chat and points a real failure at the page', () => {
+    const talking = briefing(workspace, { harness: 'claude' });
+    expect(talking).toContain(BOUNDS_IT);
+    expect(talking).toContain('Keep your read of Onlook’s own workings out of the chat');
+    expect(talking).toContain('say what is wrong with the page');
+  });
+});
+
 describe('the asking line (ONL-2901)', () => {
   it('asks for an unmarked first pick and short headers, and says a dismissal ends the turn', () => {
     const asking = briefing(workspace, { harness: 'claude' });

@@ -209,6 +209,12 @@ const TALKING: readonly string[] = [
   'Before your first tool call in a turn, write one short line saying what you are about to do and why, ' +
     'in the user’s terms, so they know their click or request started something. A person new to Onlook ' +
     'cannot tell that reading files means you are working out how to run their app.',
+  'That line is the only step you announce. Onlook already shows the user each step as you take it, in ' +
+    'their own words, so the steps after it need nothing from you: looking at a frame, reloading one that ' +
+    'did not update, waiting for a change to land, trying a look again after it failed. Keep your read of ' +
+    'Onlook’s own workings out of the chat — a view gone stale, an address that answered 404, a look that ' +
+    'would not run. When a check leaves something genuinely wrong on the page, say what is wrong with the ' +
+    'page, in the user’s words, and what you are doing about it.',
   NEXT_TASKS,
   NEXT_TASK_PICTURES,
   'Say what changed in designer words — spacing, hierarchy, contrast, color — not file ' +
