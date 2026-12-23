@@ -1,6 +1,6 @@
 import type { CanvasPanSummary, PanKind } from '@studio/events';
 import { describe, expect, it } from 'bun:test';
-import { longFrame } from './loaf.js';
+import { longFrame, overlapping, totals, type LongFrame } from './loaf.js';
 import { createPanWindow, framesVisible, panKindOf, type GestureStart } from './pan.js';
 
 const CONTEXT = { replayRecording: false, windowMs: 5000, instrumentMs: 1, bestFrameMs: Number.POSITIVE_INFINITY };
@@ -10,12 +10,14 @@ type Op =
   | { do: 'begin'; start: GestureStart; at: number }
   | { do: 'move'; at: number }
   | { do: 'frame'; at: number }
+  | { do: 'loaf'; frame: LongFrame }
   | { do: 'end' };
 
 interface Driven {
   begin(start: GestureStart, at: number): unknown;
   move(at: number): unknown;
   frame(at: number): void;
+  noteLongFrame(frame: LongFrame): void;
   end(): void;
 }
 
@@ -24,6 +26,7 @@ function drive(target: Driven, ops: readonly Op[]): void {
     if (op.do === 'begin') target.begin(op.start, op.at);
     else if (op.do === 'move') target.move(op.at);
     else if (op.do === 'frame') target.frame(op.at);
+    else if (op.do === 'loaf') target.noteLongFrame(op.frame);
     else target.end();
   }
 }
@@ -32,6 +35,7 @@ function drive(target: Driven, ops: readonly Op[]): void {
 function retaining(): Driven & { summarize(context: typeof CONTEXT): CanvasPanSummary } {
   interface Held extends GestureStart { start: number; end: number; frameTimes: number[] }
   const gestures: Held[] = [];
+  const longFrames = new Set<LongFrame>();
   const all: number[] = [];
   const pan: number[] = [];
   const zoom: number[] = [];
@@ -69,8 +73,13 @@ function retaining(): Driven & { summarize(context: typeof CONTEXT): CanvasPanSu
       if (open.kind !== 'drag' && moment - open.end > 1_000) close();
       else open.frameTimes.push(moment);
     },
+    noteLongFrame(frame) {
+      const spans = open === undefined ? gestures : [...gestures, { ...open, end: Infinity }];
+      if (spans.some((gesture) => overlapping([frame], gesture.start, gesture.end).length > 0)) longFrames.add(frame);
+    },
     end: close,
     summarize(context) {
+      const loafs = totals([...longFrames]);
       const gestureMs = gestures.reduce((total, gesture) => total + (gesture.end - gesture.start), 0);
       const frames = gestures.reduce((total, gesture) => total + gesture.frameTimes.length, 0);
       const own = all.length >= 10 ? at(all, 0.1) : Number.POSITIVE_INFINITY;
@@ -107,9 +116,9 @@ function retaining(): Driven & { summarize(context: typeof CONTEXT): CanvasPanSu
         zoom_p95_interval_ms: Math.round(at(zoom, 0.95)),
         zoom_p99_interval_ms: Math.round(at(zoom, 0.99)),
         max_interval_ms: Math.round(largest(all)),
-        loaf_count: 0,
-        loaf_blocking_ms: 0,
-        style_layout_ms: 0,
+        loaf_count: loafs.count,
+        loaf_blocking_ms: Math.round(loafs.blockingMs),
+        style_layout_ms: Math.round(loafs.styleLayoutMs),
         frames_on_page: largest(gestures.map((gesture) => gesture.framesOnPage)),
         frames_visible_max: largest(gestures.map((gesture) => gesture.framesVisible)),
         frames_visible_mean:
@@ -153,6 +162,18 @@ function gestureStream(random: () => number, jitter: boolean): Op[] {
     if (jitter) at += random() / 64;
     if (random() < 0.78) ops.push({ do: 'move', at });
     ops.push({ do: 'frame', at });
+    if (random() < 0.08) {
+      const duration = 60 + Math.floor(random() * 80);
+      ops.push({
+        do: 'loaf',
+        frame: longFrame({
+          startTime: at - Math.floor(random() * 80),
+          duration,
+          blockingDuration: Math.floor(random() * 50),
+          styleAndLayoutStart: at,
+        }),
+      });
+    }
     if (random() < 0.05) {
       if (random() < 0.4) ops.push({ do: 'end' });
       ops.push({ do: 'begin', start: startOf(KINDS[Math.floor(random() * KINDS.length)]!), at });
@@ -333,16 +354,33 @@ describe('the pan window', () => {
     expect(window.summarize(CONTEXT)).toMatchObject({ loaf_count: 1, loaf_blocking_ms: 30 });
   });
 
+  it('charges a long frame only to a gesture whose span the window still keeps', () => {
+    const window = createPanWindow();
+    for (let gesture = 0; gesture <= 300; gesture += 1) {
+      window.begin(START, gesture * 1_000);
+      window.move(gesture * 1_000 + 10);
+      window.end();
+    }
+    window.noteLongFrame(longFrame({ startTime: 2, duration: 5, blockingDuration: 3 }));
+    window.noteLongFrame(longFrame({ startTime: 300_002, duration: 5, blockingDuration: 7 }));
+    expect(window.summarize(CONTEXT)).toMatchObject({ gestures: 301, loaf_count: 1, loaf_blocking_ms: 7 });
+  });
+
   it('reports what a window that kept every frame time reported', () => {
     const random = seeded(17);
+    let charged = 0;
     for (let stream = 0; stream < 200; stream += 1) {
       const ops = gestureStream(random, false);
       const window = createPanWindow();
       const reference = retaining();
       drive(window, ops);
       drive(reference, ops);
-      expect(window.summarize(CONTEXT)).toEqual(reference.summarize(CONTEXT));
+      const summary = window.summarize(CONTEXT);
+      expect(summary).toEqual(reference.summarize(CONTEXT));
+      charged += summary.loaf_count;
     }
+    /** The long-frame fields agree trivially at zero, so the streams have to reach them (ONL-3773). */
+    expect(charged).toBeGreaterThan(0);
   });
 
   it('holds every field but the two the tenth percentile feeds when frame times fall off its grid', () => {
