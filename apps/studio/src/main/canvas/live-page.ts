@@ -2,8 +2,8 @@ import { performance } from 'node:perf_hooks';
 import type { FrameFacts } from '@studio/events';
 import type { FrameMirrorReader, FrameMirrorWatcher } from './mirror.js';
 
-/** A reopened tab reports its Frames well after the document is back — a cold renderer, its webview and the page all have to arrive — so a tool called in that moment waits instead of refusing (ONL-3503). */
-const LIVE_PAGE_WAIT_MS = 20_000;
+/** A reopening tab reports its Frames a moment after the document is back, so a tool called in that moment waits instead of refusing (ONL-3503). */
+const LIVE_PAGE_WAIT_MS = 10_000;
 
 /** The facts once the mirror holds a page the guest tools can address, or the latest facts when the wait ends without one. */
 export type LivePageWait = () => Promise<FrameFacts | undefined>;
