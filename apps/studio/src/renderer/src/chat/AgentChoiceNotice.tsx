@@ -10,7 +10,7 @@ import { otherAgentsPrompt, usePromptRow } from '../agent/agentAppRows.js';
 import { listAgentApps, primeAgentApps, useAgentAppsStore } from '../agent/agentApps.js';
 import { openSettings } from '../settings/settingsDialogStore.js';
 
-interface AgentChoiceNoticeProps {
+export interface AgentChoiceNoticeProps {
   startHold: StartHold;
   isCopied: boolean;
   isCopyPending: boolean;
@@ -39,7 +39,7 @@ function Connected({ name }: { name: string }): React.JSX.Element {
 }
 
 /** The two ways to work with an agent while this Project's start is held: chat here on a plan, or an agent app on this computer (ONL-3732). */
-function AgentChoiceNotice({ startHold, isCopied, isCopyPending, onSetUpChat, onConnectApp, onCopyPrompt }: AgentChoiceNoticeProps): React.JSX.Element {
+export function AgentChoiceNotice({ startHold, isCopied, isCopyPending, onSetUpChat, onConnectApp, onCopyPrompt }: AgentChoiceNoticeProps): React.JSX.Element {
   const title = t('chat.agentChoice.title');
   const setUp = t('settings.setUp');
   const chat: Row = { id: 'chat', name: t('chat.agentChoice.chat.name'), line: t('chat.agentChoice.chat.line'), button: setUp, buttonName: setUp, onPress: onSetUpChat };

@@ -59,22 +59,25 @@ function ElementChip({
   );
 }
 
-export function ElementChips({
-  selections,
-  onRemove,
-}: {
+interface ElementChipsProps {
   selections: ElementSelection[];
   onRemove: (id: string) => void;
-}): React.JSX.Element {
+}
+
+export function ElementChips({ selections, onRemove }: ElementChipsProps): React.JSX.Element {
   // Read here, not taken as a prop: the composer's attachment strip that renders the anchor's chip is outside the bubble's subtree (ONL-2455).
   const anchorId = useCanvasStore((state) => state.inlineChat?.anchorId ?? null);
+  return <ElementChipsView selections={selections} lockedId={anchorId} onRemove={onRemove} />;
+}
+
+export function ElementChipsView({ selections, lockedId, onRemove }: ElementChipsProps & { lockedId: string | null }): React.JSX.Element {
   return (
     <>
       {selections.map((selection) => (
         <ElementChip
           key={selection.evidence.id}
           selection={selection}
-          isLocked={selection.evidence.id === anchorId}
+          isLocked={selection.evidence.id === lockedId}
           onRemove={onRemove}
         />
       ))}
