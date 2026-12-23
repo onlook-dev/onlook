@@ -12,6 +12,7 @@ import {
 import { diagnosticsGateOpen } from '../diagnostics/gate.js';
 import { log } from '../log/index.js';
 
+/** A short diagnostic window's own calibration; `loop.ts` samples the field at 250 ms, so the two instruments' figures are not comparable (ONL-3796). */
 const LOOP_RESOLUTION_MS = 10;
 const MEMORY_SAMPLE_MS = 250;
 const NS_PER_MS = 1e6;

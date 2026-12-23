@@ -1,6 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import { LOOP_READING_FIELDS, emptyLoopReading, type LoopReading } from '@studio/events';
 
+/** The field's coarse period; `probe.ts` samples a short diagnostic window at 10 ms, so the two instruments' figures are not comparable (ONL-3796). */
 export const LOOP_SAMPLE_MS = 250;
 export const LOOP_CEILING_MS = 30_000;
 export const LOOP_OVER_MS = 100;
