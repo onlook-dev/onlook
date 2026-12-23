@@ -344,6 +344,7 @@ describe('resource sampling lifecycle', () => {
     Object.assign(electron.app, { on: events.on.bind(events), removeListener: events.removeListener.bind(events) });
     const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
     let now = 0;
+    const realNow = performance.now();
     const clock = spyOn(performance, 'now').mockImplementation(() => now);
     const onScreen = { focused: false, visible: false, minimized: false };
     const window = Object.assign(new EventEmitter(), {
@@ -397,7 +398,11 @@ describe('resource sampling lifecycle', () => {
       });
     } finally {
       stop();
+      /** Leave the process-wide clocks opened at a real instant: a phase left open in this test's future would read every later elapsed time as negative (ONL-3793). */
+      now = realNow;
       window.emit('closed');
+      agentActivity.note(true, realNow);
+      agentActivity.note(false, realNow);
       timeout.mockRestore(); interval.mockRestore(); clear.mockRestore(); clock.mockRestore(); display.mockRestore();
       if (originalOn) Object.defineProperty(electron.app, 'on', originalOn);
       else Reflect.deleteProperty(electron.app, 'on');

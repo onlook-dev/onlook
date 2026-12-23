@@ -171,7 +171,7 @@ export type AppResourcesReading = ResourceClassReading & {
   ram_gb_bucket: RamBucket;
   window_ms: number;
   instrument_ms: number;
-  /** Time before Onlook's first window was shown belongs to none of the three (ONL-3793). */
+  /** Time before Onlook's first window was shown belongs to none of the three presence figures (ONL-3793). */
   hidden_ms: number;
   unfocused_ms: number;
   focused_ms: number;
