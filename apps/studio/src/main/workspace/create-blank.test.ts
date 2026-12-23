@@ -771,12 +771,22 @@ describe("a blank Project made from an outside agent's first page", () => {
     expect(recorder.captured.map(({ properties }) => properties['entry_point'])).toEqual(['outside-agent', 'outside-agent']);
   });
 
-  it('draws a name when the one given is not a plain folder name', async () => {
-    useOwnWorkspaceRoot('outside-agent-bad-name');
-    for (const workspaceName of ['', '../escape', 'source', 'Pocket Synth', 'con', 'nul', 'com1', 'lpt9']) {
-      const result = await createBlankProject({ entryPoint: 'outside-agent', workspaceName }, makeRecorder().deps);
-      if (!result.ok) throw new Error(`creation failed: ${JSON.stringify(result)}`);
-      expect(result.workspace.workspaceName).toMatch(/^[a-z]+-[a-z]+$/);
-    }
+  // A case each: every name scaffolds and commits a repository, and eight of them in one test spent most of bun's 5s per-test budget (ONL-3591).
+  it.each([
+    ['empty', ''],
+    ['a parent traversal', '../escape'],
+    ["the bucket's own source directory", 'source'],
+    ['spaced and capitalised', 'Pocket Synth'],
+    ['the device name con', 'con'],
+    ['the device name nul', 'nul'],
+    ['the device name com1', 'com1'],
+    ['the device name lpt9', 'lpt9'],
+  ])('draws a name when the one given is %s', async (reason, workspaceName) => {
+    useOwnWorkspaceRoot(`outside-agent-name-${reason.replace(/\W+/g, '-')}`);
+
+    const result = await createBlankProject({ entryPoint: 'outside-agent', workspaceName }, makeRecorder().deps);
+
+    if (!result.ok) throw new Error(`creation failed: ${JSON.stringify(result)}`);
+    expect(result.workspace.workspaceName).toMatch(/^[a-z]+-[a-z]+$/);
   });
 });
