@@ -1,6 +1,6 @@
 import { TAB_SHORTCUTS } from '@studio/events';
 
-import { comboText, type ComboStyle } from './combo.js';
+import { comboCapsOf, comboText, type ComboStyle } from './combo.js';
 import { SHORTCUTS, type ShortcutId } from './registry.js';
 
 /* macOS menu order: ⌃⌥⇧⌘. Windows has its own, which `comboText` owns. */
@@ -14,7 +14,7 @@ export function keysGlyph(keys: string, style: ComboStyle): string {
     ...parts.slice(0, -1).sort((a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b)),
     ...parts.slice(-1),
   ];
-  return comboText(ordered.join('+'), 'mac');
+  return comboCapsOf(ordered, 'mac').join('');
 }
 
 export const shortcutGlyph = (id: ShortcutId, style: ComboStyle): string => keysGlyph(SHORTCUTS[id].keys, style);

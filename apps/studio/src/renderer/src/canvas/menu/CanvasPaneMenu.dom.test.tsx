@@ -6,6 +6,7 @@ import type { CanvasDoc, WindowControlsEdge } from '@studio/events';
 
 import { seedFlags } from '../../flags/store.js';
 import { installBridge } from '../../testing/bridge.js';
+import { macGlyphsIn } from '../../testing/keyGlyphs.js';
 import { useCanvasStore } from '../store.js';
 import { CanvasPaneMenu } from './CanvasPaneMenu.js';
 
@@ -55,7 +56,7 @@ it('draws the Mac glyphs where the window buttons lead (ONL-3187)', async () => 
 
 it('names its keys instead of drawing Mac glyphs where the window buttons trail (ONL-3187)', async () => {
   const hints = await hintsWith('trailing');
-  expect([...hints].filter((character) => '⌘⇧⌥⌃⌫'.includes(character))).toEqual([]);
+  expect(macGlyphsIn(hints)).toEqual([]);
   expect(hints).toContain('Ctrl+V');
   expect(hints).toContain('Shift+S');
 });

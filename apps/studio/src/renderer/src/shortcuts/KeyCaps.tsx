@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 
-import { comboCaps } from './combo.js';
+import { comboCaps, type ComboStyle } from './combo.js';
 import { keyStyle } from './keyStyle.js';
 
 const ROW: CSSProperties = {
@@ -10,7 +10,7 @@ const ROW: CSSProperties = {
   flexShrink: 0,
 };
 
-/* `Kbd`'s own token names, so a surface that re-points them for its ground styles these caps too. */
+/* `Kbd`'s own token names, so a surface that re-points them restyles these caps too. */
 const CAP: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -29,7 +29,8 @@ const CAP: CSSProperties = {
 };
 
 /* A glyph cap announces as nothing, so the accessible name spells the keys instead. */
-const SPOKEN: Record<string, string> = { ctrl: 'Control', shift: 'Shift', alt: 'Alt', backspace: 'Backspace', plus: 'Plus' };
+const SPOKEN: Record<string, string> = { ctrl: 'Control', shift: 'Shift', alt: 'Alt', backspace: 'Backspace', tab: 'Tab', plus: 'Plus' };
+const MOD_SPOKEN: Record<ComboStyle, string> = { mac: 'Command', windows: 'Control' };
 
 /**
  * One combo in `Kbd` notation, drawn as this platform's key caps. Astryx's `Kbd` spells `mod`
@@ -40,7 +41,7 @@ export function KeyCaps({ keys }: { keys: string }): React.JSX.Element {
   const caps = comboCaps(keys, style);
   const spoken = keys
     .split('+')
-    .map((key) => (key === 'mod' ? (style === 'mac' ? 'Command' : 'Control') : (SPOKEN[key] ?? key.toUpperCase())))
+    .map((key) => (key === 'mod' ? MOD_SPOKEN[style] : (SPOKEN[key] ?? key.toUpperCase())))
     .join(' + ');
   return (
     <span role="img" aria-label={spoken} style={ROW}>

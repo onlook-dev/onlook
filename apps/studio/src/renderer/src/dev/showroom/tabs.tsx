@@ -299,6 +299,17 @@ const CATEGORIES: Category[] = [
         render: () => <Forced width={STAGE} tabs={FOUR} hoveredTabId="t3" />,
       },
       {
+        id: 'tabs-gallery-chord-mac',
+        title: 'the jump legends while ⌘ is held',
+        render: () => <Forced width={STAGE} tabs={FOUR} isChordHintHeld />,
+      },
+      {
+        id: 'tabs-gallery-chord-windows',
+        title: 'the jump legends while Ctrl is held, on Windows',
+        note: 'the cap names the modifier and grows to hold it (ONL-3187)',
+        render: () => <Forced width={STAGE} tabs={FOUR} isChordHintHeld windowControls="trailing" />,
+      },
+      {
         id: 'tabs-gallery-rename',
         title: 'renaming',
         note: 'double-click · Enter commits · Escape and blur cancel',

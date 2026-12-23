@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { HotkeyList } from './HotkeyList.js';
 import { HOTKEYS, shownHotkeys } from './hotkeys.js';
 import { TIPS_RULES } from './styles.js';
+import { macGlyphsIn } from '../testing/keyGlyphs.js';
 
 it('keeps shortcut columns inside an unconstrained wrapper instead of the height-constrained scroller', () => {
   const markup = renderToStaticMarkup(<HotkeyList groups={shownHotkeys(HOTKEYS, { codeEnabled: true })} query="" style="mac" />);
@@ -30,7 +31,7 @@ it('draws the Mac glyphs, and names every key where the keys are named (ONL-3187
   expect(mac).toContain('<kbd class="tips-kbd">⌥</kbd>');
 
   const windows = renderToStaticMarkup(<HotkeyList groups={groups} query="" style="windows" />);
-  expect([...windows].filter((character) => '⌘⇧⌥⌃⌫'.includes(character))).toEqual([]);
+  expect(macGlyphsIn(windows)).toEqual([]);
   expect(windows).toContain('<kbd class="tips-kbd">Ctrl</kbd><kbd class="tips-kbd">Shift</kbd><kbd class="tips-kbd">K</kbd>');
   expect(windows).toContain('<kbd class="tips-kbd">Alt</kbd>');
 });

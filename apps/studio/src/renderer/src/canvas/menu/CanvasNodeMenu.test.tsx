@@ -6,6 +6,7 @@ import * as toastUi from '@astryxdesign/core/Toast';
 import type { CanvasDoc, OnlookState, ShareCopyAnswer, WindowControlsEdge } from '@studio/events';
 import { seedCapabilities } from '../../capabilities.js';
 import { installBridge } from '../../testing/bridge.js';
+import { macGlyphsIn } from '../../testing/keyGlyphs.js';
 
 import { useExportPanel } from '../sample/exportPanelState.js';
 import { forgetShareHandoff, peekShareHandoff } from '../sample/shareHandoff.js';
@@ -198,7 +199,7 @@ it('draws the Mac glyphs where the window buttons lead (ONL-3187)', async () => 
 
 it('names its keys instead of drawing Mac glyphs where the window buttons trail (ONL-3187)', async () => {
   const hints = await hintsWith('trailing');
-  expect([...hints].filter((character) => '⌘⇧⌥⌃⌫'.includes(character))).toEqual([]);
+  expect(macGlyphsIn(hints)).toEqual([]);
   expect(hints).toContain('Ctrl+D');
   expect(hints).toContain('Backspace');
 });

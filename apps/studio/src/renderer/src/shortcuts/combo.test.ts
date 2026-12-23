@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 import { TAB_SHORTCUTS } from '@studio/events';
 
+import { DELETE_KEYS, PASTE_KEYS } from '../canvas/shortcutKeys.js';
+import { macGlyphsIn } from '../testing/keyGlyphs.js';
 import { HOTKEYS } from '../tips/hotkeys.js';
-import { comboCaps, comboText, DELETE_KEYS, PASTE_KEYS } from './combo.js';
+import { comboCaps, comboText } from './combo.js';
 import { keyStyleFor } from './keyStyle.js';
 import { SHORTCUTS } from './registry.js';
 
@@ -53,9 +55,6 @@ describe('which style a platform draws', () => {
   });
 });
 
-/* The glyphs ONL-3187 bans off the Mac, written out rather than read from the formatter they test. */
-const MAC_GLYPHS = new Set(['⌘', '⇧', '⌥', '⌃', '⌫']);
-
 const DRAWN_KEYS: readonly string[] = [
   ...Object.values(SHORTCUTS).map((entry) => entry.keys),
   ...TAB_SHORTCUTS.map((shortcut) => shortcut.keys),
@@ -72,7 +71,7 @@ describe('every chord the app draws', () => {
   for (const keys of new Set(DRAWN_KEYS)) {
     it(`spells ${keys} on Windows with no Mac glyph`, () => {
       const drawn = [...comboCaps(keys, 'windows'), comboText(keys, 'windows')].join('');
-      expect([...drawn].filter((character) => MAC_GLYPHS.has(character))).toEqual([]);
+      expect(macGlyphsIn(drawn)).toEqual([]);
     });
   }
 });

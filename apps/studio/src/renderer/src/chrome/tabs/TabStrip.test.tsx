@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MAX_PROJECT_TABS, type TabPreview } from '@studio/events';
 
 import { forgetClosedCards, previewTab, TabStrip, type TabStripProps } from './TabStrip.js';
+import { macGlyphsIn } from '../../testing/keyGlyphs.js';
 
 const noop = (): void => {};
 
@@ -147,7 +148,7 @@ describe('how the strip names the keys (ONL-3187)', () => {
   it('spells the modifier where the window buttons trail', () => {
     const markup = chord({ windowControls: 'trailing' });
     expect(markup).toContain('>Ctrl+1<');
-    expect([...markup].filter((character) => '⌘⇧⌥⌃⌫'.includes(character))).toEqual([]);
+    expect(macGlyphsIn(markup)).toEqual([]);
   });
 
   it('gives the wider cap the width its own legend needs', () => {

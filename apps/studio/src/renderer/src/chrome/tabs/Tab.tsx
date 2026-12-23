@@ -67,7 +67,6 @@ export interface TabProps {
   isEditing: boolean;
   /** Positional, so the tenth tab and beyond carry none (ONL-2364). Absent when the modifier is not down. */
   chord?: number;
-  /** How its chord cap names the modifier. */
   keyStyle: ComboStyle;
   dragOffset?: number;
   isDragging?: boolean;

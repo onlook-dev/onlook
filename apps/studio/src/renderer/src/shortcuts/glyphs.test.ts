@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { TAB_SHORTCUTS } from '@studio/events';
 
-import { DELETE_KEYS, PASTE_KEYS } from './combo.js';
+import { DELETE_KEYS, PASTE_KEYS } from '../canvas/shortcutKeys.js';
 import { keysGlyph, shortcutGlyph, tabShortcutGlyph } from './glyphs.js';
 import { SHORTCUTS, type ShortcutId } from './registry.js';
 
@@ -70,6 +70,12 @@ describe('what the Mac draws', () => {
   it('draws the tab chords the new-tab menu shows', () => {
     expect(tabShortcutGlyph('tabs.new', 'mac')).toBe('⌘T');
     expect(tabShortcutGlyph('tabs.reopen', 'mac')).toBe('⇧⌘T');
+  });
+
+  /* No surface draws it, so the pin is what stops the key sliding back to the raw notation word. */
+  it('draws a chord whose own key is a named one, not only its modifiers', () => {
+    expect(tabShortcutGlyph('tabs.cycle', 'mac')).toBe('⌃⇥');
+    expect(tabShortcutGlyph('tabs.cycle', 'windows')).toBe('Ctrl+Tab');
   });
 });
 

@@ -8,6 +8,7 @@ import type { FrameNodeData } from '../model.js';
 import type { WindowControlsEdge } from '@studio/events';
 import { seedFlags } from '../../flags/store.js';
 import { installBridge } from '../../testing/bridge.js';
+import { macGlyphsIn } from '../../testing/keyGlyphs.js';
 
 const URL = 'http://localhost:3000/';
 let root: Root | undefined;
@@ -249,7 +250,7 @@ it('draws the Mac glyphs where the window buttons lead (ONL-3187)', async () => 
 
 it('names its keys instead of drawing Mac glyphs where the window buttons trail (ONL-3187)', async () => {
   const legends = await legendsWith('trailing');
-  expect([...legends].filter((character) => '⌘⇧⌥⌃⌫'.includes(character))).toEqual([]);
+  expect(macGlyphsIn(legends)).toEqual([]);
   expect(legends).toContain('Ctrl+D');
   expect(legends).toContain('Backspace');
 });

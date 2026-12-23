@@ -10,6 +10,7 @@ it('renders concurrent Code-on and Code-off dialogs independently', () => {
       isOpen
       isInline
       codeEnabled={codeEnabled}
+      keyStyle="mac"
       view="hotkeys"
       tab="featured"
       query=""
@@ -28,7 +29,7 @@ it('renders concurrent Code-on and Code-off dialogs independently', () => {
 
 it('offers no prompts in a Project shown in place (ONL-3462)', () => {
   const markup = (hasPrompts: boolean): string => renderToStaticMarkup(
-    <TipsDialogView isOpen isInline codeEnabled={false} view="hotkeys" hasPrompts={hasPrompts} tab="featured" query="" detail={null}
+    <TipsDialogView isOpen isInline codeEnabled={false} keyStyle="mac" view="hotkeys" hasPrompts={hasPrompts} tab="featured" query="" detail={null}
       onClose={() => {}} onView={() => {}} onTab={() => {}} onQuery={() => {}} onDetail={() => {}} onChoose={() => {}} />,
   );
   const prompts = `>${en['tips.nav.prompts']}</button>`;
