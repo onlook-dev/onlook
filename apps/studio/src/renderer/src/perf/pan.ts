@@ -1,6 +1,6 @@
 import type { CanvasPanSummary, PanKind } from '@studio/events';
 import { intervals, mergeIntervals, noteInterval, percentile, within, type Intervals } from './intervals.js';
-import { overlapping, type LongFrame } from './loaf.js';
+import type { LongFrame } from './loaf.js';
 
 export interface GestureStart {
   kind: PanKind;
@@ -40,7 +40,7 @@ export interface PanWindow {
 
 export interface PanOwner { readonly id: number }
 
-/** Frames later than the gesture's tail, waiting for the move that confirms them; a close discards them. */
+/** Frames later than the gesture's tail, waiting for the move that confirms them; a close discards them (ONL-3773). */
 interface Pending {
   frames: number;
   first: number;
@@ -171,7 +171,7 @@ export function createPanWindow(): PanWindow {
     },
     end: close,
     noteLongFrame(frame) {
-      const overlaps = (start: number, end: number): boolean => overlapping([frame], start, end).length > 0;
+      const overlaps = (start: number, end: number): boolean => frame.end > start && frame.start < end;
       const charged =
         (state.phase === 'active' && overlaps(state.gesture.start, Infinity)) ||
         spans.some((span) => overlaps(span.start, span.end));

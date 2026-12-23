@@ -1,6 +1,6 @@
 interface Bucket {
   count: number;
-  /** The smallest interval this bucket received, so a percentile answers with a sample the tab really saw. */
+  /** The smallest interval this bucket received, so a percentile answers with a sample the tab really saw (ONL-3773). */
   least: number;
 }
 
