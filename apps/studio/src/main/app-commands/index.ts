@@ -29,7 +29,7 @@ import { sendToRenderer } from '../tabs/broadcast.js';
 import { checkForUpdatesNow, updateState } from '../updater/index.js';
 import { flagOn } from '../flags/index.js';
 import { openTaskManager } from '../task-manager/window.js';
-import { presentation } from '@studio/i18n/update';
+import { menuRow } from '@studio/i18n/update';
 import { hostPlatform, isWindows } from '../env/platform.js';
 
 const logger = log('app-commands');
@@ -62,7 +62,8 @@ function appAppCommandDeps(): AppCommandDeps {
     checkForUpdates: () => void checkForUpdatesNow(),
     resetStudio,
     isResetOffered: isResetAvailable,
-    isCheckable: () => presentation(updateState().status).menu.enabled,
+    // The same answer the menus grey their row by, so this never refuses a row they drew as live.
+    isCheckable: () => menuRow(updateState()).isDisabled !== true,
     showAbout: () => app.showAboutPanel(),
     toggleFullScreen: () => {
       const window = frontmostStudioWindow();
@@ -99,8 +100,12 @@ export function runAppCommand(
       requestSettingsView();
       return;
     case 'check-for-updates':
-      // The application menu disables this item mid-download; a check restarted there hides the progress.
-      if (deps.isCheckable()) deps.checkForUpdates();
+      // Every menu that draws this row greys it out when the updater would not take a check, so reaching here is a row drawn from a state main has since left.
+      if (!deps.isCheckable()) {
+        logger.info('check refused: the updater would not take one now');
+        return;
+      }
+      deps.checkForUpdates();
       return;
     case 'reset-studio':
       // Re-checked here, not only where the menus are drawn: a build that never offers Reset must not run it.

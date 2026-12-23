@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { APP_COMMANDS, APP_COMMAND_ORDER, type AppCommand } from '@studio/events';
+import { APP_COMMANDS, APP_COMMAND_ORDER, IDLE_UPDATE_STATE, type AppCommand, type UpdateState } from '@studio/events';
 import { en } from '@studio/i18n/strings';
 import { logoMenuGroups } from './logoMenuItems.js';
 
@@ -13,24 +13,24 @@ function commandsIn(groups: ReturnType<typeof logoMenuGroups>): AppCommand[] {
 
 describe('what the logo menu offers', () => {
   it('draws every command the host reports, once each, but the app menu\'s own About, Full Screen and Task Manager', () => {
-    expect(commandsIn(logoMenuGroups(ALL)).sort()).toEqual(LOGO.sort());
+    expect(commandsIn(logoMenuGroups(ALL, IDLE_UPDATE_STATE)).sort()).toEqual(LOGO.sort());
   });
 
   it('leaves out Reset Studio when the host does not report it', () => {
     const without = ALL.filter((command) => command !== 'reset-studio');
-    expect(commandsIn(logoMenuGroups(without))).not.toContain('reset-studio');
-    expect(commandsIn(logoMenuGroups(without)).sort()).toEqual(LOGO.filter((command) => command !== 'reset-studio').sort());
+    expect(commandsIn(logoMenuGroups(without, IDLE_UPDATE_STATE))).not.toContain('reset-studio');
+    expect(commandsIn(logoMenuGroups(without, IDLE_UPDATE_STATE)).sort()).toEqual(LOGO.filter((command) => command !== 'reset-studio').sort());
   });
 
   it('drops a group with nothing left in it rather than drawing an empty submenu', () => {
     const studioOnly = ALL.filter((command) => APP_COMMANDS[command].group === 'studio');
-    expect(logoMenuGroups(studioOnly).map((group) => group.id)).toEqual(['studio']);
+    expect(logoMenuGroups(studioOnly, IDLE_UPDATE_STATE).map((group) => group.id)).toEqual(['studio']);
   });
 });
 
 describe('the order the logo menu draws (ONL-2563)', () => {
   it('opens on Settings and Check for Updates, and ends on Reset and Quit', () => {
-    const groups = logoMenuGroups(ALL);
+    const groups = logoMenuGroups(ALL, IDLE_UPDATE_STATE);
     expect(groups.map((group) => group.id)).toEqual(['studio', 'file', 'edit', 'view', 'exit']);
     expect(groups[0]?.items.map((item) => item.command)).toEqual([
       'settings',
@@ -40,7 +40,7 @@ describe('the order the logo menu draws (ONL-2563)', () => {
   });
 
   it('rules off the submenus and the two that end the app, and nothing between the submenus', () => {
-    const ruled = logoMenuGroups(ALL)
+    const ruled = logoMenuGroups(ALL, IDLE_UPDATE_STATE)
       .filter((group) => group.hasRuleAbove)
       .map((group) => group.id);
     expect(ruled).toEqual(['file', 'exit']);
@@ -50,11 +50,11 @@ describe('the order the logo menu draws (ONL-2563)', () => {
      descriptor's flag is not the whole answer. */
   it('draws no rule above the first group it draws, whatever the descriptor says', () => {
     const fileOnly = ALL.filter((command) => APP_COMMANDS[command].group === 'file');
-    expect(logoMenuGroups(fileOnly).map((group) => group.hasRuleAbove)).toEqual([false]);
+    expect(logoMenuGroups(fileOnly, IDLE_UPDATE_STATE).map((group) => group.hasRuleAbove)).toEqual([false]);
   });
 
   it('keeps the rule above Quit when the host does not offer Reset Studio', () => {
-    const groups = logoMenuGroups(ALL.filter((command) => command !== 'reset-studio'));
+    const groups = logoMenuGroups(ALL.filter((command) => command !== 'reset-studio'), IDLE_UPDATE_STATE);
     const exit = groups.find((group) => group.id === 'exit');
     expect(exit?.items.map((item) => item.command)).toEqual(['quit']);
     expect(exit?.hasRuleAbove).toBe(true);
@@ -63,7 +63,7 @@ describe('the order the logo menu draws (ONL-2563)', () => {
 
 describe('the accelerators the logo menu shows', () => {
   const keysFor = (command: AppCommand): string | undefined =>
-    logoMenuGroups(ALL)
+    logoMenuGroups(ALL, IDLE_UPDATE_STATE)
       .flatMap((group) => group.items)
       .find((item) => item.command === command)?.keys;
 
@@ -85,15 +85,41 @@ describe('the descriptor the menu and the application menu share', () => {
   });
 
   it('names a catalog key for every submenu it opens', () => {
-    for (const group of logoMenuGroups(ALL)) {
+    for (const group of logoMenuGroups(ALL, IDLE_UPDATE_STATE)) {
       if (group.labelKey === undefined) continue;
       expect(Object.hasOwn(en, group.labelKey)).toBe(true);
     }
   });
 });
 
+describe('the update row the logo menu draws (ONL-3185)', () => {
+  const row = (update: UpdateState) =>
+    logoMenuGroups(ALL, update).flatMap((group) => group.items).find((item) => item.command === 'check-for-updates');
+
+  it('says updates are unavailable, and offers no press, on a build that cannot update', () => {
+    expect(row({ status: 'unsupported', message: 'Source builds do not update themselves.' }))
+      .toEqual({ command: 'check-for-updates', label: 'menu.update.unavailable', percent: 0, isDisabled: true });
+  });
+
+  it('offers a check on an idle build', () => {
+    expect(row(IDLE_UPDATE_STATE)).toEqual({ command: 'check-for-updates', label: 'menu.update.check', percent: 0 });
+  });
+
+  it('names the download and its percent while one runs', () => {
+    expect(row({ status: 'downloading', percent: 42 }))
+      .toEqual({ command: 'check-for-updates', label: 'menu.update.downloadingPercent', percent: 42, isDisabled: true });
+  });
+
+  it('reads the same on both platforms; only the OS menu beside it differs', () => {
+    const unsupported: UpdateState = { status: 'unsupported', message: 'Source builds do not update themselves.' };
+    const of = (style: 'mac' | 'windows') =>
+      logoMenuGroups(ALL, unsupported, style).flatMap((group) => group.items).find((item) => item.command === 'check-for-updates');
+    expect(of('windows')).toEqual(of('mac'));
+  });
+});
+
 describe('the logo menu on Windows (ONL-3127)', () => {
-  const items = (style: 'mac' | 'windows') => logoMenuGroups(ALL, style).flatMap((group) => group.items);
+  const items = (style: 'mac' | 'windows') => logoMenuGroups(ALL, IDLE_UPDATE_STATE, style).flatMap((group) => group.items);
   const find = (style: 'mac' | 'windows', command: AppCommand) => items(style).find((item) => item.command === command);
 
   it('names quitting Exit, with no key beside it', () => {
@@ -110,7 +136,7 @@ describe('the logo menu on Windows (ONL-3127)', () => {
   });
 
   it('leaves the Mac menu as it was', () => {
-    expect(logoMenuGroups(ALL, 'mac')).toEqual(logoMenuGroups(ALL));
+    expect(logoMenuGroups(ALL, IDLE_UPDATE_STATE, 'mac')).toEqual(logoMenuGroups(ALL, IDLE_UPDATE_STATE));
     expect(find('mac', 'quit')).toEqual({ command: 'quit', label: 'menu.quit', keys: 'mod+q' });
   });
 });

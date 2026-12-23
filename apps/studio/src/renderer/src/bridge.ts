@@ -1,8 +1,13 @@
-import type { LogProcess, RendererExceptionReport, RendererLogLine, StudioBridge } from '@studio/events';
+import type { LogProcess, RendererExceptionReport, RendererLogLine, StudioBridge, StudioChromeBridge } from '@studio/events';
 
 /** The tab's bridge to main. Renderer code reaches it here, never through the global. */
 export function studio(): StudioBridge {
   return window.studio;
+}
+
+/** The chrome view's own bridge, in the one page that carries it. */
+export function studioChrome(): StudioChromeBridge {
+  return window.studioChrome;
 }
 
 export interface RendererDoor {

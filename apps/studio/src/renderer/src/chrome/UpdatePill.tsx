@@ -6,6 +6,8 @@ import { ShimmerText } from '@studio/chat-ui';
 import { GlyphLoadingCircle } from '../icons/glyphs.js';
 import { intlLocale, t } from '@studio/i18n';
 import { pillKey } from '@studio/i18n/update';
+import { studioChrome } from '../bridge.js';
+import { useUpdateState } from '../app/updateState.js';
 import { CHROME_EASE, EasedWidth, Presence } from './Presence.js';
 import './chrome.css';
 
@@ -13,25 +15,6 @@ import './chrome.css';
 const PILL_HEIGHT = 26;
 
 const PERCENT = new Intl.NumberFormat(intlLocale(), { style: 'percent', maximumFractionDigits: 0 });
-
-function useUpdateState(): UpdateState {
-  const [state, setState] = useState<UpdateState>(IDLE_UPDATE_STATE);
-  // Subscribed before the snapshot is asked for; a snapshot that lands after a push is stale.
-  const pushed = useRef(false);
-
-  useEffect(() => {
-    const unsubscribe = window.studioChrome.onUpdateState((next) => {
-      pushed.current = true;
-      setState(next);
-    });
-    void window.studioChrome.updateStatus().then((snapshot) => {
-      if (!pushed.current) setState(snapshot);
-    });
-    return unsubscribe;
-  }, []);
-
-  return state;
-}
 
 function label(state: UpdateState): string | undefined {
   const key = pillKey(state);
@@ -202,7 +185,8 @@ export function UpdatePillView({
 }
 
 export function UpdatePill({ gap }: { gap: number }): React.JSX.Element {
-  const state = useUpdateState();
+  // Idle until main answers, which draws no pill either way.
+  const state = useUpdateState(studioChrome, 'chrome') ?? IDLE_UPDATE_STATE;
   return (
     <Presence isShown={label(state) !== undefined} gap={gap}>
       <UpdatePillView

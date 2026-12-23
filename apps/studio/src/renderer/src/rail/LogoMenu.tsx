@@ -15,6 +15,7 @@ import { comboText } from '../shortcuts/combo.js';
 import { logoMenuGroups, type LogoMenuGroup, type LogoMenuItem } from './logoMenuItems.js';
 import { useRailMenu } from './useRailMenu.js';
 import { studio } from '../bridge.js';
+import { useUpdateState } from '../app/updateState.js';
 
 
 /** Main's answer, read once: whether Reset Studio exists is a fact only the host holds. */
@@ -40,8 +41,9 @@ const keyStyle = (): 'mac' | 'windows' => (studio().windowControls === 'trailing
 function Row({ item, onChosen }: { item: LogoMenuItem; onChosen: () => void }): React.JSX.Element {
   return (
     <MenuRow
-      label={t(item.label)}
+      label={t(item.label, { percent: item.percent ?? 0 })}
       isSelected={false}
+      isDisabled={item.isDisabled === true}
       {...(item.keys === undefined ? {} : { keys: comboText(item.keys, keyStyle()) })}
       testId="rail-logo-menu-item"
       value={item.command}
@@ -98,6 +100,7 @@ const OPEN = { ...MARK, background: 'var(--color-background-gray)' } as const;
 
 export function LogoMenu(): React.JSX.Element {
   const offered = useOfferedCommands();
+  const update = useUpdateState(studio, 'rail');
   const menu = useRailMenu({
     label: t('rail.logoMenu.label'),
     testId: 'rail-logo-menu',
@@ -124,7 +127,7 @@ export function LogoMenu(): React.JSX.Element {
         />
       </Tooltip>
       {menu.render(
-        logoMenuGroups(offered, keyStyle()).map((group) => (
+        logoMenuGroups(offered, update, keyStyle()).map((group) => (
           <Group key={group.id} group={group} isOpen={menu.isOpen} onChosen={menu.hide} />
         )),
       )}
