@@ -485,6 +485,7 @@ export function Canvas({
   useInspireCanvasSource();
   const flyTo = useCanvasStore((state) => state.flyTo);
   const fitRequest = useCanvasStore((state) => state.fitRequest);
+  const presentRequest = useCanvasStore((state) => state.presentRequest);
   const viewportRequest = useCanvasStore((state) => state.viewportRequest);
   const restoredViewport = useCanvasStore((state) => state.restoredViewport);
   useSpacePanHold();
@@ -498,6 +499,7 @@ export function Canvas({
   const cameraSync = {
     flyTo,
     fitRequest,
+    presentRequest,
     viewportRequest,
     getViewport,
     setCenter,

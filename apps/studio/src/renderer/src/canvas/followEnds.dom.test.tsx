@@ -48,6 +48,7 @@ function sync(flyTo: Parameters<typeof useCanvasCameraSync>[0]['flyTo']) {
     flyTo,
     cover: { start: 0, end: 0 },
     fitRequest: null,
+    presentRequest: null,
     viewportRequest: null,
     getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
     setCenter: still,
