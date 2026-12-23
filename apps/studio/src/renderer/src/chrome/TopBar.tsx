@@ -1,8 +1,9 @@
+import { Button } from '@astryxdesign/core/Button';
 import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ChromeSlots, InteractionSurface, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MAX_PROJECT_TABS, type ChromeSlots, type InteractionSurface, type TabPreview, type TabStatus, type WindowControlsEdge } from '@studio/events';
 import { GitStatusPill, type GitDropdownOption, type GitPillState } from '@studio/git-ui';
 import { workingAsFor } from '@studio/git-ui/state';
 import { pillStateOf } from '@studio/git-ui/derive';
@@ -21,12 +22,15 @@ import { drawsPill, isPressable, tooltipFor } from '../git-status/press.js';
 import { publishingState } from '../git-status/publishing.js';
 import { t } from '@studio/i18n';
 import { REGION } from '../layout.js';
+import { FailureDialogBody } from '../FailureDialogBody.js';
 import { useChromeExpansion, useHoverExpansion } from './expansion.js';
+import { useTabLimitRefusal } from './tabLimitRefusal.js';
 import { TabStrip } from './tabs/TabStrip.js';
 import type { StudioTab } from './tabs/Tab.js';
 import { UpdatePill } from './UpdatePill.js';
 import { AppMenu, APP_MENU_LOOK } from './AppMenu.js';
 import { StatusDot } from './StatusDot.js';
+import { FailureDialog } from '../overlay/Dialog.js';
 import { LAYER } from '../overlay/layers.js';
 import './chrome.css';
 
@@ -305,6 +309,35 @@ function ProjectedGitPill({
   );
 }
 
+/** The refusal the Projects Screen shows for this same limit, drawn from the band (ONL-3724). */
+export function TabLimitRefusalDialog({ isShown, onDismiss, isInline }: {
+  isShown: boolean;
+  onDismiss: () => void;
+  isInline?: boolean;
+}): React.JSX.Element {
+  const titleId = useId();
+  const descriptionId = useId();
+  return (
+    <FailureDialog
+      isOpen={isShown}
+      onDismiss={onDismiss}
+      titleId={titleId}
+      descriptionId={descriptionId}
+      {...(isInline === undefined ? {} : { isInline })}
+      data-testid="tab-limit-dialog"
+    >
+      {isShown && <FailureDialogBody
+        title={t('tabs.newAtLimitTitle')}
+        body={t('tabs.newAtLimit', { max: MAX_PROJECT_TABS })}
+        titleId={titleId}
+        descriptionId={descriptionId}
+        data-testid="tab-limit-refused"
+        actions={<Button label={t('projects.import.refused.dismiss')} variant="primary" onClick={onDismiss} data-testid="tab-limit-dismiss" />}
+      />}
+    </FailureDialog>
+  );
+}
+
 export function TopBar(props: TopBarProps): React.JSX.Element {
   return (
     <TopBarView
@@ -361,7 +394,9 @@ export function TopBarView({
     hoverRef.current.onOpenChange(open.size > 0);
   }, []);
   const blendsIntoScreen = slots.blendsIntoScreen === true;
+  const refusal = useTabLimitRefusal();
   return (
+    <>
     <Stack
       direction="horizontal"
       align="center"
@@ -409,6 +444,8 @@ export function TopBarView({
             onSelect={onSelectTab}
             onClose={onCloseTab}
             onNew={onNewTab}
+            onNewRefused={refusal.refuse}
+            isNewRefusalOpen={refusal.isOpen}
             isCreatingDraft={isCreatingDraft}
             {...(onNewDraft ? { onNewDraft } : {})}
             canNewInWorkspace={!isHome}
@@ -463,5 +500,8 @@ export function TopBarView({
         />
       )}
     </Stack>
+    {/* Outside the band: `-webkit-app-region` is inherited, and a control inside a drag region takes no press. */}
+    <TabLimitRefusalDialog isShown={refusal.isShown} onDismiss={refusal.dismiss} />
+    </>
   );
 }
