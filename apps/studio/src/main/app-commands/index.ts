@@ -29,7 +29,7 @@ import { sendToRenderer } from '../tabs/broadcast.js';
 import { checkForUpdatesNow, updateState } from '../updater/index.js';
 import { flagOn } from '../flags/index.js';
 import { openTaskManager } from '../task-manager/window.js';
-import { presentation } from '@studio/i18n/update';
+import { menuRow } from '@studio/i18n/update';
 import { hostPlatform, isWindows } from '../env/platform.js';
 
 const logger = log('app-commands');
@@ -62,7 +62,8 @@ function appAppCommandDeps(): AppCommandDeps {
     checkForUpdates: () => void checkForUpdatesNow(),
     resetStudio,
     isResetOffered: isResetAvailable,
-    isCheckable: () => presentation(updateState().status).menu.enabled,
+    // The same answer the menus grey their row by, so this never refuses a row they drew as live.
+    isCheckable: () => menuRow(updateState()).isDisabled !== true,
     showAbout: () => app.showAboutPanel(),
     toggleFullScreen: () => {
       const window = frontmostStudioWindow();

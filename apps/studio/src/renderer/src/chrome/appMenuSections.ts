@@ -30,10 +30,7 @@ const NEEDS_RAILS: ReadonlySet<HelpAction> = new Set(['shortcuts', 'tour']);
 
 function commandItem(command: AppCommand, update: UpdateState): AppMenuItem {
   // Windows draws this menu in place of the OS one, so its update row follows the state the OS menu's does (ONL-3185).
-  if (command === 'check-for-updates') {
-    const row = menuRow(update);
-    return { kind: 'command', command, label: row.key, percent: row.percent, ...(row.isDisabled ? { isDisabled: true } : {}) };
-  }
+  if (command === 'check-for-updates') return { kind: 'command', command, ...menuRow(update) };
   const entry: AppCommandEntry = APP_COMMANDS[command];
   const keys = entry.appMenu.keys;
   return {

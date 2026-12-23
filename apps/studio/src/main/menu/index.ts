@@ -60,8 +60,8 @@ function checkItem(state: UpdateState): MenuItemConstructorOptions {
   const row = menuRow(state);
   return {
     // The label follows the update state, so it is the one shared item whose words are not the descriptor's.
-    label: t(row.key, { percent: row.percent }),
-    enabled: !row.isDisabled,
+    label: t(row.label, { percent: row.percent }),
+    enabled: row.isDisabled !== true,
     click: (_item, window, event) => runFromMenu('check-for-updates', window, event),
   };
 }

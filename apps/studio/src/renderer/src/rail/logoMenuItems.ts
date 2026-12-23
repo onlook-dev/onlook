@@ -46,8 +46,7 @@ export function logoMenuGroups(available: readonly AppCommand[], update: UpdateS
       if (!offered.has(command) || entry.group !== group.id || entry.isAppMenuOnly === true) continue;
       // The update row follows the state the application menu's does; a row that ignored it read "Check for Updates…" on a build that cannot update (ONL-3185).
       if (command === 'check-for-updates') {
-        const row = menuRow(update);
-        items.push({ command, label: row.key, percent: row.percent, ...(row.isDisabled ? { isDisabled: true } : {}) });
+        items.push({ command, ...menuRow(update) });
         continue;
       }
       const isWindows = style === 'windows';

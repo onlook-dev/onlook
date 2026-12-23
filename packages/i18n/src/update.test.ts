@@ -63,20 +63,25 @@ describe('the Check item is clickable exactly where clicking helps', () => {
 describe('the update row every menu draws (ONL-3185)', () => {
   it('says updates are unavailable, and offers no press, on a build that cannot update', () => {
     expect(menuRow({ status: 'unsupported', message: 'Source builds do not update themselves.' }))
-      .toEqual({ key: 'menu.update.unavailable', percent: 0, isDisabled: true });
+      .toEqual({ label: 'menu.update.unavailable', percent: 0, isDisabled: true });
   });
 
   it('offers a check on an idle build and after a failed one', () => {
-    expect(menuRow({ status: 'idle' })).toEqual({ key: 'menu.update.check', percent: 0, isDisabled: false });
-    expect(menuRow({ status: 'error', message: 'download interrupted' })).toEqual({ key: 'menu.update.check', percent: 0, isDisabled: false });
+    expect(menuRow({ status: 'idle' })).toEqual({ label: 'menu.update.check', percent: 0 });
+    expect(menuRow({ status: 'error', message: 'download interrupted' })).toEqual({ label: 'menu.update.check', percent: 0 });
   });
 
   it('carries the percent for the one label that holds it', () => {
-    expect(menuRow({ status: 'downloading', percent: 42 })).toEqual({ key: 'menu.update.downloadingPercent', percent: 42, isDisabled: true });
+    expect(menuRow({ status: 'downloading', percent: 42 })).toEqual({ label: 'menu.update.downloadingPercent', percent: 42, isDisabled: true });
   });
 
+  /* `main/app-commands/` greys nothing on its own: it refuses a press by this
+     same answer, so the menus and the dispatch cannot disagree. */
   it('greys every state whose own words are the answer', () => {
-    const live = ALL_STATUSES.filter((status) => !menuRow(background(status)).isDisabled);
+    const live = ALL_STATUSES.filter((status) => menuRow(background(status)).isDisabled !== true);
     expect(live).toEqual(['idle', 'error']);
+    for (const status of ALL_STATUSES) {
+      expect(menuRow(background(status)).isDisabled !== true).toBe(presentation(status).menu.enabled);
+    }
   });
 });
