@@ -195,7 +195,7 @@ describe('renameProjectByAgent', () => {
     expect(deps.captured).toHaveLength(1);
   });
 
-  it('refuses an empty name and a name with nothing to slug, and an unknown directory', async () => {
+  it('refuses an empty name and a name with no letters or digits, and an unknown directory', async () => {
     const { worktree } = await project('empty');
     const deps = recorder();
 
@@ -253,6 +253,43 @@ describe('renameProjectByUser', () => {
     expect(knownProject(worktree)?.displayName).toBe('Pricing Page');
     expect(knownProject(worktree)?.displayNameSource).toBe('user');
     expect(labelRefreshes).toBe(1);
+  });
+});
+
+describe('a Project named in a language Latin letters cannot slug (ONL-3498)', () => {
+  it('takes a Japanese name and keeps the branch, which has nothing to slug', async () => {
+    const { worktree } = await project('japanese');
+    const deps = recorder();
+
+    const outcome = await renameProjectByAgent(worktree, 'カフェ', deps);
+
+    expect(outcome).toEqual({ ok: true, name: 'カフェ', branchName: 'fixture/teal-skylark' });
+    expect(knownProject(worktree)?.displayName).toBe('カフェ');
+    expect(knownProject(worktree)?.displayNameSource).toBe('agent');
+    expect(deps.moves).toEqual([]);
+    expect(deps.captured).toHaveLength(1);
+  });
+
+  it('takes a Simplified Chinese name the same way', async () => {
+    const { worktree } = await project('chinese');
+    const deps = recorder();
+
+    const outcome = await renameProjectByAgent(worktree, '咖啡馆', deps);
+
+    expect(outcome).toEqual({ ok: true, name: '咖啡馆', branchName: 'fixture/teal-skylark' });
+    expect(knownProject(worktree)?.displayName).toBe('咖啡馆');
+    expect(deps.moves).toEqual([]);
+  });
+
+  it('still moves the branch to the Latin part of a name that mixes the two', async () => {
+    const { worktree } = await project('mixed');
+    const deps = recorder();
+
+    const outcome = await renameProjectByAgent(worktree, 'カフェ Menu', deps);
+
+    expect(outcome).toEqual({ ok: true, name: 'カフェ Menu', branchName: 'fixture/menu' });
+    expect(knownProject(worktree)?.displayName).toBe('カフェ Menu');
+    expect(deps.moves).toEqual([{ worktree, target: 'fixture/menu' }]);
   });
 });
 
