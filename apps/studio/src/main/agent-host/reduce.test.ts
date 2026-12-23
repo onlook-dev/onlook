@@ -1063,8 +1063,8 @@ describe('a failed turn reports the reason the SDK declared (ONL-2463)', () => {
   });
 
   it('reports no error code of its own when the conversation simply ended (ONL-3784)', () => {
-    // The reason map must keep this with `completed`: giving it a code would raise
-    // a failure surface for an ordinary close.
+    // An ordinary close carries no code of its own, as `completed` carries none.
+    // `is_error` decides whether the turn paints red, before this map is read.
     expect(failure({ subtype: 'success', terminal_reason: 'conversation_ended' }).code).toBe('unknown');
     expect(failure({ subtype: 'success', terminal_reason: 'completed' }).code).toBe('unknown');
   });
