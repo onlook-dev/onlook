@@ -124,7 +124,7 @@ it('Add without a drop point lands beside what is already placed, never over the
     expect(useCanvasStore.getState().doc?.nodes[op.node.id]).toBeUndefined();
     expect(useCanvasStore.getState().flyTo).toBeNull();
     useCanvasStore.setState({doc: {...doc, nodes: {...doc.nodes, [op.node.id]: op.node}}});
-    expect(useCanvasStore.getState().flyTo).toMatchObject({id: op.node.id, reveal: true});
+    expect(useCanvasStore.getState().flyTo).toMatchObject({id: op.node.id, move: 'center-to-fit'});
   } finally {
     seatCanvasTransport(null);
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
@@ -154,7 +154,7 @@ it('a reveal landing after the person has picked something else moves the view a
 
     useCanvasStore.setState({doc: {...doc, nodes: {frame, [op.node.id]: op.node}}});
 
-    expect(useCanvasStore.getState().flyTo).toMatchObject({id: op.node.id, reveal: true});
+    expect(useCanvasStore.getState().flyTo).toMatchObject({id: op.node.id, move: 'center-to-fit'});
     expect(useCanvasStore.getState().selectedNodeIds).toEqual(['frame']);
   } finally {
     seatCanvasTransport(null);

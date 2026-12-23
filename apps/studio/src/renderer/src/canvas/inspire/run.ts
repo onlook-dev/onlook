@@ -179,7 +179,7 @@ function end(run: Run, reveal: boolean): void {
     for (const animation of run.animations) animation.cancel();
     run.outline.remove();
     if (current === run) current = null;
-    if (reveal) useCanvasStore.getState().flyToFrame(run.frameId, true);
+    if (reveal) useCanvasStore.getState().flyToFrame(run.frameId, 'center-to-fit');
   });
 }
 

@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import type { CanvasCamera, CanvasZoomAction } from '@studio/events';
-import { cameraRevealingNode, type CameraControls } from './camera.js';
+import type { CanvasCamera, CanvasZoomAction, Rect } from '@studio/events';
+import { cameraRevealingNode, cameraShowingNode, type CameraControls } from './camera.js';
 import type { PanelCover } from './panelCover.js';
 import type { CanvasFlowNode } from './model.js';
 import { setCanvasCenterSource, setCanvasZoomSource } from './gestures.js';
-import { useCanvasStore } from './store.js';
+import { useCanvasStore, type CanvasFlyMove } from './store.js';
 import { studio } from '../bridge.js';
 import { personMovedCamera } from './agentCursor/personCamera.js';
 
@@ -27,17 +27,15 @@ export function runCanvasZoomAction(
   else controls.fitSelection();
 }
 
-export function canvasFlyToCenter(
+/** Where the request's object is, once the array carries it: a node that has not arrived yet leaves the request standing (ONL-2488). */
+export function canvasFlyToBox(
   request: { id: string; seq: number } | null,
   nodes: readonly CanvasFlowNode[],
-): { x: number; y: number } | null {
+): Rect | null {
   if (!request) return null;
   const node = nodes.find((candidate) => candidate.id === request.id);
   if (!node) return null;
-  return {
-    x: node.position.x + (node.width ?? 0) / 2,
-    y: node.position.y + (node.height ?? 0) / 2,
-  };
+  return { x: node.position.x, y: node.position.y, width: node.width ?? 0, height: node.height ?? 0 };
 }
 
 const REVEAL_MARGIN = 0.8;
@@ -47,6 +45,40 @@ const FLY_MS = 400;
 function revealZoom(zoom: number, pane: { width: number; height: number }, width: number, height: number): number {
   if (width <= 0 || height <= 0 || pane.width <= 0 || pane.height <= 0) return zoom;
   return Math.min(zoom, (pane.width * REVEAL_MARGIN) / width, (pane.height * REVEAL_MARGIN) / height);
+}
+
+/**
+ * What one fly request comes to, against the view it arrives at. `waiting`
+ * leaves the request standing for the next array or the next pane; `spent`
+ * consumes it having found the object already on screen.
+ */
+export type CanvasFlyCommand =
+  | { phase: 'waiting' }
+  | { phase: 'spent' }
+  | { phase: 'panned'; camera: CanvasCamera }
+  | { phase: 'flown'; center: { x: number; y: number }; zoom: number };
+
+export function canvasFlyCommand(
+  move: CanvasFlyMove,
+  box: Rect,
+  view: { camera: CanvasCamera; pane: { width: number; height: number } | null; cover: PanelCover },
+): CanvasFlyCommand {
+  const { camera, pane, cover } = view;
+  if (move === 'pan' || move === 'pan-to-fit') {
+    if (pane === null) return { phase: 'waiting' };
+    const next = move === 'pan-to-fit'
+      ? cameraShowingNode(camera, box, pane, cover)
+      : cameraRevealingNode(camera, box, pane, cover);
+    if (next.x === camera.x && next.y === camera.y && next.zoom === camera.zoom) return { phase: 'spent' };
+    return { phase: 'panned', camera: next };
+  }
+  return {
+    phase: 'flown',
+    center: { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+    zoom: move === 'center-to-fit' && pane !== null
+      ? revealZoom(camera.zoom, pane, box.width, box.height)
+      : camera.zoom,
+  };
 }
 
 export function useCanvasCameraSync(options: {
@@ -109,38 +141,29 @@ export function useCanvasCameraSync(options: {
   }, [viewportRequest, setViewport]);
 
   useEffect(() => {
-    const center = canvasFlyToCenter(flyTo, nodes);
+    const box = canvasFlyToBox(flyTo, nodes);
     const fromDesigns = flyTo?.source === 'designs';
-    if (!center) {
+    if (flyTo === null || box === null) {
       if (fromDesigns) useCanvasStore.getState().noteFlownTo();
       return;
     }
     if (!fromDesigns) personMovedCamera('pan');
-    if (flyTo?.panOnly === true) {
-      const target = nodes.find((candidate) => candidate.id === flyTo.id);
-      const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
-      if (!target || !pane) {
-        if (fromDesigns) useCanvasStore.getState().noteFlownTo();
-        return;
-      }
-      const current = getViewport();
-      const next = cameraRevealingNode(current, {
-        ...target.position, width: target.width ?? 0, height: target.height ?? 0,
-      }, pane, { start: coverStart, end: coverEnd });
-      if (next.x !== current.x || next.y !== current.y) {
-        if (fromDesigns) personMovedCamera('pan');
-        void setViewport(next, { duration: 0 });
-      }
-      useCanvasStore.getState().noteFlownTo();
+    const command = canvasFlyCommand(flyTo.move, box, {
+      camera: getViewport(),
+      pane: document.querySelector('.react-flow')?.getBoundingClientRect() ?? null,
+      cover: { start: coverStart, end: coverEnd },
+    });
+    if (command.phase === 'waiting') {
+      if (fromDesigns) useCanvasStore.getState().noteFlownTo();
       return;
     }
-    const zoom = getViewport().zoom;
-    const node = flyTo?.reveal === true ? nodes.find((candidate) => candidate.id === flyTo.id) : undefined;
-    const pane = node === undefined ? null : document.querySelector('.react-flow')?.getBoundingClientRect();
-    void setCenter(center.x, center.y, {
-      zoom: node === undefined || pane == null ? zoom : revealZoom(zoom, pane, node.width ?? 0, node.height ?? 0),
-      duration: FLY_MS,
-    });
+    if (command.phase === 'panned') {
+      if (fromDesigns) personMovedCamera('pan');
+      void setViewport(command.camera, { duration: 0 });
+    }
+    if (command.phase === 'flown') {
+      void setCenter(command.center.x, command.center.y, { zoom: command.zoom, duration: FLY_MS });
+    }
     useCanvasStore.getState().noteFlownTo();
   }, [flyTo, nodes, setCenter, getViewport, setViewport, coverStart, coverEnd]);
 

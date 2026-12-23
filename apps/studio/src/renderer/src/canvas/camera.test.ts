@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { PanelsState } from '@studio/events';
 import { REGION } from '../layout.js';
-import { cameraFollowingCover, cameraRevealingNode, restingFitOptions, type Camera } from './camera.js';
+import { cameraFollowingCover, cameraRevealingNode, cameraShowingNode, restingFitOptions, type Camera } from './camera.js';
+import { ZOOM_BOUNDS } from './model.js';
 import { pageOpenCamera } from './mountFit.js';
 
 const PANELS: PanelsState = { sidebar: 260, end: 300, code: 640 };
@@ -41,6 +42,62 @@ describe('panning to a newly duplicated frame', () => {
   it('does not move a camera whose oversized frame already fills the visible pane', () => {
     const camera = { x: -1000, y: -1000, zoom: 4 };
     expect(cameraRevealingNode(camera, { x: 0, y: 0, width: 1400, height: 900 }, pane, cover)).toEqual(camera);
+  });
+});
+
+describe('showing a frame whose own size just changed (ONL-3662)', () => {
+  const pane = { width: 1280, height: 900 };
+  const cover = { start: 300, end: 300 };
+  const room = {
+    width: pane.width - cover.start - cover.end - 96,
+    height: pane.height - REGION.topBar - REGION.modeBand - REGION.canvasToolbar - 96,
+  };
+
+  it('leaves the camera alone when the new size still fits where it stands', () => {
+    const camera = { x: 0, y: 0, zoom: 1 };
+    expect(cameraShowingNode(camera, { x: 400, y: 200, width: 200, height: 300 }, pane, cover)).toEqual(camera);
+  });
+
+  it('zooms out until the whole frame fits, and no further', () => {
+    const node = { x: 400, y: 200, width: 1512, height: 982 };
+    const camera = cameraShowingNode({ x: 0, y: 0, zoom: 1 }, node, pane, cover);
+    expect(camera.zoom).toBeCloseTo(Math.min(room.width / node.width, room.height / node.height), 10);
+    expect(node.width * camera.zoom).toBeLessThanOrEqual(room.width + 1e-9);
+    expect(node.height * camera.zoom).toBeLessThanOrEqual(room.height + 1e-9);
+  });
+
+  it('keeps the frame’s own corner where it stands when that corner already clears the panels', () => {
+    const node = { x: 400, y: 200, width: 1512, height: 982 };
+    const corner = { x: cover.start + 48, y: REGION.topBar + REGION.modeBand + 48 };
+    const start = { x: corner.x - node.x, y: corner.y - node.y, zoom: 1 };
+    const camera = cameraShowingNode(start, node, pane, cover);
+    expect(camera.x + node.x * camera.zoom).toBeCloseTo(corner.x, 10);
+    expect(camera.y + node.y * camera.zoom).toBeCloseTo(corner.y, 10);
+  });
+
+  it('never zooms in, whatever room the smaller frame leaves', () => {
+    for (const zoom of [0.2, 0.5, 0.9]) {
+      expect(cameraShowingNode({ x: 0, y: 0, zoom }, { x: 0, y: 0, width: 40, height: 40 }, pane, cover).zoom)
+        .toBe(zoom);
+    }
+  });
+
+  it('leaves a camera alone when the panels leave no room to fit anything into', () => {
+    const camera = { x: 0, y: 0, zoom: 1 };
+    const covered = { start: 700, end: 700 };
+    expect(cameraShowingNode(camera, { x: 0, y: 0, width: 1512, height: 982 }, pane, covered)).toEqual(camera);
+  });
+
+  it('never asks for a zoom the canvas would refuse', () => {
+    const narrow = { width: 1280, height: 900 };
+    const covered = { start: 600, end: 580 };
+    expect(cameraShowingNode({ x: 0, y: 0, zoom: 1 }, { x: 0, y: 0, width: 1512, height: 982 }, narrow, covered).zoom)
+      .toBe(ZOOM_BOUNDS.min);
+  });
+
+  it('keeps the zoom on a zero-sized box rather than dividing by it', () => {
+    const camera = { x: 10, y: 20, zoom: 0.75 };
+    expect(cameraShowingNode(camera, { x: 0, y: 0, width: 0, height: 0 }, pane, cover).zoom).toBe(0.75);
   });
 });
 

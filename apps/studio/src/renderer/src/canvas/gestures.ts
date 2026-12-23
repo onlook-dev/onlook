@@ -380,18 +380,19 @@ export const createGestureActions: StateCreator<CanvasState, [], [], GestureActi
   },
 
   resizeFrame: (id, width, height) => {
-    const doc = get().doc;
-    const node = doc?.nodes[id];
+    const node = get().doc?.nodes[id];
     if (!node) return;
     const held = get().gesture[id];
-    dispatchCanvasOp({
-      type: 'resize',
-      id,
-      x: held?.x ?? node.x,
-      y: held?.y ?? node.y,
-      width,
-      height,
-    });
+    const settled = { x: held?.x ?? node.x, y: held?.y ?? node.y, width, height };
+    // Nothing held without an op on the wire: only its own echo releases the hold (ONL-3662).
+    if (!dispatchCanvasOp({ type: 'resize', id, ...settled })) return;
+    set((state) => ({
+      ...recomposed(
+        composable(state, { gesture: { ...state.gesture, [id]: { ...settled, isSettling: true } } }),
+        state.nodes,
+      ),
+      flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, move: 'pan-to-fit' },
+    }));
   },
 
   beginResize: (id, pointerId, textLayout) => {

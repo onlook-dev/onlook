@@ -8,7 +8,7 @@ import type { PanelsState, Rect } from '@studio/events';
 import { REGION } from '../layout.js';
 import { usePanelsStore } from '../panels/store.js';
 import { leftOverlayWidth, type LeftPanelView } from '../rail/leftPanel.js';
-import type { CanvasFlowNode } from './model.js';
+import { ZOOM_BOUNDS, type CanvasFlowNode } from './model.js';
 import { pageOpenCamera } from './mountFit.js';
 import { personCameraControls } from './agentCursor/personCamera.js';
 import { useCanvasStore } from './store.js';
@@ -75,6 +75,35 @@ export function cameraRevealingNode(
     y: camera.y + shift(camera.y + node.y * camera.zoom, node.height * camera.zoom,
       REGION.topBar + REGION.modeBand + FIT_MARGIN, pane.height - REGION.canvasToolbar - FIT_MARGIN),
   };
+}
+
+/** What the panels and the bands leave of the pane for an object to sit in. */
+function paneRoom(pane: { width: number; height: number }, cover: PanelCover): { width: number; height: number } {
+  return {
+    width: pane.width - cover.start - cover.end - FIT_MARGIN * 2,
+    height: pane.height - REGION.topBar - REGION.modeBand - REGION.canvasToolbar - FIT_MARGIN * 2,
+  };
+}
+
+/** The reveal for an object whose own size just changed: the person's zoom where the new box fits that room, lowered only as far as it has to be, and never raised (ONL-3662). */
+export function cameraShowingNode(
+  camera: Camera,
+  node: Rect,
+  pane: { width: number; height: number },
+  cover: PanelCover,
+): Camera {
+  const room = paneRoom(pane, cover);
+  // Clamped where the canvas clamps: a zoom the pane would refuse leaves the pan below measuring against one it never took.
+  const zoom = node.width > 0 && node.height > 0 && room.width > 0 && room.height > 0
+    ? Math.max(ZOOM_BOUNDS.min, Math.min(camera.zoom, room.width / node.width, room.height / node.height))
+    : camera.zoom;
+  // Anchored on the node's own corner, so the zoom alone leaves it where the person last saw it.
+  const anchored = zoom === camera.zoom ? camera : {
+    zoom,
+    x: camera.x + node.x * (camera.zoom - zoom),
+    y: camera.y + node.y * (camera.zoom - zoom),
+  };
+  return cameraRevealingNode(anchored, node, pane, cover);
 }
 
 // The full cover delta preserves the frame's left-edge clearance (ONL-2563).
