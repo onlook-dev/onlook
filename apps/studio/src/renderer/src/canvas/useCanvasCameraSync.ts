@@ -5,6 +5,7 @@ import type { PanelCover } from './panelCover.js';
 import type { CanvasFlowNode } from './model.js';
 import { setCanvasCenterSource, setCanvasZoomSource } from './gestures.js';
 import { useCanvasStore } from './store.js';
+import { hasClippedNodes } from './visibility.js';
 import { studio } from '../bridge.js';
 import { personMovedCamera } from './agentCursor/personCamera.js';
 
@@ -54,6 +55,7 @@ export function useCanvasCameraSync(options: {
   flyTo: ReturnType<typeof useCanvasStore.getState>['flyTo'];
   cover: PanelCover;
   fitRequest: { seq: number; animate?: true } | null;
+  presentRequest: { seq: number } | null;
   viewportRequest: { camera: CanvasCamera; seq: number } | null;
   getViewport: () => { x: number; y: number; zoom: number };
   setCenter: (x: number, y: number, options: { zoom: number; duration: number }) => unknown;
@@ -68,6 +70,7 @@ export function useCanvasCameraSync(options: {
     flyTo,
     cover: { start: coverStart, end: coverEnd },
     fitRequest,
+    presentRequest,
     viewportRequest,
     getViewport,
     setCenter,
@@ -100,6 +103,18 @@ export function useCanvasCameraSync(options: {
     placeOnOpen(nodes, { duration: fitRequest.animate === true ? FLY_MS : 0 });
     useCanvasStore.getState().noteFitted();
   }, [fitRequest, nodes, placeOnOpen]);
+
+  // Preview opens the whole window over the camera Design left, so an object the panels were hiding now reads as cut off at
+  // the window's edge. The resting fit is the one Zoom to Fit uses, so Design shows the same thing and leaving moves nothing (ONL-3728).
+  useEffect(() => {
+    if (presentRequest === null) return;
+    const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+    const { x, y, zoom } = getViewport();
+    if (pane !== undefined && hasClippedNodes(nodes, [x, y, zoom], pane)) {
+      placeOnOpen(nodes, { duration: FLY_MS });
+    }
+    useCanvasStore.getState().notePresented();
+  }, [presentRequest, nodes, getViewport, placeOnOpen]);
 
   // Zero duration: a page switch restores where the user was, and an animated pan there reads as the app moving on its own (ONL-2488).
   useEffect(() => {

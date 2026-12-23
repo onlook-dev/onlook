@@ -3814,6 +3814,36 @@ describe('rails in Preview (ONL-2593)', () => {
   });
 });
 
+describe('the camera judgement Preview owes (ONL-3728)', () => {
+  const seq = (): number | null => useCanvasStore.getState().presentRequest?.seq ?? null;
+
+  it('owes one per opening, never while Preview is already open', () => {
+    useCanvasStore.setState({ mode: 'design' });
+    useCanvasStore.getState().setMode('interact');
+    expect(seq()).toBe(1);
+
+    useCanvasStore.getState().setMode('interact');
+    expect(seq()).toBe(1);
+
+    useCanvasStore.getState().notePresented();
+    expect(seq()).toBeNull();
+    useCanvasStore.getState().setMode('interact');
+    expect(seq()).toBeNull();
+  });
+
+  it('drops the one it owes when Design takes the camera back, and owes a fresh one on the next opening', () => {
+    useCanvasStore.setState({ mode: 'design' });
+    useCanvasStore.getState().setMode('interact');
+    const owed = useCanvasStore.getState().presentRequest;
+    useCanvasStore.getState().setMode('design');
+    expect(seq()).toBeNull();
+
+    useCanvasStore.getState().setMode('interact');
+    expect(useCanvasStore.getState().presentRequest).not.toBeNull();
+    expect(useCanvasStore.getState().presentRequest).not.toBe(owed);
+  });
+});
+
 describe('hiddenRails (ONL-2236)', () => {
   it('toggles one rail without touching the other', () => {
     useCanvasStore.setState({ hiddenRails: { left: false, right: false } });
@@ -6782,6 +6812,16 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
       { docId: DOC_ID, pageId: 'pg_a' },
       { docId: DOC_ID, pageId: 'pg_b' },
     ]);
+  });
+
+  it('drops the camera judgement Preview owes when a page switch brings its own (ONL-3728)', async () => {
+    await connect(pagedDoc([textNode('a1', { pageId: 'pg_a', order: 0 }), textNode('b1', { pageId: 'pg_b', order: 1 })]));
+    useCanvasStore.getState().setMode('interact');
+    expect(useCanvasStore.getState().presentRequest).not.toBeNull();
+
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    expect(useCanvasStore.getState().presentRequest).toBeNull();
+    useCanvasStore.getState().setMode('design');
   });
 
   it("a page the person picks ends following an outside agent; a page following picks does not", async () => {

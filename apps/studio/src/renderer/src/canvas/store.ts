@@ -302,6 +302,8 @@ export interface CanvasState
   flyTo: { id: string; seq: number; reveal?: boolean; panOnly?: true; source?: 'designs' } | null;
   /** A fit the canvas owes: what a document opens with, placed at once, and the first object onto an empty page, flown to. A label or a picture the user placed never raises it (ONL-2486). */
   fitRequest: { seq: number; animate?: true } | null;
+  /** Preview has opened over the camera Design left and the canvas has not judged it yet: an object the panels were hiding reads as cut off once they go (ONL-3728). */
+  presentRequest: { seq: number } | null;
   /** The first document spends the opening fit. After that, only the page entered with a saved view can suppress its first-frame fit. */
   pageArrival: { phase: 'opening' } | { phase: 'entered'; restoredPageId: CanvasPageId | null };
   /** The frame "Add inspiration" is flying in: renderer-only, never saved (ONL-2960). */
@@ -352,6 +354,8 @@ export interface CanvasState
   /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
   goToNode: (id: CanvasNodeId) => boolean;
   noteFitted: () => void;
+  /** The canvas has judged the camera Preview opened with, whether or not it moved it. */
+  notePresented: () => void;
   noteFlownTo: () => void;
   beginInspiration: (frameId: CanvasNodeId) => void;
   endInspiration: (frameId: CanvasNodeId) => void;
@@ -507,6 +511,7 @@ const initialCanvasFields = () => ({
   closedSectionIds: [],
   flyTo: null,
   fitRequest: null,
+  presentRequest: null,
   pageArrival: { phase: 'opening' } as const,
   inspiration: null,
   isSpacePanning: false,
@@ -584,14 +589,20 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       mode,
       ...(mode === 'interact'
         ? {
-            ...(state.mode === 'interact' ? {} : { previewRails: { left: false, right: false } }),
+            ...(state.mode === 'interact'
+              ? {}
+              : {
+                  previewRails: { left: false, right: false },
+                  presentRequest: { seq: (state.presentRequest?.seq ?? 0) + 1 },
+                }),
             isPicking: false,
             // The gather's own transient goes with the mode that refused the pick (ONL-2482).
             gatherRefusal: null,
             tool: 'select' as const,
             ...clearFrameDrawPatch(state),
           }
-        : {}),
+        : // Design owns the camera again, so a judgement still owed is for a Preview that has ended (ONL-3728).
+          { presentRequest: null }),
     }));
   },
 
@@ -680,6 +691,8 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
         hoveredNodeId: null,
         // A pending fit would land after the `setViewport` and discard it; a page that holds nodes and no camera is the one that earns one.
         fitRequest: camera === null ? { seq: (state.fitRequest?.seq ?? 0) + 1 } : null,
+        // Superseded: the page brings its own camera, and judging the one Preview opened with would land over it (ONL-3728).
+        presentRequest: null,
         pageArrival: { phase: 'entered', restoredPageId: held === undefined ? null : pageId },
         viewportRequest:
           camera === null ? null : { camera, seq: (state.viewportRequest?.seq ?? 0) + 1 },
@@ -853,6 +866,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       captureCameraHeld: false,
       pageArrival: { phase: 'opening' },
       fitRequest: null,
+      presentRequest: null,
       inspiration: null,
     }));
   },
@@ -919,6 +933,10 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
 
   noteFitted: () => {
     set({ fitRequest: null });
+  },
+
+  notePresented: () => {
+    set({ presentRequest: null });
   },
 
   beginInspiration: (frameId) => {

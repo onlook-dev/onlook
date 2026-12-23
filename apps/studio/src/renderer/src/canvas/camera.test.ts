@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import type { PanelsState } from '@studio/events';
+import { DEFAULT_FRAME_SIZE, placeBeside, type PanelsState } from '@studio/events';
 import { REGION } from '../layout.js';
 import { cameraFollowingCover, cameraRevealingNode, restingFitOptions, type Camera } from './camera.js';
-import { pageOpenCamera } from './mountFit.js';
+import { pageOpenCamera, type PlacedBox } from './mountFit.js';
+import { hasClippedNodes } from './visibility.js';
 
 const PANELS: PanelsState = { sidebar: 260, end: 300, code: 640 };
 
@@ -121,5 +122,63 @@ describe('what the camera does when the left panel covers more or less canvas', 
     const after = cameraFollowingCover(CAMERA, 180);
     expect(after.zoom).toBe(CAMERA.zoom);
     expect(after.y).toBe(CAMERA.y);
+  });
+});
+
+describe('the camera Preview inherits from Design (ONL-3728)', () => {
+  const pane = { width: 1440, height: 864 };
+  const cover = { start: REGION.rail + PANELS.sidebar, end: PANELS.end };
+  const options = restingFitOptions({ view: 'designs', panels: PANELS });
+  const PHONE = { width: 390, height: 844 };
+
+  const desktop: PlacedBox = { x: 0, y: 0, ...DEFAULT_FRAME_SIZE };
+  const beside: PlacedBox = { ...placeBeside(desktop, PHONE, [desktop]), ...PHONE };
+  const further: PlacedBox = { ...placeBeside(desktop, PHONE, [desktop, beside]), ...PHONE };
+
+  const restingOver = (boxes: readonly PlacedBox[]): Camera =>
+    pageOpenCamera({ boxes, viewport: pane, zoom: { min: 0.05, max: options.maxZoom }, padding: options.padding })!;
+
+  const transform = (camera: Camera): readonly [number, number, number] => [camera.x, camera.y, camera.zoom];
+  const flowNodes = (boxes: readonly PlacedBox[]) =>
+    boxes.map((box) => ({ position: { x: box.x, y: box.y }, width: box.width, height: box.height }));
+
+  /** Where a box's edges land on screen under a camera. */
+  const edges = (camera: Camera, box: PlacedBox) => ({
+    left: camera.x + box.x * camera.zoom,
+    right: camera.x + (box.x + box.width) * camera.zoom,
+  });
+
+  it('is cut by the window after two reveals, having been hidden behind the left panel all along', () => {
+    const opened = restingOver([desktop]);
+    expect(edges(opened, desktop).left).toBeGreaterThanOrEqual(cover.start);
+
+    const once = cameraRevealingNode(opened, beside, pane, cover);
+    expect(edges(once, desktop).left).toBeLessThan(cover.start);
+    expect(edges(once, desktop).left).toBeGreaterThan(0);
+
+    const twice = cameraRevealingNode(once, further, pane, cover);
+    expect(edges(twice, desktop).left).toBeLessThan(0);
+    expect(hasClippedNodes(flowNodes([desktop, beside, further]), transform(twice), pane)).toBe(true);
+  });
+
+  it('shows every frame in full once the canvas places itself over the page again', () => {
+    const boxes = [desktop, beside, further];
+    const placed = restingOver(boxes);
+    expect(hasClippedNodes(flowNodes(boxes), transform(placed), pane)).toBe(false);
+    for (const box of boxes) {
+      expect(edges(placed, box).left).toBeGreaterThanOrEqual(cover.start);
+      expect(edges(placed, box).right).toBeLessThanOrEqual(pane.width - cover.end);
+    }
+  });
+
+  it('leaves a camera that already shows both frames in full alone', () => {
+    const boxes = [desktop, beside];
+    expect(hasClippedNodes(flowNodes(boxes), transform(restingOver(boxes)), pane)).toBe(false);
+  });
+
+  it('leaves a person zoomed into one frame where they are: it is larger than the window, and the rest are away', () => {
+    const close: Camera = { x: (pane.width - desktop.width) / 2, y: (pane.height - desktop.height) / 2, zoom: 1 };
+    expect(edges(close, desktop).left).toBeLessThan(0);
+    expect(hasClippedNodes(flowNodes([desktop, beside, further]), transform(close), pane)).toBe(false);
   });
 });
