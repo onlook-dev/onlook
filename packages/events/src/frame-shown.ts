@@ -29,8 +29,7 @@ export function matchServerPort<E extends ServerClaims>(entries: readonly E[], u
   return first;
 }
 
-export function frameServerCover(entries: readonly ServerClaims[], url: string): FrameServerCover | undefined {
-  const match = matchServerPort(entries, url);
+function coverOfMatch(match: PortMatch<ServerClaims> | undefined): FrameServerCover | undefined {
   if (match === undefined || match.port.measured === 'live') return undefined;
   if (match.port.measured === 'stranger') {
     return match.port.listener === 'container' ? 'container' : 'occupied';
@@ -39,20 +38,26 @@ export function frameServerCover(entries: readonly ServerClaims[], url: string):
   return match.port.everLive ? 'dead' : 'non-started';
 }
 
+export function frameServerCover(entries: readonly ServerClaims[], url: string): FrameServerCover | undefined {
+  return coverOfMatch(matchServerPort(entries, url));
+}
+
 /** A stranger's port and the user's own server are not Studio's to press (ONL-2897). */
 export function isStartableCover(cover: FrameServerCover | undefined): boolean {
   return cover === 'dead' || cover === 'non-started';
 }
 
-export function frameServerFacts(
-  entries: readonly ServerClaims[],
+/** `match` is the entry the facts were read from, so a caller needing the port itself does not scan the book again (ONL-3763). */
+export function frameServerFacts<E extends ServerClaims>(
+  entries: readonly E[],
   frame: { pointedUrl: string; pendingHome: boolean },
-): { cover: FrameServerCover | undefined; serverLive: boolean; serverStarting: boolean } {
+): { cover: FrameServerCover | undefined; serverLive: boolean; serverStarting: boolean; match?: PortMatch<E> } {
   const match = matchServerPort(entries, frame.pointedUrl);
   return {
-    cover: frame.pendingHome ? 'non-started' : frameServerCover(entries, frame.pointedUrl),
+    cover: frame.pendingHome ? 'non-started' : coverOfMatch(match),
     serverLive: match?.port.measured === 'live',
     serverStarting: match?.entry.status === 'starting',
+    ...(match === undefined ? {} : { match }),
   };
 }
 

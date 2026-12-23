@@ -9,6 +9,9 @@ const page = (shown: FrameShownUnderQuote, userStopped = false): FrameWithoutPag
 
 const cover = (cover: FrameServerCover): FrameShownUnderQuote => ({ kind: 'cover', cover });
 
+const reason = (shown: FrameShownUnderQuote, userStopped = false): string =>
+  noPageReason('frame-a', page(shown, userStopped), true) ?? '';
+
 describe('the health the agent reads', () => {
   it.each([
     [{ kind: 'page' } as const, 'live'],
@@ -24,21 +27,24 @@ describe('the health the agent reads', () => {
   });
 });
 
-describe('why a Frame has no page for a script or a screenshot', () => {
-  it('names the person’s Stop, in the words every other tool uses', () => {
-    const reason = noPageReason('frame-a', page(cover('dead'), true));
-    expect(reason).toContain(SERVER_STOPPED);
-    expect(reason).toContain(URL);
+describe('why a Frame has no page for a script, a read or a screenshot', () => {
+  it('names the frame and the address it is heading to, so the telemetry and the code mapper still classify it', () => {
+    expect(reason(cover('dead'))).toContain('frame frame-a has no live page at http://localhost:4300/.');
+  });
+
+  it('names the person’s Stop, in the words every other tool uses (ONL-3763)', () => {
+    expect(reason(cover('dead'), true)).toContain(SERVER_STOPPED);
+    expect(reason(cover('dead'), true)).not.toContain('Start it to bring the page back');
     expect(frameServerStopped(page(cover('dead'), true))).toBe(true);
   });
 
   it('names a server that has not started as the person’s Stop too, once they pressed it', () => {
-    expect(noPageReason('frame-a', page(cover('non-started'), true))).toContain(SERVER_STOPPED);
+    expect(reason(cover('non-started'), true)).toContain(SERVER_STOPPED);
   });
 
   it('never blames the person for a server they did not stop', () => {
     for (const shown of [cover('dead'), cover('non-started')]) {
-      expect(noPageReason('frame-a', page(shown))).not.toContain(SERVER_STOPPED);
+      expect(reason(shown)).not.toContain(SERVER_STOPPED);
       expect(frameServerStopped(page(shown))).toBe(false);
     }
   });
@@ -46,25 +52,25 @@ describe('why a Frame has no page for a script or a screenshot', () => {
   it('keeps a stop off a cover the person cannot press Start on', () => {
     for (const held of ['occupied', 'container', 'users-own'] as const) {
       expect(frameServerStopped(page(cover(held), true))).toBe(false);
-      expect(noPageReason('frame-a', page(cover(held), true))).not.toContain(SERVER_STOPPED);
+      expect(reason(cover(held), true)).not.toContain(SERVER_STOPPED);
     }
   });
 
   it.each([
-    [cover('non-started'), 'its server has not started yet'],
-    [cover('occupied'), 'another program holds that port'],
-    [cover('container'), 'a container holds that port'],
-    [cover('users-own'), "the person's own server there is not answering"],
-    [{ kind: 'starting' } as const, 'is starting'],
-    [{ kind: 'crashed' } as const, 'its page crashed'],
-  ])('names %o', (shown, words) => {
-    expect(noPageReason('frame-a', page(shown))).toContain(words);
+    [cover('non-started'), 'its dev server is not running'],
+    [cover('occupied'), 'another app holds this port'],
+    [cover('container'), 'a container holds this port'],
+    [cover('users-own'), 'their own server on this port is down'],
+    [{ kind: 'starting' } as const, 'The app is starting'],
+    [{ kind: 'crashed' } as const, 'this page crashed'],
+    [{ kind: 'unreachable' } as const, 'not answering'],
+    [{ kind: 'loading' } as const, 'has not painted yet'],
+  ] as [FrameShownUnderQuote, string][])('names %o', (shown, words) => {
+    expect(reason(shown)).toContain(words);
   });
 
-  it('leaves the caller’s own refusal where main can name nothing better', () => {
-    for (const shown of [{ kind: 'page' } as const, { kind: 'loading' } as const, { kind: 'load-failed' } as const, { kind: 'unreachable' } as const]) {
-      expect(noPageReason('frame-a', page(shown))).toBeUndefined();
-    }
+  it('leaves the caller’s own refusal for a Frame showing its page', () => {
+    expect(noPageReason('frame-a', page({ kind: 'page' }), true)).toBeUndefined();
   });
 });
 

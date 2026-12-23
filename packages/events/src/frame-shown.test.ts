@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { frameServerFacts, shownOverSample, shownOverFrame, type FrameShownFacts } from './frame-shown.js';
+import { frameServerFacts, shownOverSample, shownOverFrame, type FrameShownFacts, type PortMatch } from './frame-shown.js';
 import { originForPort, type ServerEntryState } from './server.js';
 
 const healthy: FrameShownFacts = { health: 'live', cover: undefined, serverLive: true, serverStarting: false, loadFailed: false, crashed: false, quote: undefined, turnRunning: false };
@@ -57,9 +57,15 @@ describe('a frame’s server facts (ONL-2960)', () => {
     everMeasuredLive: true,
   });
 
-  it('reads the server at the address the frame points to', () => {
-    expect(frameServerFacts([entry('dead')], { pointedUrl: 'http://localhost:3000/', pendingHome: false })).toEqual({ cover: 'dead', serverLive: false, serverStarting: false });
-    expect(frameServerFacts([entry('live')], { pointedUrl: 'http://localhost:3000/', pendingHome: false })).toEqual({ cover: undefined, serverLive: true, serverStarting: false });
+  const matched = (measured: 'live' | 'dead'): PortMatch<ServerEntryState> => {
+    const state = entry(measured);
+    return { entry: state, port: state.ports[0]! };
+  };
+
+  it('reads the server at the address the frame points to, and answers with the entry it read', () => {
+    const frame = { pointedUrl: 'http://localhost:3000/', pendingHome: false };
+    expect(frameServerFacts([entry('dead')], frame)).toEqual({ cover: 'dead', serverLive: false, serverStarting: false, match: matched('dead') });
+    expect(frameServerFacts([entry('live')], frame)).toEqual({ cover: undefined, serverLive: true, serverStarting: false, match: matched('live') });
   });
 
   it.each([
@@ -67,8 +73,8 @@ describe('a frame’s server facts (ONL-2960)', () => {
     ['a query longer than the Preview URL limit', `http://localhost:3000/search?q=${'query'.repeat(2048)}`],
   ])('keeps port-only server association for %s', (_case, pointedUrl) => {
     const frame = { pointedUrl, pendingHome: false };
-    expect(frameServerFacts([entry('dead')], frame)).toEqual({ cover: 'dead', serverLive: false, serverStarting: false });
-    expect(frameServerFacts([entry('live')], frame)).toEqual({ cover: undefined, serverLive: true, serverStarting: false });
+    expect(frameServerFacts([entry('dead')], frame)).toEqual({ cover: 'dead', serverLive: false, serverStarting: false, match: matched('dead') });
+    expect(frameServerFacts([entry('live')], frame)).toEqual({ cover: undefined, serverLive: true, serverStarting: false, match: matched('live') });
   });
 
   it('does not associate a file URL with a port-only server', () => {

@@ -7,7 +7,7 @@ import { initializeProjectSetup, projectSetupService, resetProjectSetupForTestin
 import { setupState } from '../project-setup/state.js';
 import { createServerEntry, recordPortMeasurement, resetServerBookCache } from '../server/book.js';
 import { noteServerStart, noteServerStop, SERVER_STOPPED } from '../server/user-stop.js';
-import { applyAgentCreateFrame, evaluateInAgentFrame, flushCanvas, frameShownOver, frameShowsPage, listAgentFrames, openCanvasForProject } from './index.js';
+import { applyAgentCreateFrame, captureAgentFrame, evaluateInAgentFrame, flushCanvas, frameShownOver, frameShowsPage, listAgentFrames, openCanvasForProject } from './index.js';
 import { noteFramesForTesting, resetFrameMirrorForTesting } from './mirror.js';
 import { canvasDocIdFor, resetCanvasRegistryCache } from './registry.js';
 
@@ -155,6 +155,11 @@ describe('the agent hears why a Frame shows no page', () => {
       const refused = await evaluateInAgentFrame(cwd, frameId, 'document.title');
       expect(refused.ok).toBe(false);
       expect(refused.ok ? '' : refused.reason).toContain(SERVER_STOPPED);
+
+      const shot = await captureAgentFrame(cwd, frameId);
+      expect(shot.ok ? '' : shot.reason).toContain(SERVER_STOPPED);
+      // The refusal carries the words, so nothing beside it says them to the agent twice.
+      expect(shot.shown).toBeUndefined();
     } finally {
       noteServerStart(cwd);
     }
@@ -169,7 +174,7 @@ describe('the agent hears why a Frame shows no page', () => {
     expect(listed).toMatchObject({ health: 'unreachable', server: 'dead' });
     expect(listed).not.toHaveProperty('serverStopped');
     const refused = await evaluateInAgentFrame(cwd, frameId, 'document.title');
-    expect(refused.ok ? '' : refused.reason).toContain('its server is not running');
+    expect(refused.ok ? '' : refused.reason).toContain('its dev server stopped. Start it to bring the page back.');
     expect(refused.ok ? '' : refused.reason).not.toContain(SERVER_STOPPED);
   });
 });

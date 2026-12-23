@@ -2,6 +2,7 @@ import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod';
 import { quoteBriefWords, quoteLiftWords } from '../../instructions/frame-quote.js';
 import { frameShownWords } from '../../instructions/frame-shown.js';
+import { SERVER_STOPPED } from '../server/user-stop.js';
 import {
   CANVAS_SECTION_DEFAULT_BOX,
   CANVAS_TEXT_SIZES,
@@ -1438,7 +1439,11 @@ export function captureFrameTool(
       if (setup !== undefined && !setup.ok) {
         return failure(`Onlook did not capture: the setup script could not run: ${setup.reason}`);
       }
-      const shown = frameShownWords(outcome.shown, inProjectChat ? CLEAR_FRAME_QUOTE_TOOL_NAME : undefined, covers);
+      const shown = frameShownWords(outcome.shown, {
+        covers,
+        ...(inProjectChat ? { clearQuoteTool: CLEAR_FRAME_QUOTE_TOOL_NAME } : {}),
+        ...(outcome.serverStopped ? { stopped: SERVER_STOPPED } : {}),
+      });
       const withShown = (text: string): string => (shown === undefined ? text : `${text} ${shown}`);
       const setupWords = setup === undefined
         ? ''

@@ -4,16 +4,15 @@ import {
   frameServerFacts,
   frameUnderQuote,
   isStartableCover,
-  matchServerPort,
   type BrowserNode,
   type FrameFacts,
   type FrameHealth,
-  type FrameServerCover,
   type FrameShownFacts,
   type FrameShownUnderQuote,
   type ServerClaims,
 } from '@studio/events';
-import { SERVER_STOPPED, serverWasStopped } from '../server/user-stop.js';
+import { frameShownWords } from '../../instructions/frame-shown.js';
+import { SERVER_STOPPED, type ServerEndpoint } from '../server/user-stop.js';
 
 /** A book entry carries the folder its server runs in, which a stop is recorded against. */
 type BookClaims = ServerClaims & { folder: string };
@@ -23,7 +22,7 @@ export interface FrameServerReading {
   /** Where the Frame is heading, which is the address its cover was judged on (ONL-2960). */
   url: string;
   /** The book entry answering for that address, so a stop is read for this Frame's own server. */
-  endpoint?: { folder: string; port: number };
+  endpoint?: ServerEndpoint;
 }
 
 export function frameServerReading(
@@ -32,11 +31,10 @@ export function frameServerReading(
   facts: FrameFacts,
 ): FrameServerReading {
   const url = facts.targetUrl ?? facts.currentUrl;
-  const { cover, serverLive, serverStarting } = frameServerFacts(entries, {
+  const { cover, serverLive, serverStarting, match } = frameServerFacts(entries, {
     pointedUrl: url,
     pendingHome: node.content.pendingHomeUrl !== undefined,
   });
-  const match = matchServerPort(entries, url);
   return {
     facts: {
       health: facts.health,
@@ -66,24 +64,15 @@ export function agentFrameHealth(shown: FrameShownUnderQuote): FrameHealth {
   return HEALTH[shown.kind];
 }
 
-const WHY: Record<FrameServerCover, string> = {
-  'non-started': 'its server has not started yet',
-  dead: 'its server is not running',
-  'users-own': "the person's own server there is not answering",
-  occupied: 'another program holds that port',
-  container: 'a container holds that port',
-};
-
 export interface FrameWithoutPage {
   shown: FrameShownUnderQuote;
   url: string;
-  /** The person pressed Stop for the server this Frame points at. */
   userStopped: boolean;
 }
 
-/** What a Frame shows, and whether the person stopped the server behind it: the one state every frame tool answers from. */
+/** What the Frame shows, and whether the person stopped the server behind it: the one state every frame tool answers from. */
 export function frameWithoutPage(
-  worktreePath: string,
+  stopped: (endpoint: ServerEndpoint) => boolean,
   entries: readonly BookClaims[],
   node: BrowserNode,
   facts: FrameFacts,
@@ -92,29 +81,20 @@ export function frameWithoutPage(
   return {
     shown: frameUnderQuote(reading.facts),
     url: reading.url,
-    userStopped: reading.endpoint !== undefined && serverWasStopped(worktreePath, [reading.endpoint]),
+    userStopped: reading.endpoint !== undefined && stopped(reading.endpoint),
   };
 }
 
-/** The person's Stop, which no frame tool asked about before: without it the refusal blamed the agent's timing (ONL-3763). */
+/** Whether the person's Stop explains this cover; without it a stopped server reads as the agent's bad timing (ONL-3763). */
 export function frameServerStopped(page: FrameWithoutPage): boolean {
   return page.userStopped && page.shown.kind === 'cover' && isStartableCover(page.shown.cover);
 }
 
-/** Why the Frame has no page for a script or a screenshot to reach, when main can name it; `undefined` leaves the caller's own refusal. */
-export function noPageReason(frameId: string, page: FrameWithoutPage): string | undefined {
-  const { shown } = page;
-  if (frameServerStopped(page)) {
-    return `frame ${frameId} has no live page: ${SERVER_STOPPED} Nothing loads at ${page.url} until they do.`;
-  }
-  switch (shown.kind) {
-    case 'cover':
-      return `frame ${frameId} has no live page: ${WHY[shown.cover]} at ${page.url}.`;
-    case 'starting':
-      return `frame ${frameId} has no live page yet: its server at ${page.url} is starting.`;
-    case 'crashed':
-      return `frame ${frameId} has no live page: its page crashed. Reload the Frame, or ask the person to.`;
-    default:
-      return undefined;
-  }
+/** Why the Frame has no page for a script, a read or a screenshot to reach; `undefined` leaves the caller's own refusal. */
+export function noPageReason(frameId: string, page: FrameWithoutPage, covers: boolean): string | undefined {
+  const words = frameShownWords(page.shown, {
+    covers,
+    ...(frameServerStopped(page) ? { stopped: SERVER_STOPPED } : {}),
+  });
+  return words === undefined ? undefined : `frame ${frameId} has no live page at ${page.url}. ${words}`;
 }
