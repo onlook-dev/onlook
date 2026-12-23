@@ -58,6 +58,12 @@ function fixture(firstRow = '<div data-role="user"></div>') {
     offsetTop: { get: () => 0 },
     clientTop: { get: () => 0 },
   });
+  // `display: none` on the rail keeps the subtree mounted and answers every geometry read with 0 (ONL-3802).
+  let collapsed = false;
+  Object.defineProperties(scroller, {
+    offsetWidth: { get: () => (collapsed ? 0 : 320) },
+    offsetHeight: { get: () => (collapsed ? 0 : 640) },
+  });
   const rows = [...inner.children] as HTMLElement[];
   const tops = [0, 200, 400];
   const reads = [0, 0, 0];
@@ -68,14 +74,15 @@ function fixture(firstRow = '<div data-role="user"></div>') {
     Object.defineProperties(anchor, {
       offsetParent: { get: () => scroller },
       offsetHeight: { get: () => 0 },
-      offsetTop: { get: () => { onRead(); reads[index]!++; return tops[index]!; } },
+      offsetTop: { get: () => { onRead(); reads[index]!++; return collapsed ? 0 : tops[index]!; } },
     });
     Object.defineProperties(row, {
       offsetParent: { get: () => scroller },
-      offsetHeight: { get: () => 32 },
+      offsetHeight: { get: () => (collapsed ? 0 : 32) },
       offsetTop: { get: () => {
         onRead();
         reads[index]!++;
+        if (collapsed) return 0;
         return row.style.position === 'sticky' ? scroller.scrollTop + 8 : tops[index]! + (parseFloat(row.style.top) || 0);
       } },
     });
@@ -92,7 +99,15 @@ function fixture(firstRow = '<div data-role="user"></div>') {
       callback(0);
     }
   };
-  return { scroller, inner, rows, tops, reads, scroll, beforeRead: (callback: () => void) => { onRead = callback; } };
+  /** Collapsing reads back a scroll offset of 0 and restores it on the way out, as a hidden box does. */
+  let held = scroller.scrollTop;
+  const showRail = (shown: boolean) => {
+    if (!shown && !collapsed) held = scroller.scrollTop;
+    collapsed = !shown;
+    scroller.scrollTop = shown ? held : 0;
+    resize([{ target: scroller, contentRect: { width: shown ? 320 : 0 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  };
+  return { scroller, inner, rows, tops, reads, scroll, showRail, beforeRead: (callback: () => void) => { onRead = callback; } };
 }
 
 it('measures every row before changing any pin style, even after earlier content resizes', () => {
@@ -129,6 +144,26 @@ it('scrolls within the current pin without releasing and remeasuring the pinned 
   scroll(440);
   expect(rows[2]!.hasAttribute('data-stuck')).toBe(true);
   expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+});
+
+it('writes no pin while the rail is collapsed, and resumes on the measurements it gets back (ONL-3802)', () => {
+  const { inner, rows, showRail } = fixture();
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+  const pinned = rows.map(row => row.getAttribute('style'));
+
+  showRail(false);
+  // Every read answers 0 while the rail is hidden, and a pass on those zeros pins the last unanswered prompt behind an opaque scrim.
+  expect(rows.map(row => row.getAttribute('style'))).toEqual(pinned);
+  expect(rows[2]!.style.getPropertyValue('--stuck')).toBe('');
+
+  // A reply arriving while the rail is hidden schedules a pass of its own, on the same unmeasurable box.
+  mutate([{ type: 'childList', target: inner }] as unknown as MutationRecord[], {} as MutationObserver);
+  for (const [frame, callback] of [...frames]) { frames.delete(frame); callback(0); }
+  expect(rows.map(row => row.getAttribute('style'))).toEqual(pinned);
+
+  showRail(true);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+  expect(rows[1]!.style.top).toBe('8px');
 });
 
 it('pins an import’s running setup row the way it pins a passed prompt (ONL-2961)', () => {
