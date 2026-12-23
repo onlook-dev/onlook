@@ -32,6 +32,20 @@ export function viewPreferences(preload: string, extra: Electron.WebPreferences 
   });
 }
 
+interface WindowFacts {
+  isFocused(): boolean;
+  isFullScreen(): boolean;
+}
+
+/**
+ * What the band draws around. A window event carries the fact it reports, because Windows emits
+ * `enter-full-screen` and `leave-full-screen` before it flips the window's own flag, so a read
+ * inside the handler answers the state being left (Electron 43, ONL-3184).
+ */
+export function chromeWindowState(window: WindowFacts, told: Partial<ChromeWindowState> = {}): ChromeWindowState {
+  return { isFocused: told.isFocused ?? window.isFocused(), isFullScreen: told.isFullScreen ?? window.isFullScreen() };
+}
+
 /** What the rest of the tab host does when the window moves; each is called after the window's own part. */
 export interface TabWindowEvents {
   /** The band has been told whether the window has focus. */
@@ -84,7 +98,7 @@ export class TabWindow {
     this.window.contentView.addChildView(this.chrome);
     loadChrome(this.chrome.webContents);
     const pushFocus = (isFocused: boolean): void => {
-      this.pushWindowState(isFocused);
+      this.pushWindowState({ isFocused });
       this.events.focusTold(isFocused);
     };
     /* The band is transparent under macOS's window buttons, which leave old pixels on a focus change. */
@@ -102,12 +116,12 @@ export class TabWindow {
       repaintBand();
     });
     /* Not `pushFocus`: focus did not change, and telling the rest of the host it did would drop the chord legends. */
-    const fullScreenChanged = (): void => {
-      this.pushWindowState(this.window.isFocused());
+    const fullScreenChanged = (isFullScreen: boolean): void => {
+      this.pushWindowState({ isFullScreen });
       repaintBand();
     };
-    this.window.on('enter-full-screen', fullScreenChanged);
-    this.window.on('leave-full-screen', fullScreenChanged);
+    this.window.on('enter-full-screen', () => fullScreenChanged(true));
+    this.window.on('leave-full-screen', () => fullScreenChanged(false));
     this.chrome.webContents.on('did-finish-load', () => pushFocus(this.window.isFocused()));
     restOnNewDocument(this.chrome.webContents, () => this.expand({ kind: 'band' }));
 
@@ -138,13 +152,14 @@ export class TabWindow {
     return this.chrome.webContents;
   }
 
-  /** What the band draws around, for the pull a newly loaded band makes. */
+  /** Read live: a band that pulls has mounted outside any window event, so the window has settled. */
   get windowState(): ChromeWindowState {
-    return { isFocused: this.window.isFocused(), isFullScreen: this.window.isFullScreen() };
+    return chromeWindowState(this.window);
   }
 
-  private pushWindowState(isFocused: boolean): void {
-    send(this.chrome.webContents, IPC_EMIT.chromeWindowStateChanged, { isFocused, isFullScreen: this.window.isFullScreen() });
+  private pushWindowState(told: Partial<ChromeWindowState>): void {
+    if (this.window.isDestroyed()) return;
+    send(this.chrome.webContents, IPC_EMIT.chromeWindowStateChanged, chromeWindowState(this.window, told));
   }
 
   isBandContents(webContentsId: number): boolean {

@@ -316,7 +316,7 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
   );
 }
 
-/** The chevron and Windows' caption buttons. The reserve is a constant: on Electron 43 a `BaseWindow`'s views get no `titlebar-area` rect. */
+/** The chevron and Windows' caption buttons. The reserve's width is a constant: on Electron 43 a `BaseWindow`'s views get no `titlebar-area` rect. */
 function WindowEnd({ appMenu, hasRule, reservesCaptionButtons }: { appMenu: ReactNode; hasRule: boolean; reservesCaptionButtons: boolean }): React.JSX.Element {
   return (
     <HStack

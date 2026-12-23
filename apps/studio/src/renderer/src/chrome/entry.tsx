@@ -54,8 +54,10 @@ function Chrome(): React.JSX.Element {
     // The pull loses to the first push: an answer still in flight would put back the state the band has already been told (ONL-3184).
     let currentWindow: Subscription<ChromeWindowState> = { phase: 'read', value: WINDOW_AT_REST };
     const tellWindow = (kind: 'read' | 'push' | 'close', next: ChromeWindowState): void => {
-      currentWindow = updateSubscription(currentWindow, kind, next);
-      if (currentWindow.phase !== 'closed') setWindowState(currentWindow.value);
+      const told = updateSubscription(currentWindow, kind, next);
+      if (told === currentWindow) return;
+      currentWindow = told;
+      if (told.phase !== 'closed') setWindowState(told.value);
     };
     const offTabs = window.studioChrome.onTabsChanged((tabs) => apply({ kind: 'tabs', tabs }));
     const offSlots = window.studioChrome.onSlots((chrome) => apply({ kind: 'slots', chrome }));

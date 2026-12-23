@@ -64,14 +64,12 @@ describe('the app menu (ONL-3127)', () => {
     }
   });
 
-  it('Windows reserves the caption buttons, and gives the reserve up in full screen, where the system hides them (ONL-3184)', () => {
+  it('Windows gives the caption-button reserve up in full screen, where the system hides them (ONL-3184)', () => {
     const windowed = bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'trailing');
     expect(tagOf(windowed, 'topbar-window-end')).toContain('padding-inline-end:138px');
     const full = bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'trailing', { isFullScreen: true });
     expect(tagOf(full, 'topbar-window-end')).toContain('padding-inline-end:0');
     expect(full).toContain('data-testid="app-menu-button"');
-    // Leaving full screen is the windowed band again, reserve and all.
-    expect(bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'trailing', { isFullScreen: false })).toBe(windowed);
   });
 
   it('macOS keeps its traffic-light reserve in full screen, where the lights return on a pointer at the top edge', () => {

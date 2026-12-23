@@ -1,6 +1,25 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { WINDOW_BAR_HEIGHT } from '@studio/events';
-import { TabWindow } from './window.js';
+import { chromeWindowState, TabWindow } from './window.js';
+
+describe('what the band is told about its window (ONL-3184)', () => {
+  const settled = { isFocused: () => true, isFullScreen: () => true };
+
+  it('reads both facts off a settled window', () => {
+    expect(chromeWindowState(settled)).toEqual({ isFocused: true, isFullScreen: true });
+    expect(chromeWindowState({ isFocused: () => false, isFullScreen: () => false })).toEqual({ isFocused: false, isFullScreen: false });
+  });
+
+  it('believes the event over a window that has not flipped its own flag yet', () => {
+    const entering = { isFocused: () => true, isFullScreen: () => false };
+    expect(chromeWindowState(entering, { isFullScreen: true })).toEqual({ isFocused: true, isFullScreen: true });
+    expect(chromeWindowState(settled, { isFullScreen: false })).toEqual({ isFocused: true, isFullScreen: false });
+  });
+
+  it('keeps the other fact live, so a focus change carries the full-screen state with it', () => {
+    expect(chromeWindowState(settled, { isFocused: false })).toEqual({ isFocused: false, isFullScreen: true });
+  });
+});
 
 describe('the selected tab recovery surface', () => {
   it('raises a prepared view without resizing it', () => {
