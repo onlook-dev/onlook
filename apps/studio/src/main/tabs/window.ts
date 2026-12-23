@@ -16,6 +16,7 @@ import { isMac } from '../env/platform.js';
 import { rememberWindow, restoreWindowOptions, wasMaximized } from '../window/bounds.js';
 import { protectAppContents } from '../window/host.js';
 import { appViewPreferences } from '../window/preferences.js';
+import { windowPresence } from '../window/presence.js';
 import { DRAWS_CAPTION_BUTTONS, captionButtonsFor } from './caption-buttons.js';
 import { chromeHeightFor, restOnNewDocument } from './extent.js';
 import { loadChrome } from './load.js';
@@ -74,6 +75,7 @@ export class TabWindow {
     });
 
     trackWorkActivity(this.window, electron.powerMonitor);
+    windowPresence.track(this.window);
     this.chrome = new WebContentsView({
       webPreferences: viewPreferences(join(import.meta.dirname, '../preload/chrome.cjs')),
     });

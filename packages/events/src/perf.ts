@@ -171,7 +171,18 @@ export type AppResourcesReading = ResourceClassReading & {
   ram_gb_bucket: RamBucket;
   window_ms: number;
   instrument_ms: number;
+  /** Time before Onlook's first window was shown belongs to none of the three presence figures (ONL-3793). */
+  hidden_ms: number;
+  unfocused_ms: number;
+  focused_ms: number;
+  agent_busy_ms: number;
 };
+
+/** Summed across the readings a report folds; every other field outside `RESOURCE_MEASURES` is the last reading's (ONL-3793). */
+export const RESOURCE_TOTALS = [
+  'window_ms', 'instrument_ms', 'hidden_ms', 'unfocused_ms', 'focused_ms', 'agent_busy_ms',
+] as const satisfies readonly (keyof AppResourcesReading)[];
+export type ResourceTotal = (typeof RESOURCE_TOTALS)[number];
 
 export type AppResourcesSample = AppResourcesReading
   & Record<`${Exclude<BoundedResourceMeasure, DescendantFields>}_${'min' | 'max'}`, number>
