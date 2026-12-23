@@ -10,10 +10,10 @@ const noop = (): void => {};
 
 const APP_MENU = <AppMenuView sections={appMenuSections(['new-tab', 'quit'], [], true)} onCommand={noop} onHelp={noop} />;
 
-function bar(slots: ChromeSlots, isHome = true, update?: UpdateState, windowControls: WindowControlsEdge = 'leading', history: { canGoBack?: boolean; canGoForward?: boolean } = {}): string {
+function bar(slots: ChromeSlots, isHome = true, update?: UpdateState, windowControls: WindowControlsEdge = 'leading', extra: { canGoBack?: boolean; canGoForward?: boolean; isFullScreen?: boolean } = {}): string {
   return renderToStaticMarkup(
     <TopBarView
-      {...history}
+      {...extra}
       update={update ? <UpdatePillView state={update} onRestart={noop} onRetry={noop} /> : null}
       appMenu={APP_MENU}
       tabs={[]}
@@ -62,6 +62,22 @@ describe('the app menu (ONL-3127)', () => {
       expect(end).toBeGreaterThan(-1);
       expect(markup.indexOf('data-testid="app-menu-button"')).toBeGreaterThan(end);
     }
+  });
+
+  it('Windows reserves the caption buttons, and gives the reserve up in full screen, where the system hides them (ONL-3184)', () => {
+    const windowed = bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'trailing');
+    expect(tagOf(windowed, 'topbar-window-end')).toContain('padding-inline-end:138px');
+    const full = bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'trailing', { isFullScreen: true });
+    expect(tagOf(full, 'topbar-window-end')).toContain('padding-inline-end:0');
+    expect(full).toContain('data-testid="app-menu-button"');
+    // Leaving full screen is the windowed band again, reserve and all.
+    expect(bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'trailing', { isFullScreen: false })).toBe(windowed);
+  });
+
+  it('macOS keeps its traffic-light reserve in full screen, where the lights return on a pointer at the top edge', () => {
+    const full = bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'leading', { isFullScreen: true });
+    expect(full).toContain('width:64px');
+    expect(full).toBe(bar({ showFolder: true, rails: { left: false, right: false } }, false, undefined, 'leading'));
   });
 
   it('macOS draws no menu button: its commands live in the OS menu bar', () => {

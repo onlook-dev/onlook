@@ -16,13 +16,14 @@ const ONBOARDING_SLOTS: ChromeSlots = { blendsIntoScreen: true };
 /** The ground below the band, so the seam between them is what the still shows. */
 const SCREEN_BELOW = 96;
 
-function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindowFocused = true, updateInteraction = false, gitInteraction = false, windowControls = 'leading', canGoBack = false }: {
+function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindowFocused = true, isFullScreen = false, updateInteraction = false, gitInteraction = false, windowControls = 'leading', canGoBack = false }: {
   slots: ChromeSlots;
   canGoBack?: boolean;
   isHome: boolean;
   update?: UpdateState;
   interaction?: 'hover' | 'focus';
   isWindowFocused?: boolean;
+  isFullScreen?: boolean;
   updateInteraction?: boolean;
   gitInteraction?: boolean;
   windowControls?: WindowControlsEdge;
@@ -42,6 +43,7 @@ function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindow
       canCreate={!isHome}
       isHome={isHome}
       isWindowFocused={isWindowFocused}
+      isFullScreen={isFullScreen}
       windowControls={windowControls}
       canGoBack={canGoBack}
       slots={slots}
@@ -91,6 +93,7 @@ export const TOPBAR_GALLERY: Gallery = {
       id: 'windows', title: 'Windows · caption buttons over the band',
       stories: [
         { id: 'windows-editor', title: 'Canvas', render: () => <Band slots={{ showFolder: true, rails: { left: false, right: false } }} isHome={false} windowControls="trailing" /> },
+        { id: 'windows-full-screen', title: 'Full screen · the system hides its buttons', render: () => <Band slots={{ showFolder: true, rails: { left: false, right: false } }} isHome={false} windowControls="trailing" isFullScreen /> },
         { id: 'windows-hover', title: 'Projects hover', render: () => <Band slots={{ showFolder: true }} isHome={false} windowControls="trailing" interaction="hover" /> },
         { id: 'windows-focus', title: 'Projects focus', render: () => <Band slots={{ showFolder: true }} isHome={false} windowControls="trailing" interaction="focus" /> },
         { id: 'windows-unfocused', title: 'Window unfocused', render: () => <Band slots={{ showFolder: true }} isHome={false} windowControls="trailing" isWindowFocused={false} /> },

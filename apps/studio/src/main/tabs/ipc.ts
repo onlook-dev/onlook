@@ -46,7 +46,7 @@ export function registerTabIpc(host: TabHost): void {
   );
   handle(IPC_INVOKE.tabsTakeDraftRequest, (event) => host.takeDraftRequest(event.sender.id));
   handle(IPC_INVOKE.tabsTakeSettingsRequest, (event) => host.takeSettingsRequest(event.sender.id));
-  handle(IPC_INVOKE.chromeWindowFocusState, () => ({ isFocused: host.window.isFocused() }));
+  handle(IPC_INVOKE.chromeWindowState, () => host.windowState);
   handle(IPC_INVOKE.tabsState, (): TabsState => host.state());
   handle(IPC_INVOKE.tabsCreateState, (event): ProjectCreateState | null => host.createStateFor(event.sender));
   handle(IPC_INVOKE.tabsAssignment, (event): TabAssignment | null => host.assignmentFrom(event.sender));

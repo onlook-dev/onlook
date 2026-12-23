@@ -5,6 +5,7 @@ import {
   type ChromeExtentApplied,
   type ChromeSlotAction,
   type ChromeSlotsPush,
+  type ChromeWindowState,
   type DuplicateProjectRequest,
   type ProjectCreateState,
   type TabAssignment,
@@ -70,6 +71,10 @@ export class TabHost {
 
   get chromeContents(): WebContents {
     return this.pieces.window.chromeContents;
+  }
+
+  get windowState(): ChromeWindowState {
+    return this.pieces.window.windowState;
   }
 
   isBandContents(webContentsId: number): boolean {

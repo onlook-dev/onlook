@@ -7,6 +7,7 @@ import {
   type ChromeExtentApplied,
   type ChromeSlots,
   type ChromeSlotsPush,
+  type ChromeWindowState,
 } from '@studio/events';
 import { t } from '@studio/i18n';
 import { trackWorkActivity } from '../background-work/window.js';
@@ -83,7 +84,7 @@ export class TabWindow {
     this.window.contentView.addChildView(this.chrome);
     loadChrome(this.chrome.webContents);
     const pushFocus = (isFocused: boolean): void => {
-      send(this.chrome.webContents, IPC_EMIT.chromeWindowFocus, { isFocused });
+      this.pushWindowState(isFocused);
       this.events.focusTold(isFocused);
     };
     /* The band is transparent under macOS's window buttons, which leave old pixels on a focus change. */
@@ -100,8 +101,13 @@ export class TabWindow {
       this.events.focusChanged(false);
       repaintBand();
     });
-    this.window.on('enter-full-screen', repaintBand);
-    this.window.on('leave-full-screen', repaintBand);
+    /* Not `pushFocus`: focus did not change, and telling the rest of the host it did would drop the chord legends. */
+    const fullScreenChanged = (): void => {
+      this.pushWindowState(this.window.isFocused());
+      repaintBand();
+    };
+    this.window.on('enter-full-screen', fullScreenChanged);
+    this.window.on('leave-full-screen', fullScreenChanged);
     this.chrome.webContents.on('did-finish-load', () => pushFocus(this.window.isFocused()));
     restOnNewDocument(this.chrome.webContents, () => this.expand({ kind: 'band' }));
 
@@ -130,6 +136,15 @@ export class TabWindow {
 
   get chromeContents(): WebContents {
     return this.chrome.webContents;
+  }
+
+  /** What the band draws around, for the pull a newly loaded band makes. */
+  get windowState(): ChromeWindowState {
+    return { isFocused: this.window.isFocused(), isFullScreen: this.window.isFullScreen() };
+  }
+
+  private pushWindowState(isFocused: boolean): void {
+    send(this.chrome.webContents, IPC_EMIT.chromeWindowStateChanged, { isFocused, isFullScreen: this.window.isFullScreen() });
   }
 
   isBandContents(webContentsId: number): boolean {
