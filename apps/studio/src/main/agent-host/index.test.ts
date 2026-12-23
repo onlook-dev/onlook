@@ -1083,7 +1083,8 @@ describe('a publication run crosses IPC as one message (ONL-3790)', () => {
       await drain();
       // One batch, in seq order: the live queue would have sent the chunk on its own, above the conversation it continues.
       expect(sent.map(message => message.channel)).toEqual(['agent:events']);
-      expect((sent[0]?.payload as StudioEvent[]).map(event => event.seq)).toEqual([1, 2]);
+      const batches = sent.map(message => message.payload as StudioEvent[]);
+      expect(batches[0]?.map(event => event.seq)).toEqual([1, 2]);
     } finally { views.unregister(9_613); await host.dispose(); }
   });
 });
