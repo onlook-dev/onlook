@@ -11,6 +11,8 @@ import { resetSettingsCache, setAnalyticsEnabled } from '../settings/state.js';
 import { readPs, readResourceProcesses, refreshResourceSampling, reportResourceSampleFailure, startResourceSampling, stopResourceSampling } from './sampler.js';
 import type { PsRow } from './resources.js';
 import { createQuitTeardown } from '../quit-teardown.js';
+import { agentActivity } from '../agent-host/agent-busy.js';
+import { windowPresence, type PresenceWindow } from '../window/presence.js';
 
 const SPAWN_MEMBERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const;
 
@@ -317,6 +319,85 @@ describe('resource sampling lifecycle', () => {
       expect(reports()).toHaveLength(2);
     } finally {
       stop();
+      timeout.mockRestore(); interval.mockRestore(); clear.mockRestore(); clock.mockRestore(); display.mockRestore();
+      if (originalOn) Object.defineProperty(electron.app, 'on', originalOn);
+      else Reflect.deleteProperty(electron.app, 'on');
+      if (originalRemove) Object.defineProperty(electron.app, 'removeListener', originalRemove);
+      else Reflect.deleteProperty(electron.app, 'removeListener');
+    }
+  });
+
+  it('measures each reading’s presence and agent time between that reading’s own window boundaries', async () => {
+    const timers: (() => void)[] = [];
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+      timers.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setTimeout);
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void) => {
+      timers.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setInterval);
+    const clear = spyOn(globalThis, 'clearTimeout').mockImplementation(() => undefined);
+    const originalOn = Object.getOwnPropertyDescriptor(electron.app, 'on');
+    const originalRemove = Object.getOwnPropertyDescriptor(electron.app, 'removeListener');
+    const events = new EventEmitter();
+    Object.assign(electron.app, { on: events.on.bind(events), removeListener: events.removeListener.bind(events) });
+    const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => now);
+    const onScreen = { focused: false, visible: false, minimized: false };
+    const window = Object.assign(new EventEmitter(), {
+      isFocused: () => onScreen.focused,
+      isVisible: () => onScreen.visible,
+      isMinimized: () => onScreen.minimized,
+    });
+    const pending: ReturnType<typeof Promise.withResolvers<PsRow[]>>[] = [];
+    const readers = {
+      readPs: () => { const read = Promise.withResolvers<PsRow[]>(); pending.push(read); return read.promise; },
+      viewProcesses: () => [],
+      electronProcesses: () => [{ pid: process.pid, type: 'Browser', residentKb: 1024, cpuSeconds: 0 }],
+    };
+    const settle = async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); };
+    const reports = () => peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled');
+    let stop: () => void = () => undefined;
+    try {
+      windowPresence.track(window as unknown as PresenceWindow);
+      stop = startResourceSampling(readers);
+      timers[0]!();
+      pending[0]!.resolve([]);
+      await settle();
+
+      now = 100_000;
+      Object.assign(onScreen, { visible: true, focused: true });
+      window.emit('show');
+      now = 300_000;
+      timers[1]!();
+      pending[1]!.resolve([]);
+      await settle();
+      expect(reports()[0]?.properties).toMatchObject({
+        sample_count: 1, window_ms: 300_000, hidden_ms: 0, unfocused_ms: 0, focused_ms: 200_000, agent_busy_ms: 0,
+      });
+
+      agentActivity.note(true);
+      now = 400_000;
+      onScreen.focused = false;
+      window.emit('blur');
+      now = 450_000;
+      agentActivity.note(false);
+      now = 500_000;
+      onScreen.visible = false;
+      window.emit('hide');
+      now = 600_000;
+      timers[1]!();
+      pending[2]!.resolve([]);
+      await settle();
+      stop();
+      expect(reports()[1]?.properties).toMatchObject({
+        sample_count: 1, window_ms: 300_000, hidden_ms: 100_000, unfocused_ms: 100_000, focused_ms: 100_000, agent_busy_ms: 150_000,
+      });
+    } finally {
+      stop();
+      window.emit('closed');
       timeout.mockRestore(); interval.mockRestore(); clear.mockRestore(); clock.mockRestore(); display.mockRestore();
       if (originalOn) Object.defineProperty(electron.app, 'on', originalOn);
       else Reflect.deleteProperty(electron.app, 'on');

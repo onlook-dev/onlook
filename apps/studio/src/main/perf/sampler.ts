@@ -21,6 +21,8 @@ import {
   type ViewProcess,
 } from './resources.js';
 import { hostPlatform, isMac, isWindows } from '../env/platform.js';
+import { agentActivity } from '../agent-host/agent-busy.js';
+import { windowPresence, type PresencePhase } from '../window/presence.js';
 import { createResourceReports } from './reports.js';
 
 const WINDOW_MS = 5 * 60_000;
@@ -121,6 +123,8 @@ export async function readResourceProcesses(readers = { readPs, viewProcesses, e
 interface CpuBaseline {
   cpu: ReadonlyMap<number, number>;
   openedAt: number;
+  presence: Record<PresencePhase, number>;
+  agentBusyMs: number;
 }
 
 type SamplingState =
@@ -187,7 +191,14 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
       if (!isCurrent()) return;
       if (!currentTelemetryConfig().enabled) { stop(); return; }
       const began = performance.now();
-      const nextBaseline = { cpu: new Map(processes.map((process) => [process.pid, process.cpuSeconds])), openedAt: began };
+      const presence = windowPresence.totals(began);
+      const agentBusyMs = agentActivity.totals(began).busy;
+      const nextBaseline = {
+        cpu: new Map(processes.map((process) => [process.pid, process.cpuSeconds])),
+        openedAt: began,
+        presence,
+        agentBusyMs,
+      };
       if (baseline === undefined) {
         samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
         return;
@@ -204,6 +215,10 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
         ramBucket: ramBucket(totalmem()),
         instrumentMs: 0,
         processList,
+        hiddenMs: presence.hidden - baseline.presence.hidden,
+        unfocusedMs: presence.unfocused - baseline.presence.unfocused,
+        focusedMs: presence.focused - baseline.presence.focused,
+        agentBusyMs: agentBusyMs - baseline.agentBusyMs,
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);

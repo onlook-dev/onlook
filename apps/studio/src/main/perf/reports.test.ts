@@ -7,6 +7,7 @@ function reading(memory: number, processList: 'read' | 'unavailable' = 'read') {
   return summarizeResources([{ pid: 10, processClass: 'frame', residentKb: memory * 1024, cpuSeconds: memory }], [], new Map(), {
     windowMs: 300_000, openTabs: 1, webviews: 1, uptimeMin: 5,
     onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList,
+    hiddenMs: 200_000, unfocusedMs: 70_000, focusedMs: 30_000, agentBusyMs: 50_000,
   });
 }
 
@@ -22,6 +23,7 @@ function tabReading(largest: number, other: number) {
     {
       windowMs: 300_000, openTabs: 2, webviews: 0, uptimeMin: 5,
       onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList: 'read',
+      hiddenMs: 200_000, unfocusedMs: 70_000, focusedMs: 30_000, agentBusyMs: 50_000,
     },
   );
 }
@@ -36,7 +38,10 @@ describe('hourly resource reports', () => {
     expect(reports).toHaveLength(1);
     reporter.sample(reading(120), 3_660_000);
     expect(reports).toHaveLength(2);
-    expect(reports[1]).toMatchObject({ sample_count: 12, frame_mb: 65, frame_mb_min: 10, frame_mb_max: 120, window_ms: 3_600_000, instrument_ms: 12 });
+    expect(reports[1]).toMatchObject({
+      sample_count: 12, frame_mb: 65, frame_mb_min: 10, frame_mb_max: 120, window_ms: 3_600_000, instrument_ms: 12,
+      hidden_ms: 2_400_000, unfocused_ms: 840_000, focused_ms: 360_000, agent_busy_ms: 600_000,
+    });
     for (const field of RESOURCE_MEASURES) expect(reports[1]![field]).not.toBeNull();
     const bounded = RESOURCE_MEASURES.filter((measure): measure is BoundedResourceMeasure =>
       !(UNBOUNDED_RESOURCE_MEASURES as readonly string[]).includes(measure));
