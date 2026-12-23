@@ -9,7 +9,8 @@ import type {
 } from '@studio/events';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { deleteProjectFilesOutcome, isRecord } from '@studio/events';
+import { deleteProjectFilesOutcome, isRecord, PERF_SPAN } from '@studio/events';
+import { measureSpan } from '../perf/probe.js';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
 import { inWorktree, reportWrittenPaths, writeTarget } from './written-paths.js';
@@ -18,6 +19,7 @@ import { TurnFileChanges } from './turn-file-changes.js';
 import { TurnWatchdog } from './turn-watchdog.js';
 import { compactCompletedBlocks } from './transcript-journal.js';
 import { isQuotaEvent } from './rate-limits.js';
+import { unrefTimer } from '../tabs/timers.js';
 import { emptyToolKindCounts, emptyUnfinishedByKind, turnToolKind, type TurnToolKind, type TurnToolKindCounts, type UnfinishedByKind, type UnfinishedOutcome } from './turn-tool-kinds.js';
 
 const FRAME_INSPECTION_TOOLS: ReadonlySet<string> = new Set([CAPTURE_FRAME_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL]);
@@ -47,6 +49,17 @@ export interface EventPresentation {
 }
 
 export type BlockKind = 'text' | 'thinking';
+
+/** One display frame, the cadence the renderer already applies its events on (ONL-3790). */
+const ONE_FRAME_MS = 17;
+
+/** Injected so a test drives the window by hand; a real timer holds chunks for wall-clock milliseconds. */
+export interface PublicationClock {
+  delay: (run: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clear: (timer: ReturnType<typeof setTimeout>) => void;
+}
+
+const FRAME_CLOCK: PublicationClock = { delay: unrefTimer, clear: clearTimeout };
 
 type ToolCall = {
   name: string;
@@ -191,6 +204,7 @@ export interface EventLogOptions extends TurnObservationOptions {
   presentation?: EventPresentation;
   connectorToolNames?: () => boolean;
   onToolFailed?: (name: string, result: string) => string | undefined;
+  clock?: PublicationClock;
 }
 
 export class EventLog {
@@ -206,7 +220,13 @@ export class EventLog {
   private seq = 0;
   private eventCounter = 0;
   /** `firstDelta` is where this block's rows start, so ending it folds them without rescanning the session. */
-  private readonly streamedBlocks = new Map<string, { kind: BlockKind; firstDelta: number; text: string }>();
+  private readonly streamedBlocks = new Map<string, { kind: BlockKind; firstDelta: number; text: string; phase: 'waiting' | 'streaming' }>();
+
+  private readonly clock: PublicationClock;
+  private publication: { phase: 'idle' } | { phase: 'open'; revision: number; timer: ReturnType<typeof setTimeout> } | { phase: 'closed' } = { phase: 'idle' };
+  private publicationRevision = 0;
+  /** One stamped row per open block, already in `events` and in the block's text: only its publication waits (ONL-3790). */
+  private readonly held = new Map<string, StudioEvent & { delta: string }>();
 
   private readonly toolCalls = new Map<string, ToolCall>();
   /**
@@ -251,6 +271,7 @@ export class EventLog {
     this.turnDiskChanges = existsSync(join(options.cwd, '.git')) ? new TurnFileChanges(options.cwd) : undefined;
     this.turnDiskChanges?.onChange((turnId, observation) => this.push({ type: 'turn.files', turnId, observation }));
     this.emit = options.emit;
+    this.clock = options.clock ?? FRAME_CLOCK;
     this.keepRaw = options.keepRaw ?? false;
     this.presentation = options.presentation ?? CLAUDE_PRESENTATION;
     this.onTurnStarted = options.onTurnStarted;
@@ -259,7 +280,9 @@ export class EventLog {
     this.watchdog = new TurnWatchdog(options.onTurnStalled === undefined ? undefined : (silentMs) => options.onTurnStalled?.(this.currentTurnId, silentMs));
   }
 
+  /** Publishes first: a seq a reader is told about has to have been sent (ONL-3790). */
   get lastSeq(): number {
+    this.release();
     return this.seq;
   }
 
@@ -286,6 +309,7 @@ export class EventLog {
   private readonly liveQuota = new Map<StudioEvent['type'], StudioEvent>();
 
   since(sinceSeq?: number): StudioEvent[] {
+    this.release();
     const rows = sinceSeq == null ? [...this.events] : this.events.filter((event) => event.seq > sinceSeq);
     if (this.liveQuota.size === 0) return rows;
     for (const event of this.liveQuota.values()) if (sinceSeq == null || event.seq > sinceSeq) rows.push(event);
@@ -375,6 +399,52 @@ export class EventLog {
     this.push({ type: 'text.end', blockId, text: this.streamedBlocks.get(blockId)?.text || fallbackText });
   }
 
+  /** The block's text and the turn's tally advance here; only the publication waits for the frame (ONL-3790). */
+  private mergeIntoHeld(chunk: Extract<EventInput, { type: 'text.delta' | 'thinking.delta' }>): StudioEvent | undefined {
+    const open = this.held.get(chunk.blockId);
+    if (open === undefined) return undefined;
+    open.delta += chunk.delta;
+    const block = this.streamedBlocks.get(chunk.blockId);
+    if (block !== undefined) block.text += chunk.delta;
+    this.observeForTally(chunk);
+    return open;
+  }
+
+  private arm(): void {
+    if (this.publication.phase !== 'idle') return;
+    const revision = ++this.publicationRevision;
+    const timer = this.clock.delay(() => {
+      if (this.publication.phase === 'open' && this.publication.revision === revision) this.release();
+    }, ONE_FRAME_MS);
+    this.publication = { phase: 'open', revision, timer };
+  }
+
+  /** Held chunks publish in seq order, in front of whatever released them, so the renderer sees no gap (ONL-3790). */
+  private release(): void {
+    if (this.publication.phase === 'open') {
+      this.clock.clear(this.publication.timer);
+      this.publication = { phase: 'idle' };
+    }
+    if (this.held.size === 0) return;
+    const rows = [...this.held.values()];
+    this.held.clear();
+    // Counted, so the merge factor a window realizes is measurable in the running app (ONL-3790).
+    measureSpan(PERF_SPAN.agentPublication, () => {
+      for (const row of rows) this.emit(row);
+    });
+  }
+
+  /** A pending chunk's row is still growing in `events`, so a reader of that array publishes first (ONL-3790). */
+  publishPending(): void {
+    this.release();
+  }
+
+  /** Publishes the window's last chunks, then refuses to hold again: cancelling here would drop a reply's tail. */
+  close(): void {
+    this.release();
+    this.publication = { phase: 'closed' };
+  }
+
   push(event: EventInput, options?: { liveQuota: true }): StudioEvent {
     if (event.type === 'session.ended') this.turnDiskChanges?.cancel();
     if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();
@@ -382,6 +452,14 @@ export class EventLog {
     if ((event.type === 'text.delta' || event.type === 'thinking.delta') && !this.streamedBlocks.has(event.blockId)) {
       this.push(event.type === 'text.delta' ? { type: 'text.start', blockId: event.blockId } : { type: 'thinking.start', blockId: event.blockId });
     }
+    const chunk = event.type === 'text.delta' || event.type === 'thinking.delta' ? event : undefined;
+    const holds = chunk !== undefined
+      && this.streamedBlocks.get(chunk.blockId)?.phase === 'streaming'
+      && this.publication.phase !== 'closed';
+    if (chunk !== undefined && holds) {
+      const merged = this.mergeIntoHeld(chunk);
+      if (merged !== undefined) return merged;
+    } else this.release();
     this.watchdog.observe(event);
     this.observeForTally(event);
     if (event.type === 'text.end' || event.type === 'thinking.end') {
@@ -422,13 +500,20 @@ export class EventLog {
       this.liveQuota.set(full.type, full);
     } else this.events.push(full);
     if (full.type === 'text.start' || full.type === 'thinking.start') {
-      this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', firstDelta: this.events.length, text: '' });
+      this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', firstDelta: this.events.length, text: '', phase: 'waiting' });
     }
     if (full.type === 'text.delta' || full.type === 'thinking.delta') {
       const block = this.streamedBlocks.get(full.blockId);
-      if (block !== undefined) block.text += full.delta;
+      if (block !== undefined) {
+        block.text += full.delta;
+        block.phase = 'streaming';
+      }
     }
-    // Every chunk publishes inside the push that produced it: nothing streamed is ever held (ONL-3441).
+    if (holds && chunk !== undefined) {
+      this.held.set(chunk.blockId, full as StudioEvent & { delta: string });
+      this.arm();
+      return full;
+    }
     this.emit(full);
     if (full.type === 'turn.ended' && full.turnId === this.currentTurnId) void this.finishFileChanges();
     return full;
@@ -701,7 +786,7 @@ export class EventLog {
     const blockId = this.openBlocks.get(slot);
     if (blockId !== undefined && this.streamedBlocks.has(blockId) && this.blockKinds.get(slot) === 'text') {
       this.push({ type: 'text.end', blockId, text: '', untilTurnEnd: true });
-    }
+    } else this.release();
     this.openBlocks.delete(slot);
     this.blockKinds.delete(slot);
     this.toolBlocks.delete(slot);

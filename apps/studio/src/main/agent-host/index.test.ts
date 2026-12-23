@@ -1009,6 +1009,120 @@ function hangingQuery(): typeof query {
   })) as unknown as typeof query;
 }
 
+describe('a publication run crosses IPC as one message (ONL-3790)', () => {
+  const chunk = (cwd: string, seq: number, blockId: string, delta: string): StudioEvent =>
+    ({ type: 'text.delta', blockId, delta, sessionId: 's', cwd, eventId: `d-${String(seq)}`, seq, ts: 0 }) as StudioEvent;
+
+  /** One Tab on one Project, recording what main sends it. */
+  async function streaming(name: string, viewId: number) {
+    const [cwd] = registerWorkspaces(name, ['project']) as [string];
+    let backend: ReturnType<typeof fakeSession> | undefined;
+    const sent: Array<{ channel: string; payload: unknown }> = [];
+    const host = new AgentHost(false, new SessionMap(), (path, _harness, _tools, emit) => {
+      backend = fakeSession(path, 'claude', { emit });
+      return backend.session;
+    });
+    views.register(viewId, cwd, { send: (channel, payload) => sent.push({ channel, payload }) });
+    await host.command({ type: 'session.start', cwd }, cwd);
+    if (backend === undefined) throw new Error('session did not start');
+    sent.length = 0;
+    return {
+      cwd, sent, host,
+      push: backend.push,
+      close: async () => { views.unregister(viewId); await host.dispose(); },
+      chunks: () => sent.filter(message => message.channel === 'agent:events').map(message => message.payload as StudioEvent[]),
+      deltas: () => sent.flatMap(message => (message.channel === 'agent:events' ? (message.payload as StudioEvent[]) : [message.payload as StudioEvent])),
+    };
+  }
+
+  test('carries every chunk of one run, in order, and sends nothing for a run with none', async () => {
+    const test = await streaming('one-message', 9_611);
+    try {
+      test.push(chunk(test.cwd, 1, 'b1', 'first '));
+      test.push(chunk(test.cwd, 2, 'b2', 'second '));
+      expect(test.sent).toHaveLength(0);
+      await drain();
+      expect(test.chunks()).toHaveLength(1);
+      expect(test.chunks()[0]?.map(event => event.seq)).toEqual([1, 2]);
+      const before = test.sent.length;
+      await drain();
+      expect(test.sent).toHaveLength(before);
+    } finally { await test.close(); }
+  });
+
+  test('puts a tool row behind the chunk it followed, in its own message', async () => {
+    const test = await streaming('chunk-then-tool', 9_612);
+    try {
+      test.push(chunk(test.cwd, 1, 'b1', 'thinking it over '));
+      test.push({ type: 'tool.start', toolCallId: 'c1', name: 'Read', input: {}, sessionId: 's', cwd: test.cwd, eventId: 'e-2', seq: 2, ts: 0 } as StudioEvent);
+      await drain();
+      expect(test.sent.map(message => message.channel)).toEqual(['agent:events', 'agent:event']);
+      expect(test.deltas().map(event => event.seq)).toEqual([1, 2]);
+    } finally { await test.close(); }
+  });
+
+  test('leaves a chunk pushed during a restore in the restore\'s own batch', async () => {
+    const [cwd] = registerWorkspaces('chunk-while-restoring', ['project']) as [string];
+    let restoring = false;
+    let backend: ReturnType<typeof fakeSession> | undefined;
+    const sent: Array<{ channel: string; payload: unknown }> = [];
+    const host = new AgentHost(false, new SessionMap(), (path, _harness, _tools, emit) => {
+      backend = fakeSession(path, 'claude', { emit });
+      Object.defineProperty(backend.session, 'isRestoringTranscript', { get: () => restoring });
+      return backend.session;
+    });
+    views.register(9_613, cwd, { send: (channel, payload) => sent.push({ channel, payload }) });
+    try {
+      await host.command({ type: 'session.start', cwd }, cwd);
+      if (backend === undefined) throw new Error('session did not start');
+      sent.length = 0;
+      restoring = true;
+      backend.push(row('message.user', cwd, 1));
+      backend.push(chunk(cwd, 2, 'b1', 'restored text '));
+      restoring = false;
+      await drain();
+      // One batch, in seq order: the live queue would have sent the chunk on its own, above the conversation it continues.
+      expect(sent.map(message => message.channel)).toEqual(['agent:events']);
+      const batches = sent.map(message => message.payload as StudioEvent[]);
+      expect(batches[0]?.map(event => event.seq)).toEqual([1, 2]);
+    } finally { views.unregister(9_613); await host.dispose(); }
+  });
+
+  test('keeps two Projects streaming at once in their own messages', async () => {
+    const [first, second] = registerWorkspaces('two-streams', ['a', 'b']) as [string, string];
+    const backends = new Map<string, ReturnType<typeof fakeSession>>();
+    const sent: Array<{ viewId: number; channel: string; payload: unknown }> = [];
+    const host = new AgentHost(false, new SessionMap(), (path, _harness, _tools, emit) => {
+      const made = fakeSession(path, 'claude', { emit });
+      backends.set(path, made);
+      return made.session;
+    });
+    views.register(9_616, first, { send: (channel, payload) => sent.push({ viewId: 9_616, channel, payload }) });
+    views.register(9_617, second, { send: (channel, payload) => sent.push({ viewId: 9_617, channel, payload }) });
+    try {
+      await host.command({ type: 'session.start', cwd: first }, first);
+      await host.command({ type: 'session.start', cwd: second }, second);
+      const left = backends.get(first);
+      const right = backends.get(second);
+      if (left === undefined || right === undefined) throw new Error('both sessions did not start');
+      sent.length = 0;
+      left.push(chunk(first, 1, 'a1', 'left '));
+      right.push(chunk(second, 1, 'b1', 'right '));
+      left.push(chunk(first, 2, 'a1', 'again '));
+      await drain();
+      const batches = sent.filter(message => message.channel === 'agent:events');
+      expect(batches).toHaveLength(2);
+      // One Project's seq space per message: a chat handed another Project's rows reads them as a foreign session.
+      for (const message of batches) expect([...new Set((message.payload as StudioEvent[]).map(event => event.cwd))]).toHaveLength(1);
+      const deltas = (viewId: number): string[] =>
+        ((batches.find(message => message.viewId === viewId)?.payload ?? []) as StudioEvent[])
+          .map(event => ('delta' in event ? event.delta : ''));
+      expect(deltas(9_616)).toEqual(['left ', 'again ']);
+      expect(deltas(9_617)).toEqual(['right ']);
+    } finally { views.unregister(9_616); views.unregister(9_617); await host.dispose(); }
+  });
+});
+
 describe('a session writes its own tail, and every close has a limit (ONL-2254)', () => {
   afterEach(() => {
     jest.useRealTimers();

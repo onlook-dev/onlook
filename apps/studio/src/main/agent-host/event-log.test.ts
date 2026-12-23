@@ -45,56 +45,172 @@ it('notifies the deletion paths when Codex announces the wire item before the ho
 
 afterEach(() => jest.useRealTimers());
 
-it('publishes every streamed chunk at once and releases completed deltas', () => {
+/** Drives the publication window by hand: a real timer here would hold chunks for wall-clock milliseconds. */
+function framed(sessionId: string) {
+  const timers = new Map<number, () => void>();
+  let next = 0;
+  let waited = 0;
   const emitted: StudioEvent[] = [];
-  const log = new EventLog({ sessionId: 'stream', cwd: CWD, emit: (event) => emitted.push(event) });
-  log.push({ type: 'text.start', blockId: 'b1' });
-  for (let index = 0; index < 1_000; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
-  expect(emitted.filter((event) => event.type === 'text.delta')).toHaveLength(1_000);
-  log.push({ type: 'text.end', blockId: 'b1', text: 'word '.repeat(1_000) });
-  expect(log.events.filter((event) => event.type === 'text.delta')).toHaveLength(0);
-  expect(log.events.map((event) => event.type)).toEqual(['text.start', 'text.end']);
-  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+  const log = new EventLog({
+    sessionId, cwd: CWD, emit: event => emitted.push(event),
+    clock: {
+      delay: (run, ms) => { waited = ms; const id = ++next; timers.set(id, run); return id as unknown as ReturnType<typeof setTimeout>; },
+      clear: (id) => { timers.delete(id as unknown as number); },
+    },
+  });
+  return {
+    log, emitted,
+    armed: () => timers.size,
+    waited: () => waited,
+    frame() { for (const run of [...timers.values()]) run(); },
+    chunks: () => emitted.filter(event => event.type === 'text.delta' || event.type === 'thinking.delta'),
+    seqs: () => emitted.map(event => event.seq),
+    dense: () => Array.from({ length: emitted.length }, (_, index) => index + 1),
+  };
+}
+
+it('merges a block\'s chunks behind one display frame and releases completed deltas', () => {
+  const test = framed('stream');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  for (let index = 0; index < 1_000; index += 1) test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  // The block's first chunk published; the other 999 merged into the one row the window holds.
+  expect(test.chunks()).toHaveLength(1);
+  // A window the renderer already waits out anyway: it applies its events once per display frame.
+  expect(test.waited()).toBe(17);
+  test.frame();
+  expect(test.chunks()).toHaveLength(2);
+  test.log.push({ type: 'text.end', blockId: 'b1', text: 'word '.repeat(1_000) });
+  expect(test.log.events.filter(event => event.type === 'text.delta')).toHaveLength(0);
+  expect(test.log.events.map(event => event.type)).toEqual(['text.start', 'text.end']);
+  expect(foldSessionState(test.log.events).items).toEqual(foldSessionState(test.emitted).items);
 });
 
-it('holds no streamed chunk behind a timer, first or subsequent', () => {
-  jest.useFakeTimers();
-  const emitted: StudioEvent[] = [];
-  const log = new EventLog({ sessionId: 'visible', cwd: CWD, emit: event => emitted.push(event) });
-  log.push({ type: 'text.start', blockId: 'b1' });
-  let text = '';
+it('publishes a block\'s first chunk in its own push and holds every later one', () => {
+  const test = framed('visible');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'Visible ' });
+  // Visible the moment it arrives: no frame has elapsed, and the chunk is already the published text.
+  expect(test.armed()).toBe(0);
+  expect(foldSessionState(test.emitted).items).toMatchObject([{ kind: 'assistant-text', text: 'Visible ' }]);
+  let text = 'Visible ';
   for (let index = 0; index < 200; index += 1) {
-    const published = emitted.length;
     const delta = `chunk${String(index)} `;
-    log.push({ type: 'text.delta', blockId: 'b1', delta });
+    test.log.push({ type: 'text.delta', blockId: 'b1', delta });
     text += delta;
-    // Visible the moment it arrives: no timer has run, and the chunk is already the published text.
-    expect(emitted.slice(published)).toMatchObject([{ type: 'text.delta', delta }]);
-    expect(foldSessionState(emitted).items).toMatchObject([{ kind: 'assistant-text', text }]);
   }
-  log.push({ type: 'session.error', message: 'stopped' });
-  const published = emitted.length;
-  jest.advanceTimersByTime(10_000);
-  expect(emitted).toHaveLength(published);
-  expect(emitted.map(event => event.type).slice(-2)).toEqual(['text.delta', 'session.error']);
-  expect(emitted.map(event => event.seq)).toEqual(Array.from({ length: published }, (_, index) => index + 1));
+  expect(foldSessionState(test.emitted).items).toMatchObject([{ kind: 'assistant-text', text: 'Visible ' }]);
+  test.frame();
+  expect(foldSessionState(test.emitted).items).toMatchObject([{ kind: 'assistant-text', text }]);
+  expect(test.seqs()).toEqual(test.dense());
 });
 
-it('publishes an interleaved thinking and text stream in arrival order', () => {
-  const emitted: StudioEvent[] = [];
-  const log = new EventLog({ sessionId: 'interleaved', cwd: CWD, emit: event => emitted.push(event) });
-  log.push({ type: 'thinking.start', blockId: 'b1' });
-  log.push({ type: 'text.start', blockId: 'b2' });
+it('releases a held chunk in front of the next event and leaves no gap in seq', () => {
+  const test = framed('ordered');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'first ' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta']);
+  test.log.push({ type: 'session.error', message: 'stopped' });
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'session.error']);
+  expect(test.seqs()).toEqual(test.dense());
+  // Nothing is left behind the window once the error released it.
+  const published = test.emitted.length;
+  test.frame();
+  expect(test.emitted).toHaveLength(published);
+});
+
+it('merges two interleaved blocks per frame and publishes them in seq order', () => {
+  const test = framed('interleaved');
+  test.log.push({ type: 'thinking.start', blockId: 'b1' });
+  test.log.push({ type: 'text.start', blockId: 'b2' });
   for (let index = 0; index < 50; index += 1) {
-    log.push({ type: 'thinking.delta', blockId: 'b1', delta: 'why ' });
-    log.push({ type: 'text.delta', blockId: 'b2', delta: 'what ' });
+    test.log.push({ type: 'thinking.delta', blockId: 'b1', delta: 'why ' });
+    test.log.push({ type: 'text.delta', blockId: 'b2', delta: 'what ' });
   }
-  expect(emitted.filter(event => event.type === 'thinking.delta' || event.type === 'text.delta')).toHaveLength(100);
-  log.push({ type: 'thinking.end', blockId: 'b1', text: '' });
-  log.push({ type: 'text.end', blockId: 'b2', text: '' });
-  expect(log.events.map(event => event.type)).toEqual(['thinking.start', 'text.start', 'thinking.end', 'text.end']);
-  expect(log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'why '.repeat(50) });
-  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+  // Each block's first chunk published; the remaining 98 merged into one row per block.
+  expect(test.chunks()).toHaveLength(2);
+  test.frame();
+  expect(test.chunks()).toHaveLength(4);
+  expect(test.seqs()).toEqual(test.dense());
+  test.log.push({ type: 'thinking.end', blockId: 'b1', text: '' });
+  test.log.push({ type: 'text.end', blockId: 'b2', text: '' });
+  expect(test.log.events.map(event => event.type)).toEqual(['thinking.start', 'text.start', 'thinking.end', 'text.end']);
+  expect(test.log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'why '.repeat(50) });
+  expect(foldSessionState(test.log.events).items).toEqual(foldSessionState(test.emitted).items);
+});
+
+it('publishes a block opening while another block is held behind it', () => {
+  const test = framed('opening');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'one ' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta']);
+  test.log.push({ type: 'text.start', blockId: 'b2' });
+  test.log.push({ type: 'text.delta', blockId: 'b2', delta: 'two ' });
+  expect(test.seqs()).toEqual(test.dense());
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'text.start', 'text.delta']);
+});
+
+it('publishes what the window holds when the session closes, and holds nothing after', () => {
+  const test = framed('closing');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'half ' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'a tail' });
+  expect(test.armed()).toBe(1);
+  expect(test.chunks()).toHaveLength(1);
+  test.log.close();
+  expect(test.armed()).toBe(0);
+  expect(test.chunks().map(event => event.delta).join('')).toBe('half a tail');
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: ' and more' });
+  // A window that will never open again would hold this one for good.
+  expect(test.chunks().map(event => event.delta).join('')).toBe('half a tail and more');
+  expect(test.armed()).toBe(0);
+});
+
+it('ends one block while another was behind the window, and keeps both texts whole', () => {
+  const test = framed('ending-held');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'thinking.start', blockId: 'b2' });
+  for (let index = 0; index < 10; index += 1) {
+    test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'one ' });
+    test.log.push({ type: 'thinking.delta', blockId: 'b2', delta: 'two ' });
+  }
+  expect(test.armed()).toBe(1);
+  // The end row's own push publishes both blocks before it compacts b1's rows out of the log.
+  test.log.push({ type: 'text.end', blockId: 'b1', text: '' });
+  test.log.push({ type: 'thinking.end', blockId: 'b2', text: '' });
+  expect(test.log.events.find(event => event.type === 'text.end')).toMatchObject({ text: 'one '.repeat(10) });
+  expect(test.log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'two '.repeat(10) });
+  expect(test.seqs()).toEqual(test.dense());
+  expect(foldSessionState(test.log.events).items).toEqual(foldSessionState(test.emitted).items);
+});
+
+it('publishes chunks behind the window when a thinking block\'s slot closes', () => {
+  const test = framed('slot-close');
+  const blockId = test.log.openBlock('0', 'thinking');
+  test.log.push({ type: 'thinking.start', blockId });
+  test.log.push({ type: 'thinking.delta', blockId, delta: 'one ' });
+  test.log.push({ type: 'thinking.delta', blockId, delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  test.log.closeBlock('0');
+  expect(test.armed()).toBe(0);
+  expect(test.chunks().map(event => event.delta).join('')).toBe('one held ');
+  expect(test.seqs()).toEqual(test.dense());
+});
+
+it('publishes held chunks in front of a quota row, which the log keeps out of its rows', () => {
+  const test = framed('quota');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'one ' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  test.log.push({ type: 'usage.account', account: 'someone@example.test' }, { liveQuota: true });
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'usage.account']);
+  // The wire order and the order a resync replays have to agree: `since()` sorts the quota row back in by seq.
+  expect(test.seqs()).toEqual(test.dense());
+  expect(test.log.since().map(event => event.seq)).toEqual(test.dense());
 });
 
 it('keeps a reply whose block never opened', () => {
@@ -119,7 +235,9 @@ it('folds a long block that outlives its neighbours without rereading the sessio
   }
   const blocks = Reflect.get(log, 'streamedBlocks') as Map<string, { firstDelta: number }>;
   expect(blocks.get('long')?.firstDelta).toBe(1);
-  expect(log.events.filter(event => event.type === 'thinking.delta')).toHaveLength(20);
+  const chunks = log.events.filter(event => event.type === 'thinking.delta');
+  expect(chunks.every(event => event.blockId === 'long')).toBe(true);
+  expect(chunks.map(event => event.delta).join('')).toBe('why '.repeat(20));
   log.push({ type: 'thinking.end', blockId: 'long', text: '' });
   expect(log.events.filter(event => event.type === 'thinking.delta' || event.type === 'text.delta')).toHaveLength(0);
   expect(log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'why '.repeat(20) });

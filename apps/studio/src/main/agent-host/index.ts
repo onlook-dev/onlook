@@ -342,6 +342,8 @@ export class AgentHost {
   /** Workspaces with a verdict pass already scheduled on this falling edge (ONL-2519). */
   private readonly unreported = new Set<string>();
   private readonly restorations = new WeakMap<AgentBackend, StudioEvent[]>();
+  /** The chunks of one publication run, which the log releases back to back inside a single task (ONL-3790). */
+  private readonly chunkQueues = projectMap<{ cwd: string; events: StudioEvent[] }>('agent.chunks', { closes: true });
 
   constructor(
     private readonly isDev: boolean,
@@ -458,8 +460,10 @@ export class AgentHost {
     // Into the restore's own sends while one is still crossing: a session pushes its first live row in the
     // same task as the restore, and the chat must not show it above the conversation it continues (ONL-3441).
     const restoring = own === undefined ? undefined : this.restorations.get(own);
+    // Not on a streamed chunk: only a completed block is durable, so a per-chunk save writes nothing (ONL-3441).
+    const streamedChunk = event.type === 'text.delta' || event.type === 'thinking.delta';
     if (isQuotaEvent(event)) {
-      if (restoring === undefined) views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
+      if (restoring === undefined) this.routeEvent(event.cwd, event);
       else {
         if (event.type === 'usage.account') {
           for (let index = restoring.length - 1; index >= 0; index -= 1) {
@@ -471,7 +475,8 @@ export class AgentHost {
       return;
     }
     if (restoring !== undefined) restoring.push(event);
-    else views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
+    else if (streamedChunk && event.cwd !== undefined) this.queueChunk(event.cwd, event);
+    else this.routeEvent(event.cwd, event);
     if (event.cwd !== undefined) {
       this.frameQuotes.observe(event.cwd, event);
       if (event.type === 'permission.requested') noteSetupParked(event.cwd, 1);
@@ -486,8 +491,6 @@ export class AgentHost {
         }
       }
     }
-    // Not on a streamed chunk: only a completed block is durable, so a per-chunk save writes nothing (ONL-3441).
-    const streamedChunk = event.type === 'text.delta' || event.type === 'thinking.delta';
     if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     if (own !== undefined && hasAgentAnswer([event])) bindProjectHarness(own.cwd, own.harness);
     // An empty report means "told us nothing", not "no models" (ONL-2115).
@@ -498,6 +501,36 @@ export class AgentHost {
     if (own !== undefined) this.observeTurn(event, own);
     if (!streamedChunk && !own?.isRestoringTranscript) invalidateImageGc();
     if (event.type === 'turn.ended' && !own?.isRestoringTranscript) scheduleGc();
+  }
+
+  /** Chunks reach here one per push; the task they share sends them as one message (ONL-3790). */
+  private queueChunk(cwd: string, event: StudioEvent): void {
+    const key = projectKey(cwd);
+    const queued = this.chunkQueues.get(key);
+    if (queued !== undefined) {
+      queued.events.push(event);
+      return;
+    }
+    const pending = { cwd, events: [event] };
+    this.chunkQueues.set(key, pending);
+    queueMicrotask(() => {
+      if (this.chunkQueues.get(key) === pending) this.flushChunks(cwd);
+    });
+  }
+
+  /** Before anything else addressed to this Project: a chunk behind the event that released it reads as a gap. */
+  private flushChunks(cwd: string | undefined): void {
+    if (cwd === undefined) return;
+    const key = projectKey(cwd);
+    const queued = this.chunkQueues.get(key);
+    if (queued === undefined) return;
+    this.chunkQueues.delete(key);
+    views.routeTo(queued.cwd, IPC_EMIT.agentEvents, queued.events);
+  }
+
+  private routeEvent(cwd: string | undefined, event: StudioEvent): void {
+    this.flushChunks(cwd);
+    views.routeTo(cwd, IPC_EMIT.agentEvent, event);
   }
 
   /** Sends what fits and comes back for the rest, so no one send holds the window with a whole conversation. */
@@ -922,6 +955,8 @@ export class AgentHost {
   }
 
   private emitSession(payload: AgentSessionInfo): void {
+    // A session announcement past a queued chunk resets the chat, which then reads that chunk as a foreign session.
+    this.flushChunks(payload.cwd);
     views.routeTo(payload.cwd, IPC_EMIT.agentSession, payload);
   }
 

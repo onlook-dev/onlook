@@ -593,6 +593,41 @@ describe('a streamed reply', () => {
     ]);
   });
 
+  it('merges a provider burst into one published chunk per block per window, and the transcript keeps every word (ONL-3790)', () => {
+    const thinking = Array.from({ length: 50 }, (_, index) => `step${String(index)} `);
+    const reply = Array.from({ length: 400 }, (_, index) => `word${String(index)} `);
+    const emitted = streamed([
+      thinkingStart(0),
+      ...thinking.map((text) => thinkingDelta(0, text)),
+      signature(0),
+      stop(0),
+      textStart(1),
+      ...reply.map((text) => textDelta(1, text)),
+      stop(1),
+    ]);
+
+    // Each block publishes its first chunk live and the rest as the one row its window held.
+    expect(emitted.filter((event) => event.type === 'text.delta' || event.type === 'thinking.delta')).toHaveLength(4);
+    expect(rows(emitted)).toEqual([
+      { kind: 'assistant-thinking', text: thinking.join('') },
+      { kind: 'assistant-text', text: reply.join('') },
+    ]);
+    expect(emitted.map((event) => event.seq)).toEqual(emitted.map((_, index) => index + 1));
+  });
+
+  it('keeps a tool call between two chunks in arrival order (ONL-3790)', () => {
+    const { log, emitted } = makeLog();
+    for (const message of [textStart(1), textDelta(1, 'Looking '), textDelta(1, 'it up. ')]) handleSdkMessage(log, message);
+    log.push({ type: 'tool.start', toolCallId: 'c1', name: 'Read', kind: 'read', title: 'Read', status: 'in_progress' });
+    for (const message of [textDelta(1, 'Found '), textDelta(1, 'it.'), stop(1)]) handleSdkMessage(log, message);
+    const order = emitted
+      .filter((event) => event.type === 'text.delta' || event.type === 'tool.start')
+      .map((event) => (event.type === 'tool.start' ? 'tool' : event.delta));
+    // Nothing crosses the tool row: what streamed before it publishes in front of it, what follows behind it.
+    expect(order).toEqual(['Looking ', 'it up. ', 'tool', 'Found it.']);
+    expect(emitted.map((event) => event.seq)).toEqual(emitted.map((_, index) => index + 1));
+  });
+
   it('keeps two sub-agents streaming at the same index each in their own row', () => {
     const emitted = streamed([
       textStart(0, 'toolu_a'),
