@@ -10,7 +10,7 @@ const ROW: CSSProperties = {
   flexShrink: 0,
 };
 
-/* `Kbd`'s own token names, so a surface that re-points them restyles these caps too. */
+/* `Kbd`'s own token names, its raised bottom edge included, so a surface that re-points them restyles these caps too (ONL-3187). */
 const CAP: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
@@ -19,6 +19,9 @@ const CAP: CSSProperties = {
   height: 'var(--spacing-5)',
   paddingInline: 'var(--spacing-1)',
   borderRadius: 'var(--radius-inner)',
+  borderBottomWidth: '2px',
+  borderBottomStyle: 'solid',
+  borderBottomColor: 'var(--color-border-emphasized)',
   backgroundColor: 'var(--color-neutral)',
   color: 'var(--color-text-secondary)',
   fontFamily: 'var(--font-family-body)',

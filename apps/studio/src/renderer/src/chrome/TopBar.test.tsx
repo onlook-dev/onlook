@@ -5,6 +5,7 @@ import { TopBarView } from './TopBar.js';
 import { UpdatePillView } from './UpdatePill.js';
 import { AppMenuView } from './AppMenu.js';
 import { appMenuSections } from './appMenuSections.js';
+import { macGlyphsIn } from '../testing/keyGlyphs.js';
 
 const noop = (): void => {};
 
@@ -166,6 +167,43 @@ describe('Band fill (ONL-2625)', () => {
       expect(markup).toContain('data-testid="topbar-divider"');
     },
   );
+});
+
+/* `bar()` carries no tabs, so only a strip with one answers whether the band hands the strip its platform (ONL-3187). */
+describe('the key style the band hands the tab strip (ONL-3187)', () => {
+  const chordBar = (windowControls: WindowControlsEdge): string => renderToStaticMarkup(
+    <TopBarView
+      update={null}
+      appMenu={APP_MENU}
+      tabs={[{ id: 't1', name: 'Project' }]}
+      activeTabId="t1"
+      canCreate={false}
+      isHome={false}
+      slots={{ showFolder: true, rails: { left: false, right: false } }}
+      windowControls={windowControls}
+      isChordHintHeld
+      isWindowFocused={false}
+      onSelectTab={noop}
+      onCloseTab={noop}
+      onNewTab={noop}
+      onRenameTab={noop}
+      onReloadTab={noop}
+      onFolder={noop}
+      onToggleRail={noop}
+      onGitAction={noop}
+      onGitPick={noop}
+    />,
+  );
+
+  it('legends the jump with the Mac glyph where the window buttons lead', () => {
+    expect(chordBar('leading')).toContain('>⌘1<');
+  });
+
+  it('spells the modifier where the window buttons trail', () => {
+    const markup = chordBar('trailing');
+    expect(markup).toContain('>Ctrl+1<');
+    expect(macGlyphsIn(markup)).toEqual([]);
+  });
 });
 
 describe('back and forward', () => {

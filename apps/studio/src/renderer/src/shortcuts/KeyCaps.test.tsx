@@ -37,4 +37,12 @@ describe('a tool hint’s key caps', () => {
     expect(markup).toContain('background-color:var(--color-neutral)');
     expect(markup).toContain('font-size:var(--text-supporting-size)');
   });
+
+  /* The edge is what makes the cap read as a key rather than a chip, and the Mac drew it before ONL-3187. */
+  it('keeps Kbd’s raised bottom edge', () => {
+    const markup = caps('v', 'leading');
+    expect(markup).toContain('border-bottom-width:2px');
+    expect(markup).toContain('border-bottom-style:solid');
+    expect(markup).toContain('border-bottom-color:var(--color-border-emphasized)');
+  });
 });
