@@ -12,9 +12,10 @@ import {
   isPickSuppressed,
   leadingControlSurplus,
   readGuestZoom,
+  restingLabel,
   zoomAboutCanvasPoint,
 } from './geometry.js';
-import { ZOOM_BOUNDS } from '../model.js';
+import { ZOOM_BOUNDS, type FrameNodeData } from '../model.js';
 import type { CanvasTool } from '../store.js';
 
 type Row = {
@@ -359,6 +360,68 @@ describe('the frame name centred on the frame', () => {
     expect(leadingControlSurplus({ canGoBack: true, canGoForward: false })).toBe(1);
     expect(leadingControlSurplus({ canGoBack: false, canGoForward: true })).toBe(1);
     expect(leadingControlSurplus({ canGoBack: true, canGoForward: true })).toBe(2);
+  });
+});
+
+describe('a design\u2019s name once its page moves (ONL-3660)', () => {
+  const HOME = 'http://localhost:3000/';
+  const DESIGN: FrameNodeData = {
+    name: 'Today',
+    homeUrl: HOME,
+    currentUrl: HOME,
+    health: 'live',
+    title: 'Daily habits',
+    canGoBack: false,
+    canGoForward: false,
+  };
+  const moved = (currentUrl: string, rest: Partial<FrameNodeData> = {}): FrameNodeData => ({
+    ...DESIGN,
+    ...rest,
+    currentUrl,
+  });
+
+  it.each([
+    [`${HOME}?theme=dark`, 'one setting after the ?'],
+    [`${HOME}?theme=dark&density=cosy`, 'two settings after the ?'],
+  ])('keeps the name through %s (%s)', (currentUrl) => {
+    expect(restingLabel(moved(currentUrl), true)).toBe('Today');
+  });
+
+  it('keeps the name when the setting sits inside the hash route', () => {
+    const data = moved(`${HOME}#/?theme=dark`, { homeUrl: `${HOME}#/` });
+    expect(restingLabel(data, true)).toBe('Today');
+  });
+
+  it('keeps the name when the design was created at an address that carries a query', () => {
+    const data = moved(`${HOME}checkout?step=5`, { homeUrl: `${HOME}checkout?step=2` });
+    expect(restingLabel(data, true)).toBe('Today');
+  });
+
+  it.each([
+    [`${HOME}calendar`, 'another path'],
+    [`${HOME}calendar?theme=dark`, 'another path, with a setting'],
+    [`${HOME}#/calendar`, 'a hash route'],
+  ])('shows the page it moved to at %s (%s)', (currentUrl) => {
+    expect(restingLabel(moved(currentUrl, { title: 'Calendar' }), true)).toBe('Calendar \u00b7 Today');
+  });
+
+  it('shows the page a hash-routed design moved to', () => {
+    const data = moved(`${HOME}#/calendar`, { homeUrl: `${HOME}#/`, title: 'Calendar' });
+    expect(restingLabel(data, true)).toBe('Calendar \u00b7 Today');
+  });
+
+  it('keeps the page title beside the name where the whole label fits', () => {
+    expect(restingLabel(moved(`${HOME}?theme=dark`))).toBe('Daily habits \u00b7 Today');
+  });
+
+  it('names a design whose page reports no title yet, in place of its address', () => {
+    expect(restingLabel(moved(`${HOME}?theme=dark`, { title: '' }))).toBe('Today');
+  });
+
+  it('compares an address no URL can parse as it stands', () => {
+    const unparseable = { homeUrl: 'frame-home', title: '' };
+    expect(restingLabel(moved('frame-home', unparseable))).toBe('Today');
+    expect(restingLabel(moved('frame-home?theme=dark', unparseable))).toBe('');
   });
 });
 

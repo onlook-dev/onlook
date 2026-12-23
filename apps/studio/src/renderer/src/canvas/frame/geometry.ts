@@ -90,22 +90,25 @@ export function restingLabel(data: FrameNodeData, preferFrameName = false): stri
   return customName === '' || title === customName ? title : `${title} · ${customName}`;
 }
 
-export function labelAddress(url: string): string {
+function hashRoute(url: string): string {
   const fragment = url.indexOf('#');
-  const hashRoute = fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
-  return `${displayUrl(url)}${hashRoute}`;
+  return fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
 }
 
-/** Which page an address names: the query is no page of its own, so an app that holds its theme in `?theme=` renames no design (ONL-3660). */
+export function labelAddress(url: string): string {
+  return `${displayUrl(url)}${hashRoute(url)}`;
+}
+
+/** Which page an address names, to compare with another: a query is no page of its own, wherever it sits, so an app that holds its theme in `?theme=` renames no design (ONL-3660). */
 function pageAddress(url: string): string {
-  let parsed: URL;
   try {
-    parsed = new URL(url);
+    const parsed = new URL(url);
+    const route = hashRoute(url);
+    const query = route.indexOf('?');
+    return `${parsed.host}${parsed.pathname}${query === -1 ? route : route.slice(0, query)}`;
   } catch {
-    return labelAddress(url);
+    return url;
   }
-  parsed.search = '';
-  return labelAddress(parsed.href);
 }
 
 export function chromeBarHeight(wrapsName: boolean): number {
