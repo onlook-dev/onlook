@@ -41,9 +41,10 @@ import { studioToolDefinitions, type StudioToolSinks } from './studio-tools.js';
 import { deriveClaudeConnection, marksSessionsStale } from './claude-connection.js';
 import { DISPOSE_SESSION_LIMIT_MS } from './close-limits.js';
 import { AgentHost, sessionResumable, startModel } from './index.js';
+import { installLandingProofHook, type LandingProofGlobal, type LandingProofHook, type StartCheckpoint } from './landing-proof.js';
 import { AgentSession } from './session.js';
 import { SessionMap } from './session-map.js';
-import { preferenceFor, rememberAllowRules, resetPreferencesCache } from './preferences.js';
+import { preferenceFor, rememberAllowRules, rememberDefault, resetPreferencesCache } from './preferences.js';
 import { readTranscript, resetTranscriptCache, writeTranscript } from './transcript.js';
 import { archiveChat, readArchivedChats, resetChatHistoryCache } from './chat-history.js';
 import {
@@ -859,22 +860,83 @@ describe('idle backends retain their conversation', () => {
   });
 });
 
+const savedLandingProof = process.env['STUDIO_LANDING_PROOF'];
+
+/** The one seam that parks a start mid-await, so an intent landing during one is tested rather than assumed (ONL-3524). */
+function armLandingProof(checkpoint: StartCheckpoint): LandingProofHook {
+  process.env['STUDIO_LANDING_PROOF'] = '1';
+  installLandingProofHook();
+  const seat = (globalThis as LandingProofGlobal).__studioLandingProof;
+  if (seat === undefined) throw new Error('the landing proof seat never installed');
+  seat.arm(checkpoint);
+  return seat;
+}
+
+function restoreLandingProof(): void {
+  (globalThis as LandingProofGlobal).__studioLandingProof?.release();
+  delete (globalThis as LandingProofGlobal).__studioLandingProof;
+  if (savedLandingProof === undefined) delete process.env['STUDIO_LANDING_PROOF'];
+  else process.env['STUDIO_LANDING_PROOF'] = savedLandingProof;
+}
+
+function untilParked(seat: LandingProofHook, cwd: string): Promise<boolean> {
+  return until(async () => seat.parked().includes(cwd), Boolean, {
+    what: 'the start to park mid-flight',
+    limitMs: 2_000,
+    everyMs: 1,
+  });
+}
+
 describe("a project's starts and stops resolve to the latest intent (ONL-2264)", () => {
-  test('a release landing while a start is still planning leaves no session, and the backend is never made', async () => {
+  test('a release landing while a start is still planning leaves no session, never makes the backend, and saves nothing for the project', async () => {
     const [cwd] = registerWorkspaces('start-then-release', ['w']) as [string];
+    resetPreferencesCache();
+    rememberDefault('claude', { model: 'default-model' });
     const map = new SessionMap();
     let made = 0;
     const host = new AgentHost(false, map, () => {
       made += 1;
       return fakeSession(cwd).session;
     });
+    const seat = armLandingProof('planned');
+    try {
+      const start = host.command({ type: 'session.start', cwd }, cwd);
+      await untilParked(seat, cwd);
+      const release = host.releaseWorkspace(cwd);
+      seat.release();
+      await Promise.all([start, release]);
 
-    const start = host.command({ type: 'session.start', cwd }, cwd);
-    const release = host.releaseWorkspace(cwd);
-    await Promise.all([start, release]);
+      expect(map.size).toBe(0);
+      expect(made).toBe(0);
+      // The start is abandoned before it reads a preference, so the default is never seeded onto the project (ONL-2264).
+      expect(preferenceFor(cwd, 'claude')).toBeUndefined();
+    } finally {
+      restoreLandingProof();
+      resetPreferencesCache();
+    }
+  });
 
-    expect(map.size).toBe(0);
-    expect(made).toBe(0);
+  test('a release landing after the transcript step leaves no session, and the backend is never made', async () => {
+    const [cwd] = registerWorkspaces('release-after-restore', ['w']) as [string];
+    const map = new SessionMap();
+    let made = 0;
+    const host = new AgentHost(false, map, () => {
+      made += 1;
+      return fakeSession(cwd).session;
+    });
+    const seat = armLandingProof('restored');
+    try {
+      const start = host.command({ type: 'session.start', cwd }, cwd);
+      await untilParked(seat, cwd);
+      const release = host.releaseWorkspace(cwd);
+      seat.release();
+      await Promise.all([start, release]);
+
+      expect(map.size).toBe(0);
+      expect(made).toBe(0);
+    } finally {
+      restoreLandingProof();
+    }
   });
 
   test('two starts asked for together make one backend, opened once', async () => {
@@ -1211,27 +1273,35 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     await host.command({ type: 'session.start', cwd: live }, live);
     await host.command({ type: 'session.start', cwd: closingCwd }, closingCwd);
     await prefetchProjectHarness(starting);
-    const release = host.releaseWorkspace(closingCwd);
-    const start = host.command({ type: 'session.start', cwd: starting }, starting);
+    const seat = armLandingProof('planned');
+    try {
+      const release = host.releaseWorkspace(closingCwd);
+      const start = host.command({ type: 'session.start', cwd: starting }, starting);
+      await untilParked(seat, starting);
 
-    const armedBeforeQuit = clock.pending;
-    const quit = host.dispose({ clock });
-    // One window for all three projects: quit arms every limit before it waits on any close.
-    expect(clock.pending - armedBeforeQuit).toBe(3);
-    await interrupted.wait();
-    // Both closes are inside their own interrupt limit, and one window less a tick covers both: closes
-    // taken one after another would leave the second still waiting when the window ran out.
-    clock.advanceBy(DISPOSE_SESSION_LIMIT_MS - 1);
-    await quit;
-    // No limit elapsed: the clock never reached one, so every close cleared its own.
-    expect(clock.pending).toBe(0);
+      const armedBeforeQuit = clock.pending;
+      const quit = host.dispose({ clock });
+      // Released after the quit recorded its intent, so the start resumes into the check rather than before it (ONL-3524).
+      seat.release();
+      // One window for all three projects: quit arms every limit before it waits on any close.
+      expect(clock.pending - armedBeforeQuit).toBe(3);
+      await interrupted.wait();
+      // A tick inside one window: both hung interrupts are abandoned at their own limit, which is shorter,
+      // and closes taken one after another would leave the second still waiting when the window ran out.
+      clock.advanceBy(DISPOSE_SESSION_LIMIT_MS - 1);
+      await quit;
+      // No quit window could fire inside that step, so nothing left armed means every close cleared its own.
+      expect(clock.pending).toBe(0);
 
-    expect([...ended].sort()).toEqual([live, closingCwd].sort());
-    await Promise.all([release, start]);
-    expect(made).toEqual([live, closingCwd]);
-    expect(map.size).toBe(0);
-    for (const cwd of [live, closingCwd]) {
-      expect(readTranscript(cwd, 'claude').at(-1)?.type).toBe('session.ended');
+      expect([...ended].sort()).toEqual([live, closingCwd].sort());
+      await Promise.all([release, start]);
+      expect(made).toEqual([live, closingCwd]);
+      expect(map.size).toBe(0);
+      for (const cwd of [live, closingCwd]) {
+        expect(readTranscript(cwd, 'claude').at(-1)?.type).toBe('session.ended');
+      }
+    } finally {
+      restoreLandingProof();
     }
   });
 });
