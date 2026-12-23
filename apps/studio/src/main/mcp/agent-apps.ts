@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
-import { basename, join, sep } from 'node:path';
+import { stat } from 'node:fs/promises';
+import { basename, isAbsolute, join, sep } from 'node:path';
 import type { AgentAppConnectPlan, AgentAppConnectRequest, AgentAppEntry, AgentAppFailure, AgentAppId, AgentAppResult, AgentAppRow, AgentAppSignIn } from '@studio/events';
-import { child, editList, isJsonObject, readJsonObject, writeJsonObject, writeText, type JsonObject } from './agent-app-files.js';
 import { hostPlatform, isWindows } from '../env/platform.js';
+import { child, editList, isJsonObject, readJsonObject, readProjectMcp, writeJsonObject, writeText, type JsonObject } from './agent-app-files.js';
 import { BRIDGE_FILE } from './stdio.js';
 
 const SERVER_NAME = 'onlook';
@@ -12,6 +13,7 @@ export const CODEX_APPROVAL_LINE = 'default_tools_approval_mode = "approve"';
 export const CLAUDE_CONNECTORS = 'https://claude.ai/customize/connectors';
 const ENTRY_WRITE_TICK_MS = 200;
 const ENTRY_WRITE_TICKS = 100;
+const CLAUDE_SCOPE_CHECK_MS = 750;
 
 export interface AgentAppPlaces {
   home: string;
@@ -134,6 +136,39 @@ const judgeHosted: Judge = (fields, target, hostedUrl) => {
 
 function jsonFields(entry: JsonObject): EntryFields {
   return { url: entry['url'] ?? entry['serverUrl'], args: entry['args'] };
+}
+
+/** Check the home folder and Claude Code's known projects, not the rest of the disk. */
+async function olderClaudeOverride(host: AgentAppHost, root: JsonObject, url: string, signal: AbortSignal): Promise<string | undefined> {
+  const projects = child(root, 'projects');
+  const folders = new Set([host.places.home, ...Object.keys(projects).filter(isAbsolute)]);
+  for (const folder of folders) {
+    if (signal.aborted) return undefined;
+    const local = child(child(projects, folder), 'mcpServers')[SERVER_NAME];
+    if (isJsonObject(local)) {
+      if (judge(jsonFields(local), url, host.hostedUrl) === 'stale' && (await stat(folder).catch(() => undefined))?.isDirectory()) return folder;
+      continue;
+    }
+    const shared = child((await readProjectMcp(join(folder, '.mcp.json'), signal)) ?? {}, 'mcpServers')[SERVER_NAME];
+    if (isJsonObject(shared) && judge(jsonFields(shared), url, host.hostedUrl) === 'stale') return folder;
+  }
+  return undefined;
+}
+
+async function checkClaudeScopes(host: AgentAppHost, root: JsonObject, url: string): Promise<string | undefined> {
+  const run = new AbortController();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>((resolve) => {
+    timeout = setTimeout(() => {
+      resolve(undefined);
+      run.abort();
+    }, CLAUDE_SCOPE_CHECK_MS);
+  });
+  try {
+    return await Promise.race([olderClaudeOverride(host, root, url, run.signal), deadline]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 interface JsonRead {
@@ -522,9 +557,14 @@ function startLocalSignIn(host: AgentAppHost, id: LocalAppId): void {
 
 async function connectClaudeCode(host: AgentAppHost, url: string, replace: boolean): Promise<AgentAppResult> {
   const paths = agentAppPaths(host.places);
+  const before = readEntry(paths.claudeJson, url, host.hostedUrl);
+  if (before.root === undefined) return failed(host, 'claude-code', 'unreadable');
+  if (before.entry === 'foreign' && !replace) return failed(host, 'claude-code', 'foreign');
+  const conflict = await checkClaudeScopes(host, before.root, url);
   const { entry, value } = readEntry(paths.claudeJson, url, host.hostedUrl);
   if (entry === 'unreadable') return failed(host, 'claude-code', 'unreadable');
   if (entry === 'foreign' && !replace) return failed(host, 'claude-code', 'foreign');
+  if (conflict !== undefined) return { ok: false, failure: 'scope-conflict', row: { ...agentAppRow(host, 'claude-code'), scopeConflictFolder: shownPath(host.places, conflict) } };
   if (readJsonObject(paths.claudeSettings).ok === false) return failed(host, 'claude-code', 'unreadable');
   if (entry !== 'current') {
     if (entry === 'foreign') updateRecord(host, 'claude-code', (record) => ({ ...record, replaced: { json: value } }));

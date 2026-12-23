@@ -29,6 +29,8 @@ export interface AgentAppRow {
   isInstalled: boolean;
   entry: AgentAppEntry;
   blocker?: AgentAppBlocker;
+  /** Set on a Connect refusal, never on a list read. */
+  scopeConflictFolder?: string;
   /** False where the app's sign-in cannot start from Onlook. */
   canSignIn?: false;
   /** False where Remove needs the app itself to take Onlook's entry out, and it isn't installed. */
@@ -68,7 +70,7 @@ export interface AgentSignIn {
 }
 
 /** `sign-in`: the app's sign-in that Onlook started ended without signing in. */
-export type AgentAppFailure = AgentAppBlocker | 'unreadable' | 'foreign' | 'cli-failed' | 'not-kept' | 'permission' | 'sign-in';
+export type AgentAppFailure = AgentAppBlocker | 'unreadable' | 'foreign' | 'cli-failed' | 'not-kept' | 'permission' | 'sign-in' | 'scope-conflict';
 
 /** `exited`: the CLI quit, often within moments; `timed-out`: Onlook stopped it after waiting for the browser. */
 export type AgentAppSignInEndCause = 'exited' | 'timed-out';
