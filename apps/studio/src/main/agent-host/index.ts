@@ -232,6 +232,7 @@ import { codexRoot, createAppServerSession, selectedHarness } from './appserver/
 import { bindProjectHarness, onlyClaudeRuns, prefetchProjectHarness, projectHarness } from './project-harness.js';
 import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
+import { agentActivity } from './agent-busy.js';
 import { devSwitches } from '../env/dev-switches.js';
 
 const logger = log('agent-host');
@@ -380,6 +381,7 @@ export class AgentHost {
       this.idleProcesses.adopt(projectKey(session.cwd), session);
       if (session.isStreaming) this.busySessions.add(projectKey(session.cwd));
     }
+    this.noteAgentBusy();
     // One root set over every live session, never re-pointed per start (ONL-2226).
     // Beside it, and not per session: `stopSession` releases the holds a cooled tab's un-sent attachment had (ONL-2207).
     setDraftRootsProvider(() => draftImageIds());
@@ -805,6 +807,7 @@ export class AgentHost {
     const changed = this.busySessions.has(key) !== state.isStreaming;
     if (state.isStreaming) this.busySessions.add(key);
     else this.busySessions.delete(key);
+    this.noteAgentBusy();
     const waiting = penView(this.pen(cwd));
     const otherTabAgentBusy = this.busySessions.size > (this.busySessions.has(key) ? 1 : 0);
     this.publishedOtherTabBusy.set(key, otherTabAgentBusy);
@@ -825,6 +828,11 @@ export class AgentHost {
     };
     views.routeTo(cwd, IPC_EMIT.agentState, payload);
     if (changed) this.publishOtherSessionStates(key);
+  }
+
+  /** The set stays the one owner of which Projects stream; the clock takes only the aggregate (ONL-3793). */
+  private noteAgentBusy(): void {
+    agentActivity.note(this.busySessions.size > 0);
   }
 
   private otherTabAgentBusy(cwd: string | undefined): boolean {
@@ -2025,6 +2033,7 @@ export class AgentHost {
     const busyKey = projectKey(cwd);
     this.publishedOtherTabBusy.delete(busyKey);
     if (this.busySessions.delete(busyKey)) this.publishOtherSessionStates(busyKey);
+    this.noteAgentBusy();
     this.stale.delete(projectKey(cwd));
     this.own.delete(projectKey(cwd));
     this.workingFrames.get(busyKey)?.dispose();
