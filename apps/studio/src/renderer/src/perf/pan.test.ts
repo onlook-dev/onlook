@@ -1,9 +1,167 @@
+import type { CanvasPanSummary, PanKind } from '@studio/events';
 import { describe, expect, it } from 'bun:test';
 import { longFrame } from './loaf.js';
 import { createPanWindow, framesVisible, panKindOf, type GestureStart } from './pan.js';
 
 const CONTEXT = { replayRecording: false, windowMs: 5000, instrumentMs: 1, bestFrameMs: Number.POSITIVE_INFINITY };
 const START: GestureStart = { kind: 'wheel', agentBusy: false, framesOnPage: 4, framesVisible: 2 };
+
+type Op =
+  | { do: 'begin'; start: GestureStart; at: number }
+  | { do: 'move'; at: number }
+  | { do: 'frame'; at: number }
+  | { do: 'end' };
+
+interface Driven {
+  begin(start: GestureStart, at: number): unknown;
+  move(at: number): unknown;
+  frame(at: number): void;
+  end(): void;
+}
+
+function drive(target: Driven, ops: readonly Op[]): void {
+  for (const op of ops) {
+    if (op.do === 'begin') target.begin(op.start, op.at);
+    else if (op.do === 'move') target.move(op.at);
+    else if (op.do === 'frame') target.frame(op.at);
+    else target.end();
+  }
+}
+
+/** The window as it was before it stopped keeping a timing per frame, so the summary can be held against it (ONL-3773). */
+function retaining(): Driven & { summarize(context: typeof CONTEXT): CanvasPanSummary } {
+  interface Held extends GestureStart { start: number; end: number; frameTimes: number[] }
+  const gestures: Held[] = [];
+  const all: number[] = [];
+  const pan: number[] = [];
+  const zoom: number[] = [];
+  let open: Held | undefined;
+  const isZoom = (kind: PanKind): boolean => kind === 'pinch' || kind === 'wheel-zoom';
+  const close = (): void => {
+    const closing = open;
+    open = undefined;
+    if (closing === undefined || closing.end <= closing.start) return;
+    closing.frameTimes = closing.frameTimes.filter((at) => at <= closing.end + 20);
+    for (let index = 1; index < closing.frameTimes.length; index += 1) {
+      const interval = closing.frameTimes[index]! - closing.frameTimes[index - 1]!;
+      all.push(interval);
+      (isZoom(closing.kind) ? zoom : pan).push(interval);
+    }
+    gestures.push(closing);
+  };
+  const at = (values: readonly number[], rank: number): number => {
+    const sorted = [...values].sort((left, right) => left - right);
+    if (sorted.length === 0) return 0;
+    return sorted[Math.min(sorted.length - 1, Math.ceil(rank * sorted.length) - 1)] ?? 0;
+  };
+  const largest = (values: readonly number[]): number => values.reduce((most, value) => (value > most ? value : most), 0);
+  return {
+    begin(start, moment) {
+      if (open?.kind === start.kind) return;
+      close();
+      open = { ...start, start: moment, end: moment, frameTimes: [] };
+    },
+    move(moment) {
+      if (open !== undefined) open.end = moment;
+    },
+    frame(moment) {
+      if (open === undefined) return;
+      if (open.kind !== 'drag' && moment - open.end > 1_000) close();
+      else open.frameTimes.push(moment);
+    },
+    end: close,
+    summarize(context) {
+      const gestureMs = gestures.reduce((total, gesture) => total + (gesture.end - gesture.start), 0);
+      const frames = gestures.reduce((total, gesture) => total + gesture.frameTimes.length, 0);
+      const own = all.length >= 10 ? at(all, 0.1) : Number.POSITIVE_INFINITY;
+      const frameMs = Math.min(own, context.bestFrameMs, 1000 / 60);
+      const expected = gestureMs / frameMs;
+      const count = (pick: (gesture: Held) => boolean): number => gestures.filter(pick).length;
+      const band = (low: number, high: number): number => all.filter((interval) => interval >= low && interval < high).length;
+      return {
+        replay_recording: context.replayRecording,
+        gestures: gestures.length,
+        wheel_gestures: count((gesture) => gesture.kind === 'wheel' || gesture.kind === 'wheel-zoom'),
+        pinch_gestures: count((gesture) => gesture.kind === 'pinch'),
+        zoom_gestures: count((gesture) => isZoom(gesture.kind)),
+        drag_gestures: count((gesture) => gesture.kind === 'drag'),
+        busy_gestures: count((gesture) => gesture.agentBusy),
+        gesture_ms: Math.round(gestureMs),
+        frames,
+        dropped_pct: expected > 0 ? Math.round(Math.min(100, Math.max(0, (1 - frames / expected) * 100))) : 0,
+        refresh_hz: Math.round(1000 / frameMs),
+        lt_20: band(0, 20),
+        from_20_to_33: band(20, 33),
+        from_33_to_50: band(33, 50),
+        from_50_to_100: band(50, 100),
+        gte_100: band(100, Infinity),
+        p95_interval_ms: Math.round(at(all, 0.95)),
+        p50_interval_ms: Math.round(at(all, 0.5)),
+        p99_interval_ms: Math.round(at(all, 0.99)),
+        pan_intervals: pan.length,
+        pan_p50_interval_ms: Math.round(at(pan, 0.5)),
+        pan_p95_interval_ms: Math.round(at(pan, 0.95)),
+        pan_p99_interval_ms: Math.round(at(pan, 0.99)),
+        zoom_intervals: zoom.length,
+        zoom_p50_interval_ms: Math.round(at(zoom, 0.5)),
+        zoom_p95_interval_ms: Math.round(at(zoom, 0.95)),
+        zoom_p99_interval_ms: Math.round(at(zoom, 0.99)),
+        max_interval_ms: Math.round(largest(all)),
+        loaf_count: 0,
+        loaf_blocking_ms: 0,
+        style_layout_ms: 0,
+        frames_on_page: largest(gestures.map((gesture) => gesture.framesOnPage)),
+        frames_visible_max: largest(gestures.map((gesture) => gesture.framesVisible)),
+        frames_visible_mean:
+          gestures.length === 0
+            ? 0
+            : Math.round(gestures.reduce((total, gesture) => total + gesture.framesVisible, 0) / gestures.length),
+        window_ms: Math.round(context.windowMs),
+        instrument_ms: Math.round(context.instrumentMs),
+      };
+    },
+  };
+}
+
+function seeded(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let drawn = Math.imul(state ^ (state >>> 15), 1 | state);
+    drawn = (drawn + Math.imul(drawn ^ (drawn >>> 7), 61 | drawn)) ^ drawn;
+    return ((drawn ^ (drawn >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const KINDS: readonly PanKind[] = ['wheel', 'pinch', 'drag', 'wheel-zoom'];
+
+function gestureStream(random: () => number, jitter: boolean): Op[] {
+  const ops: Op[] = [];
+  const startOf = (kind: PanKind): GestureStart => ({
+    kind,
+    agentBusy: random() < 0.3,
+    framesOnPage: 1 + Math.floor(random() * 12),
+    framesVisible: Math.floor(random() * 6),
+  });
+  let at = 0;
+  ops.push({ do: 'begin', start: startOf(KINDS[Math.floor(random() * KINDS.length)]!), at });
+  for (let step = 0; step < 240; step += 1) {
+    const draw = random();
+    if (draw < 0.86) at += (1024 + Math.floor(random() * 1152)) / 128;
+    else if (draw < 0.97) at += Math.floor(random() * 600) * 0.5;
+    else at += 1_000 + Math.floor(random() * 4_000) * 0.5;
+    if (jitter) at += random() / 64;
+    if (random() < 0.78) ops.push({ do: 'move', at });
+    ops.push({ do: 'frame', at });
+    if (random() < 0.05) {
+      if (random() < 0.4) ops.push({ do: 'end' });
+      ops.push({ do: 'begin', start: startOf(KINDS[Math.floor(random() * KINDS.length)]!), at });
+    }
+  }
+  ops.push({ do: 'end' });
+  return ops;
+}
+
 
 function pan(frameTimes: readonly number[], lastMove: number) {
   const window = createPanWindow();
@@ -173,6 +331,68 @@ describe('the pan window', () => {
     window.noteLongFrame(longFrame({ startTime: 5, duration: 80, blockingDuration: 30 }));
     window.noteLongFrame(longFrame({ startTime: 500, duration: 80, blockingDuration: 30 }));
     expect(window.summarize(CONTEXT)).toMatchObject({ loaf_count: 1, loaf_blocking_ms: 30 });
+  });
+
+  it('reports what a window that kept every frame time reported', () => {
+    const random = seeded(17);
+    for (let stream = 0; stream < 200; stream += 1) {
+      const ops = gestureStream(random, false);
+      const window = createPanWindow();
+      const reference = retaining();
+      drive(window, ops);
+      drive(reference, ops);
+      expect(window.summarize(CONTEXT)).toEqual(reference.summarize(CONTEXT));
+    }
+  });
+
+  it('holds every field but the two the tenth percentile feeds when frame times fall off its grid', () => {
+    const random = seeded(19);
+    for (let stream = 0; stream < 100; stream += 1) {
+      const ops = gestureStream(random, true);
+      const window = createPanWindow();
+      const reference = retaining();
+      drive(window, ops);
+      drive(reference, ops);
+      const { refresh_hz: _hz, dropped_pct: _dropped, ...held } = window.summarize(CONTEXT);
+      const { refresh_hz: _referenceHz, dropped_pct: _referenceDropped, ...expected } = reference.summarize(CONTEXT);
+      expect(held).toEqual(expected);
+    }
+  });
+
+  it('reports a stall past the histogram ceiling as the stall it saw', () => {
+    const ops: Op[] = [{ do: 'begin', start: START, at: 0 }];
+    for (let at = 0; at <= 320; at += 8) ops.push({ do: 'move', at }, { do: 'frame', at });
+    ops.push({ do: 'move', at: 9_320.5 }, { do: 'frame', at: 9_320.5 }, { do: 'end' });
+    const window = createPanWindow();
+    const reference = retaining();
+    drive(window, ops);
+    drive(reference, ops);
+    expect(window.summarize(CONTEXT)).toEqual(reference.summarize(CONTEXT));
+    expect(window.summarize(CONTEXT)).toMatchObject({ max_interval_ms: 9_001, p99_interval_ms: 9_001, gte_100: 1 });
+  });
+
+  it('summarizes a gesture of a million frames the way it summarizes a short one', () => {
+    const summaryOf = (steps: number): CanvasPanSummary => {
+      const window = createPanWindow();
+      window.begin(START, 0);
+      for (let step = 1; step <= steps; step += 1) {
+        window.move(step * 8);
+        window.frame(step * 8);
+      }
+      window.end();
+      return window.summarize({ ...CONTEXT, windowMs: steps * 8 });
+    };
+    const short = summaryOf(1_000);
+    const long = summaryOf(1_000_000);
+    expect(long).toMatchObject({
+      frames: 1_000_000,
+      pan_intervals: 999_999,
+      p50_interval_ms: short.p50_interval_ms,
+      p99_interval_ms: short.p99_interval_ms,
+      max_interval_ms: short.max_interval_ms,
+      refresh_hz: short.refresh_hz,
+      dropped_pct: short.dropped_pct,
+    });
   });
 
   it('tells a pinch from a scroll and a drag, and ignores a move nobody made', () => {
