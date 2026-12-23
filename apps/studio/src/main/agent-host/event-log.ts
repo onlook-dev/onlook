@@ -434,6 +434,11 @@ export class EventLog {
     });
   }
 
+  /** A pending chunk's row is still growing in `events`, so a reader of that array publishes first (ONL-3790). */
+  publishPending(): void {
+    this.release();
+  }
+
   /** Publishes the window's last chunks, then refuses to hold again: cancelling here would drop a reply's tail. */
   close(): void {
     this.release();

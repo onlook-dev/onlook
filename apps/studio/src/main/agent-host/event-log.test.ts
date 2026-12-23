@@ -169,6 +169,50 @@ it('publishes what the window holds when the session closes, and holds nothing a
   expect(test.armed()).toBe(0);
 });
 
+it('ends one block while another was behind the window, and keeps both texts whole', () => {
+  const test = framed('ending-held');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'thinking.start', blockId: 'b2' });
+  for (let index = 0; index < 10; index += 1) {
+    test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'one ' });
+    test.log.push({ type: 'thinking.delta', blockId: 'b2', delta: 'two ' });
+  }
+  expect(test.armed()).toBe(1);
+  // The end row's own push publishes both blocks before it compacts b1's rows out of the log.
+  test.log.push({ type: 'text.end', blockId: 'b1', text: '' });
+  test.log.push({ type: 'thinking.end', blockId: 'b2', text: '' });
+  expect(test.log.events.find(event => event.type === 'text.end')).toMatchObject({ text: 'one '.repeat(10) });
+  expect(test.log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'two '.repeat(10) });
+  expect(test.seqs()).toEqual(test.dense());
+  expect(foldSessionState(test.log.events).items).toEqual(foldSessionState(test.emitted).items);
+});
+
+it('publishes chunks behind the window when a thinking block\'s slot closes', () => {
+  const test = framed('slot-close');
+  const blockId = test.log.openBlock('0', 'thinking');
+  test.log.push({ type: 'thinking.start', blockId });
+  test.log.push({ type: 'thinking.delta', blockId, delta: 'one ' });
+  test.log.push({ type: 'thinking.delta', blockId, delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  test.log.closeBlock('0');
+  expect(test.armed()).toBe(0);
+  expect(test.chunks().map(event => event.delta).join('')).toBe('one held ');
+  expect(test.seqs()).toEqual(test.dense());
+});
+
+it('publishes held chunks in front of a quota row, which the log keeps out of its rows', () => {
+  const test = framed('quota');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'one ' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  test.log.push({ type: 'usage.account', account: 'someone@example.test' }, { liveQuota: true });
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'usage.account']);
+  // The wire order and the order a resync replays have to agree: `since()` sorts the quota row back in by seq.
+  expect(test.seqs()).toEqual(test.dense());
+  expect(test.log.since().map(event => event.seq)).toEqual(test.dense());
+});
+
 it('keeps a reply whose block never opened', () => {
   const emitted: StudioEvent[] = [];
   const log = new EventLog({ sessionId: 'unopened', cwd: CWD, emit: event => emitted.push(event) });

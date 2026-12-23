@@ -289,6 +289,7 @@ export class AppServerSession implements AgentBackend {
   }
 
   get events(): readonly StudioEvent[] {
+    this.log.publishPending();
     return this.log.events;
   }
 

@@ -443,6 +443,7 @@ export class AgentSession {
   }
 
   get events(): StudioEvent[] {
+    this.log.publishPending();
     return this.log.events;
   }
 
