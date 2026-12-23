@@ -18,6 +18,7 @@ import { withPageFiles, type StarterAdapter } from '../starter/adapter.js';
 import { StarterFailure } from '../starter/failure.js';
 import { createCancelToken } from './cancel.js';
 import { createBlankProject, type BlankCreateDeps } from './create-blank.js';
+import { slugify } from './naming.js';
 import { knownProject, listWorkspaces, resetWorkspaceCache, workspaceHeldOrigin } from './store.js';
 
 afterAll(() => {
@@ -781,12 +782,14 @@ describe("a blank Project made from an outside agent's first page", () => {
     ['the device name nul', 'nul'],
     ['the device name com1', 'com1'],
     ['the device name lpt9', 'lpt9'],
-  ])('draws a name when the one given is %s', async (reason, workspaceName) => {
-    useOwnWorkspaceRoot(`outside-agent-name-${reason.replace(/\W+/g, '-')}`);
+  ] as const)('draws a name when the one given is %s', async (_reason, workspaceName) => {
+    useOwnWorkspaceRoot('outside-agent-bad-name');
 
     const result = await createBlankProject({ entryPoint: 'outside-agent', workspaceName }, makeRecorder().deps);
 
     if (!result.ok) throw new Error(`creation failed: ${JSON.stringify(result)}`);
     expect(result.workspace.workspaceName).toMatch(/^[a-z]+-[a-z]+$/);
+    // Drawn, not slugified: 'Pocket Synth' slugs to 'pocket-synth', which the shape above accepts (ONL-3591).
+    expect(result.workspace.workspaceName).not.toBe(slugify(workspaceName));
   });
 });
