@@ -1,7 +1,7 @@
 import type { BaseWindow } from 'electron';
 import { createPhaseClock } from '../lib/phase-clock.js';
 
-export const PRESENCE_PHASES = ['unshown', 'hidden', 'unfocused', 'focused'] as const;
+const PRESENCE_PHASES = ['unshown', 'hidden', 'unfocused', 'focused'] as const;
 
 export type PresencePhase = (typeof PRESENCE_PHASES)[number];
 

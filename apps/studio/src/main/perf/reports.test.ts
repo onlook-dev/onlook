@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesReading, type AppResourcesSample, type BoundedResourceMeasure } from '@studio/events';
+import { RESOURCE_MEASURES, RESOURCE_TOTALS, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesReading, type AppResourcesSample, type BoundedResourceMeasure, type ResourceTotal } from '@studio/events';
 import { createResourceReports } from './reports.js';
 import { summarizeResources } from './resources.js';
 
@@ -59,8 +59,9 @@ describe('hourly resource reports', () => {
     reporter.sample(reading(10), 0);
     const folded = Array.from({ length: 12 }, (_, index) => reading(index + 1));
     folded.forEach((sample, index) => reporter.sample(sample, (index + 1) * 300_000));
-    const durations = (Object.keys(folded[0]!) as (keyof AppResourcesReading)[]).filter((field) => field.endsWith('_ms'));
-    expect(durations).toContain('window_ms');
+    const durations = (Object.keys(folded[0]!) as (keyof AppResourcesReading)[])
+      .filter((field): field is ResourceTotal => field.endsWith('_ms'));
+    expect([...durations].sort()).toEqual([...RESOURCE_TOTALS].sort());
     for (const field of durations) {
       expect(reports[1]?.[field]).toBe(folded.reduce((total, sample) => total + sample[field], 0));
     }

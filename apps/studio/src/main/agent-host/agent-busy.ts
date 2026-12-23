@@ -1,7 +1,7 @@
 import { createPhaseClock } from '../lib/phase-clock.js';
 
-export const AGENT_PHASES = ['idle', 'busy'] as const;
-export type AgentPhase = (typeof AGENT_PHASES)[number];
+const AGENT_PHASES = ['idle', 'busy'] as const;
+type AgentPhase = (typeof AGENT_PHASES)[number];
 
 export interface AgentActivity {
   note(anySessionStreaming: boolean, at?: number): void;
