@@ -10,14 +10,14 @@ export interface LandingProofHook {
   release(): void;
 }
 
-type ProofGlobal = typeof globalThis & { __studioLandingProof?: LandingProofHook };
+export type LandingProofGlobal = typeof globalThis & { __studioLandingProof?: LandingProofHook };
 
 let armedAt: StartCheckpoint | undefined;
 const held: { cwd: string; resume: () => void }[] = [];
 
 export function installLandingProofHook(): void {
   if (!proofSwitchOn('STUDIO_LANDING_PROOF')) return;
-  (globalThis as ProofGlobal).__studioLandingProof = {
+  (globalThis as LandingProofGlobal).__studioLandingProof = {
     arm: (checkpoint = 'planned') => {
       armedAt = checkpoint;
     },
@@ -30,7 +30,7 @@ export function installLandingProofHook(): void {
 }
 
 export function holdStartForProof(cwd: string, checkpoint: StartCheckpoint): Promise<void> {
-  if (armedAt !== checkpoint || (globalThis as ProofGlobal).__studioLandingProof === undefined) return Promise.resolve();
+  if (armedAt !== checkpoint || (globalThis as LandingProofGlobal).__studioLandingProof === undefined) return Promise.resolve();
   return new Promise((resume) => {
     held.push({ cwd, resume });
   });

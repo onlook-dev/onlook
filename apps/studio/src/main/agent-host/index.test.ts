@@ -41,7 +41,7 @@ import { studioToolDefinitions, type StudioToolSinks } from './studio-tools.js';
 import { deriveClaudeConnection, marksSessionsStale } from './claude-connection.js';
 import { DISPOSE_SESSION_LIMIT_MS } from './close-limits.js';
 import { AgentHost, sessionResumable, startModel } from './index.js';
-import { installLandingProofHook, type LandingProofHook, type StartCheckpoint } from './landing-proof.js';
+import { installLandingProofHook, type LandingProofGlobal, type LandingProofHook, type StartCheckpoint } from './landing-proof.js';
 import { AgentSession } from './session.js';
 import { SessionMap } from './session-map.js';
 import { preferenceFor, rememberAllowRules, rememberDefault, resetPreferencesCache } from './preferences.js';
@@ -860,23 +860,21 @@ describe('idle backends retain their conversation', () => {
   });
 });
 
-type ProofGlobal = typeof globalThis & { __studioLandingProof?: LandingProofHook };
-
 const savedLandingProof = process.env['STUDIO_LANDING_PROOF'];
 
 /** The one seam that parks a start mid-await, so an intent landing during one is tested rather than assumed (ONL-3524). */
 function armLandingProof(checkpoint: StartCheckpoint): LandingProofHook {
   process.env['STUDIO_LANDING_PROOF'] = '1';
   installLandingProofHook();
-  const seat = (globalThis as ProofGlobal).__studioLandingProof;
+  const seat = (globalThis as LandingProofGlobal).__studioLandingProof;
   if (seat === undefined) throw new Error('the landing proof seat never installed');
   seat.arm(checkpoint);
   return seat;
 }
 
-function stowLandingProof(): void {
-  (globalThis as ProofGlobal).__studioLandingProof?.release();
-  delete (globalThis as ProofGlobal).__studioLandingProof;
+function restoreLandingProof(): void {
+  (globalThis as LandingProofGlobal).__studioLandingProof?.release();
+  delete (globalThis as LandingProofGlobal).__studioLandingProof;
   if (savedLandingProof === undefined) delete process.env['STUDIO_LANDING_PROOF'];
   else process.env['STUDIO_LANDING_PROOF'] = savedLandingProof;
 }
@@ -913,7 +911,7 @@ describe("a project's starts and stops resolve to the latest intent (ONL-2264)",
       // The start is abandoned before it reads a preference, so the default is never seeded onto the project (ONL-2264).
       expect(preferenceFor(cwd, 'claude')).toBeUndefined();
     } finally {
-      stowLandingProof();
+      restoreLandingProof();
       resetPreferencesCache();
     }
   });
@@ -937,7 +935,7 @@ describe("a project's starts and stops resolve to the latest intent (ONL-2264)",
       expect(map.size).toBe(0);
       expect(made).toBe(0);
     } finally {
-      stowLandingProof();
+      restoreLandingProof();
     }
   });
 
@@ -1286,7 +1284,7 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
         expect(readTranscript(cwd, 'claude').at(-1)?.type).toBe('session.ended');
       }
     } finally {
-      stowLandingProof();
+      restoreLandingProof();
     }
   });
 });
