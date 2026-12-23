@@ -49,3 +49,15 @@ export function hasOpenProjectView(cwd: string): boolean {
   const target = canonicalPath(cwd);
   return Array.from(openWorkspaces()).some((open) => canonicalPath(open) === target);
 }
+
+let projectTabs: ((cwd: string) => boolean) | undefined;
+
+/** Seated rather than imported: the tab host reaches most of main, and canvas is one of the modules it reaches. */
+export function seatProjectTabs(has: (cwd: string) => boolean): void {
+  projectTabs = has;
+}
+
+/** A tab of the Project, whether or not its renderer has registered: a tab that is still opening has its Frames on their way (ONL-3503). */
+export function hasProjectTab(cwd: string): boolean {
+  return projectTabs === undefined ? hasOpenProjectView(cwd) : projectTabs(cwd);
+}

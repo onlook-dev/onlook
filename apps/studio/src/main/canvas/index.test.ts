@@ -22,7 +22,7 @@ import {
 } from '@studio/fixtures';
 import type { WebContents } from 'electron';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { registerView, unregisterView } from '../tabs/views.js';
+import { hasOpenProjectView, registerView, seatProjectTabs, unregisterView } from '../tabs/views.js';
 import { setRendererSource } from '../tabs/broadcast.js';
 import { everyRenderer } from '../window/host.js';
 import { host as canvasHost } from './host.js';
@@ -2626,6 +2626,24 @@ describe('a Frame whose tab has just opened (ONL-3503)', () => {
       expect(!result.ok && result.reason).toContain('no live page');
       expect(shot).not.toHaveBeenCalled();
     } finally {
+      shot.mockRestore();
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
+  it('waits while the reopened tab has not registered its renderer yet', async () => {
+    const shot = spyOn(guest, 'captureGuest').mockResolvedValue({ ok: true, pngBase64: 'live pixels' });
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-unregistered');
+      seatProjectTabs((cwd) => cwd === worktree);
+      const pending = captureAgentFrame(worktree, frameId);
+      await settle();
+      expect(shot).not.toHaveBeenCalled();
+      reportsPage(docId, frameId);
+      expect(await pending).toMatchObject({ ok: true, pngBase64: 'live pixels' });
+    } finally {
+      seatProjectTabs(hasOpenProjectView);
       shot.mockRestore();
       resetFrameMirrorForTesting();
       await flushCanvas();
