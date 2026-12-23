@@ -135,3 +135,23 @@ describe('the new-tab control\'s layer, contained (ONL-2485)', () => {
     expect(layer).toContain(TRAILING);
   });
 });
+
+describe('how the strip names the keys (ONL-3187)', () => {
+  const chord = (over: Partial<TabStripProps>): string =>
+    render({ tabs: [{ id: 't1', name: 'Project' }], isChordHintHeld: true, ...over });
+
+  it('legends a held modifier with the Mac glyph where the window buttons lead', () => {
+    expect(chord({})).toContain('>⌘1<');
+  });
+
+  it('spells the modifier where the window buttons trail', () => {
+    const markup = chord({ windowControls: 'trailing' });
+    expect(markup).toContain('>Ctrl+1<');
+    expect([...markup].filter((character) => '⌘⇧⌥⌃⌫'.includes(character))).toEqual([]);
+  });
+
+  it('gives the wider cap the width its own legend needs', () => {
+    expect(chord({})).toContain('width:28px');
+    expect(chord({ windowControls: 'trailing' })).toContain('width:44px');
+  });
+});

@@ -12,6 +12,7 @@ import { Submenu } from '../menu/Submenu.js';
 import { MENU_DIVIDER } from '../menu/surface.js';
 import { ignoreRefusal } from '../refusal.js';
 import { comboText } from '../shortcuts/combo.js';
+import { keyStyle } from '../shortcuts/keyStyle.js';
 import { logoMenuGroups, type LogoMenuGroup, type LogoMenuItem } from './logoMenuItems.js';
 import { useRailMenu } from './useRailMenu.js';
 import { studio } from '../bridge.js';
@@ -34,8 +35,6 @@ function useOfferedCommands(): readonly AppCommand[] {
   }, []);
   return offered;
 }
-
-const keyStyle = (): 'mac' | 'windows' => (studio().windowControls === 'trailing' ? 'windows' : 'mac');
 
 function Row({ item, onChosen }: { item: LogoMenuItem; onChosen: () => void }): React.JSX.Element {
   return (

@@ -6,7 +6,9 @@ import { Divider } from '@astryxdesign/core/Divider';
 import { useFlag } from '../../flags/store.js';
 import { t } from '@studio/i18n';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
-import { shortcutGlyph } from '../../shortcuts/glyphs.js';
+import { PASTE_KEYS } from '../../shortcuts/combo.js';
+import { keysGlyph, shortcutGlyph } from '../../shortcuts/glyphs.js';
+import { keyStyle } from '../../shortcuts/keyStyle.js';
 import { useCanvasStore } from '../store.js';
 import { sendTelemetry } from '../telemetry.js';
 import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
@@ -28,11 +30,12 @@ export function CanvasPaneMenu({ children, fitAll, paste }: {
   const hasDoc = useCanvasStore((state) => state.doc !== null);
   const canAdd = useCanvasStore((state) => state.mode !== 'interact' && state.leftPanelView !== 'code');
   const hasSections = useFlag('sections');
+  const style = keyStyle();
   return <div className="canvas-pane-context" style={{ height: '100%' }}>
     <ContextMenu label={t('canvas.menu.label')} data-testid="canvas-pane-menu" menuWidth={220} style={MENU_SURFACE} onOpenChange={setIsOpen}
       menuContent={<>
         {isOpen && <CanvasMenuDismissal />}
-        <DropdownMenuItem label={t('canvas.menu.paste')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys="⌘V" />}
+        <DropdownMenuItem label={t('canvas.menu.paste')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={keysGlyph(PASTE_KEYS, style)} />}
           onClick={() => {
             noteCommand('paste');
             const anchor = { ...point.current };
@@ -42,9 +45,9 @@ export function CanvasPaneMenu({ children, fitAll, paste }: {
           onClick={() => { noteCommand('select-all'); const store = useCanvasStore.getState(); store.onNodesChange(store.nodes.map((node) => ({ type: 'select', id: node.id, selected: true }))); }} />
         {canAdd && <>
           <Divider isFullBleed />
-          {hasSections && <DropdownMenuItem label={t('canvas.tool.section')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-section')} />}
+          {hasSections && <DropdownMenuItem label={t('canvas.tool.section')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-section', style)} />}
             onClick={() => { noteCommand('section'); useCanvasStore.getState().setTool('section'); }} />}
-          <DropdownMenuItem label={t('canvas.tool.text')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-text')} />}
+          <DropdownMenuItem label={t('canvas.tool.text')} isDisabled={!hasDoc} endContent={<MenuKeyHint keys={shortcutGlyph('canvas.tool-text', style)} />}
             onClick={() => { noteCommand('text'); useCanvasStore.getState().setTool('text'); }} />
         </>}
         <Divider isFullBleed />

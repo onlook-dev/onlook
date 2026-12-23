@@ -3,7 +3,7 @@ import { expect, it, mock, spyOn } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as toastUi from '@astryxdesign/core/Toast';
-import type { CanvasDoc, OnlookState, ShareCopyAnswer } from '@studio/events';
+import type { CanvasDoc, OnlookState, ShareCopyAnswer, WindowControlsEdge } from '@studio/events';
 import { seedCapabilities } from '../../capabilities.js';
 import { installBridge } from '../../testing/bridge.js';
 
@@ -173,4 +173,32 @@ it('claims an unselected node on opening, preserves an existing multi-selection,
   } finally {
     select.mockRestore();
   }
+});
+
+async function hintsWith(controls: WindowControlsEdge): Promise<string> {
+  const previous = window.studio;
+  installBridge({ windowControls: controls });
+  let hints = '';
+  try {
+    await mounted(async (trigger) => {
+      await act(async () => openMenu(trigger));
+      hints = items().map((item) => item.textContent ?? '').join(' ');
+    });
+  } finally {
+    window.studio = previous;
+  }
+  return hints;
+}
+
+it('draws the Mac glyphs where the window buttons lead (ONL-3187)', async () => {
+  const hints = await hintsWith('leading');
+  expect(hints).toContain('⌘D');
+  expect(hints).toContain('⌫');
+});
+
+it('names its keys instead of drawing Mac glyphs where the window buttons trail (ONL-3187)', async () => {
+  const hints = await hintsWith('trailing');
+  expect([...hints].filter((character) => '⌘⇧⌥⌃⌫'.includes(character))).toEqual([]);
+  expect(hints).toContain('Ctrl+D');
+  expect(hints).toContain('Backspace');
 });

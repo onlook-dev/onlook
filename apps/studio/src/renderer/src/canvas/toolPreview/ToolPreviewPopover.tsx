@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { HStack, Stack } from '@astryxdesign/core/Layout';
-import { Kbd } from '@astryxdesign/core/Kbd';
+import { KeyCaps } from '../../shortcuts/KeyCaps.js';
 import { SHORTCUTS } from '../../shortcuts/registry.js';
 import { HINT_SURFACE } from '../hintSurface.js';
 import { prefersReducedMotion, step, type Spring } from '../spring.js';
@@ -190,7 +190,7 @@ function PreviewLabel({ id, context }: { id: PreviewId; context: PreviewContext 
         </span>
         {entry.shortcut === undefined ? null : (
           <span key={id} style={{ animation: 'tpp-key 200ms ease-out' }}>
-            <Kbd keys={SHORTCUTS[entry.shortcut].keys} />
+            <KeyCaps keys={SHORTCUTS[entry.shortcut].keys} />
           </span>
         )}
       </Stack>

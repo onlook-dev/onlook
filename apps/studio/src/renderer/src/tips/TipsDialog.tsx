@@ -7,6 +7,7 @@ import { t, type StringKey } from '@studio/i18n';
 import { GlyphSearch, GlyphTipsHotkeys, GlyphTipsPrompts, OpenExternalIcon } from '../icons/glyphs.js';
 import { telemetryProjectFields, useIsInPlace } from '../workspace/store.js';
 import { TABS, promptsFor, type PromptId, type PromptTab, type TipPrompt } from './content.js';
+import { keyStyle } from '../shortcuts/keyStyle.js';
 import { HotkeyList, filterHotkeys } from './HotkeyList.js';
 import { HOTKEYS, shownHotkeys } from './hotkeys.js';
 import { PANEL_HREF, PANEL_RULES } from '../panel/panelStyles.js';
@@ -156,6 +157,7 @@ export function TipsDialogView({
   const prompts = filterPrompts(promptsFor(tab), query);
   const order = prompts.map((p) => p.id);
   const hotkeys = filterHotkeys(shownHotkeys(HOTKEYS, { codeEnabled }), query);
+  const style = keyStyle();
 
   const findTile = (id: PromptId): HTMLElement | null =>
     gridRootRef.current?.querySelector<HTMLElement>(`[data-tips-card="${id}"] .tips-tile`) ?? null;
@@ -260,7 +262,7 @@ export function TipsDialogView({
           <div className="panel-foot" style={{ marginTop: 0 }}>
             <span>{t('tips.footer')}</span>
             <span className="tips-key-combo">
-              <KeyCombo keys="mod+/" />
+              <KeyCombo keys="mod+/" style={style} />
             </span>
           </div>
         </aside>
@@ -330,7 +332,7 @@ export function TipsDialogView({
               )}
             </>
           ) : (
-            <HotkeyList groups={hotkeys} query={query} />
+            <HotkeyList groups={hotkeys} query={query} style={style} />
           )}
         </div>
       </div>

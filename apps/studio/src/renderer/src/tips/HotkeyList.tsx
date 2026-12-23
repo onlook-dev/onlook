@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { t } from '@studio/i18n';
 import { HOTKEY_GLYPHS } from '../icons/glyphs.js';
+import type { ComboStyle } from '../shortcuts/combo.js';
 import type { HotkeyGroup } from './hotkeys.js';
 import { KeyCombo } from './KeyCombo.js';
 
@@ -15,7 +16,7 @@ export function filterHotkeys(groups: readonly HotkeyGroup[], query: string): Ho
     .filter((group) => group.rows.length > 0);
 }
 
-export function HotkeyList({ groups, query }: { groups: readonly HotkeyGroup[]; query: string }): React.JSX.Element {
+export function HotkeyList({ groups, query, style }: { groups: readonly HotkeyGroup[]; query: string; style: ComboStyle }): React.JSX.Element {
   return (
     <div className="tips-keys" data-testid="tips-hotkeys">
       {groups.length === 0 ? (
@@ -37,7 +38,7 @@ export function HotkeyList({ groups, query }: { groups: readonly HotkeyGroup[]; 
                       {row.combos.map((combo, i) => (
                         <Fragment key={combo}>
                           {i > 0 ? <span>{t('tips.keys.or')}</span> : null}
-                          <KeyCombo keys={combo} />
+                          <KeyCombo keys={combo} style={style} />
                         </Fragment>
                       ))}
                       {row.word === undefined ? null : <span className="tips-key-word">{t(row.word)}</span>}

@@ -13,7 +13,9 @@ import { t } from '@studio/i18n';
 import { ForwardIcon } from '../../icons/glyphs.js';
 import { Submenu } from '../../menu/Submenu.jsx';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
-import { shortcutGlyph } from '../../shortcuts/glyphs.js';
+import { DELETE_KEYS, type ComboStyle } from '../../shortcuts/combo.js';
+import { keysGlyph, shortcutGlyph } from '../../shortcuts/glyphs.js';
+import { keyStyle } from '../../shortcuts/keyStyle.js';
 import { useLatestRef } from '../../useLatestRef.js';
 import { isCodePanelVisible, noteCodeOpened, useSelectionMappingRequest } from '../../code/selectionMapping.js';
 import { useCodeStore } from '../../code/store.js';
@@ -99,13 +101,12 @@ function runVerb(
   }
 }
 
-/* Delete is React Flow's default `deleteKeyCode`. */
-const KEY_HINTS: Partial<Record<string, string>> = {
-  duplicate: shortcutGlyph('canvas.duplicate-frame'),
-  'bring-to-front': shortcutGlyph('canvas.bring-to-front'),
-  'send-to-back': shortcutGlyph('canvas.send-to-back'),
-  delete: '⌫',
-};
+const keyHints = (style: ComboStyle): Partial<Record<string, string>> => ({
+  duplicate: shortcutGlyph('canvas.duplicate-frame', style),
+  'bring-to-front': shortcutGlyph('canvas.bring-to-front', style),
+  'send-to-back': shortcutGlyph('canvas.send-to-back', style),
+  delete: keysGlyph(DELETE_KEYS, style),
+});
 
 function moveToPage(selection: CanvasMenuSelection, pageId: CanvasPageId): void {
   useCanvasStore.getState().moveNodesToPage(
@@ -191,6 +192,7 @@ function CanvasNodeMenuItems({
     [selection, mapping, codeEnabled, isInPlace],
   );
   if (items.length === 0) return null;
+  const hints = keyHints(keyStyle());
   const target = selection.targets.length === 1 ? selection.targets[0] : undefined;
   const share = capable('account') && (target?.kind === 'browser' || target?.kind === 'sample') ? target : undefined;
   return (
@@ -222,9 +224,9 @@ function CanvasNodeMenuItems({
           ) : (
             <DropdownMenuItem
               label={t(item.labelKey)}
-              {...(KEY_HINTS[item.verb] === undefined
+              {...(hints[item.verb] === undefined
                 ? {}
-                : { endContent: <MenuKeyHint keys={KEY_HINTS[item.verb] ?? ''} /> })}
+                : { endContent: <MenuKeyHint keys={hints[item.verb] ?? ''} /> })}
               onClick={() => {
                 runVerb(item.verb, selection);
               }}

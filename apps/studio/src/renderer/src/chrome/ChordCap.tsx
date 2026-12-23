@@ -1,22 +1,21 @@
 /**
- * The key cap shown over a band control while ⌘ is held (ONL-2364). The band's
- * hairline, never an accent: a coloured chip on every control at once drowns
- * the status dots, which ARE statuses.
+ * The key cap shown over a band control while the Tab-jump modifier is held (ONL-2364).
  *
  * ⚠️ Not a button, and not a press target — it legends a key already held.
- * ⚠️ `⌘` does NOT go through `t()`: it is the glyph on the key, not a sentence.
+ * ⚠️ The key names skip `t()`: they are the legends on the keys, not a sentence.
  */
 import type { CSSProperties } from 'react';
 
-const CHORD_SYMBOL = '⌘';
-export const CHORD_WIDTH = 28;
+import { comboText, type ComboStyle } from '../shortcuts/combo.js';
+
+/** Windows spells Ctrl where the Mac draws ⌘, so its cap is wider (ONL-3187). */
+export const CHORD_WIDTH: Record<ComboStyle, number> = { mac: 28, windows: 44 };
 export const CHORD_HEIGHT = 18;
 
 const CAP: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  width: CHORD_WIDTH,
   height: CHORD_HEIGHT,
   fontSize: 'var(--text-supporting-size)',
   lineHeight: 1,
@@ -31,10 +30,12 @@ const CAP: CSSProperties = {
 
 export function ChordCap({
   keyLabel,
+  keyStyle,
   isShown,
   testId,
 }: {
   keyLabel: string;
+  keyStyle: ComboStyle;
   isShown: boolean;
   testId: string;
 }): React.JSX.Element {
@@ -42,9 +43,9 @@ export function ChordCap({
     <span
       data-testid={testId}
       aria-hidden
-      style={{ ...CAP, visibility: isShown ? 'visible' : 'hidden' }}
+      style={{ ...CAP, width: CHORD_WIDTH[keyStyle], visibility: isShown ? 'visible' : 'hidden' }}
     >
-      {isShown ? `${CHORD_SYMBOL}${keyLabel}` : ''}
+      {isShown ? comboText(`mod+${keyLabel}`, keyStyle) : ''}
     </span>
   );
 }

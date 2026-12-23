@@ -1,25 +1,25 @@
 import { TAB_SHORTCUTS } from '@studio/events';
 
+import { comboText, type ComboStyle } from './combo.js';
 import { SHORTCUTS, type ShortcutId } from './registry.js';
 
-const MODIFIER_GLYPHS: Record<string, string> = { mod: '⌘', shift: '⇧', alt: '⌥', ctrl: '⌃' };
-/* macOS menu order: ⌃⌥⇧⌘. */
+/* macOS menu order: ⌃⌥⇧⌘. Windows has its own, which `comboText` owns. */
 const MODIFIER_ORDER = ['ctrl', 'alt', 'shift', 'mod'];
 
-/** A registry `keys` string as a menu shows it: `mod+shift+t` is `⇧⌘T`. */
-export function keysGlyph(keys: string): string {
+/** A registry `keys` string as a menu shows it: `mod+shift+t` is `⇧⌘T` on the Mac and `Ctrl+Shift+T` on Windows. */
+export function keysGlyph(keys: string, style: ComboStyle): string {
+  if (style === 'windows') return comboText(keys, 'windows');
   const parts = keys.split('+');
-  const key = parts[parts.length - 1] ?? '';
-  const modifiers = parts
-    .slice(0, -1)
-    .sort((a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b))
-    .map((modifier) => MODIFIER_GLYPHS[modifier] ?? modifier);
-  return `${modifiers.join('')}${key.length === 1 ? key.toUpperCase() : key}`;
+  const ordered = [
+    ...parts.slice(0, -1).sort((a, b) => MODIFIER_ORDER.indexOf(a) - MODIFIER_ORDER.indexOf(b)),
+    ...parts.slice(-1),
+  ];
+  return comboText(ordered.join('+'), 'mac');
 }
 
-export const shortcutGlyph = (id: ShortcutId): string => keysGlyph(SHORTCUTS[id].keys);
+export const shortcutGlyph = (id: ShortcutId, style: ComboStyle): string => keysGlyph(SHORTCUTS[id].keys, style);
 
-export function tabShortcutGlyph(id: string): string | undefined {
+export function tabShortcutGlyph(id: string, style: ComboStyle): string | undefined {
   const keys = TAB_SHORTCUTS.find((shortcut) => shortcut.id === id)?.keys;
-  return keys === undefined ? undefined : keysGlyph(keys);
+  return keys === undefined ? undefined : keysGlyph(keys, style);
 }

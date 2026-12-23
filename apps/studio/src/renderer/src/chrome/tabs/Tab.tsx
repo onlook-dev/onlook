@@ -4,6 +4,7 @@ import { ShimmerText } from '@studio/chat-ui';
 import type { TabStatus } from '@studio/events';
 
 import { GlyphLoadingCircle, ReloadIcon } from '../../icons/glyphs.js';
+import type { ComboStyle } from '../../shortcuts/combo.js';
 import { CHORD_HEIGHT, CHORD_WIDTH, ChordCap } from '../ChordCap.js';
 import { StatusDot } from '../StatusDot.js';
 import { PreviewPlay, TabCloseGlyph } from './TabGlyphs.js';
@@ -64,8 +65,10 @@ export interface TabProps {
   isFirst: boolean;
   isHovered: boolean;
   isEditing: boolean;
-  /** Positional, so the tenth tab and beyond carry none (ONL-2364). Absent when ⌘ is not down. */
+  /** Positional, so the tenth tab and beyond carry none (ONL-2364). Absent when the modifier is not down. */
   chord?: number;
+  /** How its chord cap names the modifier. */
+  keyStyle: ComboStyle;
   dragOffset?: number;
   isDragging?: boolean;
   onDragBegin?: (event: { clientX: number; clientY: number }) => void;
@@ -136,6 +139,7 @@ export function Tab({
   isHovered,
   isEditing,
   chord,
+  keyStyle,
   dragOffset = 0,
   isDragging = false,
   onDragBegin,
@@ -164,7 +168,7 @@ export function Tab({
   // Only `done` is cleared by looking: the host drops it on activation. `waiting` is a condition — sitting on a tab is not answering it.
   // Working shows as the spinner in the close slot; the dot keeps done and waiting (ONL-2593).
   const shownStatus = (isActive && tab.status === 'done') || tab.status === 'working' ? undefined : tab.status;
-  const overlayWidth = isChordShown ? CHORD_WIDTH : isControlShown || slot === 'working' ? CLOSE_SIZE : 0;
+  const overlayWidth = isChordShown ? CHORD_WIDTH[keyStyle] : isControlShown || slot === 'working' ? CLOSE_SIZE : 0;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     // Only when the tab itself has focus: Space bubbling from the rename field would be swallowed (ONL-2205).
@@ -286,7 +290,7 @@ export function Tab({
           alignItems: 'center',
         }}
       >
-        <ChordCap keyLabel={String(chord ?? '')} isShown={isChordShown} testId={`tab-chord-${tab.id}`} />
+        <ChordCap keyLabel={String(chord ?? '')} keyStyle={keyStyle} isShown={isChordShown} testId={`tab-chord-${tab.id}`} />
       </span>
 
       <span

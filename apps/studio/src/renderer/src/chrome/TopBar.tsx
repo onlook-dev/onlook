@@ -417,6 +417,7 @@ export function TopBarView({
             canCreate={canCreate}
             onRename={onRenameTab}
             isChordHintHeld={isChordHintHeld}
+            windowControls={windowControls}
             {...(onReorderTab ? { onReorder: onReorderTab } : {})}
             onDragActive={setIsTabDragging}
             onReload={onReloadTab}

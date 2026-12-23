@@ -103,11 +103,11 @@ it('shares the attached play glyph and standard tab close glyph with detached Pr
   expect(detachedPlay).toBeTruthy();
   expect(detachedClose).toBeTruthy();
   const noop = () => undefined;
-  await act(async () => root!.render(<Tab tab={{ id: STATE.id, name: STATE.name, isPreview: true }} phase={0} isActive isFirst isHovered={false} isEditing={false}
+  await act(async () => root!.render(<Tab tab={{ id: STATE.id, name: STATE.name, isPreview: true }} phase={0} isActive isFirst isHovered={false} isEditing={false} keyStyle="mac"
     onSelect={noop} onClose={noop} onReload={noop} onBeginRename={noop} onCommitRename={noop} onCancelRename={noop} onHover={noop} />));
   expect(container!.querySelector(play)?.outerHTML).toBe(detachedPlay);
   expect(container!.querySelector(close)?.outerHTML).toBe(detachedClose);
-  await act(async () => root!.render(<Tab tab={{ id: 'project', name: 'Project' }} phase={0} isActive isFirst isHovered={false} isEditing={false}
+  await act(async () => root!.render(<Tab tab={{ id: 'project', name: 'Project' }} phase={0} isActive isFirst isHovered={false} isEditing={false} keyStyle="mac"
     onSelect={noop} onClose={noop} onReload={noop} onBeginRename={noop} onCommitRename={noop} onCancelRename={noop} onHover={noop} />));
   expect(container!.querySelector(close)?.outerHTML).toBe(detachedClose);
   expect(container!.querySelector(play)).toBeNull();
