@@ -192,6 +192,9 @@ function hoverFrame(): void {
   useCanvasStore.setState({ hoveredNodeId: FRAME_ID });
 }
 
+/** Past the wait a Frame takes before it asks main to pause it. */
+const settled = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); }); };
+
 it('does not rerender a live unselected Frame on every zoom tick', async () => {
   await loaded(await mount());
   await act(async () => { flowStore.setState({ width: 1280, height: 720 }); });
@@ -423,7 +426,7 @@ it('wakes a small phone Frame in Preview and pauses it again in Design', async (
     flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
     settleFrameLoad();
   });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toEqual({ idle: true, seen: true });
   expect(container.querySelector('.frame-idle-thumbnail')).not.toBeNull();
 
@@ -432,13 +435,13 @@ it('wakes a small phone Frame in Preview and pauses it again in Design', async (
   expect(container.querySelector('.frame-idle-thumbnail')).toBeNull();
 
   await act(async () => { flowStore.setState({ transform: [1280, 0, 0.36] }); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toEqual({ idle: true, seen: false });
   await act(async () => { flowStore.setState({ transform: [0, 0, 0.36] }); });
   expect(requests.at(-1)).toEqual({ idle: false, seen: true });
 
   await act(async () => { useCanvasStore.getState().setMode('design'); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toEqual({ idle: true, seen: true });
 });
 
@@ -459,7 +462,7 @@ it('leaves Design pausing the Frames it paused before, after a visit to Preview'
     settleFrameLoad();
   });
   await act(async () => { flowStore.setState({ transform: [0, 0, 0.36] }); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toBe(true);
   // 169 px wide on screen: once paused, Design reads it again only past 192.
   await act(async () => { flowStore.setState({ transform: [0, 0, 0.433] }); });
@@ -468,7 +471,7 @@ it('leaves Design pausing the Frames it paused before, after a visit to Preview'
   await act(async () => { useCanvasStore.getState().setMode('interact'); });
   expect(requests.at(-1)).toBe(false);
   await act(async () => { useCanvasStore.getState().setMode('design'); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toBe(true);
 });
 
@@ -497,8 +500,6 @@ function idleRequests() {
   };
   return requests;
 }
-
-const settled = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); }); };
 
 it('pauses an on-screen Frame while its tab is hidden, under no picture, and wakes it on return', async () => {
   const requests = idleRequests();
@@ -1900,7 +1901,7 @@ it('offers no pick in a Frame it has paused, and leaves the click to the canvas'
     flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
     settleFrameLoad();
   });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
   expect(requests.at(-1)).toBe(true);
   expect(shield().dataset.shield).toBe('rest');
