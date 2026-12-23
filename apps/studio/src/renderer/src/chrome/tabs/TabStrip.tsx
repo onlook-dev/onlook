@@ -37,6 +37,10 @@ export interface TabStripProps {
   onSelect: (id: string) => void;
   onClose: (id: string) => void;
   onNew: () => void;
+  /** The band's answer to a press the tab limit refuses; absent, that press does nothing (ONL-3724). */
+  onNewRefused?: () => void;
+  /** True from that press until the band's refusal is dismissed. */
+  isNewRefusalOpen?: boolean;
   /** Present, the `+` opens a menu instead of creating straight away. */
   onNewDraft?: () => void;
   isCreatingDraft?: boolean;
@@ -87,6 +91,14 @@ export function previewTab(state: {
   if (hoveredId === undefined || state.isBlocked || !state.tabs.has(hoveredId)) return undefined;
   if (hoveredId === state.editingId || hoveredId === state.pressedId) return undefined;
   return hoveredId;
+}
+
+/**
+ * The plain `+`'s tooltip: `false` holds the layer shut, `undefined` leaves it to the pointer and focus.
+ * Derived, not latched, so the refusal the band shows gives the tooltip back on its own (ONL-3724).
+ */
+export function newTooltipOpen(state: { isPressed: boolean; isDragActive: boolean; isRefusalOpen: boolean }): false | undefined {
+  return state.isPressed || state.isDragActive || state.isRefusalOpen ? false : undefined;
 }
 
 /** A Preview's card carries a picture of its page, which nothing else holds once the chip is gone (ONL-3777). */
@@ -173,6 +185,8 @@ export function TabStrip({
   onSelect,
   onClose,
   onNew,
+  onNewRefused,
+  isNewRefusalOpen = false,
   onNewDraft,
   isCreatingDraft = false,
   canNewInWorkspace = true,
@@ -496,7 +510,7 @@ export function TabStrip({
         focusTrigger="always"
         hasHoverIndication={false}
         /* `isOpen`, not `isEnabled`: `isEnabled` cannot close a layer already open (@astryxdesign/core 0.1.9). */
-        isOpen={isNewSuppressed || isDragActive ? false : undefined}
+        isOpen={newTooltipOpen({ isPressed: isNewSuppressed, isDragActive, isRefusalOpen: isNewRefusalOpen })}
         {...(onTabTooltipOpenChange
           ? { onOpenChange: (open: boolean) => { isNewReportedOpen.current = open; onTabTooltipOpenChange(NEW_TAB_TRIGGER, open); } }
           : {})}
@@ -515,8 +529,15 @@ export function TabStrip({
           setIsNewSuppressed(false);
           armNew(false);
         }}
+        // `click`, not the press below: at the limit the answer has to reach the keyboard too (ONL-3724).
+        onClick={() => {
+          if (!isAtLimit) return;
+          if (isNewReportedOpen.current) onTabTooltipOpenChange?.(NEW_TAB_TRIGGER, false);
+          armNew(false);
+          onNewRefused?.();
+        }}
         onMouseDown={() => {
-          // At the limit the press does nothing, so the tooltip saying why stays up.
+          // At the limit the press opens no tab; the refusal above answers it.
           if (isAtLimit) return;
           setIsNewSuppressed(true);
           if (isNewReportedOpen.current) onTabTooltipOpenChange?.(NEW_TAB_TRIGGER, false);

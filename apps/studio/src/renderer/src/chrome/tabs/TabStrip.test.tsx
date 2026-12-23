@@ -4,7 +4,7 @@ import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MAX_PROJECT_TABS, type TabPreview } from '@studio/events';
 
-import { forgetClosedCards, previewTab, TabStrip, type TabStripProps } from './TabStrip.js';
+import { forgetClosedCards, newTooltipOpen, previewTab, TabStrip, type TabStripProps } from './TabStrip.js';
 
 const noop = (): void => {};
 
@@ -133,5 +133,29 @@ describe('the new-tab control\'s layer, contained (ONL-2485)', () => {
   it('opens from that edge when the strip is full and the control says why', () => {
     const [layer] = layers(render({ tabs: full('Project'), activeTabId: 't0' }));
     expect(layer).toContain(TRAILING);
+  });
+});
+
+describe('the plain +\'s tooltip while the band refuses a tab (ONL-3724)', () => {
+  it('leaves the layer to the pointer and focus with nothing holding it', () => {
+    expect(newTooltipOpen({ isPressed: false, isDragActive: false, isRefusalOpen: false })).toBeUndefined();
+  });
+
+  it('holds it shut while the refusal is up, and gives it back the moment that ends', () => {
+    expect(newTooltipOpen({ isPressed: false, isDragActive: false, isRefusalOpen: true })).toBe(false);
+    expect(newTooltipOpen({ isPressed: false, isDragActive: false, isRefusalOpen: false })).toBeUndefined();
+  });
+
+  it('still holds it shut for a press that opens a tab and for a drag', () => {
+    expect(newTooltipOpen({ isPressed: true, isDragActive: false, isRefusalOpen: false })).toBe(false);
+    expect(newTooltipOpen({ isPressed: false, isDragActive: true, isRefusalOpen: false })).toBe(false);
+  });
+});
+
+describe('the strip at the tab limit', () => {
+  it('still draws the + dimmed and marked unavailable, with the refusal behind its press', () => {
+    const markup = render({ tabs: full('Project'), activeTabId: 't0', onNewRefused: noop });
+    expect(markup).toContain('aria-disabled="true"');
+    expect(markup).toContain('color:var(--color-text-disabled)');
   });
 });

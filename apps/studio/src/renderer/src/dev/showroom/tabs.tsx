@@ -6,6 +6,7 @@ import { REGION } from '../../layout.js';
 import { ParkedScreen } from '../../ParkedScreen.js';
 import { UpdatePillView } from '../../chrome/UpdatePill.js';
 import { TabRecovery } from '../../chrome/TabRecovery.js';
+import { TabLimitRefusalDialog } from '../../chrome/TopBar.js';
 import { TAB_HEIGHT } from '../../chrome/tabs/geometry.js';
 import { TabStrip, type TabStripProps } from '../../chrome/tabs/TabStrip.js';
 import { TabPreviewCard } from '../../chrome/tabs/TabPreviewCard.js';
@@ -122,6 +123,21 @@ function MenuSwapStrip(): React.JSX.Element {
       <button type="button" data-testid="tabs-gallery-reach-limit" onClick={() => setCount(MAX_PROJECT_TABS)}>Reach the tab limit</button>
     </div>
   );
+}
+
+/** The strip with no room left: the `+` is dimmed, and a press on it raises the band's refusal (ONL-3724). */
+function AtLimitStrip({ state }: { state: 'default' | 'hover' | 'focus' }): React.JSX.Element {
+  const strip = <Forced width={MASTER} tabs={series(MAX_PROJECT_TABS)} canCreate={false} onNewRefused={noop} />;
+  return state === 'default'
+    ? strip
+    : <Focused selector="[data-testid='tab-strip-new']" hover={state === 'hover'}>{strip}</Focused>;
+}
+
+function AtLimitRefusal({ state }: { state: 'default' | 'hover' | 'focus' }): React.JSX.Element {
+  const dialog = <TabLimitRefusalDialog isShown isInline onDismiss={noop} />;
+  return state === 'default'
+    ? dialog
+    : <Focused selector="[data-testid='tab-limit-dismiss']" hover={state === 'hover'}>{dialog}</Focused>;
 }
 
 const CATEGORIES: Category[] = [
@@ -286,6 +302,19 @@ const CATEGORIES: Category[] = [
     title: 'States',
     stories: [
       { id: 'tabs-gallery-menu-swap', title: 'a new tab arrives while the menu is open', render: () => <MenuSwapStrip /> },
+      ...(['default', 'hover', 'focus'] as const).map((state) => ({
+        id: `tabs-gallery-at-limit-${state}`,
+        title: `the + at the tab limit · ${state}`,
+        note: 'dimmed, and a press raises the refusal',
+        // The `+` sits at the far end of the master width, which the title column would crop off (ONL-2499).
+        wide: true,
+        render: () => <AtLimitStrip state={state} />,
+      })),
+      ...(['default', 'hover', 'focus'] as const).map((state) => ({
+        id: `tabs-gallery-at-limit-refusal-${state}`,
+        title: `the refusal that press raises · ${state}`,
+        render: () => <AtLimitRefusal state={state} />,
+      })),
       {
         id: 'tabs-gallery-shimmer',
         title: 'a background tab working',
