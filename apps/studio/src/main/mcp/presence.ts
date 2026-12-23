@@ -50,10 +50,12 @@ const linePhaseOf = (presence: OutsideAgentPresence): LinePhase => (presence.say
 
 const beside = (say: string | null, working: boolean): Line => ({ say, working: say !== null && working });
 
-/** A park carries only the line it brings: what the agent said while working never outlives the work (ONL-3764). */
+/** Every park, asked for or idle, carries only the line it brings: what the agent said while working never outlives the work (ONL-3764). */
+const NO_LINE: Line = beside(null, false);
+
 function lineAfter(before: OutsideAgentPresence, change: CursorChange): Line {
   if (change.say !== undefined) return beside(lineOf(change.say), change.working === true);
-  if (change.parked === true) return beside(null, false);
+  if (change.parked === true) return NO_LINE;
   return beside(before.say, change.working ?? before.working);
 }
 
@@ -91,7 +93,7 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
     if (seat.presence.parked || linePhaseOf(seat.presence) === 'working') return;
     seat.toPark = setTimeout(() => {
       if (seats.get(cwd) !== seat || seat.presence.parked) return;
-      publish(cwd, seat, { ...seat.presence, parked: true });
+      publish(cwd, seat, { ...seat.presence, parked: true, ...NO_LINE });
     }, IDLE_PARK_MS);
   };
 

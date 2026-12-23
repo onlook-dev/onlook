@@ -105,6 +105,22 @@ describe('the outside agent cursor', () => {
     expect(last()?.say).toBeNull();
   });
 
+  test('a working flag with no new words keeps the line, and takes it off the clock', () => {
+    const { presences, last } = recorded();
+    presences.update('/p', null, { nodeId: 'f1', say: 'That reads better now' });
+    jest.advanceTimersByTime(LINE_MS - 1);
+    expect(presences.update('/p', null, { working: true })).toMatchObject({ say: 'That reads better now', working: true });
+    jest.advanceTimersByTime(LINE_MS + 1);
+    expect(last()).toMatchObject({ say: 'That reads better now', working: true });
+  });
+
+  test('the park a quiet agent falls into shows no line either', () => {
+    const { presences, last } = recorded();
+    presences.update('/p', null, { nodeId: 'f1', say: 'That reads better now' });
+    jest.advanceTimersByTime(IDLE_PARK_MS + 1);
+    expect(last()).toMatchObject({ parked: true, say: null, working: false });
+  });
+
   test('a quiet agent is parked, then leaves', () => {
     const { presences, last } = recorded();
     presences.update('/p', null, { nodeId: 'f1' });

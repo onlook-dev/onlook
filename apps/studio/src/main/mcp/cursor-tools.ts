@@ -282,12 +282,9 @@ const WORKING = z
   .optional()
   .describe('Your choice: true writes the line with a shimmer, which tells the person you are thinking or working on something ("Trying a warmer palette"); leave it out when you are just stating something ("That reads better now").');
 
-const PARK_SAY = z
-  .string()
-  .max(OUTSIDE_AGENT_LINE_LIMIT)
-  .nullable()
-  .optional()
-  .describe('One short line to leave beside your parked cursor, in your own words: what you finished, or what you are asking them. Left out, no line shows, because what you said while working does not belong beside a cursor that has stopped.');
+const PARK_SAY = SAY.describe(
+  'One short line to leave beside your parked cursor, in your own words: what you finished, or what you are asking them. Left out, no line shows, because what you said while working does not belong beside a cursor that has stopped.',
+);
 
 export function registerCursorTools(server: McpServer, agent: OutsideAgentName | null, seat: string, access: ProjectAccess, desk: Seats = seats): void {
   const follow = desk.follow;
