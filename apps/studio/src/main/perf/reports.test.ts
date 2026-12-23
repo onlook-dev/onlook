@@ -3,11 +3,11 @@ import { RESOURCE_MEASURES, RESOURCE_TOTALS, UNBOUNDED_RESOURCE_MEASURES, type A
 import { createResourceReports } from './reports.js';
 import { summarizeResources } from './resources.js';
 
-function reading(memory: number, processList: 'read' | 'unavailable' = 'read') {
+function reading(memory: number, processList: 'read' | 'unavailable' = 'read', shift = 0) {
   return summarizeResources([{ pid: 10, processClass: 'frame', residentKb: memory * 1024, cpuSeconds: memory }], [], new Map(), {
     windowMs: 300_000, openTabs: 1, webviews: 1, uptimeMin: 5,
     onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList,
-    hiddenMs: 200_000, unfocusedMs: 70_000, focusedMs: 30_000, agentBusyMs: 50_000,
+    hiddenMs: 200_000 - shift, unfocusedMs: 70_000 + shift, focusedMs: 30_000, agentBusyMs: 50_000 + shift,
   });
 }
 
@@ -57,7 +57,7 @@ describe('hourly resource reports', () => {
     const reports: AppResourcesSample[] = [];
     const reporter = createResourceReports((report) => reports.push(report));
     reporter.sample(reading(10), 0);
-    const folded = Array.from({ length: 12 }, (_, index) => reading(index + 1));
+    const folded = Array.from({ length: 12 }, (_, index) => reading(index + 1, 'read', index * 1_000));
     folded.forEach((sample, index) => reporter.sample(sample, (index + 1) * 300_000));
     const durations = (Object.keys(folded[0]!) as (keyof AppResourcesReading)[])
       .filter((field): field is ResourceTotal => field.endsWith('_ms'));

@@ -166,9 +166,16 @@ describe('the resource summary', () => {
 
   it('clamps a duration into its own window, so rounding cannot put one past the window it covers', () => {
     const summary = summarizeResources([], [], new Map(), {
-      ...context, windowMs: 1_000, hiddenMs: 1_000.6, unfocusedMs: -0.4, focusedMs: 4_000, agentBusyMs: -5,
+      ...context, windowMs: 1_000, hiddenMs: 1_000.6, unfocusedMs: -0.4, focusedMs: 999.5, agentBusyMs: 0,
     });
-    expect(summary).toMatchObject({ window_ms: 1_000, hidden_ms: 1_000, unfocused_ms: 0, focused_ms: 1_000, agent_busy_ms: 0 });
+    expect(summary).toMatchObject({ window_ms: 1_000, hidden_ms: 1_000, unfocused_ms: 0, focused_ms: 1_000 });
+  });
+
+  it('truncates a figure that exceeds its own window rather than publishing a longer one', () => {
+    const summary = summarizeResources([], [], new Map(), {
+      ...context, windowMs: 1_000, hiddenMs: 0, unfocusedMs: 0, focusedMs: 4_000, agentBusyMs: -5,
+    });
+    expect(summary).toMatchObject({ window_ms: 1_000, focused_ms: 1_000, agent_busy_ms: 0 });
   });
 
   it('buckets the machine’s memory', () => {
