@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process';
 import { totalmem } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import electron from 'electron';
-import { emptyLoopReading } from '@studio/events';
 import { log } from '../log/index.js';
 import { isTaskManagerSender } from '../ipc/roles.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
@@ -23,6 +22,7 @@ import {
 } from './resources.js';
 import { hostPlatform, isMac, isWindows } from '../env/platform.js';
 import { createResourceReports } from './reports.js';
+import { createLoopWatch } from './loop.js';
 
 const WINDOW_MS = 5 * 60_000;
 const FIRST_SAMPLE_MS = 60_000;
@@ -167,6 +167,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
   const owner = Symbol('resource-sampling');
   const windowMs = perfWindowOverride() ?? WINDOW_MS;
   const reports = createResourceReports((summary) => capture('app_resources_sampled', summary));
+  const loop = createLoopWatch();
   const timers: ReturnType<typeof setTimeout>[] = [];
   const isCurrent = (): boolean => (samplingState.phase === 'reading' || samplingState.phase === 'waiting') && samplingState.owner === owner;
   const stop = (): void => {
@@ -174,6 +175,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
     samplingState = { phase: 'stopped' };
     for (const timer of timers) clearTimeout(timer);
     reports.stop();
+    loop.stop();
   };
 
   const sample = async (boot = false): Promise<void> => {
@@ -189,6 +191,8 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
       if (!currentTelemetryConfig().enabled) { stop(); return; }
       const began = performance.now();
       const nextBaseline = { cpu: new Map(processes.map((process) => [process.pid, process.cpuSeconds])), openedAt: began };
+      // The one read, on the path both branches take, so the accumulation spans exactly `window_ms` (ONL-3796).
+      const loopReading = loop.take();
       if (baseline === undefined) {
         samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
         return;
@@ -205,7 +209,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
         ramBucket: ramBucket(totalmem()),
         instrumentMs: 0,
         processList,
-        loop: emptyLoopReading(),
+        loop: loopReading,
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);

@@ -9,6 +9,7 @@ import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '
 import { initTelemetry, onTelemetryIdentityChanged, peekQueueForTesting, refreshTelemetryConsent, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
 import { resetSettingsCache, setAnalyticsEnabled } from '../settings/state.js';
 import { readPs, readResourceProcesses, refreshResourceSampling, reportResourceSampleFailure, startResourceSampling, stopResourceSampling } from './sampler.js';
+import { LOOP_SAMPLE_MS } from './loop.js';
 import type { PsRow } from './resources.js';
 import { createQuitTeardown } from '../quit-teardown.js';
 
@@ -172,6 +173,77 @@ describe('resource sampling lifecycle', () => {
     else process.env['STUDIO_POSTHOG_KEY'] = originalKey;
   });
 
+  interface LoopSpies {
+    starts: (() => void)[];
+    repeats: (() => void)[];
+    ticks: (() => void)[];
+    cleared(): number;
+    setClock(milliseconds: number): void;
+    setStep(milliseconds: number): void;
+    tickTo(milliseconds: number, only?: number): void;
+    settle(): Promise<void>;
+    reports(): Record<string, unknown>[];
+  }
+
+  const loopReaders = {
+    readPs: async (): Promise<PsRow[]> => [],
+    viewProcesses: () => [],
+    electronProcesses: () => [{ pid: process.pid, type: 'Browser', residentKb: 1024, cpuSeconds: 0 }],
+  };
+
+  async function withLoopSpies(body: (spies: LoopSpies) => Promise<void>): Promise<void> {
+    const starts: (() => void)[] = [];
+    const repeats: (() => void)[] = [];
+    const ticks: (() => void)[] = [];
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+      starts.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setTimeout);
+    const loopHandles = new Set<unknown>();
+    let clearedLoops = 0;
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void, milliseconds: number) => {
+      const handle = { unref() {} };
+      if (milliseconds === LOOP_SAMPLE_MS) { ticks.push(callback); loopHandles.add(handle); }
+      else repeats.push(callback);
+      return handle;
+    }) as unknown as typeof setInterval);
+    const clearRepeat = spyOn(globalThis, 'clearInterval').mockImplementation(((handle: unknown) => {
+      if (loopHandles.has(handle)) clearedLoops += 1;
+    }) as unknown as typeof clearInterval);
+    const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
+    Object.assign(electron.app, { on: () => electron.app, removeListener: () => electron.app });
+    let clockMs = 0;
+    let stepMs = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => {
+      clockMs += stepMs;
+      return clockMs;
+    });
+    try {
+      await body({
+        starts,
+        repeats,
+        ticks,
+        cleared: () => clearedLoops,
+        setClock: (milliseconds) => { clockMs = milliseconds; },
+        setStep: (milliseconds) => { stepMs = milliseconds; },
+        tickTo: (milliseconds, only) => {
+          for (let at = clockMs + LOOP_SAMPLE_MS; at <= milliseconds; at += LOOP_SAMPLE_MS) {
+            clockMs = at;
+            for (const [index, tick] of ticks.entries()) if (only === undefined || only === index) tick();
+          }
+          clockMs = milliseconds;
+        },
+        settle: async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); },
+        reports: () => peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled').map((event) => event.properties),
+      });
+    } finally {
+      stopResourceSampling();
+      timeout.mockRestore(); interval.mockRestore(); clearRepeat.mockRestore(); display.mockRestore(); clock.mockRestore();
+      Reflect.deleteProperty(electron.app, 'on');
+      Reflect.deleteProperty(electron.app, 'removeListener');
+    }
+  }
+
   it('samples without a low-power API and recovers without publishing lifetime CPU as one sampling window', async () => {
     const starts: (() => void)[] = [];
     const repeats: (() => void)[] = [];
@@ -179,8 +251,8 @@ describe('resource sampling lifecycle', () => {
       starts.push(callback);
       return { unref: () => undefined };
     }) as unknown as typeof setTimeout);
-    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void) => {
-      repeats.push(callback);
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void, milliseconds: number) => {
+      if (milliseconds === 300_000) repeats.push(callback);
       return { unref: () => undefined };
     }) as unknown as typeof setInterval);
     const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
@@ -249,8 +321,8 @@ describe('resource sampling lifecycle', () => {
       timers.push(callback);
       return { unref() {} };
     }) as unknown as typeof setTimeout);
-    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void) => {
-      timers.push(callback);
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void, milliseconds: number) => {
+      if (milliseconds === 300_000) timers.push(callback);
       return { unref() {} };
     }) as unknown as typeof setInterval);
     const clear = spyOn(globalThis, 'clearTimeout').mockImplementation(() => undefined);
@@ -391,5 +463,177 @@ describe('resource sampling lifecycle', () => {
       stopResourceSampling();
       timeout.mockRestore(); interval.mockRestore(); display.mockRestore(); clock.mockRestore();
     }
+  });
+
+  it('watches no loop where analytics consent is off', async () => {
+    await withLoopSpies(async (spies) => {
+      setAnalyticsEnabled(false);
+      refreshTelemetryConsent();
+      startResourceSampling(loopReaders);
+      await spies.settle();
+      expect(spies.ticks).toEqual([]);
+      expect(spies.starts).toEqual([]);
+    });
+  });
+
+  it('accumulates the loop figures between one successful read and the next', async () => {
+    await withLoopSpies(async (spies) => {
+      startResourceSampling(loopReaders);
+      await spies.settle();
+      spies.tickTo(60_000);
+      spies.starts.at(-1)!();
+      await spies.settle();
+      const reading = spies.reports()[0];
+      expect(reading).toMatchObject({ sample_count: 1, window_ms: 60_000, loop_dropped_samples: 0 });
+      expect(Number(reading?.['loop_busy_samples']) + Number(reading?.['loop_idle_samples'])).toBe(60_000 / LOOP_SAMPLE_MS);
+      expect(Number(reading?.['loop_busy_lag_ms']) + Number(reading?.['loop_idle_lag_ms'])).toBe(0);
+      expect(Number(reading?.['loop_busy_cpu_ms']) + Number(reading?.['loop_idle_cpu_ms'])).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  it('covers both intervals where a failed read left the baseline alone', async () => {
+    await withLoopSpies(async (spies) => {
+      let reads = 0;
+      startResourceSampling({
+        ...loopReaders,
+        readPs: async () => { reads += 1; if (reads === 3) throw new Error('periodic probe failed'); return []; },
+      });
+      await spies.settle();
+      spies.tickTo(60_000);
+      spies.starts.at(-1)!();
+      await spies.settle();
+      expect(spies.reports()).toHaveLength(1);
+      spies.tickTo(360_000);
+      spies.repeats.at(-1)!();
+      await spies.settle();
+      expect(spies.reports()).toHaveLength(1);
+      spies.tickTo(660_000);
+      spies.repeats.at(-1)!();
+      await spies.settle();
+      stopResourceSampling();
+      const reading = spies.reports()[1];
+      expect(reading).toMatchObject({ sample_count: 1, window_ms: 600_000, loop_dropped_samples: 0 });
+      expect(Number(reading?.['loop_busy_samples']) + Number(reading?.['loop_idle_samples'])).toBe(2 * (300_000 / LOOP_SAMPLE_MS));
+    });
+  });
+
+  it('drops what the baseline-only read takes, so the next reading starts from that read', async () => {
+    await withLoopSpies(async (spies) => {
+      const pending: ReturnType<typeof Promise.withResolvers<PsRow[]>>[] = [];
+      startResourceSampling({
+        ...loopReaders,
+        readPs: () => { const read = Promise.withResolvers<PsRow[]>(); pending.push(read); return read.promise; },
+      });
+      spies.tickTo(10_000);
+      pending[0]!.resolve([]);
+      await spies.settle();
+      spies.tickTo(60_000);
+      spies.starts.at(-1)!();
+      pending[1]!.resolve([]);
+      await spies.settle();
+      const reading = spies.reports()[0];
+      expect(reading).toMatchObject({ sample_count: 1, window_ms: 50_000 });
+      expect(Number(reading?.['loop_busy_samples']) + Number(reading?.['loop_idle_samples'])).toBe(50_000 / LOOP_SAMPLE_MS);
+    });
+  });
+
+  it('discards the reading and stops the loop watch where consent is withdrawn mid-read', async () => {
+    await withLoopSpies(async (spies) => {
+      const pending: ReturnType<typeof Promise.withResolvers<PsRow[]>>[] = [];
+      startResourceSampling({
+        ...loopReaders,
+        readPs: () => { const read = Promise.withResolvers<PsRow[]>(); pending.push(read); return read.promise; },
+      });
+      pending[0]!.resolve([]);
+      await spies.settle();
+      spies.tickTo(60_000);
+      spies.starts.at(-1)!();
+      setAnalyticsEnabled(false);
+      refreshTelemetryConsent();
+      pending[1]!.resolve([]);
+      await spies.settle();
+      expect(spies.reports()).toEqual([]);
+      expect(spies.cleared()).toBe(1);
+      spies.tickTo(120_000);
+      expect(spies.ticks).toHaveLength(1);
+    });
+  });
+
+  it('watches from zero again after consent is withdrawn and renewed', async () => {
+    await withLoopSpies(async (spies) => {
+      const unsubscribe = onTelemetryIdentityChanged(() => refreshResourceSampling(loopReaders));
+      try {
+        refreshResourceSampling(loopReaders);
+        await spies.settle();
+        spies.tickTo(10_000);
+        expect(spies.ticks).toHaveLength(1);
+        setAnalyticsEnabled(false);
+        refreshTelemetryConsent();
+        setAnalyticsEnabled(true);
+        refreshTelemetryConsent();
+        await spies.settle();
+        expect(spies.ticks).toHaveLength(2);
+        spies.tickTo(15_000);
+        spies.setClock(70_000);
+        spies.starts.at(-1)!();
+        await spies.settle();
+        const reading = spies.reports()[0];
+        expect(reading).toMatchObject({ sample_count: 1, window_ms: 60_000, loop_dropped_samples: 0 });
+        expect(Number(reading?.['loop_busy_samples']) + Number(reading?.['loop_idle_samples'])).toBe(5_000 / LOOP_SAMPLE_MS);
+      } finally {
+        unsubscribe();
+      }
+    });
+  });
+
+  it('watches one loop while a sampling run is already live', async () => {
+    await withLoopSpies(async (spies) => {
+      const stop = startResourceSampling(loopReaders);
+      expect(startResourceSampling(loopReaders)).toBe(stop);
+      await spies.settle();
+      expect(spies.ticks).toHaveLength(1);
+    });
+  });
+
+  it('leaves a superseded run’s loop tick out of the live run’s reading', async () => {
+    await withLoopSpies(async (spies) => {
+      startResourceSampling(loopReaders);
+      await spies.settle();
+      stopResourceSampling();
+      startResourceSampling(loopReaders);
+      await spies.settle();
+      expect(spies.ticks).toHaveLength(2);
+      spies.tickTo(60_000, 0);
+      spies.starts.at(-1)!();
+      await spies.settle();
+      expect(spies.reports()[0]).toMatchObject({
+        sample_count: 1, window_ms: 60_000, loop_busy_samples: 0, loop_idle_samples: 0, loop_dropped_samples: 0,
+      });
+    });
+  });
+
+  it('stops the loop watch on quit teardown, and runs teardown twice without throwing', async () => {
+    await withLoopSpies(async (spies) => {
+      startResourceSampling(loopReaders);
+      await spies.settle();
+      const teardown = createQuitTeardown({ synchronous: [stopResourceSampling], drainChain: [], capMs: 800, onDone: () => undefined });
+      teardown.run();
+      teardown.run();
+      expect(spies.cleared()).toBe(1);
+      spies.tickTo(60_000);
+      expect(spies.ticks).toHaveLength(1);
+    });
+  });
+
+  it('counts the loop read inside the reading’s own instrument_ms', async () => {
+    await withLoopSpies(async (spies) => {
+      startResourceSampling(loopReaders);
+      await spies.settle();
+      spies.setClock(60_000);
+      spies.setStep(1);
+      spies.starts.at(-1)!();
+      await spies.settle();
+      expect(spies.reports()[0]?.['instrument_ms']).toBe(3);
+    });
   });
 });
