@@ -21,9 +21,9 @@ import { resetThumbnailServiceForTesting, thumbnailService } from '../canvas/thu
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from 'bun:test';
 import {
   cleanupTempFixtures,
-  fakeElapsed,
   makeStateRoot,
   makeWorkspaceRoot,
+  manualClock,
   restoreWorkspaceRoot,
   until,
 } from '@studio/fixtures';
@@ -1058,12 +1058,15 @@ async function outcomeWithin(work: Promise<unknown>, ms: number): Promise<'settl
   }
 }
 
-function hangingQuery(): typeof query {
+function hangingQuery(onInterrupt: () => void = () => undefined): typeof query {
   return (() => ({
     [Symbol.asyncIterator]: (): AsyncIterator<unknown> => ({
       next: () => new Promise<IteratorResult<unknown>>(() => undefined),
     }),
-    interrupt: never,
+    interrupt: () => {
+      onInterrupt();
+      return never();
+    },
     setModel: async (): Promise<void> => undefined,
     applyFlagSettings: async (): Promise<void> => undefined,
     supportedModels: async (): Promise<never[]> => [],
@@ -1072,14 +1075,6 @@ function hangingQuery(): typeof query {
 }
 
 describe('a session writes its own tail, and every close has a limit (ONL-2254)', () => {
-  afterEach(() => {
-    jest.useRealTimers();
-  });
-
-  const advance = (ms: number): void => {
-    jest.advanceTimersByTime(ms);
-  };
-
   test('a live row pushed with a long restore lands behind every send the restore makes', async () => {
     const [cwd] = registerWorkspaces('restore-batch', ['project']) as [string];
     let restoring = false;
@@ -1140,21 +1135,29 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
   test('quit with three sessions whose close never returns: every closing row persists, and quit costs one limit', async () => {
     const cwds = registerWorkspaces('quit-three', ['a', 'b', 'c']);
     const map = new SessionMap();
+    const everyClose = gate();
+    let closing = 0;
     const host = new AgentHost(false, map, (cwd, _harness, _tools, emit) =>
       fakeSession(cwd, 'claude', {
         emit,
         onClose: (push) => {
           push(row('session.ended', cwd, 1));
+          closing += 1;
+          if (closing === cwds.length) everyClose.open();
           return never();
         },
       }).session,
     );
     for (const cwd of cwds) await host.command({ type: 'session.start', cwd }, cwd);
 
-    jest.useFakeTimers();
-    const took = await fakeElapsed(host.dispose(), { advance, limitMs: DISPOSE_SESSION_LIMIT_MS * 3 });
-    jest.useRealTimers();
-    expect(took).toBeLessThan(DISPOSE_SESSION_LIMIT_MS * 2);
+    const clock = manualClock();
+    const quit = host.dispose({ clock });
+    // One window for all three, armed together: a quit that spends a limit per project fails here.
+    expect(clock.pending).toBe(cwds.length);
+    await everyClose.wait();
+    clock.advanceBy(DISPOSE_SESSION_LIMIT_MS);
+    await quit;
+
     expect(map.size).toBe(0);
     for (const cwd of cwds) {
       expect(readTranscript(cwd, 'claude').map((event) => event.type)).toEqual(['session.ended']);
@@ -1245,12 +1248,20 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     const map = new SessionMap();
     const made: string[] = [];
     const ended: string[] = [];
+    // Every limit the quit waits on runs on this clock, so the window is stepped rather than timed (ONL-3513).
+    const clock = manualClock();
+    const interrupted = gate();
+    let hung = 0;
     const host = new AgentHost(false, map, (c, _harness, _tools, emit) => {
       made.push(c);
       return new AgentSession({
         cwd: c,
         sessionId: `sid-${String(made.length)}`,
-        query: hangingQuery(),
+        query: hangingQuery(() => {
+          hung += 1;
+          if (hung === 2) interrupted.open();
+        }),
+        clock,
         onEvent: emit,
         onState: () => undefined,
         onConnection: () => undefined,
@@ -1264,19 +1275,25 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     await prefetchProjectHarness(starting);
     const seat = armLandingProof('planned');
     try {
+      const release = host.releaseWorkspace(closingCwd);
       const start = host.command({ type: 'session.start', cwd: starting }, starting);
       await untilParked(seat, starting);
-      const release = host.releaseWorkspace(closingCwd);
 
-      jest.useFakeTimers();
-      const quit = host.dispose();
+      const armedBeforeQuit = clock.pending;
+      const quit = host.dispose({ clock });
       // Released after the quit recorded its intent, so the start resumes into the check rather than before it (ONL-3524).
       seat.release();
-      const took = await fakeElapsed(quit, { advance, limitMs: DISPOSE_SESSION_LIMIT_MS * 3 });
-      jest.useRealTimers();
+      // One window for all three projects: quit arms every limit before it waits on any close.
+      expect(clock.pending - armedBeforeQuit).toBe(3);
+      await interrupted.wait();
+      // Both closes are inside their own interrupt limit, and one window less a tick covers both: closes
+      // taken one after another would leave the second still waiting when the window ran out.
+      clock.advanceBy(DISPOSE_SESSION_LIMIT_MS - 1);
+      await quit;
+      // No limit elapsed: the clock never reached one, so every close cleared its own.
+      expect(clock.pending).toBe(0);
 
       expect([...ended].sort()).toEqual([live, closingCwd].sort());
-      expect(took).toBeLessThan(DISPOSE_SESSION_LIMIT_MS);
       await Promise.all([release, start]);
       expect(made).toEqual([live, closingCwd]);
       expect(map.size).toBe(0);

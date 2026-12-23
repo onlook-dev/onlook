@@ -18,6 +18,7 @@ import { withPageFiles, type StarterAdapter } from '../starter/adapter.js';
 import { StarterFailure } from '../starter/failure.js';
 import { createCancelToken } from './cancel.js';
 import { createBlankProject, type BlankCreateDeps } from './create-blank.js';
+import { slugify } from './naming.js';
 import { knownProject, listWorkspaces, resetWorkspaceCache, workspaceHeldOrigin } from './store.js';
 
 afterAll(() => {
@@ -771,12 +772,24 @@ describe("a blank Project made from an outside agent's first page", () => {
     expect(recorder.captured.map(({ properties }) => properties['entry_point'])).toEqual(['outside-agent', 'outside-agent']);
   });
 
-  it('draws a name when the one given is not a plain folder name', async () => {
+  // A case each: every name scaffolds and commits a repository, and eight of them in one test spent most of bun's 5s per-test budget (ONL-3591).
+  it.each([
+    ['empty', ''],
+    ['a parent traversal', '../escape'],
+    ["the bucket's own source directory", 'source'],
+    ['spaced and capitalised', 'Pocket Synth'],
+    ['the device name con', 'con'],
+    ['the device name nul', 'nul'],
+    ['the device name com1', 'com1'],
+    ['the device name lpt9', 'lpt9'],
+  ] as const)('draws a name when the one given is %s', async (_reason, workspaceName) => {
     useOwnWorkspaceRoot('outside-agent-bad-name');
-    for (const workspaceName of ['', '../escape', 'source', 'Pocket Synth', 'con', 'nul', 'com1', 'lpt9']) {
-      const result = await createBlankProject({ entryPoint: 'outside-agent', workspaceName }, makeRecorder().deps);
-      if (!result.ok) throw new Error(`creation failed: ${JSON.stringify(result)}`);
-      expect(result.workspace.workspaceName).toMatch(/^[a-z]+-[a-z]+$/);
-    }
+
+    const result = await createBlankProject({ entryPoint: 'outside-agent', workspaceName }, makeRecorder().deps);
+
+    if (!result.ok) throw new Error(`creation failed: ${JSON.stringify(result)}`);
+    expect(result.workspace.workspaceName).toMatch(/^[a-z]+-[a-z]+$/);
+    // Drawn, not slugified: 'Pocket Synth' slugs to 'pocket-synth', which the shape above accepts (ONL-3591).
+    expect(result.workspace.workspaceName).not.toBe(slugify(workspaceName));
   });
 });
