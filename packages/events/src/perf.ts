@@ -147,6 +147,25 @@ export type ResourceMeasure = (typeof RESOURCE_MEASURES)[number];
 export const UNBOUNDED_RESOURCE_MEASURES = ['tab_mb'] as const satisfies readonly ResourceMeasure[];
 export type BoundedResourceMeasure = Exclude<ResourceMeasure, (typeof UNBOUNDED_RESOURCE_MEASURES)[number]>;
 
+/** `busy` is a tick taken while an Onlook Agent session streamed and `idle` one taken while none did; a zero in any of these is an observation, never a missing reading (ONL-3796). */
+export const LOOP_READING_FIELDS = [
+  'loop_busy_cpu_ms',
+  'loop_idle_cpu_ms',
+  'loop_busy_samples',
+  'loop_idle_samples',
+  'loop_busy_lag_ms',
+  'loop_idle_lag_ms',
+  'loop_busy_over_100_ms',
+  'loop_idle_over_100_ms',
+  'loop_dropped_samples',
+] as const;
+export type LoopReadingField = (typeof LOOP_READING_FIELDS)[number];
+export type LoopReading = Record<LoopReadingField, number>;
+
+export function emptyLoopReading(): LoopReading {
+  return Object.fromEntries(LOOP_READING_FIELDS.map((field) => [field, 0])) as LoopReading;
+}
+
 export const THERMAL_STATES = ['unknown', 'nominal', 'fair', 'serious', 'critical'] as const;
 export type ThermalState = (typeof THERMAL_STATES)[number];
 
@@ -156,7 +175,7 @@ export type RamBucket = (typeof RAM_BUCKETS)[number];
 export type ResourceClassReading = Record<Exclude<ClassFields, DescendantFields>, number> & Record<DescendantFields, number | null>;
 
 /** `*_mb` is resident size (`memory_measure`), not the footprint Activity Monitor shows; `*_cpu_pct` is the window's average share of one core. */
-export type AppResourcesReading = ResourceClassReading & {
+export type AppResourcesReading = ResourceClassReading & LoopReading & {
   memory_measure: 'resident';
   total_mb: number;
   total_cpu_pct: number;
@@ -172,6 +191,25 @@ export type AppResourcesReading = ResourceClassReading & {
   window_ms: number;
   instrument_ms: number;
 };
+
+export const SUMMED_READING_FIELDS = [...LOOP_READING_FIELDS, 'window_ms', 'instrument_ms'] as const satisfies readonly (keyof AppResourcesReading)[];
+export type SummedReadingField = (typeof SUMMED_READING_FIELDS)[number];
+
+export const LAST_READING_FIELDS = ['memory_measure', 'uptime_min', 'on_battery', 'thermal_state', 'display_hz', 'ram_gb_bucket'] as const satisfies readonly (keyof AppResourcesReading)[];
+export type LastReadingField = (typeof LAST_READING_FIELDS)[number];
+
+export type FieldPartition<Keys extends string, A extends string, B extends string, C extends string> =
+  [Exclude<Keys, A | B | C>, Exclude<A | B | C, Keys>, (A & B) | (B & C) | (A & C)] extends [never, never, never]
+    ? true
+    : false;
+
+/** A reading's every field folds by exactly one rule: a median with extrema, a sum across the report, or the last reading's value (ONL-2582). */
+export const READING_FIELDS_PARTITIONED: FieldPartition<
+  keyof AppResourcesReading & string,
+  ResourceMeasure,
+  SummedReadingField,
+  LastReadingField
+> = true;
 
 export type AppResourcesSample = AppResourcesReading
   & Record<`${Exclude<BoundedResourceMeasure, DescendantFields>}_${'min' | 'max'}`, number>

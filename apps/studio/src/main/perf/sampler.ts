@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { totalmem } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import electron from 'electron';
+import { emptyLoopReading } from '@studio/events';
 import { log } from '../log/index.js';
 import { isTaskManagerSender } from '../ipc/roles.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
@@ -204,6 +205,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
         ramBucket: ramBucket(totalmem()),
         instrumentMs: 0,
         processList,
+        loop: emptyLoopReading(),
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);

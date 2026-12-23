@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesSample, type BoundedResourceMeasure } from '@studio/events';
+import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, emptyLoopReading, type AppResourcesSample, type BoundedResourceMeasure } from '@studio/events';
 import { createResourceReports } from './reports.js';
 import { summarizeResources } from './resources.js';
 
@@ -7,6 +7,7 @@ function reading(memory: number, processList: 'read' | 'unavailable' = 'read') {
   return summarizeResources([{ pid: 10, processClass: 'frame', residentKb: memory * 1024, cpuSeconds: memory }], [], new Map(), {
     windowMs: 300_000, openTabs: 1, webviews: 1, uptimeMin: 5,
     onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList,
+    loop: emptyLoopReading(),
   });
 }
 
@@ -22,6 +23,7 @@ function tabReading(largest: number, other: number) {
     {
       windowMs: 300_000, openTabs: 2, webviews: 0, uptimeMin: 5,
       onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList: 'read',
+      loop: emptyLoopReading(),
     },
   );
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { LOOP_READING_FIELDS, emptyLoopReading, type LoopReading } from '@studio/events';
 import {
   classifyDescendants,
   classifyElectron,
@@ -99,6 +100,7 @@ describe('the resource summary', () => {
     ramBucket: 'lte_16' as const,
     instrumentMs: 1.2,
     processList: 'read' as const,
+    loop: emptyLoopReading(),
   };
 
   it('reports the classes only a process list names as absent, not as zero, where none is read', () => {
@@ -137,6 +139,12 @@ describe('the resource summary', () => {
       { pid: 20, kind: 'tab' as const },
     ];
     expect(summarizeResources(processes, views, new Map(), context)).toMatchObject({ tab_mb_max: 150, tab_mb_median: 40 });
+  });
+
+  it('carries every main-loop figure its context holds, unchanged', () => {
+    const loop = Object.fromEntries(LOOP_READING_FIELDS.map((field, index) => [field, (index + 1) * 7])) as LoopReading;
+    const summary = summarizeResources([{ pid: 1, processClass: 'browser', residentKb: 1024, cpuSeconds: 0 }], [], new Map(), { ...context, loop });
+    for (const field of LOOP_READING_FIELDS) expect(summary[field]).toBe(loop[field]);
   });
 
   it('buckets the machine’s memory', () => {
