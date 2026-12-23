@@ -191,6 +191,8 @@ test('real Node worker persists long histories, changed suffixes, both Harnesses
   const events = rows(4_101);
   client.write(cwd, 'claude', events);
   client.write(cwd, 'appserver', rows(3));
+  // Drained first, so the close below does not also time the worker's cold start (ONL-3593).
+  await client.flush();
   events.push(...rows(2));
   client.write(cwd, 'claude', events);
   events[4_101] = { ...events[4_101], text: 'changed suffix' } as StudioEvent;
