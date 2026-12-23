@@ -330,7 +330,7 @@ export const createNodeActions: StateCreator<CanvasState, [], [], NodeActions> =
     if (minted === undefined) return undefined;
     set((current) => ({
       ...recomposed(composable(current, { selectedNodeIds: [minted] }), current.nodes),
-      ...(at === undefined ? { flyTo: { id: minted, seq: (current.flyTo?.seq ?? 0) + 1, panOnly: true as const } } : {}),
+      ...(at === undefined ? { flyTo: { id: minted, seq: (current.flyTo?.seq ?? 0) + 1, move: 'pan' as const, by: 'person' as const } } : {}),
     }));
     reportNodesCreated([source], 'duplicate');
     return minted;
@@ -373,7 +373,7 @@ export const createNodeActions: StateCreator<CanvasState, [], [], NodeActions> =
     if (!dispatchCanvasOps(ops)) return undefined;
     set((current) => ({
       ...recomposed(composable(current, { selectedNodeIds: minted }), current.nodes),
-      flyTo: { id: minted[minted.length - 1]!, seq: (current.flyTo?.seq ?? 0) + 1, panOnly: true },
+      flyTo: { id: minted[minted.length - 1]!, seq: (current.flyTo?.seq ?? 0) + 1, move: 'pan', by: 'person' },
     }));
     reportNodesCreated(copied, 'duplicate');
     return minted.at(-1);
@@ -387,7 +387,7 @@ export const createNodeActions: StateCreator<CanvasState, [], [], NodeActions> =
       url,
       placeBeside(source, DEFAULT_FRAME_SIZE, state.nodes.flatMap((node) => state.doc?.nodes[node.id] ?? [])),
     );
-    set((current) => ({ flyTo: { id: minted, seq: (current.flyTo?.seq ?? 0) + 1, panOnly: true } }));
+    set((current) => ({ flyTo: { id: minted, seq: (current.flyTo?.seq ?? 0) + 1, move: 'pan', by: 'person' } }));
     return minted;
   },
 

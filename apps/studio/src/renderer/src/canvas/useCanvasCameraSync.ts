@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
-import type { CanvasCamera, CanvasZoomAction } from '@studio/events';
-import { cameraRevealingNode, type CameraControls } from './camera.js';
+import type { CanvasCamera, CanvasZoomAction, Rect } from '@studio/events';
+import { cameraRevealingNode, cameraShowingNode, type CameraControls } from './camera.js';
+import { flyToPolicy } from './flyTo.js';
 import type { PanelCover } from './panelCover.js';
 import type { CanvasFlowNode } from './model.js';
 import { setCanvasCenterSource, setCanvasZoomSource } from './gestures.js';
-import { useCanvasStore } from './store.js';
+import { isCameraTaken, useCanvasStore } from './store.js';
 import { studio } from '../bridge.js';
 import { personMovedCamera } from './agentCursor/personCamera.js';
 
@@ -27,17 +28,15 @@ export function runCanvasZoomAction(
   else controls.fitSelection();
 }
 
-export function canvasFlyToCenter(
-  request: { id: string; seq: number } | null,
+/** The box the request names, once the canvas is showing it; `null` while it is not. */
+export function canvasFlyToBox(
+  request: { id: string } | null,
   nodes: readonly CanvasFlowNode[],
-): { x: number; y: number } | null {
+): Rect | null {
   if (!request) return null;
   const node = nodes.find((candidate) => candidate.id === request.id);
   if (!node) return null;
-  return {
-    x: node.position.x + (node.width ?? 0) / 2,
-    y: node.position.y + (node.height ?? 0) / 2,
-  };
+  return { ...node.position, width: node.width ?? 0, height: node.height ?? 0 };
 }
 
 const REVEAL_MARGIN = 0.8;
@@ -98,50 +97,61 @@ export function useCanvasCameraSync(options: {
   useEffect(() => {
     if (fitRequest === null || nodes.length === 0) return;
     placeOnOpen(nodes, { duration: fitRequest.animate === true ? FLY_MS : 0 });
-    useCanvasStore.getState().noteFitted();
+    useCanvasStore.getState().noteFitted(fitRequest.seq);
   }, [fitRequest, nodes, placeOnOpen]);
 
   // Zero duration: a page switch restores where the user was, and an animated pan there reads as the app moving on its own (ONL-2488).
   useEffect(() => {
     if (viewportRequest === null) return;
     void setViewport(viewportRequest.camera, { duration: 0 });
-    useCanvasStore.getState().noteViewportSet();
+    useCanvasStore.getState().noteViewportSet(viewportRequest.seq);
   }, [viewportRequest, setViewport]);
 
   useEffect(() => {
-    const center = canvasFlyToCenter(flyTo, nodes);
-    const fromDesigns = flyTo?.source === 'designs';
-    if (!center) {
-      if (fromDesigns) useCanvasStore.getState().noteFlownTo();
+    if (flyTo === null) return;
+    const { endsFollowing, whenMissing } = flyToPolicy(flyTo.by);
+    const done = (): void => useCanvasStore.getState().noteFlownTo(flyTo.seq);
+    const giveUpIfAsked = (): void => {
+      if (whenMissing === 'give-up') done();
+    };
+    // Read again here: the request was raised an update ago, and a hand that reached the canvas since owns the camera (ONL-3616).
+    if (flyTo.by === 'onlook' && isCameraTaken(useCanvasStore.getState())) {
+      done();
       return;
     }
-    if (!fromDesigns) personMovedCamera('pan');
-    if (flyTo?.panOnly === true) {
-      const target = nodes.find((candidate) => candidate.id === flyTo.id);
-      const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
-      if (!target || !pane) {
-        if (fromDesigns) useCanvasStore.getState().noteFlownTo();
+    const box = canvasFlyToBox(flyTo, nodes);
+    // Not on the canvas yet: the request waits for it to arrive, or gives up.
+    if (box === null) {
+      giveUpIfAsked();
+      return;
+    }
+    if (endsFollowing === 'at-once') personMovedCamera('pan');
+    const paneRect = (): DOMRect | undefined =>
+      document.querySelector('.react-flow')?.getBoundingClientRect();
+    const current = getViewport();
+    if (flyTo.move === 'pan' || flyTo.move === 'pan-to-fit') {
+      // A pan is measured against the pane it has to land inside, so without one it waits.
+      const pane = paneRect();
+      if (pane == null) {
+        giveUpIfAsked();
         return;
       }
-      const current = getViewport();
-      const next = cameraRevealingNode(current, {
-        ...target.position, width: target.width ?? 0, height: target.height ?? 0,
-      }, pane, { start: coverStart, end: coverEnd });
-      if (next.x !== current.x || next.y !== current.y) {
-        if (fromDesigns) personMovedCamera('pan');
-        void setViewport(next, { duration: 0 });
+      const showing = flyTo.move === 'pan-to-fit' ? cameraShowingNode : cameraRevealingNode;
+      const next = showing(current, box, pane, { start: coverStart, end: coverEnd });
+      if (next.x !== current.x || next.y !== current.y || next.zoom !== current.zoom) {
+        if (endsFollowing === 'if-moved') personMovedCamera('pan');
+        // A pan the person asked for lands at once; one that changes the zoom is flown, so they see where the view went.
+        void setViewport(next, { duration: flyTo.move === 'pan' ? 0 : FLY_MS });
       }
-      useCanvasStore.getState().noteFlownTo();
+      done();
       return;
     }
-    const zoom = getViewport().zoom;
-    const node = flyTo?.reveal === true ? nodes.find((candidate) => candidate.id === flyTo.id) : undefined;
-    const pane = node === undefined ? null : document.querySelector('.react-flow')?.getBoundingClientRect();
-    void setCenter(center.x, center.y, {
-      zoom: node === undefined || pane == null ? zoom : revealZoom(zoom, pane, node.width ?? 0, node.height ?? 0),
+    const fitting = flyTo.move === 'center-to-fit' ? paneRect() : undefined;
+    void setCenter(box.x + box.width / 2, box.y + box.height / 2, {
+      zoom: fitting == null ? current.zoom : revealZoom(current.zoom, fitting, box.width, box.height),
       duration: FLY_MS,
     });
-    useCanvasStore.getState().noteFlownTo();
+    done();
   }, [flyTo, nodes, setCenter, getViewport, setViewport, coverStart, coverEnd]);
 
   useEffect(
