@@ -142,6 +142,28 @@ describe('block identity comes from the server-minted item id', () => {
     expect(blockIds.size).toBe(1);
   });
 
+  it('merges a reply burst into one published chunk per block per window, and the transcript keeps every word (ONL-3790)', () => {
+    const reasoning = Array.from({ length: 40 }, (_, index) => `step${String(index)} `);
+    const reply = Array.from({ length: 300 }, (_, index) => `word${String(index)} `);
+    const { events } = drive([
+      turnStarted,
+      started({ type: 'reasoning', id: 'rs_1' }),
+      ...reasoning.map((delta) => ({ method: 'item/reasoning/summaryTextDelta', params: { itemId: 'rs_1', delta } })),
+      completed({ type: 'reasoning', id: 'rs_1' }),
+      started({ type: 'agentMessage', id: 'msg_1' }),
+      ...reply.map((delta) => ({ method: 'item/agentMessage/delta', params: { itemId: 'msg_1', delta } })),
+      completed({ type: 'agentMessage', id: 'msg_1', text: reply.join('') }),
+    ]);
+
+    // Each block publishes its first chunk live and the rest as the one row its window held.
+    expect(events.filter((e) => e.type === 'text.delta' || e.type === 'thinking.delta')).toHaveLength(4);
+    expect(foldSessionState(events).items).toMatchObject([
+      { kind: 'assistant-thinking', text: reasoning.join('') },
+      { kind: 'assistant-text', text: reply.join('') },
+    ]);
+    expect(events.map((e) => e.seq)).toEqual(events.map((_, index) => index + 1));
+  });
+
   it('keeps two interleaved items in separate blocks', () => {
     const { events } = drive([
       turnStarted,

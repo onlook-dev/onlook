@@ -676,6 +676,8 @@ export class AppServerSession implements AgentBackend {
     const wasStreaming = this.streaming;
     // Nothing else ends a block on this path, and an interrupted turn leaves one open (ONL-3441).
     this.log.settleStreamedBlocks();
+    // A chunk the transport drains after this publishes at once: a window on an ended session has nothing to open for.
+    this.log.close();
     this.settleParked();
     if (flagOn('connectors')) this.discardPrompt(this.pendingPromptId);
     settleUndelivered(this.log, this.undelivered, 'discarded');

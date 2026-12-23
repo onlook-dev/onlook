@@ -1237,6 +1237,8 @@ export class AgentSession {
       });
     }
     this.log.push({ type: 'session.ended', reason });
+    // A chunk the SDK drains after this publishes at once: a window on an ended session has nothing to open for.
+    this.log.close();
     this.opts.onEnded?.({
       reason,
       durationMs: Date.now() - this.createdAt,
