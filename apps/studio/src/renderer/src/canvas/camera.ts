@@ -50,6 +50,18 @@ export interface Camera {
   zoom: number;
 }
 
+/** Where an object may sit: the pane past the panels, the bands and the margin. */
+function paneBounds(pane: { width: number; height: number }, cover: PanelCover): {
+  minX: number; maxX: number; minY: number; maxY: number;
+} {
+  return {
+    minX: cover.start + FIT_MARGIN,
+    maxX: pane.width - cover.end - FIT_MARGIN,
+    minY: REGION.topBar + REGION.modeBand + FIT_MARGIN,
+    maxY: pane.height - REGION.canvasToolbar - FIT_MARGIN,
+  };
+}
+
 export function cameraRevealingNode(
   camera: Camera,
   node: Rect,
@@ -68,20 +80,11 @@ export function cameraRevealingNode(
     }
     return 0;
   };
+  const room = paneBounds(pane, cover);
   return {
     ...camera,
-    x: camera.x + shift(camera.x + node.x * camera.zoom, node.width * camera.zoom,
-      cover.start + FIT_MARGIN, pane.width - cover.end - FIT_MARGIN),
-    y: camera.y + shift(camera.y + node.y * camera.zoom, node.height * camera.zoom,
-      REGION.topBar + REGION.modeBand + FIT_MARGIN, pane.height - REGION.canvasToolbar - FIT_MARGIN),
-  };
-}
-
-/** What the panels and the bands leave of the pane for an object to sit in. */
-function paneRoom(pane: { width: number; height: number }, cover: PanelCover): { width: number; height: number } {
-  return {
-    width: pane.width - cover.start - cover.end - FIT_MARGIN * 2,
-    height: pane.height - REGION.topBar - REGION.modeBand - REGION.canvasToolbar - FIT_MARGIN * 2,
+    x: camera.x + shift(camera.x + node.x * camera.zoom, node.width * camera.zoom, room.minX, room.maxX),
+    y: camera.y + shift(camera.y + node.y * camera.zoom, node.height * camera.zoom, room.minY, room.maxY),
   };
 }
 
@@ -92,7 +95,8 @@ export function cameraShowingNode(
   pane: { width: number; height: number },
   cover: PanelCover,
 ): Camera {
-  const room = paneRoom(pane, cover);
+  const bounds = paneBounds(pane, cover);
+  const room = { width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY };
   // Clamped where the canvas clamps: a zoom the pane would refuse leaves the pan below measuring against one it never took.
   const zoom = node.width > 0 && node.height > 0 && room.width > 0 && room.height > 0
     ? Math.max(ZOOM_BOUNDS.min, Math.min(camera.zoom, room.width / node.width, room.height / node.height))

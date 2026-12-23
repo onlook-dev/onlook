@@ -230,11 +230,7 @@ export interface CanvasProject {
   name: string;
 }
 
-/**
- * What a fly request asks of the camera: `pan` moves the least that puts the
- * object on screen, `center` flies to its middle, and the `-to-fit` pair also
- * zoom out — never in — until the whole object is on screen.
- */
+/** What a fly request asks of the camera: `pan` moves the least that shows the object, `center` flies to its middle, and `-to-fit` also zooms out, never in, until the whole object is on screen. */
 export type CanvasFlyMove = 'pan' | 'pan-to-fit' | 'center' | 'center-to-fit';
 
 export interface CanvasState

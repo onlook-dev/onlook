@@ -47,13 +47,9 @@ function revealZoom(zoom: number, pane: { width: number; height: number }, width
   return Math.min(zoom, (pane.width * REVEAL_MARGIN) / width, (pane.height * REVEAL_MARGIN) / height);
 }
 
-/**
- * What one fly request comes to, against the view it arrives at. `waiting`
- * leaves the request standing for the next array or the next pane; `spent`
- * consumes it having found the object already on screen.
- */
+/** What one fly request comes to: `unmeasured` found no pane to measure and leaves the request standing, `spent` found the object already on screen and consumes it. */
 export type CanvasFlyCommand =
-  | { phase: 'waiting' }
+  | { phase: 'unmeasured' }
   | { phase: 'spent' }
   | { phase: 'panned'; camera: CanvasCamera }
   | { phase: 'flown'; center: { x: number; y: number }; zoom: number };
@@ -61,23 +57,28 @@ export type CanvasFlyCommand =
 export function canvasFlyCommand(
   move: CanvasFlyMove,
   box: Rect,
-  view: { camera: CanvasCamera; pane: { width: number; height: number } | null; cover: PanelCover },
+  view: {
+    camera: CanvasCamera;
+    /** Read only by the moves that measure: a plain centre asks the layout for nothing. */
+    measurePane: () => { width: number; height: number } | null;
+    cover: PanelCover;
+  },
 ): CanvasFlyCommand {
-  const { camera, pane, cover } = view;
+  const { camera, measurePane, cover } = view;
   if (move === 'pan' || move === 'pan-to-fit') {
-    if (pane === null) return { phase: 'waiting' };
+    const pane = measurePane();
+    if (pane === null) return { phase: 'unmeasured' };
     const next = move === 'pan-to-fit'
       ? cameraShowingNode(camera, box, pane, cover)
       : cameraRevealingNode(camera, box, pane, cover);
     if (next.x === camera.x && next.y === camera.y && next.zoom === camera.zoom) return { phase: 'spent' };
     return { phase: 'panned', camera: next };
   }
+  const pane = move === 'center-to-fit' ? measurePane() : null;
   return {
     phase: 'flown',
     center: { x: box.x + box.width / 2, y: box.y + box.height / 2 },
-    zoom: move === 'center-to-fit' && pane !== null
-      ? revealZoom(camera.zoom, pane, box.width, box.height)
-      : camera.zoom,
+    zoom: pane === null ? camera.zoom : revealZoom(camera.zoom, pane, box.width, box.height),
   };
 }
 
@@ -150,19 +151,22 @@ export function useCanvasCameraSync(options: {
     if (!fromDesigns) personMovedCamera('pan');
     const command = canvasFlyCommand(flyTo.move, box, {
       camera: getViewport(),
-      pane: document.querySelector('.react-flow')?.getBoundingClientRect() ?? null,
+      measurePane: () => document.querySelector('.react-flow')?.getBoundingClientRect() ?? null,
       cover: { start: coverStart, end: coverEnd },
     });
-    if (command.phase === 'waiting') {
-      if (fromDesigns) useCanvasStore.getState().noteFlownTo();
-      return;
-    }
-    if (command.phase === 'panned') {
-      if (fromDesigns) personMovedCamera('pan');
-      void setViewport(command.camera, { duration: 0 });
-    }
-    if (command.phase === 'flown') {
-      void setCenter(command.center.x, command.center.y, { zoom: command.zoom, duration: FLY_MS });
+    switch (command.phase) {
+      case 'unmeasured':
+        if (fromDesigns) useCanvasStore.getState().noteFlownTo();
+        return;
+      case 'panned':
+        if (fromDesigns) personMovedCamera('pan');
+        void setViewport(command.camera, { duration: 0 });
+        break;
+      case 'flown':
+        void setCenter(command.center.x, command.center.y, { zoom: command.zoom, duration: FLY_MS });
+        break;
+      case 'spent':
+        break;
     }
     useCanvasStore.getState().noteFlownTo();
   }, [flyTo, nodes, setCenter, getViewport, setViewport, coverStart, coverEnd]);

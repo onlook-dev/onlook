@@ -1109,6 +1109,21 @@ describe('user mutations become ops', () => {
     expect(useCanvasStore.getState().flyTo).toBeNull();
   });
 
+  it('a refused device preset lets the resync, not an echo, release the hold (ONL-3662)', async () => {
+    const wire = await connect(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 1));
+
+    useCanvasStore.getState().resizeFrame('a', 1512, 982);
+    expect(useCanvasStore.getState().gesture.a?.isSettling).toBe(true);
+
+    wire.answerSnapshotsWith(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 2));
+    wire.emitRejected({ docId: DOC_ID, reason: 'op declined' });
+    await settled();
+
+    expect(useCanvasStore.getState().gesture).toEqual({});
+    const node = useCanvasStore.getState().nodes[0];
+    expect({ width: node?.width, height: node?.height }).toEqual({ width: 402, height: 874 });
+  });
+
   it('a device preset with no wire open holds nothing and moves no view (ONL-3662)', async () => {
     await connect(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 1));
     disconnect?.();

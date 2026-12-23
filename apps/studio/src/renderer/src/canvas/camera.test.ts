@@ -75,6 +75,16 @@ describe('showing a frame whose own size just changed (ONL-3662)', () => {
     expect(camera.y + node.y * camera.zoom).toBeCloseTo(corner.y, 10);
   });
 
+  it('keeps the corner of a frame sitting at negative coordinates, where the anchor term changes sign', () => {
+    const node = { x: -2400, y: -1800, width: 1512, height: 982 };
+    const corner = { x: cover.start + 48, y: REGION.topBar + REGION.modeBand + 48 };
+    const start = { x: corner.x - node.x, y: corner.y - node.y, zoom: 1 };
+    const camera = cameraShowingNode(start, node, pane, cover);
+    expect(camera.zoom).toBeLessThan(1);
+    expect(camera.x + node.x * camera.zoom).toBeCloseTo(corner.x, 10);
+    expect(camera.y + node.y * camera.zoom).toBeCloseTo(corner.y, 10);
+  });
+
   it('never zooms in, whatever room the smaller frame leaves', () => {
     for (const zoom of [0.2, 0.5, 0.9]) {
       expect(cameraShowingNode({ x: 0, y: 0, zoom }, { x: 0, y: 0, width: 40, height: 40 }, pane, cover).zoom)

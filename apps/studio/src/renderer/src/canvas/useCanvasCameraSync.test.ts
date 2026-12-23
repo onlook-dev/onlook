@@ -33,7 +33,9 @@ describe('what one fly request comes to (ONL-3662)', () => {
   /** The rail and the Designs panel on the left, the chat panel on the right. */
   const cover = { start: REGION.rail + 260, end: 300 };
   const camera = { x: 0, y: 0, zoom: 1 };
-  const view = { camera, pane, cover };
+  let measured = 0;
+  const view = { camera, measurePane: () => { measured += 1; return pane; }, cover };
+  const blind = { ...view, measurePane: () => null };
   const phone = { x: 400, y: 200, width: 402, height: 874 };
   const desktop = { x: 400, y: 200, width: 1512, height: 982 };
 
@@ -85,9 +87,9 @@ describe('what one fly request comes to (ONL-3662)', () => {
     expect(command.camera.zoom).toBe(camera.zoom);
   });
 
-  it('stands waiting while there is no pane to measure against', () => {
-    expect(canvasFlyCommand('pan-to-fit', desktop, { ...view, pane: null })).toEqual({ phase: 'waiting' });
-    expect(canvasFlyCommand('pan', desktop, { ...view, pane: null })).toEqual({ phase: 'waiting' });
+  it('leaves the request standing when there is no pane to measure against', () => {
+    expect(canvasFlyCommand('pan-to-fit', desktop, blind)).toEqual({ phase: 'unmeasured' });
+    expect(canvasFlyCommand('pan', desktop, blind)).toEqual({ phase: 'unmeasured' });
   });
 
   it('flies to the middle, at the person’s zoom or low enough to show the whole frame', () => {
@@ -99,6 +101,14 @@ describe('what one fly request comes to (ONL-3662)', () => {
     const fitted = canvasFlyCommand('center-to-fit', desktop, view);
     if (fitted.phase !== 'flown') throw new Error('expected a flight');
     expect(fitted.zoom).toBeLessThan(1);
-    expect(canvasFlyCommand('center-to-fit', desktop, { ...view, pane: null })).toMatchObject({ zoom: 1 });
+    expect(canvasFlyCommand('center-to-fit', desktop, blind)).toMatchObject({ zoom: 1 });
+  });
+
+  it('asks the layout for nothing when a plain centre is all that was requested', () => {
+    measured = 0;
+    canvasFlyCommand('center', desktop, view);
+    expect(measured).toBe(0);
+    canvasFlyCommand('center-to-fit', desktop, view);
+    expect(measured).toBe(1);
   });
 });
