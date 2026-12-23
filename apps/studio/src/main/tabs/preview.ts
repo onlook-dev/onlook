@@ -17,6 +17,7 @@ import { boundsAtDrop } from '../window/bounds.js';
 import { appViewPreferences } from '../window/preferences.js';
 import { auxiliaryWindowOptions, showAuxiliaryWindow } from '../window/auxiliary.js';
 import { markAuxiliaryWindow, protectAppContents } from '../window/host.js';
+import { windowPresence } from '../window/presence.js';
 import { projectShownInPlace, registeredProject } from '../workspace/store.js';
 import type { TabActivation } from './activation.js';
 import type { TabBook } from './book.js';
@@ -198,6 +199,7 @@ export class PreviewViews implements PreviewSurface {
     if (this.position.kind !== 'tab') return;
     const window = new electron.BaseWindow({ ...PREVIEW_WINDOW, ...drop?.at, minWidth: 480, minHeight: 320, title: this.name, ...auxiliaryWindowOptions(PREVIEW_TAB_HEIGHT) });
     markAuxiliaryWindow(window);
+    windowPresence.track(window);
     window.on('resize', () => this.layout());
     window.once('closed', () => { if (this.position.kind === 'window' && this.position.window === window) this.closed(); });
     this.move({ kind: 'detach', window });
