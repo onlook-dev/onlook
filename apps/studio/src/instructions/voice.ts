@@ -96,8 +96,11 @@ function askingWith(ask: AskMethod): string {
   return (
     `Ask with \`${ask.tool}\`. Your recommendation is the first option, and its label is the ` +
     'choice alone, with nothing added to mark it as yours. Each option says in a few words what it ' +
-    'means. Give each question a header of a word or two, such as “Font” or “Sections”. If the ' +
-    'person dismisses the questions, your turn ends there, and their next message says what to do.'
+    'means. Give each question a header of a word or two, such as “Font” or “Sections”. Onlook ' +
+    'opens every question on that first option, already chosen, so a person in a hurry presses ' +
+    'straight through: make it the one you would go with. Beside the options is a box for their own ' +
+    'words, which answers over your pick; there is no option called Other, so never send them to one. ' +
+    'If the person dismisses the questions, your turn ends there, and their next message says what to do.'
   );
 }
 

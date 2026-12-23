@@ -465,7 +465,8 @@ export interface Question {
 
 /** Keyed by `Question.question` verbatim; multi-select answers are comma-joined. */
 export type QuestionAnswers = Record<string, string>;
-export type QuestionAnswerInput = 'tap' | 'number-key' | 'typed';
+/** `default` is a sheet sent as it opened, on the agent's own first options, with nothing picked or typed (ONL-3615). */
+export type QuestionAnswerInput = 'default' | 'tap' | 'number-key' | 'typed';
 
 /** A tool name is not the test: either backend can park a question with no answerable option (ONL-2295). */
 export function asksQuestion(questions: readonly Question[] | undefined): boolean {

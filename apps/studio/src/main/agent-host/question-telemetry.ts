@@ -3,7 +3,7 @@ import { harnessStoredAs } from './harness.js';
 import type { SessionHarness } from './sessions.js';
 
 export function questionAnsweredProperties(questions: readonly Question[], answers: QuestionAnswers, input: QuestionAnswerInput, requestedAt: number, harness: SessionHarness, wentBack = false, now = Date.now()) {
-  const method: QuestionAnswerInput = input === 'typed' || input === 'number-key' ? input : 'tap';
+  const method: QuestionAnswerInput = input === 'typed' || input === 'number-key' || input === 'default' ? input : 'tap';
   const waited = Math.max(0, now - requestedAt);
   const counts = answerCounts(questions, answers);
   return {

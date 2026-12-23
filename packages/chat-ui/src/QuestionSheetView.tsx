@@ -79,13 +79,13 @@ export function QuestionSheet({
   onClosed,
   onResize,
 }: QuestionSheetProps): ReactNode {
-  const [state, setState] = useState<SheetState>(() => openSheet(requestId));
+  const [state, setState] = useState<SheetState>(() => openSheet(requestId, questions));
   const [isPending, setPending] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const note = useRef<HTMLDivElement>(null);
   const isFocusOwed = useRef(false);
-  const live = state.requestId === requestId ? state : openSheet(requestId);
+  const live = state.requestId === requestId ? state : openSheet(requestId, questions);
   if (live !== state) setState(live);
 
   useLayoutEffect(() => {

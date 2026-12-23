@@ -1,6 +1,8 @@
 import { joinAnswer, withoutRecommended, type Question, type QuestionAnswerInput, type QuestionAnswers } from '@studio/events';
 
 export interface SheetDraft {
+  /** `default` holds the agent's own first option until the person answers over it (ONL-3615). */
+  phase: 'default' | 'chosen';
   picks: string[];
   text: string;
 }
@@ -30,14 +32,22 @@ function hintOf(answer: string): string {
   return `${(wordEnd > 0 ? cut.slice(0, wordEnd) : cut).trimEnd()}…`;
 }
 
-const EMPTY: SheetDraft = { picks: [], text: '' };
+const EMPTY: SheetDraft = { phase: 'default', picks: [], text: '' };
 
 export function sheetHeader(questionCount: number): 'count' | 'none' {
   return questionCount >= 2 ? 'count' : 'none';
 }
 
-export function openSheet(requestId: string): SheetState {
-  return { requestId, at: 0, drafts: {}, input: 'tap', wentBack: false };
+function openingPicks(question: Question): string[] {
+  const recommended = question.options[0];
+  return recommended === undefined ? [] : [recommended.label];
+}
+
+/** The agent's instructions make its first option its recommendation, so the sheet opens on it and the key is lit (ONL-3615). */
+export function openSheet(requestId: string, questions: readonly Question[]): SheetState {
+  const drafts: Record<string, SheetDraft> = {};
+  for (const question of questions) drafts[question.question] = { phase: 'default', picks: openingPicks(question), text: '' };
+  return { requestId, at: 0, drafts, input: 'default', wentBack: false };
 }
 
 export function draftOf(state: SheetState, question: Question): SheetDraft {
@@ -48,7 +58,7 @@ function current(state: SheetState, questions: readonly Question[]): Question | 
   return questions[state.at];
 }
 
-export function pick(state: SheetState, questions: readonly Question[], label: string, input: QuestionAnswerInput = 'tap'): SheetState {
+export function pick(state: SheetState, questions: readonly Question[], label: string, input: 'tap' | 'number-key' = 'tap'): SheetState {
   const question = current(state, questions);
   if (question === undefined || !question.options.some((option) => option.label === label)) return state;
   const prior = draftOf(state, question);
@@ -56,13 +66,15 @@ export function pick(state: SheetState, questions: readonly Question[], label: s
     ? (prior.picks.includes(label) ? prior.picks.filter((value) => value !== label) : [...prior.picks, label])
     : [label];
   const picks = question.options.map((option) => option.label).filter((value) => chosen.includes(value));
-  return { ...state, input, drafts: { ...state.drafts, [question.question]: { ...prior, picks } } };
+  return { ...state, input, drafts: { ...state.drafts, [question.question]: { ...prior, phase: 'chosen', picks } } };
 }
 
 export function writeNote(state: SheetState, questions: readonly Question[], text: string): SheetState {
   const question = current(state, questions);
   if (question === undefined) return state;
-  return { ...state, drafts: { ...state.drafts, [question.question]: { ...draftOf(state, question), text } } };
+  const prior = draftOf(state, question);
+  const picks = prior.phase === 'chosen' ? prior.picks : text.trim() === '' ? openingPicks(question) : [];
+  return { ...state, drafts: { ...state.drafts, [question.question]: { ...prior, picks, text } } };
 }
 
 function isAnswered(draft: SheetDraft): boolean {
