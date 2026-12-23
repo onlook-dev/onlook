@@ -34,8 +34,8 @@ export interface LogoMenuGroup {
 /** `windows` takes the app menu's words, and its keys only where the app menu draws one: Exit has none there. */
 export type LogoMenuStyle = 'mac' | 'windows';
 
-/** `available` is main's answer, not a guess here: whether Reset Studio exists is a fact only the host holds (`main/reset/`). `update` is what the update row reads. */
-export function logoMenuGroups(available: readonly AppCommand[], update: UpdateState, style: LogoMenuStyle = 'mac'): LogoMenuGroup[] {
+/** `available` is main's answer, not a guess here: whether Reset Studio exists is a fact only the host holds (`main/reset/`). `update` is what the update row reads, undefined until main has answered. */
+export function logoMenuGroups(available: readonly AppCommand[], update: UpdateState | undefined, style: LogoMenuStyle = 'mac'): LogoMenuGroup[] {
   const offered = new Set(available);
   const drawn: LogoMenuGroup[] = [];
   for (const group of APP_COMMAND_GROUPS) {

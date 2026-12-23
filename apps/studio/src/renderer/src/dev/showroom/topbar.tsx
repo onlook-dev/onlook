@@ -30,14 +30,17 @@ function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindow
   openAppMenu?: { story: string; isRowFocused?: true };
 }): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null);
+  // Primitives, not the `openAppMenu` object: a fresh object each render re-runs the effect, and its second click shuts the menu the still is of.
+  const menuStory = openAppMenu?.story;
+  const isMenuRowFocused = openAppMenu?.isRowFocused;
   useEffect(() => {
     const button = host.current?.querySelector<HTMLButtonElement>(gitInteraction ? '[data-testid="topbar-git-status"] button' : updateInteraction ? '[data-testid="topbar-update"]' : '[data-testid="topbar-folder"]');
     if (interaction === 'focus') button?.focus();
     if (interaction === 'hover') button?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    if (openAppMenu === undefined || !isTargeted(openAppMenu.story)) return;
+    if (menuStory === undefined || !isTargeted(menuStory)) return;
     // Clicked, not forced open: only the library's own handler puts the menu in the top layer, which is outside this host.
     host.current?.querySelector<HTMLButtonElement>('[data-testid="app-menu-button"]')?.click();
-    if (openAppMenu.isRowFocused !== true) return;
+    if (isMenuRowFocused !== true) return;
     // Two frames: the menu lands on its first row in the frame after it opens, and this moves on from there.
     let settle = requestAnimationFrame(() => {
       settle = requestAnimationFrame(() => {
@@ -47,7 +50,7 @@ function Band({ slots, isHome, update = IDLE_UPDATE_STATE, interaction, isWindow
       });
     });
     return () => cancelAnimationFrame(settle);
-  }, [interaction, updateInteraction, gitInteraction, openAppMenu]);
+  }, [interaction, updateInteraction, gitInteraction, menuStory, isMenuRowFocused]);
   return <div ref={host} style={{ width: 700 }}>
     <TopBarView
       update={<Presence isShown={pillKey(update) !== null} gap={12}><UpdatePillView state={update} onRestart={noop} onRetry={noop} isRestarting={update.restarting} /></Presence>}

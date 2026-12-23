@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Stack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
-import type { UpdateState } from '@studio/events';
+import { IDLE_UPDATE_STATE, type UpdateState } from '@studio/events';
 import { ShimmerText } from '@studio/chat-ui';
 import { GlyphLoadingCircle } from '../icons/glyphs.js';
 import { intlLocale, t } from '@studio/i18n';
@@ -185,7 +185,8 @@ export function UpdatePillView({
 }
 
 export function UpdatePill({ gap }: { gap: number }): React.JSX.Element {
-  const state = useUpdateState(studioChrome, 'chrome');
+  // Idle until main answers, which draws no pill either way.
+  const state = useUpdateState(studioChrome, 'chrome') ?? IDLE_UPDATE_STATE;
   return (
     <Presence isShown={label(state) !== undefined} gap={gap}>
       <UpdatePillView

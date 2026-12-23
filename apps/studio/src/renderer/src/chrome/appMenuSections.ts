@@ -28,7 +28,7 @@ export type AppMenuSection = (AppMenuItem | AppMenuSubmenu)[];
 /** Help rows whose surface lives in the tab's rails; a tab without them has nowhere to open one. */
 const NEEDS_RAILS: ReadonlySet<HelpAction> = new Set(['shortcuts', 'tour']);
 
-function commandItem(command: AppCommand, update: UpdateState): AppMenuItem {
+function commandItem(command: AppCommand, update: UpdateState | undefined): AppMenuItem {
   // Windows draws this menu in place of the OS one, so its update row follows the state the OS menu's does (ONL-3185).
   if (command === 'check-for-updates') return { kind: 'command', command, ...menuRow(update) };
   const entry: AppCommandEntry = APP_COMMANDS[command];
@@ -41,18 +41,18 @@ function commandItem(command: AppCommand, update: UpdateState): AppMenuItem {
   };
 }
 
-function viewGroups(offered: ReadonlySet<AppCommand>, update: UpdateState): AppMenuItem[][] {
+function viewGroups(offered: ReadonlySet<AppCommand>, update: UpdateState | undefined): AppMenuItem[][] {
   const view = APP_COMMAND_ORDER.filter((command) => offered.has(command) && APP_COMMANDS[command].group === 'view');
   const item = (command: AppCommand): AppMenuItem => commandItem(command, update);
   return [view.filter((command) => command !== 'full-screen').map(item), view.filter((command) => command === 'full-screen').map(item)];
 }
 
-/** `available` is main's answer; `help` the rail's rows; `hasRails` whether the active tab can host the rows that open in its rails; `update` what the update row reads. */
+/** `available` is main's answer; `help` the rail's rows; `hasRails` whether the active tab can host the rows that open in its rails; `update` what the update row reads, undefined until main has answered. */
 export function appMenuSections(
   available: readonly AppCommand[],
   help: readonly HelpMenuItem[],
   hasRails: boolean,
-  update: UpdateState,
+  update: UpdateState | undefined,
 ): AppMenuSection[] {
   const offered = new Set(available);
   const sections: AppMenuSection[] = [];

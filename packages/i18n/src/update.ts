@@ -48,8 +48,9 @@ export interface UpdateMenuRow {
   isDisabled?: true;
 }
 
-/** The one answer to what an update row reads and whether it is live, spread straight into the row each menu draws. A row that ignored it read "Check for Updates…" on a build that cannot update (ONL-3185). */
-export function menuRow(state: UpdateState): UpdateMenuRow {
+/** The one answer to what an update row reads and whether it is live, spread straight into the row each menu draws. A row that ignored it read "Check for Updates…" on a build that cannot update (ONL-3185). An undefined state is a renderer that has not heard from main yet, or whose read was refused: it names a check and offers none, because a press nothing can take is the defect itself. */
+export function menuRow(state: UpdateState | undefined): UpdateMenuRow {
+  if (state === undefined) return { label: UPDATE_PRESENTATION.idle.menu.key, percent: 0, isDisabled: true };
   const { key, enabled } = presentation(state.status).menu;
   return { label: key, percent: state.percent ?? 0, ...(enabled ? {} : { isDisabled: true }) };
 }

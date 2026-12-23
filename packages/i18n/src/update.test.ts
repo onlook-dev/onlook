@@ -75,8 +75,11 @@ describe('the update row every menu draws (ONL-3185)', () => {
     expect(menuRow({ status: 'downloading', percent: 42 })).toEqual({ label: 'menu.update.downloadingPercent', percent: 42, isDisabled: true });
   });
 
-  /* `main/app-commands/` greys nothing on its own: it refuses a press by this
-     same answer, so the menus and the dispatch cannot disagree. */
+  it('names a check but offers none before main has answered', () => {
+    expect(menuRow(undefined)).toEqual({ label: 'menu.update.check', percent: 0, isDisabled: true });
+  });
+
+  // `main/app-commands/` refuses a press by this same answer, so the menus and the dispatch cannot disagree.
   it('greys every state whose own words are the answer', () => {
     const live = ALL_STATUSES.filter((status) => menuRow(background(status)).isDisabled !== true);
     expect(live).toEqual(['idle', 'error']);

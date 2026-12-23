@@ -8,7 +8,7 @@ import { appMenuSections } from './appMenuSections.js';
 
 const OFFERED: readonly AppCommand[] = ['settings', 'check-for-updates', 'quit'];
 
-async function openOnUpdateRow(update: UpdateState): Promise<{ label: string | undefined; run: AppCommand[]; aria: string | null }> {
+async function openOnUpdateRow(update: UpdateState | undefined): Promise<{ label: string | undefined; run: AppCommand[]; aria: string | null }> {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -31,8 +31,7 @@ async function openOnUpdateRow(update: UpdateState): Promise<{ label: string | u
   }
 }
 
-/* Windows draws this menu in place of the OS menu, so it is the only Check for
-   Updates a Windows user has (ONL-3185). */
+// Windows draws this menu in place of the OS menu, so it is the only Check for Updates a Windows user has (ONL-3185).
 describe('the app menu Windows draws', () => {
   it('says updates are unavailable, and runs nothing, on a build that cannot update', async () => {
     const opened = await openOnUpdateRow({ status: 'unsupported', message: 'Source builds do not update themselves.' });
@@ -46,6 +45,13 @@ describe('the app menu Windows draws', () => {
     expect(opened.label).toContain('Check for Updates');
     expect(opened.aria).toBeNull();
     expect(opened.run).toEqual(['check-for-updates']);
+  });
+
+  it('offers no press before main has answered', async () => {
+    const opened = await openOnUpdateRow(undefined);
+    expect(opened.label).toContain('Check for Updates');
+    expect(opened.aria).toBe('true');
+    expect(opened.run).toEqual([]);
   });
 
   it('names the download and its percent while one runs, and takes no check that would hide it', async () => {
