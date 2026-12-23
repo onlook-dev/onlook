@@ -296,10 +296,63 @@ describe('a push is whatever arrived over IPC', () => {
   });
 });
 
+describe('watching a document for pushes (ONL-3503)', () => {
+  it('calls a watcher of that document on each push, and no watcher of another', () => {
+    const mirror = createFrameMirror();
+    let mine = 0;
+    let other = 0;
+    const stop = mirror.watch(DOC, () => { mine += 1; });
+    mirror.watch('doc-2', () => { other += 1; });
+
+    push(mirror);
+    mirror.note(VIEW, { docId: DOC, frames: [facts('a'), facts('b')] });
+    expect(mine).toBe(2);
+    expect(other).toBe(0);
+
+    stop();
+    push(mirror);
+    expect(mine).toBe(2);
+  });
+
+  it('calls no watcher for a push the mirror refuses', () => {
+    const mirror = createFrameMirror();
+    let calls = 0;
+    mirror.watch(DOC, () => { calls += 1; });
+
+    mirror.note(VIEW, { docId: DOC } as unknown as FrameFactsPush);
+    mirror.note(VIEW, { docId: '', frames: [facts('a')] });
+    expect(calls).toBe(0);
+  });
+
+  it('calls a watcher for a console-only push, which changes what a reader answers', () => {
+    const mirror = createFrameMirror();
+    let calls = 0;
+    push(mirror);
+    mirror.watch(DOC, () => { calls += 1; });
+
+    mirror.note(VIEW, { docId: DOC, frames: [facts('a')], console: [{ id: 'a', lines: [{ level: 'log', text: 'hi' }] }] });
+    expect(calls).toBe(1);
+  });
+
+  it('calls a watcher when the view holding the document goes away, so a wait on it ends', () => {
+    const mirror = createFrameMirror();
+    let calls = 0;
+    push(mirror);
+    mirror.watch(DOC, () => { calls += 1; });
+
+    mirror.forget(OTHER_VIEW);
+    expect(calls).toBe(0);
+
+    mirror.forget(VIEW);
+    expect(calls).toBe(1);
+    expect(mirror.peek(DOC, 'a')).toBeUndefined();
+  });
+});
+
 describe('the app-wide reader has no writer on it', () => {
   it('exposes the readers and nothing else', () => {
     const reader = frameMirror();
-    expect(Object.keys(reader)).toEqual(['read', 'peek', 'docIdForGuest', 'frameForGuest']);
+    expect(Object.keys(reader)).toEqual(['read', 'peek', 'watch', 'docIdForGuest', 'frameForGuest']);
     expect((reader as Partial<FrameMirror>).note).toBeUndefined();
     expect((reader as Partial<FrameMirror>).clear).toBeUndefined();
   });

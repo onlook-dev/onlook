@@ -12,6 +12,7 @@ import {
   deletePageTool,
   setTextTool,
   evaluateInFrameTool,
+  readFrameTool,
   listFramesTool,
   listPagesTool,
   moveFrameTool,
@@ -504,6 +505,24 @@ describe('a sink that said no is an error result (ONL-2304)', () => {
     expect(seen?.aborted).toBe(true);
     await outcome(definition, { frame_id: 'frame-1' });
     expect(seen).toBeUndefined();
+  });
+
+  it('hands the turn’s cancel signal to a read and a script too, so a wait for a page ends with the turn (ONL-3503)', async () => {
+    const turn = new AbortController();
+    let read: AbortSignal | undefined;
+    let ran: AbortSignal | undefined;
+    const reader = readFrameTool(async ({ signal }) => { read = signal; return { ok: true, text: 'a page' }; });
+    const runner = evaluateInFrameTool(async ({ signal }) => { ran = signal; return { ok: true, value: '1' }; });
+
+    await reader.handler({ frame_id: 'frame-1' } as never, { signal: turn.signal } as never);
+    await runner.handler({ frame_id: 'frame-1', script: '1' } as never, { signal: turn.signal } as never);
+    expect(read).toBe(turn.signal);
+    expect(ran).toBe(turn.signal);
+
+    await outcome(reader, { frame_id: 'frame-1' });
+    await outcome(runner, { frame_id: 'frame-1', script: '1' });
+    expect(read).toBeUndefined();
+    expect(ran).toBeUndefined();
   });
 
   it('does not capture off-page when a setup script cannot run', async () => {

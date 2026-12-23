@@ -40,6 +40,7 @@ import { createReverifyMoveAuthor, resolveCreateSampleOps } from './authors.js';
 import { createOffPageCaptures, withOffPageCapture } from './off-page-capture.js';
 import * as offPageCapture from './off-page.js';
 import * as captureGate from './gate.js';
+import * as guest from './cdp.js';
 import { notDrawingReason } from './not-drawing.js';
 import type { RevealFacts } from './capture-view.js';
 import { createArtifactStore } from '../artifacts/store.js';
@@ -74,6 +75,8 @@ import {
   applyCanvasOps,
   captureAgentFrame,
   clipAgentFramePictures,
+  evaluateInAgentFrame,
+  readAgentFrame,
   captureThumbnailOnLeave,
   canvasSnapshot,
   canvasSnapshotFor,
@@ -2456,6 +2459,173 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
     } finally {
       live.mockRestore();
       fresh.mockRestore();
+      await flushCanvas();
+    }
+  });
+});
+
+describe('a Frame whose tab has just opened (ONL-3503)', () => {
+  const fakeView = (id: number): WebContents =>
+    ({ id, isDestroyed: () => false, send: () => undefined, once: () => undefined }) as unknown as WebContents;
+
+  async function mountingFrame(name: string): Promise<{ worktree: string; frameId: string; docId: string }> {
+    const root = useOwnWorkspaceRoot(name);
+    const worktree = join(root, 'repo', 'a');
+    await openCanvasForProject(worktree);
+    const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
+    if (!made.ok) throw new Error(made.reason);
+    // The tab closed and opened again: the document is back, and nothing has reported a page yet.
+    resetFrameMirrorForTesting();
+    return { worktree, frameId: made.node.id, docId: canvasDocIdFor(worktree) };
+  }
+
+  const reportsPage = (docId: string, frameId: string): void =>
+    noteFramesForTesting(9503, {
+      docId,
+      frames: [{ id: frameId, currentUrl: 'http://localhost:3000/', health: 'live', title: 'shop', webContentsId: 9511 }],
+    });
+
+  it('waits for the renderer to report its page, then screenshots the live Frame', async () => {
+    const shot = spyOn(guest, 'captureGuest').mockResolvedValue({ ok: true, pngBase64: 'live pixels' });
+    const view = fakeView(9503);
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-capture');
+      registerView(view, worktree);
+      const pending = captureAgentFrame(worktree, frameId);
+      await settle();
+      reportsPage(docId, frameId);
+      expect(await pending).toMatchObject({ ok: true, pngBase64: 'live pixels' });
+      expect(shot).toHaveBeenCalledTimes(1);
+    } finally {
+      unregisterView(view);
+      shot.mockRestore();
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
+  it('reads its page once the renderer reports it too', async () => {
+    const read = spyOn(guest, 'readGuestFrame').mockResolvedValue({
+      ok: true,
+      read: { url: 'http://localhost:3000/', width: 1280, height: 800, scrollY: 0, pageHeight: 800, items: [], truncated: false },
+    });
+    const view = fakeView(9503);
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-read');
+      registerView(view, worktree);
+      const pending = readAgentFrame(worktree, frameId, 'page');
+      await settle();
+      reportsPage(docId, frameId);
+      expect((await pending).ok).toBe(true);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      unregisterView(view);
+      read.mockRestore();
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
+  it('stops a read waiting when the turn is cancelled, and reads no page', async () => {
+    const read = spyOn(guest, 'readGuestFrame').mockResolvedValue({
+      ok: true,
+      read: { url: 'http://localhost:3000/', width: 1280, height: 800, scrollY: 0, pageHeight: 800, items: [], truncated: false },
+    });
+    const view = fakeView(9503);
+    const turn = new AbortController();
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-read-cancelled');
+      registerView(view, worktree);
+      const pending = readAgentFrame(worktree, frameId, 'page', turn.signal);
+      await settle();
+      turn.abort();
+      expect((await pending).ok).toBe(false);
+      reportsPage(docId, frameId);
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      unregisterView(view);
+      read.mockRestore();
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
+  it('runs a script once the renderer reports the page', async () => {
+    const ran = spyOn(guest, 'evaluateInGuest').mockResolvedValue({ ok: true, value: '42' });
+    const view = fakeView(9503);
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-evaluate');
+      registerView(view, worktree);
+      const pending = evaluateInAgentFrame(worktree, frameId, '21 * 2');
+      await settle();
+      reportsPage(docId, frameId);
+      expect(await pending).toMatchObject({ ok: true, value: '42' });
+      expect(ran).toHaveBeenCalledTimes(1);
+    } finally {
+      unregisterView(view);
+      ran.mockRestore();
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
+  it('refuses a Frame the renderer has reported as crashed without waiting for a page', async () => {
+    const view = fakeView(9503);
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-crashed');
+      registerView(view, worktree);
+      noteFramesForTesting(9503, {
+        docId,
+        frames: [{ id: frameId, currentUrl: 'http://localhost:3000/', health: 'unreachable', title: 'shop', crashed: true }],
+      });
+      const began = Date.now();
+      const result = await readAgentFrame(worktree, frameId, 'page');
+      expect(result.ok).toBe(false);
+      expect(!result.ok && result.reason).toContain('no live page');
+      expect(Date.now() - began).toBeLessThan(1_000);
+    } finally {
+      unregisterView(view);
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
+  it('refuses without waiting when no tab of the Project is open to mount it', async () => {
+    const shot = spyOn(guest, 'captureGuest').mockResolvedValue({ ok: true, pngBase64: 'live pixels' });
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-no-tab');
+      const pending = captureAgentFrame(worktree, frameId);
+      await settle();
+      reportsPage(docId, frameId);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(!result.ok && result.reason).toContain('no live page');
+      expect(shot).not.toHaveBeenCalled();
+    } finally {
+      shot.mockRestore();
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
+  it('stops waiting when the turn is cancelled, and takes no picture', async () => {
+    const shot = spyOn(guest, 'captureGuest').mockResolvedValue({ ok: true, pngBase64: 'live pixels' });
+    const view = fakeView(9503);
+    const turn = new AbortController();
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-cancelled');
+      registerView(view, worktree);
+      const pending = captureAgentFrame(worktree, frameId, undefined, { signal: turn.signal });
+      await settle();
+      turn.abort();
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      reportsPage(docId, frameId);
+      expect(shot).not.toHaveBeenCalled();
+    } finally {
+      unregisterView(view);
+      shot.mockRestore();
+      resetFrameMirrorForTesting();
       await flushCanvas();
     }
   });

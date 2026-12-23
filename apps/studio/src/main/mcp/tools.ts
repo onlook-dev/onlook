@@ -294,9 +294,10 @@ function sinksFor(cwd: string, made: (nodeId: string) => void, failed: (failure:
       const outcome = await applyAgentRemoveFrames(cwd, request);
       return outcome.ok ? { ...outcome, frames: await framesNow() } : outcome;
     },
-    onEvaluateInFrame: ({ frameId, script }) => evaluateInAgentFrame(cwd, frameId, script).then(noting(failed)),
-    onCaptureFrame: ({ frameId }) => captureAgentFrame(cwd, frameId).then(noting(failed)),
-    onReadFrame: ({ frameId, scope }) => readAgentFrame(cwd, frameId, scope).then(noting(failed)),
+    // `signal` is the agent's own call being cancelled or timing out, which ends a wait for a Frame still mounting (ONL-3503).
+    onEvaluateInFrame: ({ frameId, script, signal }) => evaluateInAgentFrame(cwd, frameId, script, signal).then(noting(failed)),
+    onCaptureFrame: ({ frameId, signal }) => captureAgentFrame(cwd, frameId, undefined, signal === undefined ? undefined : { signal }).then(noting(failed)),
+    onReadFrame: ({ frameId, scope, signal }) => readAgentFrame(cwd, frameId, scope, signal).then(noting(failed)),
     ...canvasHistorySinks(cwd),
   };
 }

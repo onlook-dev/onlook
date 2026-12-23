@@ -82,7 +82,9 @@ import {
   type SetTextRequest,
 } from './authors.js';
 import { readGuestPageError } from './cdp.js';
+import { livePageWait, type LivePageWait } from './live-page.js';
 import { frameMirror } from './mirror.js';
+import { hasOpenProjectView } from '../tabs/views.js';
 import { readPageErrors, type FramePageError, type GuestReadOutcome } from './page-error.js';
 import { electronImageOps } from './thumbnail/compose.js';
 import { logger, type CanvasAuthorResult, nodesByPage, type CanvasHistoryResult, host, opNodeId, withLandingPage, frameShownOver, frameQuoteSource } from './host.js';
@@ -690,6 +692,31 @@ function offPageOf(
 
 const PROJECT_CLOSED = frameRefusal('project_not_open', "this session's project is no longer open");
 
+/** A tab that has just opened has its document back before its Frames report their pages, so the live tools wait for one the canvas is showing (ONL-3503). */
+function settlingLivePage(deps: {
+  doc: CanvasDoc;
+  worktreePath: string;
+  frameId: CanvasNodeId;
+  offPage: OffPage | undefined;
+  signal?: AbortSignal;
+  waited?: (ms: number) => void;
+}): LivePageWait | undefined {
+  const node = deps.doc.nodes[deps.frameId];
+  if (deps.offPage !== undefined || (node?.kind !== 'browser' && node?.kind !== 'sample')) return undefined;
+  // No tab of the Project is open, so nothing is on its way to mount it.
+  if (!hasOpenProjectView(deps.worktreePath)) return undefined;
+  const mirror = frameMirror();
+  return livePageWait({
+    mirror,
+    watcher: mirror,
+    docId: deps.doc.docId,
+    frameId: deps.frameId,
+    open: () => hasOpenProjectView(deps.worktreePath),
+    ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+    ...(deps.waited === undefined ? {} : { waited: deps.waited }),
+  });
+}
+
 /** An id the canvas has no Frame for has no live page either, so the page lookup cannot tell the two apart. */
 function namingFrame<R extends { ok: true } | FrameRefusal>(node: CanvasNode | undefined, result: R): R {
   return result.ok || node?.kind === 'browser' || node?.kind === 'sample' ? result : { ...result, failure: 'not_found' };
@@ -699,11 +726,13 @@ export async function evaluateInAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
   script: string,
+  signal?: AbortSignal,
 ): Promise<FrameEvaluation> {
   const { doc, currentPageId } = await host.paged(worktreePath);
   if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
+  const settle = settlingLivePage({ doc, worktreePath, frameId, offPage, ...(signal === undefined ? {} : { signal }) });
   return namingFrame(node, await evaluateInFrame({
     mirror: frameMirror(),
     docId: doc.docId,
@@ -711,6 +740,7 @@ export async function evaluateInAgentFrame(
     script,
     ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
+    ...(settle === undefined ? {} : { settle }),
   }));
 }
 
@@ -744,6 +774,14 @@ async function captureAgentFrameResult(
       signal => captureOffPageFrame(doc.nodes[frameId]!, worktreePath, signal),
       options?.signal);
   }
+  const settle = doc === null ? undefined : settlingLivePage({
+    doc,
+    worktreePath,
+    frameId,
+    offPage,
+    ...(options?.signal === undefined ? {} : { signal: options.signal }),
+    waited: (ms) => { revealed.pageWaitMs = ms; },
+  });
   const result: FrameCapture = doc
     ? await captureFrame({
         mirror: frameMirror(),
@@ -751,6 +789,7 @@ async function captureAgentFrameResult(
         frameId,
         ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
+        ...(settle === undefined ? {} : { settle }),
         revealed,
         ...(options?.setupScript === undefined ? {} : { setupScript: options.setupScript }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
@@ -786,17 +825,20 @@ export async function readAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
   scope: FrameReadScope,
+  signal?: AbortSignal,
 ): Promise<{ ok: true; text: string } | FrameRefusal> {
   const { doc, currentPageId } = await host.paged(worktreePath);
   if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
+  const settle = settlingLivePage({ doc, worktreePath, frameId, offPage, ...(signal === undefined ? {} : { signal }) });
   const result = await readFrame({
     mirror: frameMirror(),
     docId: doc.docId,
     frameId,
     ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
+    ...(settle === undefined ? {} : { settle }),
   });
   if (!result.ok) return namingFrame(node, result);
   frameRefs.remember(refKey(doc.docId, frameId), result.read);

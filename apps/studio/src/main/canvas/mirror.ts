@@ -34,6 +34,11 @@ export interface FrameMirrorReader {
   peek(docId: string, id: string): FrameFacts | undefined;
 }
 
+export interface FrameMirrorWatcher {
+  /** Calls back after each push for the document, so a reader can wait for a frame the renderer has not reported yet (ONL-3503). */
+  watch(docId: string, listener: () => void): () => void;
+}
+
 /** Apart from `FrameMirrorReader`, which the agent's tools take: a guest id is main's own address, not a reading (ONL-2471). */
 export interface FrameGuestLookup {
   /** The reverse of `FrameFacts.webContentsId`; an id two views carry answers `undefined`. */
@@ -41,7 +46,7 @@ export interface FrameGuestLookup {
   frameForGuest(webContentsId: number): { docId: CanvasDocId; frameId: string } | undefined;
 }
 
-export interface FrameMirror extends FrameMirrorReader, FrameGuestLookup {
+export interface FrameMirror extends FrameMirrorReader, FrameMirrorWatcher, FrameGuestLookup {
   note(viewId: number, push: FrameFactsPush): void;
   /** Electron recycles webContents ids; a leaked entry is addressable. */
   forget(viewId: number): void;
@@ -87,6 +92,12 @@ export function createFrameMirror(
 ): FrameMirror {
   const capacity = options.consoleCapacity ?? FRAME_CONSOLE_CAPACITY;
   const views = new Map<number, ViewState>();
+  const watchers = new Map<string, Set<() => void>>();
+
+  function notify(docId: string): void {
+    const listening = watchers.get(docId);
+    if (listening !== undefined) for (const listener of [...listening]) listener();
+  }
 
   function resolve(docId: string): ViewState | undefined {
     let found: ViewState | undefined;
@@ -130,26 +141,42 @@ export function createFrameMirror(
         if (!seen.has(id)) entries.delete(id);
       }
 
-      if (!Array.isArray(lines)) return;
-      for (const raw of lines) {
-        if (!isRecord(raw)) continue;
-        const { id, lines: batch } = raw;
-        if (typeof id !== 'string' || !Array.isArray(batch)) continue;
-        const entry = entries.get(id);
-        if (entry === undefined) continue;
-        for (const rawLine of batch) {
-          const line = readLine(rawLine);
-          if (line === undefined) continue;
-          entry.console.push(line);
-        }
-        if (entry.console.length > capacity) {
-          entry.console.splice(0, entry.console.length - capacity);
+      if (Array.isArray(lines)) {
+        for (const raw of lines) {
+          if (!isRecord(raw)) continue;
+          const { id, lines: batch } = raw;
+          if (typeof id !== 'string' || !Array.isArray(batch)) continue;
+          const entry = entries.get(id);
+          if (entry === undefined) continue;
+          for (const rawLine of batch) {
+            const line = readLine(rawLine);
+            if (line === undefined) continue;
+            entry.console.push(line);
+          }
+          if (entry.console.length > capacity) {
+            entry.console.splice(0, entry.console.length - capacity);
+          }
         }
       }
+
+      notify(docId);
+    },
+
+    watch(docId, listener) {
+      const listeners = watchers.get(docId) ?? new Set<() => void>();
+      watchers.set(docId, listeners);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && watchers.get(docId) === listeners) watchers.delete(docId);
+      };
     },
 
     forget(viewId) {
+      const docId = views.get(viewId)?.docId;
       views.delete(viewId);
+      // A wait for a page is a wait on this view, so it hears the view go.
+      if (docId !== undefined) notify(docId);
     },
 
     read(docId, ids) {
@@ -196,7 +223,9 @@ export function createFrameMirror(
     },
 
     clear() {
+      const docIds = [...views.values()].map((view) => view.docId);
       views.clear();
+      for (const docId of docIds) notify(docId);
     },
   };
 }
@@ -204,14 +233,15 @@ export function createFrameMirror(
 const mirror = createFrameMirror();
 
 // A separate object, not a narrowed type: a cast would defeat the type.
-const reader: FrameMirrorReader & FrameGuestLookup = {
+const reader: FrameMirrorReader & FrameMirrorWatcher & FrameGuestLookup = {
   read: (docId, ids) => mirror.read(docId, ids),
   peek: (docId, id) => mirror.peek(docId, id),
+  watch: (docId, listener) => mirror.watch(docId, listener),
   docIdForGuest: (webContentsId) => mirror.docIdForGuest(webContentsId),
   frameForGuest: (webContentsId) => mirror.frameForGuest(webContentsId),
 };
 
-export function installFrameMirror(): FrameMirrorReader & FrameGuestLookup {
+export function installFrameMirror(): FrameMirrorReader & FrameMirrorWatcher & FrameGuestLookup {
   const watched = new WeakSet<WebContents>();
   on(IPC_SEND.canvasFrames, (_project, push, event) => {
     if (!Array.isArray(push.frames)) return;
@@ -234,7 +264,7 @@ export function installFrameMirror(): FrameMirrorReader & FrameGuestLookup {
   return reader;
 }
 
-export function frameMirror(): FrameMirrorReader & FrameGuestLookup {
+export function frameMirror(): FrameMirrorReader & FrameMirrorWatcher & FrameGuestLookup {
   return reader;
 }
 

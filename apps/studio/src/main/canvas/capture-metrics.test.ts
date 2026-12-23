@@ -57,6 +57,16 @@ describe('Frame capture attempt metrics', () => {
     ]);
   });
 
+  it('records how long the capture waited for a Frame still mounting (ONL-3503)', async () => {
+    await measureFrameCapture(async (facts) => {
+      facts.pageWaitMs = 812;
+      return { ok: true, pngBase64: 'private image' };
+    });
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image' }));
+    const lines = peekLinesForTesting().filter((line) => line.msg === 'capture_frame completed');
+    expect(lines.map((line) => line['page_wait_ms'])).toEqual([812, 0]);
+  });
+
   it('counts a successful screenshot once without recording the image', async () => {
     const result = { ok: true as const, pngBase64: 'private image' };
     expect(await measureFrameCapture(async () => result)).toBe(result);

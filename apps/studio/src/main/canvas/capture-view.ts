@@ -38,6 +38,8 @@ export interface RevealFacts {
   /** How long the still picture covered the tab; 0 when none was held. */
   freezeMs?: number;
   moveAnsweredLate?: boolean;
+  /** How long the capture waited for a Frame still mounting to report its page (ONL-3503). */
+  pageWaitMs?: number;
 }
 
 export type RevealRefusal =
