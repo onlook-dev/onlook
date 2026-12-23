@@ -209,6 +209,7 @@ import {
   setImageGcIdleProvider,
   settlePending,
 } from '../images/store.js';
+import { setAgentStreamingProvider } from '../perf/loop.js';
 import { splitAttachments } from './prompt-content.js';
 import { draftImageIds, prependComposerDraft } from '../drafts/state.js';
 import { archiveChat, archivedImageIds } from './chat-history.js';
@@ -394,6 +395,8 @@ export class AgentHost {
       looked: (cwd, frameId) => this.frameQuotes.looked(cwd, frameId),
       documentChanged: (cwd, doc) => this.frameQuotes.documentChanged(cwd, doc),
     });
+    // Read live off the busy set, which already has every writer this needs (ONL-3796).
+    setAgentStreamingProvider(() => this.busySessions.size > 0);
   }
 
   private readonly superseded = new WeakSet<AgentBackend>();

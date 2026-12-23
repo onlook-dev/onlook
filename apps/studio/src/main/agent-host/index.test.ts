@@ -57,6 +57,7 @@ import { prefetchProjectHarness, resetProjectHarnessCache } from './project-harn
 import { gcSweep, readImage, registerImage, resetImagesStore } from '../images/store.js';
 import { noteServerStart, noteServerStop } from '../server/user-stop.js';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
+import * as loop from '../perf/loop.js';
 
 const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3, 4]);
 
@@ -88,6 +89,8 @@ afterAll(() => {
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   restoreWorkspaceRoot();
   cleanupTempFixtures();
+  // Every host this file builds registers itself with the perf loop watch, which outlives the file (ONL-3796).
+  loop.setAgentStreamingProvider(() => false);
 });
 
 function registerWorkspaces(name: string, names: readonly string[]): string[] {
@@ -3292,6 +3295,84 @@ describe('cross-tab busy telemetry (ONL-2407)', () => {
     await host.releaseWorkspace(background);
     expect(host.snapshot({}, foreground)).toMatchObject({ isStreaming: true, otherTabAgentBusy: false });
     expect(sent.get(foreground)!.at(-1)).toMatchObject({ isStreaming: true, otherTabAgentBusy: false });
+  });
+});
+
+describe('the loop watch reads whether any session is streaming (ONL-3796)', () => {
+  const viewIds = [9_710, 9_711];
+  let answers: () => boolean = () => false;
+  let capture: { mockRestore: () => void } | undefined;
+
+  beforeEach(() => {
+    answers = () => false;
+    capture = jest.spyOn(loop, 'setAgentStreamingProvider').mockImplementation((provider) => { answers = provider; });
+  });
+
+  afterEach(() => {
+    capture?.mockRestore();
+    for (const id of viewIds) views.unregister(id);
+  });
+
+  async function hostOver(cwds: readonly string[]): Promise<{
+    host: AgentHost;
+    publish: (cwd: string, streaming: boolean) => void;
+  }> {
+    const states = new Map<string, (state: BackendState) => void>();
+    const streaming = new Map<string, boolean>();
+    const host = new AgentHost(false, new SessionMap(), (cwd, _harness, _tools, _emit, _connection, state) => {
+      states.set(cwd, state);
+      const live = fakeSession(cwd).session;
+      Object.defineProperty(live, 'isStreaming', { get: () => streaming.get(cwd) ?? false });
+      return live;
+    });
+    for (const [index, cwd] of cwds.entries()) {
+      views.register(viewIds[index]!, cwd, { send: () => undefined });
+      await host.command({ type: 'session.start', cwd }, cwd);
+    }
+    return {
+      host,
+      publish: (cwd, busy) => {
+        streaming.set(cwd, busy);
+        states.get(cwd)!({ isStreaming: busy, isTurnLive: busy, midTurn: 'steer' });
+      },
+    };
+  }
+
+  test('a lone session answers streaming only while it streams', async () => {
+    const [only] = registerWorkspaces('loop-one-streaming', ['only']) as [string];
+    const { publish } = await hostOver([only]);
+
+    expect(answers()).toBe(false);
+    publish(only, true);
+    expect(answers()).toBe(true);
+    publish(only, false);
+    expect(answers()).toBe(false);
+  });
+
+  test('with two projects streaming, one ending keeps it streaming and tearing the other down ends it', async () => {
+    const [first, second] = registerWorkspaces('loop-two-streaming', ['first', 'second']) as [string, string];
+    const { host, publish } = await hostOver([first, second]);
+
+    publish(first, true);
+    publish(second, true);
+    publish(first, false);
+    expect(answers()).toBe(true);
+
+    await host.releaseWorkspace(second);
+    expect(answers()).toBe(false);
+  });
+
+  test('a host built over an already streaming session answers streaming with no state published', () => {
+    const map = new SessionMap();
+    const resting = fakeSession('/workspaces/loop-resting').session;
+    const live = fakeSession('/workspaces/loop-live').session;
+    Object.defineProperty(live, 'isStreaming', { get: () => true });
+    map.set(resting);
+    map.set(live);
+
+    new AgentHost(false, map);
+
+    expect(answers()).toBe(true);
   });
 });
 
