@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import type { ProjectSetupAction, ProjectSetupDefinition, ProjectSetupSnapshot } from '@studio/events';
 import { cleanupTempFixtures, makeDirWithFiles } from '@studio/fixtures';
-import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
 import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../project-setup/state.js';
-import { noteServerStart, noteServerStop } from '../server/user-stop.js';
+import { noteServerStart, noteServerStop, SERVER_STOPPED } from '../server/user-stop.js';
 import { text } from './blank-projects.js';
 import { createRunTools, createServerReport, frameOnPort, offersRunTools, RUN_IN_PLACE, stillRunning, untrackedServerHint, withUntrackedServerHint, type RunToolPorts } from './run-tools.js';
 

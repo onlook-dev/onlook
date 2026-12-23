@@ -21,9 +21,9 @@ import { resetThumbnailServiceForTesting, thumbnailService } from '../canvas/thu
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, test } from 'bun:test';
 import {
   cleanupTempFixtures,
-  fakeElapsed,
   makeStateRoot,
   makeWorkspaceRoot,
+  manualClock,
   restoreWorkspaceRoot,
   until,
 } from '@studio/fixtures';
@@ -57,7 +57,6 @@ import { prefetchProjectHarness, resetProjectHarnessCache } from './project-harn
 import { gcSweep, readImage, registerImage, resetImagesStore } from '../images/store.js';
 import { noteServerStart, noteServerStop } from '../server/user-stop.js';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
-import * as loop from '../perf/loop.js';
 
 const PNG_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 1, 2, 3, 4]);
 
@@ -89,8 +88,6 @@ afterAll(() => {
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   restoreWorkspaceRoot();
   cleanupTempFixtures();
-  // Every host this file builds registers itself with the perf loop watch, which outlives the file (ONL-3796).
-  loop.setAgentStreamingProvider(() => false);
 });
 
 function registerWorkspaces(name: string, names: readonly string[]): string[] {
@@ -999,12 +996,15 @@ async function outcomeWithin(work: Promise<unknown>, ms: number): Promise<'settl
   }
 }
 
-function hangingQuery(): typeof query {
+function hangingQuery(onInterrupt: () => void = () => undefined): typeof query {
   return (() => ({
     [Symbol.asyncIterator]: (): AsyncIterator<unknown> => ({
       next: () => new Promise<IteratorResult<unknown>>(() => undefined),
     }),
-    interrupt: never,
+    interrupt: () => {
+      onInterrupt();
+      return never();
+    },
     setModel: async (): Promise<void> => undefined,
     applyFlagSettings: async (): Promise<void> => undefined,
     supportedModels: async (): Promise<never[]> => [],
@@ -1013,14 +1013,6 @@ function hangingQuery(): typeof query {
 }
 
 describe('a session writes its own tail, and every close has a limit (ONL-2254)', () => {
-  afterEach(() => {
-    jest.useRealTimers();
-  });
-
-  const advance = (ms: number): void => {
-    jest.advanceTimersByTime(ms);
-  };
-
   test('a live row pushed with a long restore lands behind every send the restore makes', async () => {
     const [cwd] = registerWorkspaces('restore-batch', ['project']) as [string];
     let restoring = false;
@@ -1081,21 +1073,29 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
   test('quit with three sessions whose close never returns: every closing row persists, and quit costs one limit', async () => {
     const cwds = registerWorkspaces('quit-three', ['a', 'b', 'c']);
     const map = new SessionMap();
+    const everyClose = gate();
+    let closing = 0;
     const host = new AgentHost(false, map, (cwd, _harness, _tools, emit) =>
       fakeSession(cwd, 'claude', {
         emit,
         onClose: (push) => {
           push(row('session.ended', cwd, 1));
+          closing += 1;
+          if (closing === cwds.length) everyClose.open();
           return never();
         },
       }).session,
     );
     for (const cwd of cwds) await host.command({ type: 'session.start', cwd }, cwd);
 
-    jest.useFakeTimers();
-    const took = await fakeElapsed(host.dispose(), { advance, limitMs: DISPOSE_SESSION_LIMIT_MS * 3 });
-    jest.useRealTimers();
-    expect(took).toBeLessThan(DISPOSE_SESSION_LIMIT_MS * 2);
+    const clock = manualClock();
+    const quit = host.dispose({ clock });
+    // One window for all three, armed together: a quit that spends a limit per project fails here.
+    expect(clock.pending).toBe(cwds.length);
+    await everyClose.wait();
+    clock.advanceBy(DISPOSE_SESSION_LIMIT_MS);
+    await quit;
+
     expect(map.size).toBe(0);
     for (const cwd of cwds) {
       expect(readTranscript(cwd, 'claude').map((event) => event.type)).toEqual(['session.ended']);
@@ -1186,12 +1186,20 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     const map = new SessionMap();
     const made: string[] = [];
     const ended: string[] = [];
+    // Every limit the quit waits on runs on this clock, so the window is stepped rather than timed (ONL-3513).
+    const clock = manualClock();
+    const interrupted = gate();
+    let hung = 0;
     const host = new AgentHost(false, map, (c, _harness, _tools, emit) => {
       made.push(c);
       return new AgentSession({
         cwd: c,
         sessionId: `sid-${String(made.length)}`,
-        query: hangingQuery(),
+        query: hangingQuery(() => {
+          hung += 1;
+          if (hung === 2) interrupted.open();
+        }),
+        clock,
         onEvent: emit,
         onState: () => undefined,
         onConnection: () => undefined,
@@ -1206,12 +1214,19 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     const release = host.releaseWorkspace(closingCwd);
     const start = host.command({ type: 'session.start', cwd: starting }, starting);
 
-    jest.useFakeTimers();
-    const took = await fakeElapsed(host.dispose(), { advance, limitMs: DISPOSE_SESSION_LIMIT_MS * 3 });
-    jest.useRealTimers();
+    const armedBeforeQuit = clock.pending;
+    const quit = host.dispose({ clock });
+    // One window for all three projects: quit arms every limit before it waits on any close.
+    expect(clock.pending - armedBeforeQuit).toBe(3);
+    await interrupted.wait();
+    // Both closes are inside their own interrupt limit, and one window less a tick covers both: closes
+    // taken one after another would leave the second still waiting when the window ran out.
+    clock.advanceBy(DISPOSE_SESSION_LIMIT_MS - 1);
+    await quit;
+    // No limit elapsed: the clock never reached one, so every close cleared its own.
+    expect(clock.pending).toBe(0);
 
     expect([...ended].sort()).toEqual([live, closingCwd].sort());
-    expect(took).toBeLessThan(DISPOSE_SESSION_LIMIT_MS);
     await Promise.all([release, start]);
     expect(made).toEqual([live, closingCwd]);
     expect(map.size).toBe(0);
@@ -3295,84 +3310,6 @@ describe('cross-tab busy telemetry (ONL-2407)', () => {
     await host.releaseWorkspace(background);
     expect(host.snapshot({}, foreground)).toMatchObject({ isStreaming: true, otherTabAgentBusy: false });
     expect(sent.get(foreground)!.at(-1)).toMatchObject({ isStreaming: true, otherTabAgentBusy: false });
-  });
-});
-
-describe('the loop watch reads whether any session is streaming (ONL-3796)', () => {
-  const viewIds = [9_710, 9_711];
-  let answers: () => boolean = () => false;
-  let capture: { mockRestore: () => void } | undefined;
-
-  beforeEach(() => {
-    answers = () => false;
-    capture = jest.spyOn(loop, 'setAgentStreamingProvider').mockImplementation((provider) => { answers = provider; });
-  });
-
-  afterEach(() => {
-    capture?.mockRestore();
-    for (const id of viewIds) views.unregister(id);
-  });
-
-  async function hostOver(cwds: readonly string[]): Promise<{
-    host: AgentHost;
-    publish: (cwd: string, streaming: boolean) => void;
-  }> {
-    const states = new Map<string, (state: BackendState) => void>();
-    const streaming = new Map<string, boolean>();
-    const host = new AgentHost(false, new SessionMap(), (cwd, _harness, _tools, _emit, _connection, state) => {
-      states.set(cwd, state);
-      const live = fakeSession(cwd).session;
-      Object.defineProperty(live, 'isStreaming', { get: () => streaming.get(cwd) ?? false });
-      return live;
-    });
-    for (const [index, cwd] of cwds.entries()) {
-      views.register(viewIds[index]!, cwd, { send: () => undefined });
-      await host.command({ type: 'session.start', cwd }, cwd);
-    }
-    return {
-      host,
-      publish: (cwd, busy) => {
-        streaming.set(cwd, busy);
-        states.get(cwd)!({ isStreaming: busy, isTurnLive: busy, midTurn: 'steer' });
-      },
-    };
-  }
-
-  test('a lone session answers streaming only while it streams', async () => {
-    const [only] = registerWorkspaces('loop-one-streaming', ['only']) as [string];
-    const { publish } = await hostOver([only]);
-
-    expect(answers()).toBe(false);
-    publish(only, true);
-    expect(answers()).toBe(true);
-    publish(only, false);
-    expect(answers()).toBe(false);
-  });
-
-  test('with two projects streaming, one ending keeps it streaming and tearing the other down ends it', async () => {
-    const [first, second] = registerWorkspaces('loop-two-streaming', ['first', 'second']) as [string, string];
-    const { host, publish } = await hostOver([first, second]);
-
-    publish(first, true);
-    publish(second, true);
-    publish(first, false);
-    expect(answers()).toBe(true);
-
-    await host.releaseWorkspace(second);
-    expect(answers()).toBe(false);
-  });
-
-  test('a host built over an already streaming session answers streaming with no state published', () => {
-    const map = new SessionMap();
-    const resting = fakeSession('/workspaces/loop-resting').session;
-    const live = fakeSession('/workspaces/loop-live').session;
-    Object.defineProperty(live, 'isStreaming', { get: () => true });
-    map.set(resting);
-    map.set(live);
-
-    new AgentHost(false, map);
-
-    expect(answers()).toBe(true);
   });
 });
 

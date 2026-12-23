@@ -29,13 +29,18 @@ export interface OffPage {
   name: string;
 }
 
+export interface PageDeps {
+  mirror: FrameMirrorReader;
+  docId: string;
+  frameId: string;
+  sampleId?: string;
+  offPage?: OffPage;
+  /** Why the Frame shows no page, when main can name it: without it a covered Frame refuses as if the agent had asked too early (ONL-3763). */
+  noPage?: string;
+}
+
 // `peek`, not `read`: `read` drains console lines `list_frames` promised the agent.
-function peekPage(
-  mirror: FrameMirrorReader,
-  docId: string,
-  frameId: string,
-  offPage?: OffPage,
-): PageLookup {
+function peekPage({ mirror, docId, frameId, offPage, noPage }: PageDeps): PageLookup {
   if (offPage !== undefined) {
     return {
       refusal: {
@@ -60,17 +65,16 @@ function peekPage(
       },
     };
   }
+  // A cover unmounts the guest, so main holds the reason the generic refusal below guesses at (ONL-3763).
+  if (facts.webContentsId === undefined && noPage !== undefined) {
+    return { refusal: frameRefusal('frame_not_loaded', noPage) };
+  }
   return { facts };
 }
 
-function admitScriptPage(
-  mirror: FrameMirrorReader,
-  docId: string,
-  frameId: string,
-  offPage?: OffPage,
-  sampleId?: string,
-): PageLookup {
-  const peeked = peekPage(mirror, docId, frameId, offPage);
+function admitScriptPage(deps: PageDeps): PageLookup {
+  const { sampleId } = deps;
+  const peeked = peekPage(deps);
   if ('refusal' in peeked) return peeked;
   const { currentUrl } = peeked.facts;
   if (sampleId === undefined ? !isWebPage(currentUrl) : !isSamplePage(currentUrl, sampleId)) {
@@ -79,49 +83,34 @@ function admitScriptPage(
   return peeked;
 }
 
-export interface EvaluateDeps {
-  mirror: FrameMirrorReader;
-  docId: string;
-  frameId: string;
+export interface EvaluateDeps extends PageDeps {
   script: string;
-  sampleId?: string;
-  offPage?: OffPage;
   run?: (deps: GuestCommandDeps, script: string) => Promise<FrameEvaluation>;
 }
 
 export async function evaluateInFrame(deps: EvaluateDeps): Promise<FrameEvaluation> {
-  const { mirror, docId, frameId, script, offPage } = deps;
+  const { frameId, script } = deps;
   const run = deps.run ?? evaluateInGuest;
 
-  const admitted = admitScriptPage(mirror, docId, frameId, offPage, deps.sampleId);
+  const admitted = admitScriptPage(deps);
   if ('refusal' in admitted) return admitted.refusal;
 
   return run({ frameId, webContentsId: admitted.facts.webContentsId, ...(deps.sampleId === undefined ? {} : { sampleId: deps.sampleId }) }, script);
 }
 
-export interface ReadFrameDeps {
-  mirror: FrameMirrorReader;
-  docId: string;
-  frameId: string;
-  sampleId?: string;
-  offPage?: OffPage;
+export interface ReadFrameDeps extends PageDeps {
   run?: (deps: GuestCommandDeps) => Promise<FrameReadResult>;
 }
 
 export async function readFrame(deps: ReadFrameDeps): Promise<FrameReadResult> {
-  const { mirror, docId, frameId, offPage } = deps;
+  const { frameId } = deps;
   const run = deps.run ?? readGuestFrame;
-  const admitted = admitScriptPage(mirror, docId, frameId, offPage, deps.sampleId);
+  const admitted = admitScriptPage(deps);
   if ('refusal' in admitted) return admitted.refusal;
   return run({ frameId, webContentsId: admitted.facts.webContentsId, ...(deps.sampleId === undefined ? {} : { sampleId: deps.sampleId }) });
 }
 
-export interface CaptureDeps {
-  mirror: FrameMirrorReader;
-  docId: string;
-  frameId: string;
-  sampleId?: string;
-  offPage?: OffPage;
+export interface CaptureDeps extends PageDeps {
   revealed?: RevealFacts;
   setupScript?: string;
   signal?: AbortSignal;
@@ -130,12 +119,10 @@ export interface CaptureDeps {
 
 /** Any page a Frame shows: it is on the Canvas for the Onlook Agent to see (ONL-2658). */
 export async function captureFrame(deps: CaptureDeps): Promise<FrameCapture> {
-  const { mirror, docId, frameId, offPage } = deps;
+  const { frameId } = deps;
   const run = deps.run ?? captureGuest;
 
-  const peeked = deps.setupScript === undefined
-    ? peekPage(mirror, docId, frameId, offPage)
-    : admitScriptPage(mirror, docId, frameId, offPage, deps.sampleId);
+  const peeked = deps.setupScript === undefined ? peekPage(deps) : admitScriptPage(deps);
   if ('refusal' in peeked) return peeked.refusal;
 
   return run({
@@ -148,30 +135,22 @@ export async function captureFrame(deps: CaptureDeps): Promise<FrameCapture> {
   });
 }
 
-export interface ClipDeps {
-  mirror: FrameMirrorReader;
-  docId: string;
-  frameId: string;
+export interface ClipDeps extends PageDeps {
   targets: readonly ClipTarget[];
-  sampleId?: string;
-  offPage?: OffPage;
   run?: (deps: ClipGuestDeps) => Promise<ClipGuestResult>;
 }
 
 export async function clipFrame(deps: ClipDeps): Promise<ClipGuestResult> {
-  const { mirror, docId, frameId, offPage, targets } = deps;
+  const { frameId, targets } = deps;
   const run = deps.run ?? clipGuest;
 
-  const peeked = peekPage(mirror, docId, frameId, offPage);
+  const peeked = peekPage(deps);
   if ('refusal' in peeked) return { ok: false, reason: peeked.refusal.reason, retried: false };
 
   return run({ frameId, targets, webContentsId: peeked.facts.webContentsId, ...(deps.sampleId === undefined ? {} : { sampleId: deps.sampleId }) });
 }
 
-export interface ThumbnailFrameDeps {
-  mirror: FrameMirrorReader;
-  docId: string;
-  frameId: string;
+export interface ThumbnailFrameDeps extends Pick<PageDeps, 'mirror' | 'docId' | 'frameId'> {
   deadlineMs: number;
   run?: (deps: ThumbnailGuestDeps) => Promise<GuestImageResult>;
 }
@@ -180,10 +159,10 @@ export interface ThumbnailFrameDeps {
 export async function captureFrameForThumbnail(
   deps: ThumbnailFrameDeps,
 ): Promise<GuestImageResult> {
-  const { mirror, docId, frameId, deadlineMs } = deps;
+  const { frameId, deadlineMs } = deps;
   const run = deps.run ?? captureGuestForThumbnail;
 
-  const peeked = peekPage(mirror, docId, frameId);
+  const peeked = peekPage(deps);
   if ('refusal' in peeked) return peeked.refusal;
 
   return run({ frameId, webContentsId: peeked.facts.webContentsId, deadlineMs });

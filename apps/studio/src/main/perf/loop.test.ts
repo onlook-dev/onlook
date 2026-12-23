@@ -1,6 +1,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { emptyLoopReading, type LoopReading } from '@studio/events';
-import { LOOP_CEILING_MS, LOOP_OVER_MS, LOOP_SAMPLE_MS, createLoopWatch, setAgentStreamingProvider } from './loop.js';
+import { agentActivity } from '../agent-host/agent-busy.js';
+import { LOOP_CEILING_MS, LOOP_OVER_MS, LOOP_SAMPLE_MS, createLoopWatch } from './loop.js';
 
 interface Timers {
   ticks: (() => void)[];
@@ -306,18 +307,20 @@ describe('main loop watch', () => {
     }
   });
 
-  it('treats a tick as idle when the registered streaming provider throws, without escaping the tick', () => {
+  it('asks the agent host itself which side a tick belongs to, with nothing injected', () => {
     const timers = spyTimers();
-    setAgentStreamingProvider(() => { throw new Error('no harness'); });
     try {
-      const watch = watcher(timers);
-      expect(() => watch.tick(400, 7)).not.toThrow();
+      const watch = watcher(timers, {});
+      agentActivity.note(true);
+      watch.tick(400, 7);
+      agentActivity.note(false);
+      watch.tick(650, 9);
       expect(watch.take()).toMatchObject({
-        loop_idle_samples: 1, loop_idle_lag_ms: 150, loop_idle_over_100: 1, loop_idle_cpu_ms: 7,
-        loop_busy_samples: 0, loop_busy_cpu_ms: 0,
+        loop_busy_samples: 1, loop_busy_lag_ms: 150, loop_busy_cpu_ms: 7,
+        loop_idle_samples: 1, loop_idle_lag_ms: 0, loop_idle_cpu_ms: 2,
       });
     } finally {
-      setAgentStreamingProvider(() => false);
+      agentActivity.note(false);
       timers.restore();
     }
   });

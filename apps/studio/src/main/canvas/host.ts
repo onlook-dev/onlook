@@ -31,7 +31,6 @@ import {
   type FrameShown,
   type FrameShownFacts,
   NO_FRAME_QUOTES,
-  frameServerFacts,
   frameUnderQuote,
   shownOverFrame,
 } from '@studio/events';
@@ -63,6 +62,7 @@ import {
 import { createFsDocumentStore } from './fs-backend.js';
 import { CANVAS_UNDO_MAX_ENTRIES, trimCanvasHistory } from './log.js';
 import { frameMirror } from './mirror.js';
+import { frameServerReading } from './no-page.js';
 import { knownCanvasDocId, openCanvasDoc, worktreeForCanvasDoc } from './registry.js';
 import { captureThumbnailIfDirtyNow, markProjectDirty } from './thumbnail/index.js';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
@@ -829,11 +829,7 @@ function frameFactsUnderQuote(worktreePath: string, frameId: string): Omit<Frame
   const node = host.peek(worktreePath)?.nodes[frameId as CanvasNodeId];
   const facts = docId === undefined ? undefined : frameMirror().peek(docId, frameId);
   if (node === undefined || !isBrowserNode(node) || facts === undefined) return undefined;
-  const { cover, serverLive, serverStarting } = frameServerFacts(serverBookEntries(worktreePath), {
-    pointedUrl: facts.targetUrl ?? facts.currentUrl,
-    pendingHome: node.content.pendingHomeUrl !== undefined,
-  });
-  return { health: facts.health, cover, serverLive, serverStarting, loadFailed: facts.loadFailed === true, crashed: facts.crashed === true };
+  return frameServerReading(serverBookEntries(worktreePath), node, facts).facts;
 }
 
 export function frameShowsPage(worktreePath: string, frameId: string): boolean {

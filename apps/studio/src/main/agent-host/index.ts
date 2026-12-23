@@ -135,6 +135,7 @@ import { hasReachedProduct } from '../onboarding/reached.js';
 import { broadcastSettingsChanged } from '../settings/changed.js';
 import { probeConnection, probeMemo } from './connection.js';
 import { canvasHistorySinks } from './canvas-history-sinks.js';
+import type { DeadlineClock } from '../env/deadline.js';
 import { DISPOSE_SESSION_LIMIT_MS, settleWithin } from './close-limits.js';
 import { holdStartForProof, installLandingProofHook } from './landing-proof.js';
 import { deriveClaudeConnection, marksSessionsStale, sameConnection } from './claude-connection.js';
@@ -209,7 +210,6 @@ import {
   setImageGcIdleProvider,
   settlePending,
 } from '../images/store.js';
-import { setAgentStreamingProvider } from '../perf/loop.js';
 import { splitAttachments } from './prompt-content.js';
 import { draftImageIds, prependComposerDraft } from '../drafts/state.js';
 import { archiveChat, archivedImageIds } from './chat-history.js';
@@ -233,6 +233,7 @@ import { codexRoot, createAppServerSession, selectedHarness } from './appserver/
 import { bindProjectHarness, onlyClaudeRuns, prefetchProjectHarness, projectHarness } from './project-harness.js';
 import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
+import { agentActivity } from './agent-busy.js';
 import { devSwitches } from '../env/dev-switches.js';
 
 const logger = log('agent-host');
@@ -381,6 +382,7 @@ export class AgentHost {
       this.idleProcesses.adopt(projectKey(session.cwd), session);
       if (session.isStreaming) this.busySessions.add(projectKey(session.cwd));
     }
+    this.noteAgentBusy();
     // One root set over every live session, never re-pointed per start (ONL-2226).
     // Beside it, and not per session: `stopSession` releases the holds a cooled tab's un-sent attachment had (ONL-2207).
     setDraftRootsProvider(() => draftImageIds());
@@ -395,8 +397,6 @@ export class AgentHost {
       looked: (cwd, frameId) => this.frameQuotes.looked(cwd, frameId),
       documentChanged: (cwd, doc) => this.frameQuotes.documentChanged(cwd, doc),
     });
-    // Read live off the busy set, which already has every writer this needs (ONL-3796).
-    setAgentStreamingProvider(() => this.busySessions.size > 0);
   }
 
   private readonly superseded = new WeakSet<AgentBackend>();
@@ -808,6 +808,7 @@ export class AgentHost {
     const changed = this.busySessions.has(key) !== state.isStreaming;
     if (state.isStreaming) this.busySessions.add(key);
     else this.busySessions.delete(key);
+    this.noteAgentBusy();
     const waiting = penView(this.pen(cwd));
     const otherTabAgentBusy = this.busySessions.size > (this.busySessions.has(key) ? 1 : 0);
     this.publishedOtherTabBusy.set(key, otherTabAgentBusy);
@@ -828,6 +829,11 @@ export class AgentHost {
     };
     views.routeTo(cwd, IPC_EMIT.agentState, payload);
     if (changed) this.publishOtherSessionStates(key);
+  }
+
+  /** The set stays the one owner of which Projects stream; the clock takes only the aggregate (ONL-3793). */
+  private noteAgentBusy(): void {
+    agentActivity.note(this.busySessions.size > 0);
   }
 
   private otherTabAgentBusy(cwd: string | undefined): boolean {
@@ -2028,6 +2034,7 @@ export class AgentHost {
     const busyKey = projectKey(cwd);
     this.publishedOtherTabBusy.delete(busyKey);
     if (this.busySessions.delete(busyKey)) this.publishOtherSessionStates(busyKey);
+    this.noteAgentBusy();
     this.stale.delete(projectKey(cwd));
     this.own.delete(projectKey(cwd));
     this.workingFrames.get(busyKey)?.dispose();
@@ -2053,7 +2060,7 @@ export class AgentHost {
     return this.requestStop(cwd);
   }
 
-  async dispose(): Promise<void> {
+  async dispose({ clock }: { clock?: DeadlineClock } = {}): Promise<void> {
     this.idleProcesses.dispose();
     this.stopProbe('stopped');
     const cwds = new Set([
@@ -2067,7 +2074,7 @@ export class AgentHost {
         const stopped = this.requestStop(cwd).catch((err: unknown) => {
           logger.error('closing a session on quit failed', { error: err });
         });
-        if (!(await settleWithin(stopped, DISPOSE_SESSION_LIMIT_MS))) {
+        if (!(await settleWithin(stopped, DISPOSE_SESSION_LIMIT_MS, clock))) {
           logger.warn('a session was still closing at the quit limit; quitting anyway', { limitMs: DISPOSE_SESSION_LIMIT_MS });
         }
       }),

@@ -191,10 +191,18 @@ export type AppResourcesReading = ResourceClassReading & LoopReading & {
   ram_gb_bucket: RamBucket;
   window_ms: number;
   instrument_ms: number;
+  /** Time before Onlook's first window was shown belongs to none of the three presence figures (ONL-3793). */
+  hidden_ms: number;
+  unfocused_ms: number;
+  focused_ms: number;
+  agent_busy_ms: number;
 };
 
-export const SUMMED_READING_FIELDS = [...LOOP_READING_FIELDS, 'window_ms', 'instrument_ms'] as const satisfies readonly (keyof AppResourcesReading)[];
-export type SummedReadingField = (typeof SUMMED_READING_FIELDS)[number];
+/** Summed across the readings a report folds; every other field outside `RESOURCE_MEASURES` is the last reading's (ONL-3793). */
+export const RESOURCE_TOTALS = [
+  'window_ms', 'instrument_ms', 'hidden_ms', 'unfocused_ms', 'focused_ms', 'agent_busy_ms', ...LOOP_READING_FIELDS,
+] as const satisfies readonly (keyof AppResourcesReading)[];
+export type ResourceTotal = (typeof RESOURCE_TOTALS)[number];
 
 export const LAST_READING_FIELDS = ['memory_measure', 'uptime_min', 'on_battery', 'thermal_state', 'display_hz', 'ram_gb_bucket'] as const satisfies readonly (keyof AppResourcesReading)[];
 export type LastReadingField = (typeof LAST_READING_FIELDS)[number];
@@ -204,11 +212,11 @@ export type FieldPartition<Keys extends string, A extends string, B extends stri
     ? true
     : false;
 
-/** A reading's every field folds by exactly one rule: a median with extrema, a sum across the report, or the last reading's value (ONL-2582). */
+/** A reading's every field folds by exactly one rule: a median with extrema, a sum across the report, or the last reading's value (ONL-3796). */
 export const READING_FIELDS_PARTITIONED: FieldPartition<
   keyof AppResourcesReading & string,
   ResourceMeasure,
-  SummedReadingField,
+  ResourceTotal,
   LastReadingField
 > = true;
 

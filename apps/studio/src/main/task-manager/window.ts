@@ -11,6 +11,7 @@ import { tabHost } from '../tabs/host.js';
 import { capture } from '../telemetry/index.js';
 import { appViewPreferences } from '../window/preferences.js';
 import { markAuxiliaryWindow, presentPrimaryWindow, protectAppContents } from '../window/host.js';
+import { windowPresence } from '../window/presence.js';
 import { t } from '@studio/i18n';
 import { createInputReader } from './read.js';
 import { buildSnapshot, type CpuBaseline } from './snapshot.js';
@@ -102,6 +103,7 @@ export function openTaskManager(): void {
     webPreferences: appViewPreferences(join(import.meta.dirname, '../preload/task-manager.cjs')),
   });
   markAuxiliaryWindow(window);
+  windowPresence.track(window);
   registerTaskManagerSender(window.webContents);
   protectAppContents(window.webContents);
   window.on('page-title-updated', (event) => event.preventDefault());

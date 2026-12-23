@@ -31,6 +31,7 @@ import {
   undoCanvasTool,
 } from './canvas-tools.js';
 import { CLEAR_FRAME_QUOTE_TOOL_NAME, CREATE_FRAME_TOOL_NAME, LIST_PAGES_TOOL_NAME } from './tool-names.js';
+import { SERVER_STOPPED } from '../server/user-stop.js';
 
 const node = {
   id: 'frame-1',
@@ -526,6 +527,20 @@ describe('a sink that said no is an error result (ONL-2304)', () => {
     expect(text(await shot({ kind: 'page' }))).toBe(text(await shot()));
     expect(text(await refusal({ kind: 'cover', cover: 'dead' }))).not.toBe(text(await refusal()));
     expect(text(await refusal({ kind: 'cover', cover: 'dead' }))).toContain('no guest');
+  });
+
+  it('capture_frame never offers Start for a server the person stopped (ONL-3763)', async () => {
+    const said = async (serverStopped?: true): Promise<string> => {
+      const result: { content: { type: string; text?: string }[] } = await outcome(
+        captureFrameTool(async () => ({ ok: false, reason: 'no guest', shown: { kind: 'cover', cover: 'dead' }, ...(serverStopped === undefined ? {} : { serverStopped }) })),
+        { frame_id: 'frame-1' },
+      );
+      return result.content.flatMap((part) => (part.type === 'text' && part.text !== undefined ? [part.text] : [])).join(' ');
+    };
+    expect(await said(true)).toContain(SERVER_STOPPED);
+    expect(await said(true)).not.toContain('Start it to bring the page back');
+    expect(await said()).toContain('Start it to bring the page back');
+    expect(await said()).not.toContain(SERVER_STOPPED);
   });
 
   it('capture_frame with covers off names only what main draws: no quote and no cover', async () => {

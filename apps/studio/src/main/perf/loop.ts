@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { LOOP_READING_FIELDS, emptyLoopReading, type LoopReading } from '@studio/events';
+import { agentActivity } from '../agent-host/agent-busy.js';
 
 /** The field's coarse period; `probe.ts` samples a short diagnostic window at 10 ms, so the two instruments' figures are not comparable (ONL-3796). */
 export const LOOP_SAMPLE_MS = 250;
@@ -16,12 +17,6 @@ type LoopState =
   | { phase: 'watching'; anchorMs: number; cpuAtAnchorMs: number; totals: LoopReading }
   | { phase: 'stopped' };
 
-let agentStreaming: () => boolean = () => false;
-
-export function setAgentStreamingProvider(provider: () => boolean): void {
-  agentStreaming = provider;
-}
-
 function processorMs(): number {
   const spent = process.cpuUsage();
   return (spent.user + spent.system) / 1000;
@@ -36,7 +31,7 @@ function whole(totals: LoopReading): LoopReading {
 export function createLoopWatch(overrides: LoopWatchOverrides = {}): { take(): LoopReading; stop(): void } {
   const now = overrides.now ?? (() => performance.now());
   const cpuMs = overrides.cpuMs ?? processorMs;
-  const streaming = overrides.streaming ?? (() => agentStreaming());
+  const streaming = overrides.streaming ?? (() => agentActivity.streaming());
   let state: LoopState = { phase: 'watching', anchorMs: now(), cpuAtAnchorMs: cpuMs(), totals: emptyLoopReading() };
   const timer = setInterval(() => {
     if (state.phase !== 'watching') return;
@@ -47,12 +42,7 @@ export function createLoopWatch(overrides: LoopWatchOverrides = {}): { take(): L
       state.totals.loop_dropped_samples += 1;
       state.totals.loop_dropped_cpu_ms += spent - state.cpuAtAnchorMs;
     } else {
-      let side: 'busy' | 'idle';
-      try {
-        side = streaming() ? 'busy' : 'idle';
-      } catch {
-        side = 'idle';
-      }
+      const side = streaming() ? 'busy' : 'idle';
       state.totals[`loop_${side}_samples`] += 1;
       state.totals[`loop_${side}_lag_ms`] += lateness;
       state.totals[`loop_${side}_cpu_ms`] += spent - state.cpuAtAnchorMs;
