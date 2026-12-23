@@ -20,6 +20,14 @@ interface Seat {
   toQuiet?: ReturnType<typeof setTimeout>;
 }
 
+/** `plain` clears itself after LINE_MS; `working` shimmers and holds the cursor out of parking until the agent replaces it. */
+type LinePhase = 'none' | 'plain' | 'working';
+
+interface Line {
+  say: string | null;
+  working: boolean;
+}
+
 export interface Presences {
   update: (cwd: string, agent: OutsideAgentName | null, change: CursorChange) => OutsideAgentPresence;
   noteCall: (cwd: string) => void;
@@ -37,6 +45,20 @@ function lineOf(say: string | null): string | null {
   const line = say.replace(/\s+/g, ' ').trim();
   return line === '' ? null : line.slice(0, OUTSIDE_AGENT_LINE_LIMIT);
 }
+
+const linePhaseOf = (presence: OutsideAgentPresence): LinePhase => (presence.say === null ? 'none' : presence.working ? 'working' : 'plain');
+
+const beside = (say: string | null, working: boolean): Line => ({ say, working: say !== null && working });
+
+/** A park carries only the line it brings: what the agent said while working never outlives the work (ONL-3764). */
+function lineAfter(before: OutsideAgentPresence, change: CursorChange): Line {
+  if (change.say !== undefined) return beside(lineOf(change.say), change.working === true);
+  if (change.parked === true) return beside(null, false);
+  return beside(before.say, change.working ?? before.working);
+}
+
+/** The changes that write the line, so its own clock starts over; every other change leaves a plain line on the clock it was said on. */
+const writesLine = (change: CursorChange): boolean => change.say !== undefined || change.working !== undefined || change.parked === true;
 
 export function createPresences(emit: (cwd: string, presence: OutsideAgentPresence | null) => void): Presences {
   const seats = new Map<string, Seat>();
@@ -66,7 +88,7 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
     clear(seat, 'toPark');
     clear(seat, 'toLeave');
     seat.toLeave = setTimeout(() => leave(cwd), LEAVE_MS);
-    if (seat.presence.parked || (seat.presence.working && seat.presence.say !== null)) return;
+    if (seat.presence.parked || linePhaseOf(seat.presence) === 'working') return;
     seat.toPark = setTimeout(() => {
       if (seats.get(cwd) !== seat || seat.presence.parked) return;
       publish(cwd, seat, { ...seat.presence, parked: true });
@@ -75,7 +97,7 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
 
   const armLine = (cwd: string, seat: Seat): void => {
     clear(seat, 'toQuiet');
-    if (seat.presence.say === null || seat.presence.working) return;
+    if (linePhaseOf(seat.presence) !== 'plain') return;
     seat.toQuiet = setTimeout(() => {
       if (seats.get(cwd) !== seat) return;
       publish(cwd, seat, { ...seat.presence, say: null, working: false });
@@ -90,8 +112,6 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
       if (held === undefined) seats.set(cwd, seat);
       const moved = change.nodeId !== undefined;
       if (moved) moves += 1;
-      const said = change.say !== undefined;
-      const say = said ? lineOf(change.say ?? null) : before.say;
       const next: OutsideAgentPresence = {
         agent: agent ?? before.agent,
         move: moved ? moves : before.move,
@@ -101,12 +121,11 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
             ? { ...before.target, selector: change.selector }
             : before.target,
         parked: change.parked ?? (moved ? false : before.parked),
-        say,
-        working: say === null ? false : said ? change.working === true : change.working ?? before.working,
+        ...lineAfter(before, change),
         fit: change.fit === true ? before.fit + 1 : before.fit,
       };
       publish(cwd, seat, next);
-      if (said || change.working !== undefined) armLine(cwd, seat);
+      if (writesLine(change)) armLine(cwd, seat);
       armQuiet(cwd, seat);
       return next;
     },

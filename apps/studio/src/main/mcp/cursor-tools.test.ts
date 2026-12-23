@@ -128,6 +128,24 @@ describe('two agent sessions in one Project', () => {
   });
 });
 
+describe('a cursor parked with no line of its own', () => {
+  it('answers that no line shows beside it, whatever the agent was saying while it worked', async () => {
+    const { first, last } = twoSessions();
+    await first.call('point_at', { project: '/p/a', frame_id: 'f1', say: 'Rewriting the hero', working: true });
+    const answer = await first.call('park_cursor', { project: '/p/a' });
+    expect(answer).toContain('No line shows beside it.');
+    expect(answer).not.toContain('Rewriting the hero');
+    expect(last().presence).toMatchObject({ parked: true, say: null, working: false });
+  });
+
+  it('keeps a line the park brings, without a shimmer', async () => {
+    const { first, last } = twoSessions();
+    await first.call('point_at', { project: '/p/a', frame_id: 'f1', say: 'Rewriting the hero', working: true });
+    expect(await first.call('park_cursor', { project: '/p/a', say: 'Which palette do you want?' })).toContain('Beside it: "Which palette do you want?".');
+    expect(last().presence).toMatchObject({ parked: true, say: 'Which palette do you want?', working: false });
+  });
+});
+
 describe('a cursor another session takes over', () => {
   it("never carries the last session's line", async () => {
     const { desk, first, second, last } = twoSessions();
