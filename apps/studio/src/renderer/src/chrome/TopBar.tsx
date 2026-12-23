@@ -132,6 +132,7 @@ export interface TopBarProps {
   canCreate: boolean;
   isHome: boolean;
   isWindowFocused?: boolean;
+  isFullScreen?: boolean;
   isChordHintHeld?: boolean;
   slots: ChromeSlots;
   onFolder: () => void;
@@ -315,8 +316,8 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
   );
 }
 
-/** The chevron and Windows' caption buttons. The reserve is a constant: on Electron 43 a `BaseWindow`'s views get no `titlebar-area` rect. */
-function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean }): React.JSX.Element {
+/** The chevron and Windows' caption buttons. The reserve's width is a constant: on Electron 43 a `BaseWindow`'s views get no `titlebar-area` rect. */
+function WindowEnd({ appMenu, hasRule, reservesCaptionButtons }: { appMenu: ReactNode; hasRule: boolean; reservesCaptionButtons: boolean }): React.JSX.Element {
   return (
     <HStack
       align="start"
@@ -324,7 +325,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
       style={{
         position: 'relative', alignSelf: 'stretch', flex: '0 0 auto',
         marginInlineStart: CLUSTER_GAP - BAND_GAP,
-        paddingInlineEnd: APP_MENU_LOOK.captionButtonsWidth,
+        paddingInlineEnd: reservesCaptionButtons ? APP_MENU_LOOK.captionButtonsWidth : 0,
       }}
     >
       {appMenu}
@@ -345,7 +346,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 
 export function TopBarView({
   tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab, onPreviewMenu, onPreviewTearOff,
-  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
+  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isFullScreen = false, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
   appMenu = null,
 }: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
   const [isTabDragging, setIsTabDragging] = useState(false);
@@ -446,7 +447,8 @@ export function TopBarView({
           />
         ) : null}
       </HStack>
-      {windowControls === 'trailing' ? <WindowEnd appMenu={appMenu} hasRule={!blendsIntoScreen} /> : null}
+      {/* Windows hides the caption buttons in full screen, so the chevron ends the band with nothing beside it (ONL-3184). */}
+      {windowControls === 'trailing' ? <WindowEnd appMenu={appMenu} hasRule={!blendsIntoScreen} reservesCaptionButtons={!isFullScreen} /> : null}
 
       {/* A last child, not a border: a border paints under the active tab's fill and takes 0.5px out of the 36 box. */}
       {blendsIntoScreen ? null : (

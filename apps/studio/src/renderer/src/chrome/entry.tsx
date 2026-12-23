@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { WINDOW_BAR_HEIGHT, type ChromeSlotAction, type TabPreview, type TabsState } from '@studio/events';
+import { WINDOW_BAR_HEIGHT, type ChromeSlotAction, type ChromeWindowState, type TabPreview, type TabsState } from '@studio/events';
 import { useShortcut } from '../shortcuts/index.js';
 import type { GitDropdownOption } from '@studio/git-ui';
 
@@ -17,7 +17,7 @@ import { AstryxLanguage } from '../AstryxLanguage.js';
 import { TopBar } from './TopBar.js';
 import { TabRecovery } from './TabRecovery.js';
 import { sendsSlotAction } from './slots.js';
-import { activeTabId, updateChromeState, type ChromeState } from './state.js';
+import { activeTabId, updateChromeState, updateSubscription, type ChromeState, type Subscription } from './state.js';
 import type { StudioTab } from './tabs/Tab.js';
 
 // Module scope: runs before the first render.
@@ -33,10 +33,12 @@ const previewTab = (id: string): Promise<TabPreview> => window.studioChrome.tabP
 
 const EMPTY: TabsState = { tabs: [], canCreate: false, isHome: true };
 
+// Starting blurred would flash the stand-in lights under the real ones; starting in full screen would drop the caption reserve for a frame.
+const WINDOW_AT_REST: ChromeWindowState = { isFocused: true, isFullScreen: false };
+
 function Chrome(): React.JSX.Element {
   const [state, setState] = useState<TabsState>(EMPTY);
-  // Starting blurred would flash the stand-in lights under the real ones.
-  const [isWindowFocused, setIsWindowFocused] = useState(true);
+  const [windowState, setWindowState] = useState<ChromeWindowState>(WINDOW_AT_REST);
   const [isChordHintHeld, setIsChordHintHeld] = useState(false);
   useShortcut('ui.nav-back', () => window.studioChrome.navBack());
   useShortcut('ui.nav-forward', () => window.studioChrome.navForward());
@@ -49,18 +51,27 @@ function Chrome(): React.JSX.Element {
       current = next;
       if (current.phase !== 'closed') setState(current.tabs);
     };
+    // The pull loses to the first push: an answer still in flight would put back the state the band has already been told (ONL-3184).
+    let currentWindow: Subscription<ChromeWindowState> = { phase: 'read', value: WINDOW_AT_REST };
+    const tellWindow = (kind: 'read' | 'push' | 'close', next: ChromeWindowState): void => {
+      const told = updateSubscription(currentWindow, kind, next);
+      if (told === currentWindow) return;
+      currentWindow = told;
+      if (told.phase !== 'closed') setWindowState(told.value);
+    };
     const offTabs = window.studioChrome.onTabsChanged((tabs) => apply({ kind: 'tabs', tabs }));
     const offSlots = window.studioChrome.onSlots((chrome) => apply({ kind: 'slots', chrome }));
-    const offFocus = window.studioChrome.onWindowFocus((focus) => setIsWindowFocused(focus.isFocused));
+    const offWindow = window.studioChrome.onWindowState((next) => tellWindow('push', next));
     const offChord = window.studioChrome.onChordHint((hint) => setIsChordHintHeld(hint.isHeld));
     // Answered from a record main already holds, not a data read at mount (ONL-1948).
     void window.studioChrome.tabsState().then((tabs) => apply({ kind: 'read', tabs }));
-    void window.studioChrome.windowFocus().then((focus) => setIsWindowFocused(focus.isFocused));
+    void window.studioChrome.windowState().then((next) => tellWindow('read', next));
     return () => {
       apply({ kind: 'close' });
+      tellWindow('close', currentWindow.value);
       offTabs();
       offSlots();
-      offFocus();
+      offWindow();
       offChord();
     };
   }, []);
@@ -92,7 +103,8 @@ function Chrome(): React.JSX.Element {
       activeTabId={activeId}
       canCreate={state.canCreate}
       isHome={state.isHome}
-      isWindowFocused={isWindowFocused}
+      isWindowFocused={windowState.isFocused}
+      isFullScreen={windowState.isFullScreen}
       isChordHintHeld={isChordHintHeld}
       onSelectTab={(id) => window.studioChrome.selectTab(id)}
       onCloseTab={(id) => window.studioChrome.closeTab(id)}

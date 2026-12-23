@@ -100,3 +100,10 @@ export interface TabPresenceFacts {
 
 /** Which end of the band the operating system draws its window buttons over; `none` leaves them in a native title bar above it. */
 export type WindowControlsEdge = 'leading' | 'trailing' | 'none';
+
+/** What the window itself is doing, which the band draws around. Both facts travel together, so the band can never hold one of them stale. */
+export interface ChromeWindowState {
+  isFocused: boolean;
+  /** Windows draws no caption buttons in full screen, so the band reserves no room for them there (ONL-3184). */
+  isFullScreen: boolean;
+}

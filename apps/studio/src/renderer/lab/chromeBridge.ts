@@ -24,7 +24,7 @@ const LAB_UPDATE_STATE: UpdateState = labUpdate.has('update')
     }
   : IDLE_UPDATE_STATE;
 
-/** `?windows` draws the band as Windows does; `?screen=onboarding` blends it into the page. */
+/** `?windows` draws the band as Windows does, `?full-screen` with the system's window buttons hidden; `?screen=onboarding` blends it into the page. */
 const LAB_WINDOW_CONTROLS: WindowControlsEdge = labUpdate.has('windows') ? 'trailing' : 'leading';
 const isLabOnboarding = labUpdate.get('screen') === 'onboarding';
 
@@ -87,8 +87,8 @@ const bridge: StudioChromeBridge = {
     });
     return () => slotListeners.delete(listener);
   },
-  windowFocus: async () => ({ isFocused: true }),
-  onWindowFocus: () => () => undefined,
+  windowState: async () => ({ isFocused: true, isFullScreen: labUpdate.has('full-screen') }),
+  onWindowState: () => () => undefined,
   /* The app's chrome view never has the keyboard, so main reads ⌘; here the band is the page and watches its own keys. */
   onChordHint: (listener) => {
     const update = (event: KeyboardEvent): void => {

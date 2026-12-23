@@ -48,6 +48,7 @@ import type { TabLinkTarget } from './frame-link.js';
 import type {
   ChromeExtent,
   ChromeExtentApplied,
+  ChromeWindowState,
   TabPreview,
   ChromeSlotAction,
   ChromeSlotsPush,
@@ -337,8 +338,8 @@ export const CHANNELS = {
     canvasPageCameras: { name: 'canvas:pageCameras', from: TAB, scope: 'project', names: 'docId', request: one<CanvasPageCamerasRequest>(), response: of<CanvasPageCameras>(), tab: 'canvasPageCameras' },
     /** Answered synchronously from state main holds; not a read at mount (ONL-1948). */
     tabsState: { name: 'tabs:state', from: ANY, request: none, response: of<TabsState>(), tab: 'tabsState', chrome: 'tabsState' },
-    /** Pulled at mount: a push sent before the chrome page subscribed is lost (a dev reload while blurred). */
-    chromeWindowFocusState: { name: 'chrome:windowFocusState', from: CHROME, request: none, response: of<{ isFocused: boolean }>(), chrome: 'windowFocus' },
+    /** Pulled at mount: a push sent before the chrome page subscribed is lost (a dev reload while blurred, or one in full screen). */
+    chromeWindowState: { name: 'chrome:windowState', from: CHROME, request: none, response: of<ChromeWindowState>(), chrome: 'windowState' },
     /** True once per request: a Projects view mounting after the push still sees it. */
     tabsTakeDraftRequest: { name: 'tabs:takeDraftRequest', from: TAB, request: none, response: of<boolean>(), tab: 'takeDraftRequest' },
     /** Held until taken: a Projects view still mounting misses the push, and pulls it instead (ONL-2563). */
@@ -502,7 +503,7 @@ export const CHANNELS = {
     chromeSlotsChanged: { name: 'chrome:slotsChanged', payload: of<ChromeSlotsPush>(), chrome: 'onSlots' },
     chromeActionForwarded: { name: 'chrome:actionForwarded', payload: of<ChromeSlotAction>(), tab: 'onChromeAction' },
     navGoToPage: { name: 'nav:goToPage', payload: of<{ pageId: string }>(), tab: 'onNavGoToPage' },
-    chromeWindowFocus: { name: 'chrome:windowFocus', payload: of<{ isFocused: boolean }>(), chrome: 'onWindowFocus' },
+    chromeWindowStateChanged: { name: 'chrome:windowStateChanged', payload: of<ChromeWindowState>(), chrome: 'onWindowState' },
     /** Read by main off the input stream: the chrome view never has the keyboard (ONL-2364). */
     chromeChordHint: { name: 'chrome:chordHint', payload: of<{ isHeld: boolean }>(), chrome: 'onChordHint' },
     /** The menu's door to the form; the canvas button opens it in the renderer (ONL-2350). */
