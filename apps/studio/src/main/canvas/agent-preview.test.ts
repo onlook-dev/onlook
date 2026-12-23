@@ -6,7 +6,8 @@ import { cleanupTempFixtures, makeStateRoot, makeWorkspaceRoot, restoreWorkspace
 import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { setupState } from '../project-setup/state.js';
 import { createServerEntry, recordPortMeasurement, resetServerBookCache } from '../server/book.js';
-import { applyAgentCreateFrame, flushCanvas, frameShownOver, frameShowsPage, listAgentFrames, openCanvasForProject } from './index.js';
+import { noteServerStart, noteServerStop, SERVER_STOPPED } from '../server/user-stop.js';
+import { applyAgentCreateFrame, evaluateInAgentFrame, flushCanvas, frameShownOver, frameShowsPage, listAgentFrames, openCanvasForProject } from './index.js';
 import { noteFramesForTesting, resetFrameMirrorForTesting } from './mirror.js';
 import { canvasDocIdFor, resetCanvasRegistryCache } from './registry.js';
 
@@ -114,5 +115,61 @@ describe('main and the agent consume resolved preview ownership', () => {
     const listed = await listAgentFrames(cwd, undefined, { readPage: async () => ({ read: true, reading: {} }) });
     expect(listed[0]?.server).toBe('dead');
     expect(frameShownOver(cwd, frames[0]!.id)).toEqual({ kind: 'cover', cover: 'dead' });
+  });
+});
+
+describe('the agent hears why a Frame shows no page', () => {
+  const PORT = 4319;
+
+  async function coveredFrame(ownership: ServerAttribution = 'studio-started') {
+    const cwd = join(process.env['STUDIO_WORKSPACE_ROOT']!, 'project');
+    mkdirSync(cwd, { recursive: true });
+    await openCanvasForProject(cwd);
+    const made = await applyAgentCreateFrame(cwd, { url: `http://localhost:${String(PORT)}` });
+    if (!made.ok || made.node.kind !== 'browser') throw new Error('expected a fixture Frame');
+    const frameId = made.node.id;
+    const homeUrl = made.node.content.homeUrl;
+    const entry = createServerEntry(cwd, { folder: cwd, port: PORT, ownership });
+    recordPortMeasurement(cwd, entry.id, PORT, 'live');
+    // The guest leaves with the cover that replaces it, so after one the page health main last heard is stale.
+    const push = (webContentsId?: number) =>
+      noteFramesForTesting(101, {
+        docId: canvasDocIdFor(cwd),
+        frames: [{ id: frameId, currentUrl: homeUrl, health: 'live', title: 'Shop', ...(webContentsId === undefined ? {} : { webContentsId }) }],
+      });
+    push(11);
+    const listOnce = async () => (await listAgentFrames(cwd, undefined, { readPage: async () => ({ read: true, reading: {} }) }))[0];
+    return { cwd, frameId, entry, push, listOnce };
+  }
+
+  it('reads a Frame as unreachable and names the stop once the person presses Stop (ONL-3763)', async () => {
+    const { cwd, frameId, entry, push, listOnce } = await coveredFrame();
+    try {
+      expect(await listOnce()).toMatchObject({ health: 'live', server: 'live' });
+
+      noteServerStop(cwd);
+      recordPortMeasurement(cwd, entry.id, PORT, 'dead');
+      push();
+
+      expect(await listOnce()).toMatchObject({ health: 'unreachable', server: 'dead', serverStopped: true });
+      const refused = await evaluateInAgentFrame(cwd, frameId, 'document.title');
+      expect(refused.ok).toBe(false);
+      expect(refused.ok ? '' : refused.reason).toContain(SERVER_STOPPED);
+    } finally {
+      noteServerStart(cwd);
+    }
+  });
+
+  it('names a server that went down on its own without claiming the person stopped it', async () => {
+    const { cwd, frameId, entry, push, listOnce } = await coveredFrame();
+    recordPortMeasurement(cwd, entry.id, PORT, 'dead');
+    push();
+
+    const listed = await listOnce();
+    expect(listed).toMatchObject({ health: 'unreachable', server: 'dead' });
+    expect(listed).not.toHaveProperty('serverStopped');
+    const refused = await evaluateInAgentFrame(cwd, frameId, 'document.title');
+    expect(refused.ok ? '' : refused.reason).toContain('its server is not running');
+    expect(refused.ok ? '' : refused.reason).not.toContain(SERVER_STOPPED);
   });
 });

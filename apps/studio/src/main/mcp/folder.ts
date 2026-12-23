@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import type { ProjectImportRefusalReason } from '@studio/events';
 import { canonicalPath, MAC_ALIAS_PREFIXES } from '../lib/canonical-path.js';
-import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
+import { SERVER_STOPPED } from '../server/user-stop.js';
 import { isContainedIn } from '../server/owner.js';
 import { STUDIO_SYSTEM_AUTHOR, systemAuthorArgs } from '../starter/retire.js';
 import { stateRoot } from '../state/root.js';

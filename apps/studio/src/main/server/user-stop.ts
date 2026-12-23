@@ -1,5 +1,8 @@
 import { canonicalPath } from '../lib/canonical-path.js';
 
+/** The words every tool uses for a server the person stopped, so the agent hears the same answer wherever it asks. */
+export const SERVER_STOPPED = 'The user stopped this server. Leave it stopped until they press Start.';
+
 interface StopIntent {
   scope: 'project' | 'endpoints';
   folders: Set<string>;

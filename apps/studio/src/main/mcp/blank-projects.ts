@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import type { OutsideAgentErrorReason } from '../telemetry/events.js';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
+import { SERVER_STOPPED } from '../server/user-stop.js';
 import type { StarterStart } from '../server/index.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import { macFor, type ClientKind, type Via } from './clients.js';

@@ -83,6 +83,7 @@ import {
 } from './authors.js';
 import { readGuestPageError } from './cdp.js';
 import { frameMirror } from './mirror.js';
+import { agentFrameHealth, frameServerStopped, frameWithoutPage, noPageReason } from './no-page.js';
 import { readPageErrors, type FramePageError, type GuestReadOutcome } from './page-error.js';
 import { electronImageOps } from './thumbnail/compose.js';
 import { logger, type CanvasAuthorResult, nodesByPage, type CanvasHistoryResult, host, opNodeId, withLandingPage, frameShownOver, frameQuoteSource } from './host.js';
@@ -563,6 +564,8 @@ export interface AgentFrameReading {
   health?: FrameHealth;
   title?: string;
   server?: ServerPortMeasurement;
+  /** The person pressed Stop for this Frame's server, which no frame reading said before (ONL-3763). */
+  serverStopped?: true;
   console?: FrameConsoleLine[];
   errorCount?: number;
   /** Present only while the page is showing something other than the site (ONL-2297). */
@@ -622,6 +625,10 @@ export async function listAgentFrames(
     const pageError = pageErrors.get(node.id);
     const port = isBrowserNode(node) ? localPort(node.content.homeUrl) : null;
     const claim = isBrowserNode(node) ? matchServerPort(port === null ? servers : numericClaims, node.content.homeUrl)?.port.measured : undefined;
+    // The guest leaves with the cover that replaces it, so the page health main last heard outlives the page (ONL-3763).
+    const withoutPage = facts !== undefined && isBrowserNode(node)
+      ? frameWithoutPage(worktreePath, servers, node, facts)
+      : undefined;
     const rect = { x: node.x, y: node.y, width: node.width, height: node.height };
     const page = pageOf.get(node.id) as { id: CanvasPageId; name: string; stack: number };
     const overlaps = (neighbours.get(node.id) ?? [])
@@ -660,7 +667,7 @@ export async function listAgentFrames(
       ...(facts
         ? {
             currentUrl: facts.currentUrl,
-            health: facts.health,
+            health: withoutPage === undefined ? facts.health : agentFrameHealth(withoutPage.shown),
             title: facts.title,
             ...(facts.console.length > 0
               ? { console: facts.console, errorCount: facts.errorCount }
@@ -669,6 +676,7 @@ export async function listAgentFrames(
           }
         : {}),
       ...(claim ? { server: claim } : {}),
+      ...(withoutPage !== undefined && frameServerStopped(withoutPage) ? { serverStopped: true as const } : {}),
       ...(overlaps.length > 0 ? { overlaps } : {}),
     };
   });
@@ -695,6 +703,15 @@ function namingFrame<R extends { ok: true } | FrameRefusal>(node: CanvasNode | u
   return result.ok || node?.kind === 'browser' || node?.kind === 'sample' ? result : { ...result, failure: 'not_found' };
 }
 
+/** Why this Frame has no page to address, for the gate to refuse with instead of guessing at the agent's timing (ONL-3763). */
+function noPageOf(worktreePath: string, docId: string, frameId: CanvasNodeId, node: CanvasNode | undefined): string | undefined {
+  if (node === undefined || !isBrowserNode(node)) return undefined;
+  const facts = frameMirror().peek(docId, frameId);
+  // Only a Frame with no guest to address takes a reason, so the usual call reads no server book.
+  if (facts === undefined || facts.webContentsId !== undefined) return undefined;
+  return noPageReason(frameId, frameWithoutPage(worktreePath, serverBookEntries(worktreePath), node, facts));
+}
+
 export async function evaluateInAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
@@ -704,6 +721,7 @@ export async function evaluateInAgentFrame(
   if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
+  const noPage = noPageOf(worktreePath, doc.docId, frameId, node);
   return namingFrame(node, await evaluateInFrame({
     mirror: frameMirror(),
     docId: doc.docId,
@@ -711,6 +729,7 @@ export async function evaluateInAgentFrame(
     script,
     ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
+    ...(noPage === undefined ? {} : { noPage }),
   }));
 }
 
@@ -744,6 +763,7 @@ async function captureAgentFrameResult(
       signal => captureOffPageFrame(doc.nodes[frameId]!, worktreePath, signal),
       options?.signal);
   }
+  const noPage = doc === null ? undefined : noPageOf(worktreePath, doc.docId, frameId, doc.nodes[frameId]);
   const result: FrameCapture = doc
     ? await captureFrame({
         mirror: frameMirror(),
@@ -751,6 +771,7 @@ async function captureAgentFrameResult(
         frameId,
         ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
+        ...(noPage === undefined ? {} : { noPage }),
         revealed,
         ...(options?.setupScript === undefined ? {} : { setupScript: options.setupScript }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
@@ -791,12 +812,14 @@ export async function readAgentFrame(
   if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
+  const noPage = noPageOf(worktreePath, doc.docId, frameId, node);
   const result = await readFrame({
     mirror: frameMirror(),
     docId: doc.docId,
     frameId,
     ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
+    ...(noPage === undefined ? {} : { noPage }),
   });
   if (!result.ok) return namingFrame(node, result);
   frameRefs.remember(refKey(doc.docId, frameId), result.read);
