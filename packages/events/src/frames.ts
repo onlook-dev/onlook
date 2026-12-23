@@ -21,7 +21,7 @@ export interface FrameIdleRequest {
   idle: boolean;
   moving?: boolean;
   pictureRevision?: number;
-  /** False when no part of the Frame is on screen, which is the only way it pauses without a picture (ONL-3396). */
+  /** False when nobody can see the Frame, off screen or on a hidden page, which is how it pauses without a picture (ONL-3396, ONL-3788). */
   seen?: boolean;
 }
 
