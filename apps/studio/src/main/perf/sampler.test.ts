@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import * as childProcess from 'node:child_process';
 import type { execFile } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
+import { LOOP_READING_FIELDS } from '@studio/events';
 import { makeStateRoot } from '@studio/fixtures';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 import { initTelemetry, onTelemetryIdentityChanged, peekQueueForTesting, refreshTelemetryConsent, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
@@ -488,6 +489,21 @@ describe('resource sampling lifecycle', () => {
       expect(Number(reading?.['loop_busy_samples']) + Number(reading?.['loop_idle_samples'])).toBe(60_000 / LOOP_SAMPLE_MS);
       expect(Number(reading?.['loop_busy_lag_ms']) + Number(reading?.['loop_idle_lag_ms'])).toBe(0);
       expect(Number(reading?.['loop_busy_cpu_ms']) + Number(reading?.['loop_idle_cpu_ms'])).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  it('sends every loop figure as a whole number and no key a codebase could be recognised by', async () => {
+    await withLoopSpies(async (spies) => {
+      startResourceSampling(loopReaders);
+      await spies.settle();
+      spies.tickTo(60_000);
+      spies.starts.at(-1)!();
+      await spies.settle();
+      const reading = spies.reports()[0]!;
+      expect(Object.keys(reading)).not.toContain('project_id');
+      for (const field of LOOP_READING_FIELDS) {
+        expect([field, reading[field]]).toEqual([field, Math.round(Number(reading[field]))]);
+      }
     });
   });
 
