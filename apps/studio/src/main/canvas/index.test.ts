@@ -2569,6 +2569,30 @@ describe('a Frame whose tab has just opened (ONL-3503)', () => {
     }
   });
 
+  it('waits for the Frame the reopened tab reports, not the page the closed one left behind', async () => {
+    const shot = spyOn(guest, 'captureGuest').mockResolvedValue({ ok: true, pngBase64: 'live pixels' });
+    const view = fakeView(9503);
+    try {
+      const { worktree, frameId, docId } = await mountingFrame('mounting-stale-page');
+      registerView(view, worktree);
+      reportsPage(docId, frameId);
+      // The person closes the tab: its guest is gone, whatever the mirror still holds.
+      unregisterView(view);
+      registerView(view, worktree);
+      const pending = captureAgentFrame(worktree, frameId);
+      await settle();
+      expect(shot).not.toHaveBeenCalled();
+      reportsPage(docId, frameId);
+      expect(await pending).toMatchObject({ ok: true, pngBase64: 'live pixels' });
+      expect(shot).toHaveBeenCalledTimes(1);
+    } finally {
+      unregisterView(view);
+      shot.mockRestore();
+      resetFrameMirrorForTesting();
+      await flushCanvas();
+    }
+  });
+
   it('refuses a Frame the renderer has reported as crashed without waiting for a page', async () => {
     const view = fakeView(9503);
     try {

@@ -14,6 +14,7 @@ import {
   type MirroredFrame,
 } from '@studio/events';
 import { log } from '../log/index.js';
+import { onViewLeaving } from '../tabs/views.js';
 
 const logger = log('canvas');
 
@@ -231,6 +232,9 @@ export function createFrameMirror(
 }
 
 const mirror = createFrameMirror();
+
+// A closed tab's guest ids outlive it, and a tool that addressed one would fail where it could have waited (ONL-3503).
+onViewLeaving((viewId) => mirror.forget(viewId));
 
 // A separate object, not a narrowed type: a cast would defeat the type.
 const reader: FrameMirrorReader & FrameMirrorWatcher & FrameGuestLookup = {

@@ -5,6 +5,17 @@ import { canonicalPath } from '../lib/canonical-path.js';
 export const views = new ViewRouting();
 
 const watched = new Set<number>();
+const leaving = new Set<(viewId: number) => void>();
+
+/** Called for a view that stops showing a Project, so nothing it reported stays addressable (ONL-3503). */
+export function onViewLeaving(listener: (viewId: number) => void): void {
+  leaving.add(listener);
+}
+
+function left(viewId: number): void {
+  views.unregister(viewId);
+  for (const listener of [...leaving]) listener(viewId);
+}
 
 /** Called on every navigation and again at session start; the `destroyed` hook attaches once per sender (ONL-2226). */
 export function registerView(sender: WebContents, cwd: string): void {
@@ -17,13 +28,13 @@ export function registerView(sender: WebContents, cwd: string): void {
     watched.add(sender.id);
     sender.once('destroyed', () => {
       watched.delete(sender.id);
-      views.unregister(sender.id);
+      left(sender.id);
     });
   }
 }
 
 export function unregisterView(sender: WebContents): void {
-  views.unregister(sender.id);
+  left(sender.id);
 }
 
 export function workspaceOf(viewId: number): string | undefined {
