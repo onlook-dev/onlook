@@ -1501,7 +1501,7 @@ export class AgentHost {
 
     // A resume restores the conversation into the model only; the transcript is ours (ONL-1913).
     const plan = harness === 'appserver' ? ({ kind: 'appserver' } as const) : await planSession(cwd);
-    await holdStartForProof(cwd);
+    await holdStartForProof(cwd, 'planned');
     // The tab may have closed while this planned (ONL-2264).
     if (!this.isWanted(cwd)) return;
 
@@ -1526,6 +1526,7 @@ export class AgentHost {
 
     // A transcript beside a fresh session shows a conversation the agent has no memory of (ONL-1913).
     const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude') : [];
+    await holdStartForProof(cwd, 'restored');
     // The read left this thread, so the Tab may have closed while it ran (ONL-2264).
     if (!this.isWanted(cwd)) return;
     if (plan.kind === 'fresh') {
