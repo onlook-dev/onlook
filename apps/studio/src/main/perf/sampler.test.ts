@@ -517,6 +517,38 @@ describe('resource sampling lifecycle', () => {
     });
   });
 
+  it('covers one interval where a read failed after the loop was emptied', async () => {
+    await withLoopSpies(async (spies) => {
+      let reads = 0;
+      const display = spyOn(electron.screen, 'getPrimaryDisplay').mockImplementation((() => {
+        reads += 1;
+        if (reads === 2) throw new Error('display read failed');
+        return { displayFrequency: 60 } as Electron.Display;
+      }) as never);
+      try {
+        startResourceSampling(loopReaders);
+        await spies.settle();
+        spies.tickTo(60_000);
+        spies.starts.at(-1)!();
+        await spies.settle();
+        expect(spies.reports()).toHaveLength(1);
+        spies.tickTo(360_000);
+        spies.repeats.at(-1)!();
+        await spies.settle();
+        expect(spies.reports()).toHaveLength(1);
+        spies.tickTo(660_000);
+        spies.repeats.at(-1)!();
+        await spies.settle();
+        stopResourceSampling();
+        const reading = spies.reports()[1];
+        expect(reading).toMatchObject({ sample_count: 1, window_ms: 300_000 });
+        expect(Number(reading?.['loop_busy_samples']) + Number(reading?.['loop_idle_samples'])).toBe(300_000 / LOOP_SAMPLE_MS);
+      } finally {
+        display.mockRestore();
+      }
+    });
+  });
+
   it('drops what the baseline-only read takes, so the next reading starts from that read', async () => {
     await withLoopSpies(async (spies) => {
       const pending: ReturnType<typeof Promise.withResolvers<PsRow[]>>[] = [];
