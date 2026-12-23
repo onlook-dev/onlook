@@ -219,6 +219,62 @@ describe('a capture, which any page a Frame shows admits (ONL-2658)', () => {
   });
 });
 
+describe('a frame whose page the renderer has not reported yet (ONL-3503)', () => {
+  const settled = (mirror: FrameMirrorReader): { settle: () => Promise<undefined | ReturnType<FrameMirrorReader['peek']>>; calls: () => number } => {
+    let calls = 0;
+    return {
+      settle: () => {
+        calls += 1;
+        return Promise.resolve(mirror.peek('doc-1', 'frame-a'));
+      },
+      calls: () => calls,
+    };
+  };
+
+  it('captures the page the wait answers with, instead of peeking itself', async () => {
+    const waiting = settled(mirrorWith('http://localhost:3000/', 7));
+    let sawWebContentsId: number | undefined;
+    const result = await captureFrame({
+      mirror: emptyMirror,
+      docId: 'doc-1',
+      frameId: 'frame-a',
+      settle: waiting.settle,
+      run: async (deps) => {
+        sawWebContentsId = deps.webContentsId;
+        return { ok: true as const, pngBase64: 'iVBORw0KGgo=' };
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(sawWebContentsId).toBe(7);
+    expect(waiting.calls()).toBe(1);
+  });
+
+  it('runs a script in it, and refuses with the reason it always had when the wait answers nothing', async () => {
+    const found = settled(mirrorWith('http://localhost:3000/', 7));
+    expect(await evaluateInFrame({ mirror: emptyMirror, docId: 'doc-1', frameId: 'frame-a', script: '1', settle: found.settle, run: async () => ({ ok: true, value: '"t"' }) })).toEqual({ ok: true, value: '"t"' });
+
+    const never = settled(emptyMirror);
+    const refused = await evaluateInFrame({ mirror: emptyMirror, docId: 'doc-1', frameId: 'frame-a', script: '1', settle: never.settle, run: async () => { throw new Error('must not run'); } });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.reason).toContain('has no live page');
+    expect(never.calls()).toBe(1);
+  });
+
+  it('never waits for a frame whose page the canvas is not showing', async () => {
+    const waiting = settled(mirrorWith('http://localhost:3000/', 7));
+    const result = await captureFrame({
+      mirror: emptyMirror,
+      docId: 'doc-1',
+      frameId: 'frame-a',
+      offPage: { name: 'Settings' },
+      settle: waiting.settle,
+      run: async () => { throw new Error('must not capture'); },
+    });
+    expect(result.ok).toBe(false);
+    expect(waiting.calls()).toBe(0);
+  });
+});
+
 describe('the thumbnail capture, which the gate does not judge', () => {
   const photograph = async (
     mirror: FrameMirrorReader,

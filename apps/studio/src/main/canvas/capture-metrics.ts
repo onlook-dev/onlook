@@ -54,6 +54,7 @@ export async function measureFrameCapture<R extends FrameCaptureResult>(
       undrawn_attempts: revealed.undrawnAttempts ?? 0,
       paint_ms: revealed.paintMs ?? 0,
       not_drawing: revealed.notDrawing ?? 'none',
+      page_wait_ms: revealed.pageWaitMs ?? 0,
     };
     capture('frame_capture_completed', properties);
     log('canvas').info('capture_frame completed', properties);

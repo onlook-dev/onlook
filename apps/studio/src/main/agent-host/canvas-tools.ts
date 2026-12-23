@@ -151,15 +151,20 @@ export interface CanvasToolSinks {
   }) => Promise<FrameOutcome>;
   onRemoveFrame: (request: { frameId: string }) => Promise<RemoveOutcome>;
   onRemoveFrames: (request: { frameIds: string[] }) => Promise<RemoveFramesOutcome>;
-  onEvaluateInFrame: (request: { frameId: string; script: string }) => Promise<EvaluateResult>;
+  onEvaluateInFrame: (request: { frameId: string; script: string; signal?: AbortSignal }) => Promise<EvaluateResult>;
   onCaptureFrame: (request: { frameId: string; mode?: 'live-only'; setupScript?: string; signal?: AbortSignal }) => Promise<FrameCaptureResult>;
-  onReadFrame: (request: { frameId: string; scope: 'view' | 'page' }) => Promise<{ ok: true; text: string } | { ok: false; reason: string }>;
+  onReadFrame: (request: { frameId: string; scope: 'view' | 'page'; signal?: AbortSignal }) => Promise<{ ok: true; text: string } | { ok: false; reason: string }>;
   onUndoCanvas: () => Promise<CanvasHistoryOutcome>;
   onRedoCanvas: () => Promise<CanvasHistoryOutcome>;
 }
 
 export const noCanvas = (): Promise<{ ok: false; reason: string }> =>
   Promise.resolve({ ok: false, reason: 'no canvas is attached to this session' });
+
+/** The turn's cancellation, which both harnesses and the outside-agent transport hand the handler as its second argument; the tool's own type says only `unknown`. */
+function toolSignal(extra: unknown): AbortSignal | undefined {
+  return (extra as { signal?: AbortSignal } | undefined)?.signal;
+}
 
 /** What each sink answers in a session with no canvas: the tool learns its work had nowhere to land, never a success nothing performed. */
 export const DETACHED_CANVAS_SINKS: CanvasToolSinks = {
@@ -1326,8 +1331,9 @@ export function evaluateInFrameTool(
       'A reload goes in its own call, returning straight away — ' +
       "(() => { location.reload(); return 'reloading'; })() — with the read in the next call.",
     evaluateInFrameSchema,
-    async (args) => {
-      const outcome = await onEvaluateInFrame({ frameId: args.frame_id, script: args.script });
+    async (args, extra) => {
+      const signal = toolSignal(extra);
+      const outcome = await onEvaluateInFrame({ frameId: args.frame_id, script: args.script, ...(signal === undefined ? {} : { signal }) });
       if (!outcome.ok) return failure(`Onlook could not run that: ${outcome.reason}`);
       return text('navigatedTo' in outcome ? navigatedWords(outcome.navigatedTo) : outcome.value);
     },
@@ -1365,8 +1371,9 @@ export function readFrameTool(onReadFrame: CanvasToolSinks['onReadFrame'], inPro
           'in view, and a card cannot picture it.'
         : 'An element marked [below], [above], [offscreen] or [partly] is not in view.'),
     readFrameSchema,
-    async (args) => {
-      const outcome = await onReadFrame({ frameId: args.frame_id, scope: args.scope ?? 'view' });
+    async (args, extra) => {
+      const signal = toolSignal(extra);
+      const outcome = await onReadFrame({ frameId: args.frame_id, scope: args.scope ?? 'view', ...(signal === undefined ? {} : { signal }) });
       if (!outcome.ok) return failure(`Onlook could not read that frame: ${outcome.reason}`);
       return text(outcome.text);
     },
@@ -1426,7 +1433,7 @@ export function captureFrameTool(
           'works only on the Page the user is looking at.'),
     (inProjectChat ? captureFrameSchema : { frame_id: frameIdArg }) as typeof captureFrameSchema,
     async (args, extra) => {
-      const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+      const signal = toolSignal(extra);
       const outcome = await onCaptureFrame({
         frameId: args.frame_id,
         ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const, setupScript: args.setup_script }),

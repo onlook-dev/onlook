@@ -1249,6 +1249,8 @@ export interface TelemetryEventMap {
     paint_ms: number;
     /** Why Chromium was not drawing the Frame's view, whether or not a fresh page then stood in (ONL-3479). */
     not_drawing: FrameNotDrawing;
+    /** How long the capture waited for a Frame still mounting to report its page; 0 when it never waited (ONL-3503). */
+    page_wait_ms: number;
   };
 
   process_gone: ProcessGone;

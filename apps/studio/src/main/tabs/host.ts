@@ -44,7 +44,7 @@ import { tabTarget } from './shortcuts.js';
 import { observeTabSignals, type TabCommandSource } from './signals.js';
 import type { TabCloseMethod, TabCreateMethod, TabSelectMethod } from './telemetry.js';
 import type { TabViewPool } from './view-pool.js';
-import { workspaceOf } from './views.js';
+import { seatProjectTabs, workspaceOf } from './views.js';
 import { TabWindow } from './window.js';
 
 /** The window's Tabs: one call into the piece that owns each job. `compose.ts` builds the pieces and fills their ports. */
@@ -429,6 +429,7 @@ export function createTabHost(): TabHost {
     },
   });
   setTurnSeenLocator((cwd) => host?.presenceFor(cwd));
+  seatProjectTabs((cwd) => host?.tabForWorkspace(cwd) !== undefined);
   setTelemetryRendererWorkspace(workspaceOf);
   installChordHint(host.chordHint);
   // The window is a `BaseWindow` of views; fan-out or a lookup written against `BrowserWindow` reaches none of them (ONL-2206).

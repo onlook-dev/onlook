@@ -1774,9 +1774,9 @@ export class AgentHost {
         if (!outcome.ok) return outcome;
         return { ...outcome, frames: await listAgentFrames(cwd, workspace.repoIdentity) };
       },
-      onEvaluateInFrame: ({ frameId, script }) => {
+      onEvaluateInFrame: ({ frameId, script, signal }) => {
         markFrame(frameId);
-        return evaluateInAgentFrame(cwd, frameId, script);
+        return evaluateInAgentFrame(cwd, frameId, script, signal);
       },
       onCaptureFrame: ({ frameId, mode, setupScript, signal }) => {
         markFrame(frameId);
@@ -1786,9 +1786,9 @@ export class AgentHost {
           ...(signal === undefined ? {} : { signal }),
         });
       },
-      onReadFrame: ({ frameId, scope }) => {
+      onReadFrame: ({ frameId, scope, signal }) => {
         markFrame(frameId);
-        return readAgentFrame(cwd, frameId, scope);
+        return readAgentFrame(cwd, frameId, scope, signal);
       },
       ...canvasHistorySinks(cwd),
     };
