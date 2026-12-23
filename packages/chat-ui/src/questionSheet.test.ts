@@ -8,8 +8,8 @@ import {
   pick,
   sheetAnswers,
   sheetHeader,
-  sheetInput,
   sheetKey,
+  sheetMethod,
   sheetSteps,
   writeNote,
 } from './questionSheet.js';
@@ -75,6 +75,23 @@ describe('the agent’s first option, already picked (ONL-3615)', () => {
     const chosen = writeNote(pick(openSheet('r1', questions), questions, 'Rounded sans'), questions, 'bolder');
     expect(sheetAnswers(questions, chosen)).toEqual({ [FONT.question]: 'Rounded sans, bolder' });
   });
+
+  test('a number key lets go of a multi-select default, as a tap on it does', () => {
+    const questions = [PARTS];
+    const cleared = pick(openSheet('r1', questions), questions, 'Headline & tagline', 'number-key');
+    expect(draftOf(cleared, PARTS).picks).toEqual([]);
+    expect(sheetMethod(cleared, questions).input).toBe('number-key');
+  });
+
+  test('a question the card has not shown cannot be jumped to, so its default is never sent unseen', () => {
+    const questions = [FONT, PARTS, COLOUR];
+    const open = openSheet('r1', questions);
+    expect(sheetSteps(open, questions).map((step) => step.isOpen)).toEqual([false, false, false]);
+    expect(goTo(open, questions, 2).at).toBe(0);
+    const seenSecond = next(open, questions);
+    expect(sheetSteps(seenSecond, questions).map((step) => step.isOpen)).toEqual([true, false, false]);
+    expect(goTo(seenSecond, questions, 2).at).toBe(1);
+  });
 });
 
 describe('the key', () => {
@@ -139,16 +156,31 @@ describe('the field', () => {
     expect(sheetAnswers(questions, state)).toEqual({ [FONT.question]: 'Warm serif, bolder', [PARTS.question]: 'Only the hero' });
   });
 
-  test('a sheet sent as it opened was answered by neither tap nor typing', () => {
-    const questions = [FONT];
-    expect(sheetInput(openSheet('r1', questions))).toBe('default');
-  });
-
   test('typed words make the answer typed; picks alone keep how they were picked', () => {
     const questions = [FONT];
     const tapped = pick(openSheet('r1', questions), questions, 'Warm serif', 'number-key');
-    expect(sheetInput(tapped)).toBe('number-key');
-    expect(sheetInput(writeNote(tapped, questions, 'bolder'))).toBe('typed');
+    expect(sheetMethod(tapped, questions).input).toBe('number-key');
+    expect(sheetMethod(writeNote(tapped, questions, 'bolder'), questions).input).toBe('typed');
+  });
+});
+
+describe('what the send says about itself (ONL-3615)', () => {
+  const questions = [FONT, PARTS, COLOUR];
+
+  test('a sheet sent as it opened was answered by neither tap nor typing, and kept every default', () => {
+    expect(sheetMethod(openSheet('r1', questions), questions)).toEqual({ input: 'default', wentBack: false, keptDefaults: 3 });
+  });
+
+  test('a question the person answered is no longer a kept default, whether they picked or typed', () => {
+    const picked = pick(openSheet('r1', questions), questions, 'Rounded sans');
+    expect(sheetMethod(picked, questions)).toEqual({ input: 'tap', wentBack: false, keptDefaults: 2 });
+    const typed = writeNote(openSheet('r1', questions), questions, 'Something hand-drawn');
+    expect(sheetMethod(typed, questions)).toEqual({ input: 'typed', wentBack: false, keptDefaults: 2 });
+  });
+
+  test('a question with no option to pick keeps no default', () => {
+    const parked: Question = { question: 'Nothing to pick here', header: '', options: [] };
+    expect(sheetMethod(openSheet('r1', [parked, FONT]), [parked, FONT]).keptDefaults).toBe(1);
   });
 });
 

@@ -465,8 +465,17 @@ export interface Question {
 
 /** Keyed by `Question.question` verbatim; multi-select answers are comma-joined. */
 export type QuestionAnswers = Record<string, string>;
-/** `default` is a sheet sent as it opened, on the agent's own first options, with nothing picked or typed (ONL-3615). */
+/** `default` is a sheet sent as it opened, on the agent's own first options (ONL-3615). */
 export type QuestionAnswerInput = 'default' | 'tap' | 'number-key' | 'typed';
+
+/** How a question card was answered. Telemetry reads it; nothing in it names a question or an answer. */
+export interface AnswerMethod {
+  input: QuestionAnswerInput;
+  /** The person used a step number to return to an earlier question before sending. */
+  wentBack: boolean;
+  /** Questions sent still on the option the agent listed first, which the card opens on (ONL-3615). */
+  keptDefaults: number;
+}
 
 /** A tool name is not the test: either backend can park a question with no answerable option (ONL-2295). */
 export function asksQuestion(questions: readonly Question[] | undefined): boolean {
@@ -588,8 +597,7 @@ export type ClientCommand =
       requestId: string;
       optionId: string;
       answers?: QuestionAnswers;
-      input?: QuestionAnswerInput;
-      wentBack?: boolean;
+      method?: AnswerMethod;
       /** The project holding the request, so a view that owns no session can still answer (ONL-2190). */
       cwd?: string;
     }

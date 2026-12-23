@@ -28,6 +28,8 @@ test('long answer choices are fully readable, and the agent’s first option is 
     const choice = story.getByTestId('question-option').first();
     const next = story.getByTestId('question-next');
     await expect(choice).toHaveAttribute('data-selected', 'true');
+    // The control itself, in whichever shape the list renders: the same pair the sheet focuses by.
+    await expect(choice.locator('input:checked, [aria-checked="true"]')).toHaveCount(1);
     await expect(next).toBeEnabled();
     await expectWrappedText(choice.locator('label'), 2);
     await expectWrappedText(choice.locator('span[id]'), 3);
@@ -35,6 +37,7 @@ test('long answer choices are fully readable, and the agent’s first option is 
     await next.click();
     const send = story.getByTestId('question-send');
     await expect(choice).toHaveAttribute('data-selected', 'true');
+    await expect(choice.locator('input:checked, [aria-checked="true"]')).toHaveCount(1);
     await expect(send).toBeEnabled();
     await expectWrappedText(choice.locator(':scope > button > span:first-child'), 2);
     await expectWrappedText(choice.locator(':scope > button > span:nth-child(2)'), 3);

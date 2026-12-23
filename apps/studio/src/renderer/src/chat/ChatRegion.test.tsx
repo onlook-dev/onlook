@@ -830,8 +830,9 @@ describe('ChatRegion', () => {
       await act(async () => { updateSession({ ...session, sessionCwd: '/other-project', respond }); });
       expect(panel?.onRespond).not.toBe(previousRespond);
       const answers = { question: 'answer' };
-      expect(await panel?.onRespond?.('request', 'allow', answers, 'tap', true)).toBe(true);
-      expect(respond).toHaveBeenCalledWith('request', 'allow', answers, 'tap', true);
+      const method = { input: 'tap' as const, wentBack: true, keptDefaults: 1 };
+      expect(await panel?.onRespond?.('request', 'allow', answers, method)).toBe(true);
+      expect(respond).toHaveBeenCalledWith('request', 'allow', answers, method);
     } finally {
       await act(async () => { root.unmount(); });
       container.remove();

@@ -382,6 +382,8 @@ export interface TelemetryEventMap {
   question_answered: {
     /** Questions answered with the option the agent listed first, which the card opens on, whether the person picked it or left it (ONL-3615). */
     first_option_picks: number;
+    /** Of those, the ones sent untouched: the card opened on that option and the person left it (ONL-3615). */
+    kept_defaults: number;
     /** Questions answered with a pick and typed words beside it. */
     notes: number;
     option_count: number;

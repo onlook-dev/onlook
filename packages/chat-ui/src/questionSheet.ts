@@ -1,4 +1,4 @@
-import { joinAnswer, withoutRecommended, type Question, type QuestionAnswerInput, type QuestionAnswers } from '@studio/events';
+import { joinAnswer, withoutRecommended, type AnswerMethod, type Question, type QuestionAnswerInput, type QuestionAnswers } from '@studio/events';
 
 export interface SheetDraft {
   /** `default` holds the agent's own first option until the person answers over it (ONL-3615). */
@@ -10,6 +10,8 @@ export interface SheetDraft {
 export interface SheetState {
   requestId: string;
   at: number;
+  /** The last question the card has shown; the opening picks never carry a jump past it (ONL-3615). */
+  furthest: number;
   drafts: Readonly<Record<string, SheetDraft>>;
   input: QuestionAnswerInput;
   wentBack: boolean;
@@ -18,7 +20,7 @@ export interface SheetState {
 export interface SheetStep {
   at: number;
   isCurrent: boolean;
-  /** Answered with nothing unanswered before it, so a jump can never strand an empty question behind Send. */
+  /** Shown already and answered, with nothing unanswered before it, so a jump strands no question behind Send. */
   isOpen: boolean;
   hint?: string;
 }
@@ -47,7 +49,7 @@ function openingPicks(question: Question): string[] {
 export function openSheet(requestId: string, questions: readonly Question[]): SheetState {
   const drafts: Record<string, SheetDraft> = {};
   for (const question of questions) drafts[question.question] = { phase: 'default', picks: openingPicks(question), text: '' };
-  return { requestId, at: 0, drafts, input: 'default', wentBack: false };
+  return { requestId, at: 0, furthest: 0, drafts, input: 'default', wentBack: false };
 }
 
 export function draftOf(state: SheetState, question: Question): SheetDraft {
@@ -91,7 +93,9 @@ export function sheetKey(state: SheetState, questions: readonly Question[]): { a
 
 export function next(state: SheetState, questions: readonly Question[]): SheetState {
   const key = sheetKey(state, questions);
-  return key.isLit && key.action === 'next' ? { ...state, at: state.at + 1 } : state;
+  if (!key.isLit || key.action !== 'next') return state;
+  const at = state.at + 1;
+  return { ...state, at, furthest: Math.max(state.furthest, at) };
 }
 
 export function sheetSteps(state: SheetState, questions: readonly Question[]): SheetStep[] {
@@ -103,7 +107,7 @@ export function sheetSteps(state: SheetState, questions: readonly Question[]): S
     const step: SheetStep = {
       at,
       isCurrent,
-      isOpen: !isCurrent && answered && isClearBehind,
+      isOpen: !isCurrent && answered && isClearBehind && at <= state.furthest,
       ...(answered ? { hint: hintOf(joinAnswer(draft.picks.map(withoutRecommended), draft.text)) } : {}),
     };
     isClearBehind = isClearBehind && answered;
@@ -125,6 +129,15 @@ export function sheetAnswers(questions: readonly Question[], state: SheetState):
   return answers;
 }
 
-export function sheetInput(state: SheetState): QuestionAnswerInput {
+function sheetInput(state: SheetState): QuestionAnswerInput {
   return Object.values(state.drafts).some((draft) => draft.text.trim() !== '') ? 'typed' : state.input;
+}
+
+/** What the send reports about itself: counts and how, never a question or an answer. */
+export function sheetMethod(state: SheetState, questions: readonly Question[]): AnswerMethod {
+  const keptDefaults = questions.filter((question) => {
+    const draft = draftOf(state, question);
+    return draft.phase === 'default' && draft.picks.length > 0;
+  }).length;
+  return { input: sheetInput(state), wentBack: state.wentBack, keptDefaults };
 }

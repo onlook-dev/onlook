@@ -4,14 +4,14 @@ import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { asksQuestion, isShareCanvasItemTool } from '@studio/events';
-import type { PermissionOption, QuestionAnswers, QuestionAnswerInput, ToolCallView } from '@studio/events';
+import type { AnswerMethod, PermissionOption, QuestionAnswers, ToolCallView } from '@studio/events';
 import { baseName, classifyToolCalls, type ToolLineContext } from './tool-rows/classify.js';
 import { connectorNameFor } from './tool-rows/lines.js';
 import { ToolRow, type ToolRowProps } from './tool-rows/ToolRow.js';
 import type { ChatStrings } from './strings.js';
 
 type Permission = NonNullable<ToolCallView['permission']>;
-export type RespondToPermission = (requestId: string, optionId: string, answers?: QuestionAnswers, input?: QuestionAnswerInput, wentBack?: boolean) => void | Promise<boolean>;
+export type RespondToPermission = (requestId: string, optionId: string, answers?: QuestionAnswers, method?: AnswerMethod) => void | Promise<boolean>;
 
 export function legendFor(permission: Permission): 'toolAwaitingAnswer' | 'toolAwaitingApproval' {
   return asksQuestion(permission.questions) ? 'toolAwaitingAnswer' : 'toolAwaitingApproval';
