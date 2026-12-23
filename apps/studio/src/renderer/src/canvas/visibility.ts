@@ -1,3 +1,5 @@
+import { intersects, type Rect } from '@studio/events';
+
 export interface VisibilityNode {
   position: { x: number; y: number };
   width?: number | null;
@@ -12,35 +14,26 @@ export interface PaneSize {
   height: number;
 }
 
-interface Box {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-const paneBox = (transform: ViewportTransform, pane: PaneSize): Box => {
+const paneRect = (transform: ViewportTransform, pane: PaneSize): Rect => {
   const [x, y, zoom] = transform;
-  const left = -x / zoom;
-  const top = -y / zoom;
-  return { left, top, right: left + pane.width / zoom, bottom: top + pane.height / zoom };
+  return { x: -x / zoom, y: -y / zoom, width: pane.width / zoom, height: pane.height / zoom };
 };
 
-const nodeBox = (node: VisibilityNode): Box => ({
-  left: node.position.x,
-  top: node.position.y,
-  right: node.position.x + (node.width ?? 0),
-  bottom: node.position.y + (node.height ?? 0),
+const nodeRect = (node: VisibilityNode): Rect => ({
+  x: node.position.x,
+  y: node.position.y,
+  width: node.width ?? 0,
+  height: node.height ?? 0,
 });
 
-const overlaps = (node: Box, pane: Box): boolean =>
-  node.left < pane.right && node.right > pane.left && node.top < pane.bottom && node.bottom > pane.top;
+const within = (node: Rect, pane: Rect): boolean =>
+  node.x >= pane.x
+  && node.x + node.width <= pane.x + pane.width
+  && node.y >= pane.y
+  && node.y + node.height <= pane.y + pane.height;
 
-const within = (node: Box, pane: Box): boolean =>
-  node.left >= pane.left && node.right <= pane.right && node.top >= pane.top && node.bottom <= pane.bottom;
-
-const fits = (node: Box, pane: Box): boolean =>
-  node.right - node.left <= pane.right - pane.left && node.bottom - node.top <= pane.bottom - pane.top;
+const fits = (node: Rect, pane: Rect): boolean =>
+  node.width <= pane.width && node.height <= pane.height;
 
 // An unmeasured pane answers false on purpose: the caller keeps the recenter affordance up rather than assert a visibility it cannot measure (ONL-1979).
 const nothingToRead = (nodes: readonly VisibilityNode[], pane: PaneSize): boolean =>
@@ -52,8 +45,8 @@ export function hasVisibleNodes(
   pane: PaneSize,
 ): boolean {
   if (nothingToRead(nodes, pane)) return false;
-  const view = paneBox(transform, pane);
-  return nodes.some((node) => overlaps(nodeBox(node), view));
+  const view = paneRect(transform, pane);
+  return nodes.some((node) => intersects(nodeRect(node), view));
 }
 
 /**
@@ -66,9 +59,9 @@ export function hasClippedNodes(
   pane: PaneSize,
 ): boolean {
   if (nothingToRead(nodes, pane)) return false;
-  const view = paneBox(transform, pane);
+  const view = paneRect(transform, pane);
   return nodes.some((node) => {
-    const box = nodeBox(node);
-    return overlaps(box, view) && !within(box, view) && fits(box, view);
+    const rect = nodeRect(node);
+    return intersects(rect, view) && !within(rect, view) && fits(rect, view);
   });
 }

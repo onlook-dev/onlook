@@ -1,23 +1,33 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { takeComplaints } from '../testing/dom.js';
 import { mountHook } from '../testing/mountHook.js';
-import { DEFAULT_FRAME_SIZE, placeBeside, type StudioBridge } from '@studio/events';
-import type { CameraControls } from './camera.js';
-import type { CanvasFlowNode } from './model.js';
+import { DEFAULT_FRAME_SIZE, PANEL_DEFAULTS, placeBeside, type StudioBridge } from '@studio/events';
+import { REGION } from '../layout.js';
+import { cameraRevealingNode, restingFitOptions, type Camera, type CameraControls } from './camera.js';
+import { pageOpenCamera, type PlacedBox } from './mountFit.js';
+import { ZOOM_BOUNDS, type CanvasFlowNode } from './model.js';
 import { resetCanvasStoreForTests, useCanvasStore } from './store.js';
 import { useCanvasCameraSync } from './useCanvasCameraSync.js';
+import { hasClippedNodes } from './visibility.js';
 
 const PANE = { width: 1440, height: 864 };
+const COVER = { start: REGION.rail + PANEL_DEFAULTS.sidebar, end: PANEL_DEFAULTS.end };
+const FIT = restingFitOptions({ view: 'designs', panels: PANEL_DEFAULTS });
 const PHONE = { width: 390, height: 844 };
-const desktop = { x: 0, y: 0, ...DEFAULT_FRAME_SIZE };
-const beside = { ...placeBeside(desktop, PHONE, [desktop]), ...PHONE };
+const desktop: PlacedBox = { x: 0, y: 0, ...DEFAULT_FRAME_SIZE };
+const beside: PlacedBox = { ...placeBeside(desktop, PHONE, [desktop]), ...PHONE };
+const further: PlacedBox = { ...placeBeside(desktop, PHONE, [desktop, beside]), ...PHONE };
+const boxes = [desktop, beside, further];
 
-const nodes = [desktop, beside].map((box, index) => ({
+const nodes = boxes.map((box, index) => ({
   id: `frame-${String(index)}`,
   position: { x: box.x, y: box.y },
   width: box.width,
   height: box.height,
 })) as CanvasFlowNode[];
+
+const restingOver = (over: readonly PlacedBox[]): Camera =>
+  pageOpenCamera({ boxes: over, viewport: PANE, zoom: { min: ZOOM_BOUNDS.min, max: FIT.maxZoom }, padding: FIT.padding })!;
 
 const still = (): void => undefined;
 const outsideBridge = window.studio;
@@ -68,12 +78,24 @@ const sync = (camera: { x: number; y: number; zoom: number }) => ({
   camera: controls(),
 });
 
-/** A camera the reveal pan left: the desktop frame hangs past the window's left edge, where the left panel was hiding it. */
-const CUT = { x: -98, y: 180, zoom: 0.4749 };
-/** The resting fit over both frames: every frame whole. */
-const WHOLE = { x: 367, y: 180, zoom: 0.3 };
+/** What Onlook's own reveal pan leaves once two frames have arrived beside the first: it hangs past the window's left edge, where the left panel was hiding it. */
+const CUT = cameraRevealingNode(
+  cameraRevealingNode(restingOver([desktop]), beside, PANE, COVER),
+  further,
+  PANE,
+  COVER,
+);
+const WHOLE = restingOver(boxes);
+const transform = (camera: Camera): readonly [number, number, number] => [camera.x, camera.y, camera.zoom];
 
 describe('what the canvas does with the camera Preview opens over (ONL-3728)', () => {
+  test('the two cameras under test are what they claim', () => {
+    expect(CUT.x + desktop.width * CUT.zoom).toBeGreaterThan(0);
+    expect(CUT.x).toBeLessThan(0);
+    expect(hasClippedNodes(nodes, transform(CUT), PANE)).toBe(true);
+    expect(hasClippedNodes(nodes, transform(WHOLE), PANE)).toBe(false);
+  });
+
   test('places itself over the page when a frame hangs past the window edge', async () => {
     const hook = await mountHook(useCanvasCameraSync, sync(CUT));
     try {
