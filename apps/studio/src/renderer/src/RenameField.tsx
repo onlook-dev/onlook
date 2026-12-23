@@ -87,9 +87,9 @@ export interface RenameFieldProps {
   testId: string;
   style?: React.CSSProperties;
   onKeyDown?: React.KeyboardEventHandler<HTMLInputElement>;
-  /** Fires only for a non-empty trimmed name committed with Enter. */
+  /** Fires only for a non-empty trimmed name, different from the initial one, committed with Enter. */
   onCommit?: (name: string) => void;
-  /** Escape, blur, or an empty commit — the edit closes with no write. */
+  /** Escape, blur, or an empty or unchanged commit — the edit closes with no write. */
   onCancel?: () => void;
 }
 
@@ -122,7 +122,7 @@ export function RenameField({
         if (event.defaultPrevented) return;
         if (event.key === 'Enter') {
           const name = draft.trim();
-          if (name.length > 0) onCommit?.(name);
+          if (name.length > 0 && name !== initialValue.trim()) onCommit?.(name);
           else onCancel?.();
         }
         if (event.key === 'Escape') onCancel?.();

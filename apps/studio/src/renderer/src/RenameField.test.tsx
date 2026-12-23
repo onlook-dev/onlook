@@ -1,7 +1,9 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import './testing/dom.js';
 import { mountHook } from './testing/mountHook.js';
-import { PENDING_NAME_MS, settlePendingName, usePendingName, usePendingNames } from './RenameField.js';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { PENDING_NAME_MS, RenameField, settlePendingName, usePendingName, usePendingNames } from './RenameField.js';
 
 const later = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -102,5 +104,57 @@ describe('several names held at once', () => {
     await hook.settle(() => later(PENDING_NAME_MS + 50));
     expect(hook.current[0]('a')).toBeUndefined();
     await hook.unmount();
+  });
+});
+
+describe('a rename committed with Enter', () => {
+  async function pressEnter(initialValue: string, typed?: string): Promise<string[]> {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const calls: string[] = [];
+    await act(async () => {
+      root.render(
+        <RenameField
+          initialValue={initialValue}
+          label="Rename"
+          testId="rename"
+          onCommit={(name) => calls.push(`commit:${name}`)}
+          onCancel={() => calls.push('cancel')}
+        />,
+      );
+    });
+    const input = container.querySelector('input') as HTMLInputElement;
+    if (typed !== undefined) {
+      await act(async () => {
+        input.focus();
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, typed);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true }));
+      });
+    }
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    const seen = [...calls];
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+    return seen;
+  }
+
+  it('commits a changed name, trimmed', async () => {
+    expect(await pressEnter('Untitled project', '  Landing page ')).toEqual(['commit:Landing page']);
+  });
+
+  it('closes with no write when the name is unchanged', async () => {
+    expect(await pressEnter('Untitled project')).toEqual(['cancel']);
+    expect(await pressEnter('Untitled project', ' Untitled project ')).toEqual(['cancel']);
+  });
+
+  it('closes with no write when the name is empty', async () => {
+    expect(await pressEnter('Untitled project', '   ')).toEqual(['cancel']);
   });
 });
