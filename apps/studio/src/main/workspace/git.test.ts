@@ -31,6 +31,7 @@ import {
 } from './git.js';
 import {
   handleFromRemoteUrl,
+  hasLetterOrDigit,
   repoIdentityFromRemoteUrl,
   repoNameFromRemoteUrl,
   resolveHandle,
@@ -566,5 +567,15 @@ describe('naming', () => {
     expect(slugify('Wren Quill')).toBe('wren-quill');
     expect(slugify('  weird//name!! ')).toBe('weird-name');
     expect(slugify('')).toBe('');
+  });
+
+  it('counts a letter in any script, so only punctuation has no letters or digits (ONL-3498)', () => {
+    expect(hasLetterOrDigit('Wren Quill')).toBe(true);
+    expect(hasLetterOrDigit('カフェ')).toBe(true);
+    expect(hasLetterOrDigit('咖啡馆')).toBe(true);
+    expect(slugify('カフェ')).toBe('');
+    expect(hasLetterOrDigit('!!!')).toBe(false);
+    expect(hasLetterOrDigit('   ')).toBe(false);
+    expect(hasLetterOrDigit('')).toBe(false);
   });
 });

@@ -340,8 +340,8 @@ const renameProjectSchema = {
   name: z
     .string()
     .describe(
-      'The name, at most three words, derived from what the user asked for — e.g. ' +
-        '"Pricing Page" or "Portfolio Redesign". Longer names are cut to three words.',
+      'The name, at most three words, derived from what the user asked for and in the language they ' +
+        'used — e.g. "Pricing Page" or "カフェ". Longer names are cut to three words.',
     ),
 };
 
@@ -353,7 +353,8 @@ export function renameProjectTool(onRenameProject: RenameProjectReport, inPlace 
     (inPlace
       ? "Name this project in Onlook's project list and tab. It changes only the name Onlook shows: " +
         "the folder and its git branch are the person's own and stay as they are. "
-      : "Name this project in Onlook's project list and tab, and move its git branch to match. ") +
+      : "Name this project in Onlook's project list and tab, and move its git branch to match where the " +
+        'name can make one; a name with no Latin letters or digits keeps the branch it has. ') +
       'Call it once, when a project has no name yet and you are told to name it; a project the ' +
       'user has named, or that was named already, keeps its name and the call is skipped. ' +
       'The name is at most three words.',
