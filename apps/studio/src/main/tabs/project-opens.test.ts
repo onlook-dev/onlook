@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { IPC_EMIT, MAX_PROJECT_TABS } from '@studio/events';
+import { projectCreations } from '../workspace/create-project.js';
 import { TabBook } from './book.js';
+import { observeProjectOpened, resetProjectOpened } from './opened.js';
 import { testSelection } from './selection.test-support.js';
 import { ProjectOpens, type ProjectOpensPort } from './project-opens.js';
 import { planRestore } from './restore.js';
@@ -179,6 +181,45 @@ describe('a Tab naming its Project', () => {
     const { opens, log } = rig();
     opens.noteWorkspace(99, '/p/a');
     expect(log).toEqual([]);
+  });
+});
+
+describe('the Project a Tab takes (ONL-3621)', () => {
+  // Every other case in this file lands a Project too, and the once-per-run guard outlives them.
+  beforeEach(() => {
+    resetProjectOpened();
+  });
+
+  afterEach(() => {
+    resetProjectOpened();
+  });
+
+  it('records the open when a Tab takes a Project, and not when a Tab reports the one it already holds', () => {
+    const opened: string[] = [];
+    observeProjectOpened((workspacePath) => { opened.push(workspacePath); });
+    const { opens, enter } = rig();
+    enter('home', 5);
+    enter('a', 6, '/p/a');
+    opens.noteWorkspace(6, '/p/a');
+    expect(opened).toEqual([]);
+    opens.noteWorkspace(5, '/p/c');
+    expect(opened).toEqual(['/p/c']);
+  });
+
+  it('leaves a Tab creating a Project where it is when the Project lands', () => {
+    const creating = spyOn(projectCreations, 'stateFor').mockImplementation(
+      (tabId: string) => (tabId === 'home' ? { kind: 'copying', sourceRepoName: 'site', workspaceName: 'site' } : undefined),
+    );
+    try {
+      const { book, opens, enter } = rig();
+      enter('home', 5);
+      enter('a', 6, '/p/a');
+      enter('b', 7, '/p/b');
+      opens.noteWorkspace(5, '/p/c');
+      expect(book.tabIds).toEqual(['home', 'a', 'b']);
+    } finally {
+      creating.mockRestore();
+    }
   });
 });
 
