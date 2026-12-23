@@ -282,6 +282,10 @@ const WORKING = z
   .optional()
   .describe('Your choice: true writes the line with a shimmer, which tells the person you are thinking or working on something ("Trying a warmer palette"); leave it out when you are just stating something ("That reads better now").');
 
+const PARK_SAY = SAY.describe(
+  'One short line to leave beside your parked cursor, in your own words: what you finished, or what you are asking them. Left out, no line shows, because what you said while working does not belong beside a cursor that has stopped.',
+);
+
 export function registerCursorTools(server: McpServer, agent: OutsideAgentName | null, seat: string, access: ProjectAccess, desk: Seats = seats): void {
   const follow = desk.follow;
   const place = (cwd: string, change: Parameters<Seats['place']>[3]): OutsideAgentPresence | null => desk.place(seat, cwd, agent, change);
@@ -313,7 +317,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       description:
         "Move your cursor on Onlook's canvas to a Frame or other object, so the person watching sees where you are about to work, with an optional line beside it. " +
         'Your other canvas calls move the cursor to the object they touch on their own; point_at shows where you work with your own tools, such as editing the files a Frame shows, and what you are thinking between calls. ' +
-        `A plain line clears itself after ${String(LINE_MS / 1_000)} s; a working line stays until you change it. After ${String(IDLE_PARK_MS / 1_000)} s with no Onlook call, Onlook parks your cursor beside your last object, unless a working line shows, and after ${String(LEAVE_MS / 1_000)} s it fades your cursor away.`,
+        `A plain line clears itself after ${String(LINE_MS / 1_000)} s; a working line stays until you change it or park. After ${String(IDLE_PARK_MS / 1_000)} s with no Onlook call, Onlook parks your cursor beside your last object, unless a working line shows, and after ${String(LEAVE_MS / 1_000)} s it fades your cursor away.`,
       inputSchema: {
         project: access.projectArg,
         frame_id: z.string().min(1).describe('The Frame or other object, by the id list_frames gives.'),
@@ -364,8 +368,9 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
     {
       description:
         'Move your cursor just off the object you last worked on and hold it still. The person reads a moving cursor as you working, a still one as you paused, and a parked one as you done or waiting on them, ' +
-        'so park it when you finish or stop to ask them something. Your next point_at or canvas call brings it back.',
-      inputSchema: { project: access.projectArg, say: SAY },
+        'so park it when you finish or stop to ask them something. Parking takes the line from your work with it, shimmering or not, so your cursor never reads as still working once it has stopped; ' +
+        `a line you give here stays beside it for ${String(LINE_MS / 1_000)} s. Your next point_at or canvas call brings the cursor back.`,
+      inputSchema: { project: access.projectArg, say: PARK_SAY },
       annotations: outsideAnnotations('park_cursor', { title: 'Park the cursor', readOnlyHint: true }),
     },
     access.counted('park_cursor', async (args) => {
