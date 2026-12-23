@@ -30,7 +30,7 @@ function readFrame(paneEl: HTMLElement): Frame {
   };
 }
 
-interface NodeMark extends MarkRect {
+export interface NodeMark extends MarkRect {
   isSample: boolean;
 }
 
@@ -104,7 +104,11 @@ export function OffscreenSelectionMarks(): React.JSX.Element | null {
   }, [storeApi, isInteract, selectedIds]);
 
   if (marks.length === 0) return null;
-  return createPortal(
+  return createPortal(<SelectionRimMarks marks={marks} />, document.body);
+}
+
+export function SelectionRimMarks({ marks }: { marks: readonly NodeMark[] }): React.JSX.Element {
+  return (
     <div
       aria-hidden="true"
       data-testid="offscreen-selection-marks"
@@ -118,8 +122,7 @@ export function OffscreenSelectionMarks(): React.JSX.Element | null {
           style={{ ...MARK, left: mark.x, top: mark.y, width: mark.width, height: mark.height }}
         />
       ))}
-    </div>,
-    document.body,
+    </div>
   );
 }
 

@@ -147,7 +147,7 @@ function ModeTab({
   );
 }
 
-function ModeSwitch({ value, onChange, ref }: ModeSwitchProps): React.JSX.Element {
+export function CanvasModeSwitchSurface({ value, onChange, ref }: ModeSwitchProps): React.JSX.Element {
   const [focusVisible, setFocusVisible] = useState<CanvasMode | null>(null);
   const refs = useRef(new Map<CanvasMode, HTMLButtonElement>());
 
@@ -211,5 +211,5 @@ export function CanvasModeSwitch({ ref }: { ref?: React.Ref<HTMLDivElement> }): 
   useShortcut('canvas.mode-design', () => setMode('design'));
   useShortcut('canvas.mode-interact', () => setMode('interact'));
 
-  return <ModeSwitch ref={ref} value={mode} onChange={setMode} />;
+  return <CanvasModeSwitchSurface ref={ref} value={mode} onChange={setMode} />;
 }

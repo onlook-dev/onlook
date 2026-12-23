@@ -36,23 +36,34 @@ export function AgentShutter(): React.JSX.Element | null {
   const scale = 1 / Math.max(zoom, 0.01);
   return (
     <ViewportPortal>
-      <div
-        key={shutter.seq}
-        ref={fade}
-        data-testid="outside-agent-shutter"
-        data-node-id={shutter.nodeId}
-        style={{
-          position: 'absolute',
-          zIndex: LAYER.canvasOverlay,
-          left: box.x,
-          top: box.y,
-          width: box.width,
-          height: box.height,
-          borderRadius: RADIUS_PX * scale,
-          boxShadow: `0 0 0 ${String(RING_PX * scale)}px var(--color-accent)`,
-          pointerEvents: 'none',
-        }}
-      />
+      <ShutterRing key={shutter.seq} ref={fade} box={box} scale={scale} nodeId={shutter.nodeId} />
     </ViewportPortal>
+  );
+}
+
+export function ShutterRing({ box, scale, nodeId, ref }: {
+  box: { x: number; y: number; width: number; height: number };
+  /** Holds the ring at screen size on a zoomed canvas. */
+  scale: number;
+  nodeId: string;
+  ref?: React.Ref<HTMLDivElement>;
+}): React.JSX.Element {
+  return (
+    <div
+      ref={ref}
+      data-testid="outside-agent-shutter"
+      data-node-id={nodeId}
+      style={{
+        position: 'absolute',
+        zIndex: LAYER.canvasOverlay,
+        left: box.x,
+        top: box.y,
+        width: box.width,
+        height: box.height,
+        borderRadius: RADIUS_PX * scale,
+        boxShadow: `0 0 0 ${String(RING_PX * scale)}px var(--color-accent)`,
+        pointerEvents: 'none',
+      }}
+    />
   );
 }

@@ -29,6 +29,7 @@ import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
 import {
   canvasMenuItems,
   menuSelectionFor,
+  type CanvasMenuItem,
   type CanvasMenuSelection,
   type CanvasMenuVerb,
 } from './items.js';
@@ -140,18 +141,16 @@ function useShareCopyGesture(): (nodeId: CanvasNodeId) => void {
   };
 }
 
+/** Mounted only for an object that could offer Share: reading the account is a bridge call. */
 function ShareMenuItems({ nodeId, copy }: { nodeId: CanvasNodeId; copy(nodeId: CanvasNodeId): void }): React.JSX.Element | null {
   const enabled = useCanvasShareEnabled();
-  if (!enabled) return null;
+  return enabled ? <CanvasShareMenuRows onShare={openExportPanel} onCopyLink={() => { copy(nodeId); }} /> : null;
+}
+
+export function CanvasShareMenuRows({ onShare, onCopyLink }: { onShare: () => void; onCopyLink: () => void }): React.JSX.Element {
   return <>
-    <DropdownMenuItem
-      label={t('canvas.menu.share')}
-      onClick={openExportPanel}
-    />
-    <DropdownMenuItem
-      label={t('canvas.share.copy')}
-      onClick={() => { copy(nodeId); }}
-    />
+    <DropdownMenuItem label={t('canvas.menu.share')} onClick={onShare} />
+    <DropdownMenuItem label={t('canvas.share.copy')} onClick={onCopyLink} />
   </>;
 }
 
@@ -192,7 +191,29 @@ function CanvasNodeMenuItems({
   );
   if (items.length === 0) return null;
   const target = selection.targets.length === 1 ? selection.targets[0] : undefined;
-  const share = capable('account') && (target?.kind === 'browser' || target?.kind === 'sample') ? target : undefined;
+  const shared = capable('account') && (target?.kind === 'browser' || target?.kind === 'sample') ? target : undefined;
+  return (
+    <CanvasNodeMenuRows
+      items={items}
+      isMenuOpen={isMenuOpen}
+      share={shared === undefined ? null : <ShareMenuItems nodeId={shared.id} copy={copyShareLink} />}
+      onVerb={(verb) => { runVerb(verb, selection); }}
+      onMoveToPage={(pageId) => { moveToPage(selection, pageId); }}
+    />
+  );
+}
+
+interface CanvasNodeMenuRowsProps {
+  items: readonly CanvasMenuItem[];
+  /** Closing the menu closes the flyout inside it. */
+  isMenuOpen: boolean;
+  /** The Share rows, which follow Export. */
+  share: React.ReactNode;
+  onVerb: (verb: CanvasMenuVerb) => void;
+  onMoveToPage: (pageId: CanvasPageId) => void;
+}
+
+export function CanvasNodeMenuRows({ items, isMenuOpen, share, onVerb, onMoveToPage }: CanvasNodeMenuRowsProps): React.JSX.Element {
   return (
     <>
       {items.map((item) => (
@@ -214,7 +235,7 @@ function CanvasNodeMenuItems({
                   key={page.id}
                   label={page.name}
                   onClick={() => {
-                    moveToPage(selection, page.id);
+                    onMoveToPage(page.id);
                   }}
                 />
               ))}
@@ -226,11 +247,11 @@ function CanvasNodeMenuItems({
                 ? {}
                 : { endContent: <MenuKeyHint keys={KEY_HINTS[item.verb] ?? ''} /> })}
               onClick={() => {
-                runVerb(item.verb, selection);
+                onVerb(item.verb);
               }}
             />
           )}
-          {item.verb === 'export-sample' && share && <ShareMenuItems nodeId={share.id} copy={copyShareLink} />}
+          {item.verb === 'export-sample' && share}
         </Fragment>
       ))}
     </>

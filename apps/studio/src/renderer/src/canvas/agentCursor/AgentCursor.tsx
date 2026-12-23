@@ -55,7 +55,7 @@ function settled(made: CursorEngine): Promise<void> {
   });
 }
 
-function LineSeat({ say, working }: { say: string | null; working: boolean }): React.JSX.Element {
+export function LineSeat({ say, working }: { say: string | null; working: boolean }): React.JSX.Element {
   const line = useRef<AgentLine | null>(null);
   const attach = useCallback((element: HTMLDivElement | null) => {
     if (element === null) return;
@@ -70,6 +70,20 @@ function LineSeat({ say, working }: { say: string | null; working: boolean }): R
     line.current?.show(say, working, prefersReducedMotion());
   }, [say, working]);
   return <div ref={attach} style={{ position: 'absolute', ...LABEL_SEAT }} />;
+}
+
+export function AgentArrow(): React.JSX.Element {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" style={{ display: 'block', translate: `${String(-TIP.x)}px ${String(-TIP.y)}px` }} aria-hidden>
+      <path
+        d="M3.36 4l6.13 17.03c.16.43.76.44.93.02l3.03-7.33a.5.5 0 0 1 .27-.27l7.33-3.03c.42-.17.41-.77-.02-.93L4 3.36A.5.5 0 0 0 3.36 4Z"
+        fill="var(--color-accent)"
+        stroke="white"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }
 
 export function AgentCursor(): React.JSX.Element | null {
@@ -181,15 +195,7 @@ export function AgentCursor(): React.JSX.Element | null {
         style={{ position: 'absolute', zIndex: LAYER.canvasOverlay, left: 0, top: 0, opacity: 0, pointerEvents: 'none' }}
       >
         <div style={{ transform: `scale(${String(1 / Math.max(zoom, 0.01))})`, transformOrigin: '0 0' }}>
-          <svg width="22" height="22" viewBox="0 0 24 24" style={{ display: 'block', translate: `${String(-TIP.x)}px ${String(-TIP.y)}px` }} aria-hidden>
-            <path
-              d="M3.36 4l6.13 17.03c.16.43.76.44.93.02l3.03-7.33a.5.5 0 0 1 .27-.27l7.33-3.03c.42-.17.41-.77-.02-.93L4 3.36A.5.5 0 0 0 3.36 4Z"
-              fill="var(--color-accent)"
-              stroke="white"
-              strokeWidth="1.5"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <AgentArrow />
           <LineSeat say={live === null ? null : shown.say} working={shown.working} />
         </div>
       </div>

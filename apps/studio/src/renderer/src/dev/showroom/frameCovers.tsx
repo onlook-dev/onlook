@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { ReactFlow, ReactFlowProvider, useNodesState } from '@xyflow/react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { FrameNode } from '../../canvas/frame/FrameNode.js';
-import { FrameToolbar } from '../../canvas/frame/FrameToolbar.js';
+import { FrameToolbarSurface } from '../../canvas/frame/FrameToolbar.js';
 import type { FrameNodeData } from '../../canvas/model.js';
 import { SetupFailureCardView } from '../../canvas/SetupFailureCard.js';
 import type { SetupFailureCard } from '../../canvas/failureCentre.js';
@@ -16,6 +16,7 @@ import { seedFlags } from '../../flags/store.js';
 import { useAgentStore } from '../../agent/store.js';
 import { useFrameZoomStyle } from '../../canvas/frame/useFrameZoomStyle.js';
 import { useCanvasStore } from '../../canvas/store.js';
+import { TOOLBAR_AT_REST } from './canvasControls.js';
 import { Focused, noop, type Category } from './Showroom.js';
 
 const HOME = 'http://localhost:4700/';
@@ -253,12 +254,11 @@ const TOOLBAR_DATA: FrameNodeData = {
 type ToolbarStill = 'default' | 'hover' | 'focus' | 'healthy';
 
 function CompactRecoveryToolbar({ width, height, still }: { width: number; height: number; still: ToolbarStill }): React.JSX.Element {
-  const webviewRef = useRef(null);
   const healthy = still === 'healthy';
   return (
     <Focused selector={still === 'focus' ? '[data-testid="frame-reload"]' : undefined} hover={still === 'hover'}>
       <div role="group" aria-label={`Selected compact Frame, ${still}`} style={{ width, background: 'var(--studio-ground)' }}>
-        <FrameToolbar frameId="recovery-toolbar" data={healthy ? { ...TOOLBAR_DATA, health: 'live' } : TOOLBAR_DATA} webviewRef={webviewRef} isAddressOccluded={false} compact isAccented hasControls needsRecovery={!healthy} onRefresh={noop} onAddressEditChange={noop} refreshNonce={0} />
+        <FrameToolbarSurface {...TOOLBAR_AT_REST} data={healthy ? { ...TOOLBAR_DATA, health: 'live' } : TOOLBAR_DATA} compact isAccented hasControls needsRecovery={!healthy} />
         <div style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)', background: healthy ? 'white' : undefined }}>
           {!healthy && <FrameCover cover="page-crashed" actions={['restart']} width={width} height={height} url={HOME} homeUrl={HOME} onAction={noop} />}
         </div>
