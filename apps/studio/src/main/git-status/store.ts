@@ -10,6 +10,10 @@ const domain = defineDomain<GitStatusRegistryState>({
   name: 'git-status',
   version: 1,
   fallback: () => ({ rows: {} }),
+  readCurrent: (data) => {
+    const saved = data as Partial<GitStatusRegistryState> | null | undefined;
+    return { ...saved, rows: saved?.rows ?? {} };
+  },
   root: workspaceRoot,
 });
 
