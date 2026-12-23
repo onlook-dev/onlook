@@ -3842,6 +3842,16 @@ describe('the camera judgement Preview owes (ONL-3728)', () => {
     expect(useCanvasStore.getState().presentRequest).not.toBeNull();
     expect(useCanvasStore.getState().presentRequest).not.toBe(owed);
   });
+
+  it('drops the one it owes when the project closes, which leaves Preview open', () => {
+    useCanvasStore.setState({ mode: 'design' });
+    useCanvasStore.getState().setMode('interact');
+    expect(seq()).toBe(1);
+
+    useCanvasStore.getState().clearFrames();
+    expect(seq()).toBeNull();
+    expect(useCanvasStore.getState().mode).toBe('interact');
+  });
 });
 
 describe('hiddenRails (ONL-2236)', () => {
@@ -6821,7 +6831,6 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
     useCanvasStore.getState().setCurrentPage('pg_b', 'click');
     expect(useCanvasStore.getState().presentRequest).toBeNull();
-    useCanvasStore.getState().setMode('design');
   });
 
   it("a page the person picks ends following an outside agent; a page following picks does not", async () => {
