@@ -1,4 +1,4 @@
-import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesReading, type AppResourcesSample, type BoundedResourceMeasure, type ResourceMeasure } from '@studio/events';
+import { RESOURCE_MEASURES, SUMMED_READING_FIELDS, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesReading, type AppResourcesSample, type BoundedResourceMeasure, type ResourceMeasure, type SummedReadingField } from '@studio/events';
 
 const REPORT_MS = 60 * 60_000;
 const MAX_SAMPLES = 12;
@@ -26,11 +26,13 @@ function summarize(samples: readonly AppResourcesReading[]): AppResourcesSample 
     folded[`${measure}_min`] = sorted[0] ?? null;
     folded[`${measure}_max`] = sorted.at(-1) ?? null;
   }
+  const summed = {} as Record<SummedReadingField, number>;
+  for (const field of SUMMED_READING_FIELDS) {
+    summed[field] = samples.reduce((total, sample) => total + sample[field], 0);
+  }
   return {
-    ...samples.at(-1)!, ...(folded as Folded),
+    ...samples.at(-1)!, ...(folded as Folded), ...summed,
     sample_count: samples.length,
-    window_ms: samples.reduce((total, sample) => total + sample.window_ms, 0),
-    instrument_ms: samples.reduce((total, sample) => total + sample.instrument_ms, 0),
   };
 }
 

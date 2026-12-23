@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'bun:test';
-import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, emptyLoopReading, type AppResourcesSample, type BoundedResourceMeasure } from '@studio/events';
+import { LOOP_READING_FIELDS, RESOURCE_MEASURES, SUMMED_READING_FIELDS, UNBOUNDED_RESOURCE_MEASURES, emptyLoopReading, type AppResourcesSample, type BoundedResourceMeasure, type LoopReading } from '@studio/events';
 import { createResourceReports } from './reports.js';
 import { summarizeResources } from './resources.js';
 
-function reading(memory: number, processList: 'read' | 'unavailable' = 'read') {
+function reading(memory: number, processList: 'read' | 'unavailable' = 'read', loop: LoopReading = emptyLoopReading()) {
   return summarizeResources([{ pid: 10, processClass: 'frame', residentKb: memory * 1024, cpuSeconds: memory }], [], new Map(), {
     windowMs: 300_000, openTabs: 1, webviews: 1, uptimeMin: 5,
     onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList,
-    loop: emptyLoopReading(),
+    loop,
   });
+}
+
+/** Each field gets its own multiple of `step`, so a fold that reads the wrong field is visible. */
+function loopReading(step: number): LoopReading {
+  const loop = emptyLoopReading();
+  for (const [index, field] of LOOP_READING_FIELDS.entries()) loop[field] = step * (index + 1);
+  return loop;
 }
 
 /** Two tabs, so the largest tab's memory differs from the tab class's total. */
@@ -95,6 +102,32 @@ describe('hourly resource reports', () => {
       tab_mb_median: 40,
     });
     expect((reports[1] as unknown as Record<string, unknown>)['tab_mb_min']).toBeUndefined();
+  });
+
+  it('sums every summed field across the report’s readings', () => {
+    const reports: AppResourcesSample[] = [];
+    const reporter = createResourceReports((report) => reports.push(report));
+    reporter.sample(reading(10, 'read', loopReading(1)), 60_000);
+    expect(reports[0]).toMatchObject({ sample_count: 1, ...loopReading(1), window_ms: 300_000, instrument_ms: 1 });
+    const window = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((step) => reading(10, 'read', loopReading(step)));
+    for (const [index, taken] of window.entries()) reporter.sample(taken, 60_000 + (index + 1) * 300_000);
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toMatchObject({ sample_count: 12, loop_busy_lag_ms: 450, window_ms: 3_600_000, instrument_ms: 12 });
+    for (const field of SUMMED_READING_FIELDS) {
+      expect(reports[1]![field]).toBe(window.reduce((total, taken) => total + taken[field], 0));
+    }
+    expect(Object.values(reports[1]!).every((value) => typeof value !== 'number' || Number.isFinite(value))).toBe(true);
+  });
+
+  it('sums only the readings taken before stop', () => {
+    const reports: AppResourcesSample[] = [];
+    const reporter = createResourceReports((report) => reports.push(report));
+    reporter.sample(reading(10, 'read', loopReading(1)), 0);
+    reporter.sample(reading(20, 'read', loopReading(2)), 300_000);
+    reporter.sample(reading(30, 'read', loopReading(4)), 600_000);
+    reporter.stop();
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toMatchObject({ sample_count: 2, loop_busy_lag_ms: 30, window_ms: 600_000 });
   });
 
   it('does not fabricate samples on empty shutdown', () => {
