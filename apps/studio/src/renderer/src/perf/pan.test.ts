@@ -73,6 +73,39 @@ describe('the pan window', () => {
     expect(window.summarize(CONTEXT)).toMatchObject({ gestures: 1, drag_gestures: 1, gesture_ms: 3_696 });
   });
 
+  it('counts every frame of a drag held still, once a move confirms them', () => {
+    const window = createPanWindow();
+    const drag = window.begin({ ...START, kind: 'drag' }, 0);
+    for (let at = 0; at <= 500; at += 10) window.frame(at);
+    for (let at = 520; at <= 600; at += 10) { window.move(at); window.frame(at); }
+    window.end(drag);
+    expect(window.summarize(CONTEXT)).toMatchObject({
+      drag_gestures: 1, frames: 60, pan_intervals: 59, lt_20: 58, from_20_to_33: 1,
+      max_interval_ms: 20, p50_interval_ms: 10, gesture_ms: 600,
+    });
+  });
+
+  it('keeps nothing from a gesture that never moved, frames inside its tail included', () => {
+    const window = createPanWindow();
+    const owner = window.begin(START, 0);
+    window.frame(10);
+    window.end(owner);
+    expect(window.hasGestures()).toBe(false);
+    expect(window.summarize(CONTEXT)).toMatchObject({ gestures: 0, frames: 0, pan_intervals: 0, max_interval_ms: 0 });
+  });
+
+  it('leaves a gesture open when an end arrives for an owner that is not its own', () => {
+    const window = createPanWindow();
+    const gesture = window.begin(START, 0);
+    window.move(16);
+    window.frame(16);
+    window.end({ id: -1 });
+    expect(window.isOpen()).toBe(true);
+    window.end(gesture);
+    window.end(gesture);
+    expect(window.summarize(CONTEXT)).toMatchObject({ gestures: 1, frames: 1 });
+  });
+
   it('summarizes a window holding more frame intervals than a call can take as arguments', () => {
     const window = createPanWindow();
     window.begin(START, 0);
