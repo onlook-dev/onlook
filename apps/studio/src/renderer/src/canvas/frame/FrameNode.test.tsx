@@ -73,6 +73,7 @@ let applyFrames: (state: { discarded: boolean; request: number }) => void;
 let request = 0;
 let restoreCreateElement: () => void;
 let unregisterChat: (() => void) | undefined;
+let restoreVisibility: (() => void) | undefined;
 const acknowledgements: { request: number; guests: number }[] = [];
 const guests: { element: HTMLElement; messages: PickerToGuest[]; navigations: string[]; url: string; ready: boolean; crashed: boolean; mainFrameLoading: boolean }[] = [];
 
@@ -135,6 +136,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
+  restoreVisibility?.();
   seedFlags();
   root = undefined;
   container.remove();
@@ -189,6 +191,9 @@ async function pressRecoveryAction(button: HTMLButtonElement) {
 function hoverFrame(): void {
   useCanvasStore.setState({ hoveredNodeId: FRAME_ID });
 }
+
+/** Past the wait a Frame takes before it asks main to pause it. */
+const settled = async (): Promise<void> => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); }); };
 
 it('does not rerender a live unselected Frame on every zoom tick', async () => {
   await loaded(await mount());
@@ -421,7 +426,7 @@ it('wakes a small phone Frame in Preview and pauses it again in Design', async (
     flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
     settleFrameLoad();
   });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toEqual({ idle: true, seen: true });
   expect(container.querySelector('.frame-idle-thumbnail')).not.toBeNull();
 
@@ -430,13 +435,13 @@ it('wakes a small phone Frame in Preview and pauses it again in Design', async (
   expect(container.querySelector('.frame-idle-thumbnail')).toBeNull();
 
   await act(async () => { flowStore.setState({ transform: [1280, 0, 0.36] }); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toEqual({ idle: true, seen: false });
   await act(async () => { flowStore.setState({ transform: [0, 0, 0.36] }); });
   expect(requests.at(-1)).toEqual({ idle: false, seen: true });
 
   await act(async () => { useCanvasStore.getState().setMode('design'); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toEqual({ idle: true, seen: true });
 });
 
@@ -457,7 +462,7 @@ it('leaves Design pausing the Frames it paused before, after a visit to Preview'
     settleFrameLoad();
   });
   await act(async () => { flowStore.setState({ transform: [0, 0, 0.36] }); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toBe(true);
   // 169 px wide on screen: once paused, Design reads it again only past 192.
   await act(async () => { flowStore.setState({ transform: [0, 0, 0.433] }); });
@@ -466,8 +471,114 @@ it('leaves Design pausing the Frames it paused before, after a visit to Preview'
   await act(async () => { useCanvasStore.getState().setMode('interact'); });
   expect(requests.at(-1)).toBe(false);
   await act(async () => { useCanvasStore.getState().setMode('design'); });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(requests.at(-1)).toBe(true);
+});
+
+function hidePage(hidden: boolean): void {
+  if (restoreVisibility === undefined) {
+    const own = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    restoreVisibility = () => {
+      if (own === undefined) Reflect.deleteProperty(document, 'visibilityState');
+      else Object.defineProperty(document, 'visibilityState', own);
+      restoreVisibility = undefined;
+    };
+  }
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+function idleRequests() {
+  const requests: { idle: boolean; seen: boolean }[] = [];
+  window.studio = {
+    ...window.studio,
+    frameIdle: async ({ idle, seen = true }) => {
+      requests.push({ idle, seen });
+      return { paused: idle, thumbnail: idle && seen ? 'data:image/png;base64,page' : undefined };
+    },
+    framePicture: async () => 'data:image/png;base64,page',
+  };
+  return requests;
+}
+
+it('pauses an on-screen Frame while its tab is hidden, under no picture, and wakes it on return', async () => {
+  const requests = idleRequests();
+  await loaded(await mount());
+  await act(async () => { settleFrameLoad(); });
+  expect(requests.at(-1)).toEqual({ idle: false, seen: true });
+
+  await act(async () => { hidePage(true); });
+  await settled();
+  expect(requests.at(-1)).toEqual({ idle: true, seen: false });
+  expect(container.querySelector('.frame-idle-thumbnail')).toBeNull();
+  const whileHidden = requests.length;
+  await settled();
+  expect(requests.slice(whileHidden).every(({ idle }) => idle)).toBe(true);
+
+  await act(async () => { hidePage(false); });
+  expect(requests.at(-1)).toEqual({ idle: false, seen: true });
+  expect(container.querySelector('.frame-idle-thumbnail')).toBeNull();
+});
+
+it('pauses a Frame the user selected and picked an element in, once its tab is hidden', async () => {
+  const requests = idleRequests();
+  await loaded(await mount());
+  await act(async () => {
+    settleFrameLoad();
+    useCanvasStore.getState().selectFrame(FRAME_ID, false);
+    useCanvasStore.setState({ elementSelections: [{ evidence: { kind: 'element', id: 'held', tag: 'button', domPath: 'html > body > button', outerHtmlSnippet: '<button>Buy</button>', textContent: 'Buy', classes: [], frameUrl: URL_A }, frameNodeId: FRAME_ID, stale: false }] });
+  });
+  expect(requests.at(-1)).toEqual({ idle: false, seen: true });
+  await act(async () => { hidePage(true); });
+  await settled();
+  expect(requests.at(-1)).toEqual({ idle: true, seen: false });
+});
+
+it('leaves the camera memory alone, so a barely readable Frame is awake again on return', async () => {
+  const requests = idleRequests();
+  await loaded(await mount());
+  await resizeTo(390, 844);
+  await act(async () => {
+    flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.5] });
+    settleFrameLoad();
+  });
+  // 169 px wide on screen: awake only because Design already read this Frame at a larger size.
+  await act(async () => { flowStore.setState({ transform: [0, 0, 0.433] }); });
+  expect(requests.at(-1)).toEqual({ idle: false, seen: true });
+
+  await act(async () => { hidePage(true); });
+  await settled();
+  expect(requests.at(-1)).toEqual({ idle: true, seen: false });
+  await act(async () => { hidePage(false); });
+  expect(requests.at(-1)).toEqual({ idle: false, seen: true });
+});
+
+it('asks for no picture of a Frame that changes shape while its tab is hidden', async () => {
+  const asked: boolean[] = [];
+  window.studio = { ...window.studio, framePicture: async ({ retake }) => { asked.push(retake === true); return null; } };
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => { settleFrameLoad(); });
+  await resizeTo(640, 480);
+  await act(async () => { hidePage(true); });
+  await resizeTo(390, 844);
+  expect(asked).toEqual([]);
+  // The shape it took while hidden is pictured once the page is back, so the wake is not letterboxed (ONL-2987).
+  await act(async () => { hidePage(false); });
+  expect(asked).toEqual([true]);
+  await resizeTo(500, 844);
+  expect(asked).toEqual([true, true]);
+});
+
+it('pauses the Frames of a tab warmed in the background, which was never shown', async () => {
+  const requests = idleRequests();
+  hidePage(true);
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => { settleFrameLoad(); });
+  await settled();
+  expect(requests.at(-1)).toEqual({ idle: true, seen: false });
+  expect(requests.every(({ seen }) => !seen)).toBe(true);
 });
 
 async function loaded(guest: (typeof guests)[number], url = guest.element.getAttribute('src') ?? guest.url) {
@@ -1790,7 +1901,7 @@ it('offers no pick in a Frame it has paused, and leaves the click to the canvas'
     flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
     settleFrameLoad();
   });
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
+  await settled();
   expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
   expect(requests.at(-1)).toBe(true);
   expect(shield().dataset.shield).toBe('rest');

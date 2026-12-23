@@ -63,7 +63,8 @@ import { useFrameWebview } from './useFrameWebview.js';
 import { useFrameAttachUrl } from './useFrameAttachUrl.js';
 import { bindGuestReady } from './guestReady.js';
 import { ignoreRefusal } from '../../refusal.js';
-import { isFrameReadable, isFrameVisible } from './idle.js';
+import { framePause, isFrameReadable, isFrameVisible } from './idle.js';
+import { useDocumentHidden } from '../../perf/documentVisibility.js';
 import { useFrameIdle } from './useFrameIdle.js';
 import { useLatestRef } from '../../useLatestRef.js';
 import { useTabFrames } from './tabFrames.js';
@@ -344,16 +345,27 @@ export function FrameNode({
   );
   // The picker conditions without the guest term: a Frame the user holds stays awake whether or not there is a page to pick in (ONL-3698).
   const isHeldByUser = isPickerLive({ tool, mode, isExportMode }) && quote === undefined && (selected || isFocused);
-  const canPause = !isActive && !isHeldByUser && !hasHeldElement && !isResizing &&
-    !inlineChat && !data.working && data.health === 'live';
+  const isHidden = useDocumentHidden();
+  const canPause = framePause({
+    live: data.health === 'live',
+    working: data.working === true,
+    resizing: isResizing,
+    inlineChat: inlineChat !== null,
+    hidden: isHidden,
+    held: isHeldByUser,
+    element: hasHeldElement,
+    onCamera: isActive,
+  }) === 'pausable';
   // A paused Frame's page is stopped, so there is nothing to pick in it and the click selects the Frame, which wakes it (ONL-3698).
   const canPick = canPickInFrame({ tool, mode, isExportMode, hasQuote: quote !== undefined, hasGuest: hasGuest && !canPause });
-  const { picture: thumbnail, pictureFailed } = useFrameIdle(webviewRef, { idle: canPause, instance: guestInstance, hasGuest, pictureKey: acrossRelease, seen: isOnScreen, loadPhase: data.loadPhase });
+  // Nobody can see a hidden page, so main is asked for no picture of a surface the compositor is not showing (ONL-3788).
+  const isSeen = isOnScreen && !isHidden;
+  const { picture: thumbnail, pictureFailed } = useFrameIdle(webviewRef, { idle: canPause, instance: guestInstance, hasGuest, pictureKey: acrossRelease, seen: isSeen, loadPhase: data.loadPhase });
   // A resize does not reload, so without this the Frame wakes under a picture of its older shape (ONL-2987).
   const picturedShape = useRef<string | null>(null);
   useEffect(() => {
     const shape = `${String(width ?? 0)}x${String(height ?? 0)}`;
-    if (isResizing || !hasGuest || data.health !== 'live') return;
+    if (isResizing || isHidden || !hasGuest || data.health !== 'live') return;
     const previous = picturedShape.current;
     picturedShape.current = shape;
     if (previous === null || previous === shape) return;
@@ -366,7 +378,7 @@ export function FrameNode({
       void studio().framePicture({ webContentsId: guest.getWebContentsId(), retake: true })
         .catch(ignoreRefusal('canvas', 'frame picture retake'));
     });
-  }, [isResizing, hasGuest, data.health, width, height, guestInstance]);
+  }, [isResizing, isHidden, hasGuest, data.health, width, height, guestInstance]);
   const clearHover = picker.hoverAt;
   const press = useRef<PickPress>('inert');
   const pressFrom = useRef<{ x: number; y: number } | null>(null);
