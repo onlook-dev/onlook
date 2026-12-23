@@ -67,6 +67,7 @@ import {
 import type { InlineAttachmentFields } from './inlineAttachments.js';
 import type { CanvasFlowNode } from './model.js';
 import { arrivalFit, documentEarnsFit } from './mountFit.js';
+import type { FlyToMove, FlyToRequest } from './flyTo.js';
 import { createNodeActions, initialNodeFields, type NodeActions, type NodeFields } from './nodes.js';
 import { createPageActions, initialPageFields, type PageActions, type PageFields } from './pages.js';
 import {
@@ -298,8 +299,7 @@ export interface CanvasState
   /** Sections the Designs list is showing shut. A view preference, so it is never written to the document (ONL-2661). */
   closedSectionIds: CanvasNodeId[];
 
-  /** Sequenced: the same link clicked twice is two requests, and an effect keyed on the id alone drops the second (ONL-1995). */
-  flyTo: { id: string; seq: number; reveal?: boolean; panOnly?: true; source?: 'designs' } | null;
+  flyTo: FlyToRequest | null;
   /** A fit the canvas owes: what a document opens with, placed at once, and the first object onto an empty page, flown to. A label or a picture the user placed never raises it (ONL-2486). */
   fitRequest: { seq: number; animate?: true } | null;
   /** The first document spends the opening fit. After that, only the page entered with a saved view can suppress its first-frame fit. */
@@ -347,14 +347,24 @@ export interface CanvasState
   deselectObjects: (ids: readonly CanvasNodeId[]) => void;
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
-  /** The view alone, never the selection (ONL-3693): `false` is the frame-gone outcome the caller surfaces and nothing moves, and `reveal` zooms out, never in, until the whole node is on screen. */
-  flyToFrame: (id: string, reveal?: boolean) => boolean;
+  /** The view alone, never the selection (ONL-3693): `false` is the frame-gone outcome the caller surfaces and nothing moves. */
+  flyToFrame: (id: string, move?: FlyToMove) => boolean;
   /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
   goToNode: (id: CanvasNodeId) => boolean;
   noteFitted: () => void;
   noteFlownTo: () => void;
   beginInspiration: (frameId: CanvasNodeId) => void;
   endInspiration: (frameId: CanvasNodeId) => void;
+}
+
+/** The person's hand is on the canvas: Onlook moves nothing under a drag, a resize or a label being written (ONL-3616). */
+function isPersonBusy(
+  state: Pick<CanvasState, 'gesture' | 'resizeInFlightId' | 'textEditId' | 'textDraft' | 'duplicateDrag'>,
+): boolean {
+  if (state.resizeInFlightId !== null || state.textEditId !== null) return true;
+  if (state.textDraft !== null || state.duplicateDrag !== null) return true;
+  // A settling hold is waiting on its own echo, not a hand still moving.
+  return Object.values(state.gesture).some((held) => held !== undefined && held.isSettling !== true);
 }
 
 /** The page an op takes away from under the user: removed, or renamed into a rule (ONL-2488). */
@@ -765,19 +775,34 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       const next = reconciled(composable(state, { doc, gesture }), state);
       // A frame the agent puts on a page the user is not looking at moves nothing (ONL-2488).
       const pageId = op.type === 'create' ? composedPageId(doc, state.currentPageId) : null;
-      const fit =
+      const arrived =
         op.type === 'create' &&
         resolveNodePageId(doc, op.node) === pageId &&
         op.node.id !== state.inspiration?.frameId
-          ? arrivalFit({
+          ? op.node
+          : null;
+      const fit =
+        arrived === null
+          ? 'none'
+          : arrivalFit({
               hasRestoredViewport:
                 pageId !== null && state.pageArrival.phase === 'entered' && state.pageArrival.restoredPageId === pageId,
               previousNodeCount: state.nodes.length,
-              kind: op.node.kind,
-              author: flagEnabled('blank-first-moment') ? entry.author : 'user',
-            })
-          : 'none';
-      if (fit === 'none') return next;
+              kind: arrived.kind,
+              author: entry.author,
+              isFirstMomentOn: flagEnabled('blank-first-moment'),
+              isPersonBusy: isPersonBusy(state),
+            });
+      if (fit === 'none' || arrived === null) return next;
+      if (fit === 'reveal') {
+        // A place already standing brings the whole page into view, this object with it (ONL-3616).
+        if (state.fitRequest !== null) return next;
+        // A page's own camera is left to land first: the pan reads the viewport it installs, not the page the person left (ONL-2488).
+        return {
+          ...next,
+          flyTo: { id: arrived.id, seq: (state.flyTo?.seq ?? 0) + 1, move: 'pan-to-fit', by: 'onlook' },
+        };
+      }
       const seq = (state.fitRequest?.seq ?? 0) + 1;
       return { ...next, viewportRequest: null, fitRequest: fit === 'fly' ? { seq, animate: true } : { seq } };
     });
@@ -866,7 +891,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
         : [id];
       const next = recomposed(composable(state, { selectedNodeIds }), state.nodes);
       if (!gather && options?.reveal && next.nodes.some((node) => node.id === id)) {
-        return { ...next, flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, panOnly: true, source: 'designs' } };
+        return { ...next, flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, move: 'pan', by: 'designs' } };
       }
       return next;
     });
@@ -894,14 +919,14 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     set({ closedSectionIds: closed.includes(id) ? closed.filter((held) => held !== id) : [...closed, id] });
   },
 
-  flyToFrame: (id, reveal = false) => {
+  flyToFrame: (id, move = 'center') => {
     const state = get();
     const doc = state.doc;
     const node = doc === null ? undefined : doc.nodes[id];
     if (doc === null || node === undefined) return false;
     // Before the request: the centre resolves against the composed array, so a node off the current page would answer success and move nothing (ONL-2488).
     get().setCurrentPage(resolveNodePageId(doc, node), 'link');
-    set((current) => ({ flyTo: { id, seq: (current.flyTo?.seq ?? 0) + 1, ...(reveal ? { reveal } : {}) } }));
+    set((current) => ({ flyTo: { id, seq: (current.flyTo?.seq ?? 0) + 1, move, by: 'person' } }));
     return true;
   },
 

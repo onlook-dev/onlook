@@ -46,20 +46,27 @@ export function pageOpenCamera(input: {
   );
 }
 
-export type ArrivalFit = 'none' | 'place' | 'fly';
+export type ArrivalFit = 'none' | 'place' | 'fly' | 'reveal';
 
 /**
  * The first object on an empty page comes into view. The agent's or Studio's is flown to whatever camera was saved over the
  * emptiness, since nobody chose it; a frame the user made is placed only on a page with no saved camera, and their label or
- * picture stays where they put it (ONL-2486, ONL-2960).
+ * picture stays where they put it (ONL-2486, ONL-2960). Onto a page that already holds objects, only what the user did not
+ * place themselves is revealed, and only with their hand off the canvas (ONL-3616).
  */
 export function arrivalFit(input: {
   hasRestoredViewport: boolean;
   previousNodeCount: number;
   kind: CanvasNode['kind'];
   author: CanvasOpAuthor;
+  /** The `blank-first-moment` flag, which the flight to the first object belongs to; the reveal is every build's (ONL-2960, ONL-3616). */
+  isFirstMomentOn: boolean;
+  /** A drag, a resize or a text edit in progress: Onlook never moves the canvas under the person's hand (ONL-3616). */
+  isPersonBusy: boolean;
 }): ArrivalFit {
-  if (input.previousNodeCount > 0) return 'none';
-  if (input.author !== 'user') return 'fly';
+  if (input.previousNodeCount > 0) {
+    return input.author === 'user' || input.isPersonBusy ? 'none' : 'reveal';
+  }
+  if (input.isFirstMomentOn && input.author !== 'user') return 'fly';
   return !input.hasRestoredViewport && input.kind === 'browser' ? 'place' : 'none';
 }

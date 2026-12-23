@@ -8,7 +8,7 @@ import type { PanelsState, Rect } from '@studio/events';
 import { REGION } from '../layout.js';
 import { usePanelsStore } from '../panels/store.js';
 import { leftOverlayWidth, type LeftPanelView } from '../rail/leftPanel.js';
-import type { CanvasFlowNode } from './model.js';
+import { ZOOM_BOUNDS, type CanvasFlowNode } from './model.js';
 import { pageOpenCamera } from './mountFit.js';
 import { personCameraControls } from './agentCursor/personCamera.js';
 import { useCanvasStore } from './store.js';
@@ -50,6 +50,18 @@ export interface Camera {
   zoom: number;
 }
 
+/** Where an object may sit: the pane past the panels, the bands and the margin. */
+function paneBounds(pane: { width: number; height: number }, cover: PanelCover): {
+  minX: number; maxX: number; minY: number; maxY: number;
+} {
+  return {
+    minX: cover.start + FIT_MARGIN,
+    maxX: pane.width - cover.end - FIT_MARGIN,
+    minY: REGION.topBar + REGION.modeBand + FIT_MARGIN,
+    maxY: pane.height - REGION.canvasToolbar - FIT_MARGIN,
+  };
+}
+
 export function cameraRevealingNode(
   camera: Camera,
   node: Rect,
@@ -68,13 +80,34 @@ export function cameraRevealingNode(
     }
     return 0;
   };
+  const room = paneBounds(pane, cover);
   return {
     ...camera,
-    x: camera.x + shift(camera.x + node.x * camera.zoom, node.width * camera.zoom,
-      cover.start + FIT_MARGIN, pane.width - cover.end - FIT_MARGIN),
-    y: camera.y + shift(camera.y + node.y * camera.zoom, node.height * camera.zoom,
-      REGION.topBar + REGION.modeBand + FIT_MARGIN, pane.height - REGION.canvasToolbar - FIT_MARGIN),
+    x: camera.x + shift(camera.x + node.x * camera.zoom, node.width * camera.zoom, room.minX, room.maxX),
+    y: camera.y + shift(camera.y + node.y * camera.zoom, node.height * camera.zoom, room.minY, room.maxY),
   };
+}
+
+/** The reveal for an object that has to come into view whole: the person's zoom where it fits that room, lowered only as far as it has to be and never raised, then the shortest pan (ONL-3616). */
+export function cameraShowingNode(
+  camera: Camera,
+  node: Rect,
+  pane: { width: number; height: number },
+  cover: PanelCover,
+): Camera {
+  const bounds = paneBounds(pane, cover);
+  const room = { width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY };
+  // Clamped where the canvas clamps: a zoom the pane would refuse leaves the pan below measuring against one it never took.
+  const zoom = node.width > 0 && node.height > 0 && room.width > 0 && room.height > 0
+    ? Math.max(ZOOM_BOUNDS.min, Math.min(camera.zoom, room.width / node.width, room.height / node.height))
+    : camera.zoom;
+  // Anchored on the object's own corner, so the zoom alone leaves it where it stands.
+  const anchored = zoom === camera.zoom ? camera : {
+    zoom,
+    x: camera.x + node.x * (camera.zoom - zoom),
+    y: camera.y + node.y * (camera.zoom - zoom),
+  };
+  return cameraRevealingNode(anchored, node, pane, cover);
 }
 
 // The full cover delta preserves the frame's left-edge clearance (ONL-2563).

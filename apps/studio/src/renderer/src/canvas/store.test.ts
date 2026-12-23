@@ -66,7 +66,7 @@ import { frameLoadAfter, type FrameLoad, type FrameLoadEvent } from './frame/fra
 import type { FrameLoadFailure } from './frame/loadFailure.js';
 import type { FramePatch } from './frame/navigation.js';
 import { applyEntryToMirror } from './readModel.js';
-import { canvasFlyToCenter } from './useCanvasCameraSync.js';
+import { canvasFlyToBox } from './useCanvasCameraSync.js';
 import {
   armedNodeId,
   isChromeHidden,
@@ -1236,7 +1236,7 @@ describe('duplicate and create gestures (ONL-1994)', () => {
       const op = singleOp(wire.sent[0]);
       if (op.type !== 'duplicate' && op.type !== 'create') throw new Error('expected a new node');
       expect({ x: op.node.x, y: op.node.y }).toEqual({ x: 1450, y: 100 });
-      expect(useCanvasStore.getState().flyTo).toMatchObject({ id: minted, panOnly: true });
+      expect(useCanvasStore.getState().flyTo).toMatchObject({ id: minted, move: 'pan', by: 'person' });
       fakeUpdate(entryOf(2, op));
       expect(selection()).toEqual([minted!]);
       expect(useCanvasStore.getState().doc?.nodes.a).toEqual(source);
@@ -1628,7 +1628,7 @@ describe('selection is a set with one armed frame (ONL-2043)', () => {
     expect(useCanvasStore.getState().flyTo).toBeNull();
     useCanvasStore.getState().selectFrame('a', false, { reveal: true });
     expect(selection()).toEqual(['a']);
-    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', panOnly: true });
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', move: 'pan', by: 'designs' });
 
     useCanvasStore.getState().noteFlownTo();
     useCanvasStore.getState().selectFrame('b', true, { reveal: true });
@@ -6718,13 +6718,110 @@ describe('the camera places itself only for what it is owed (ONL-2486)', () => {
     expect(useCanvasStore.getState().fitRequest).toBeNull();
   });
 
-  it('leaves the camera alone for a frame that joins nodes already there', async () => {
+  it('leaves the camera alone for a frame the person makes beside nodes already there', async () => {
     await connect(docOf([textNode('t')], 1));
     useCanvasStore.getState().noteFitted();
     const joined = browserNode('a') as CanvasNode & { provenance?: never };
     fakeUpdate(entryOf(2, { type: 'create', node: joined }));
 
     expect(useCanvasStore.getState().fitRequest).toBeNull();
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+});
+
+describe('an object the agent adds beside what is already there comes into view (ONL-3616)', () => {
+  /** A phone frame placed past the right edge of the frame the view is sitting on. */
+  const phone = (): CanvasNode & { provenance?: never } =>
+    browserNode('phone', { x: 1500, width: 390, height: 844, order: 1 }) as CanvasNode & { provenance?: never };
+
+  async function openOnOneFrame(): Promise<void> {
+    await connect(docOf([browserNode('a')], 1));
+    useCanvasStore.getState().noteFitted();
+  }
+
+  it('asks the view to show it whole, without ending a follow the person started', async () => {
+    await openOnOneFrame();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'phone', move: 'pan-to-fit', by: 'onlook' });
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it("shows the frame Studio adds for the agent's setup the same way", async () => {
+    await openOnOneFrame();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'system'));
+
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'phone', move: 'pan-to-fit' });
+  });
+
+  it('moves nothing for an object on a page the person is not looking at', async () => {
+    await connect({
+      ...docOf([browserNode('a')], 1),
+      pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 }, pg_b: { id: 'pg_b', name: 'Notes', order: 1 } },
+    });
+    useCanvasStore.getState().noteFitted();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: { ...phone(), pageId: 'pg_b' } }, 'agent'));
+
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
+  it('moves nothing under a hand still on the canvas, and shows the next arrival once it lifts', async () => {
+    await openOnOneFrame();
+    // An override with no `isSettling` is a hand still moving, not a settle waiting on its echo.
+    useCanvasStore.setState((state) => ({ gesture: { ...state.gesture, a: { x: 40, y: 40 } } }));
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+
+    useCanvasStore.setState({ gesture: {} });
+    fakeUpdate(entryOf(3, { type: 'create', node: browserNode('tablet', { x: 3000, width: 834, height: 1112, order: 2 }) as CanvasNode & { provenance?: never } }, 'agent'));
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'tablet', move: 'pan-to-fit' });
+  });
+
+  it('leaves the canvas to a place that is already standing, which brings the whole page in anyway', async () => {
+    await connect(docOf([browserNode('a')], 1));
+
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
+  });
+
+  it('supersedes the request still standing when a second object arrives, rather than queueing behind it', async () => {
+    await openOnOneFrame();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+    const first = useCanvasStore.getState().flyTo;
+    fakeUpdate(entryOf(3, { type: 'create', node: browserNode('tablet', { x: 3000, width: 834, height: 1112, order: 2 }) as CanvasNode & { provenance?: never } }, 'agent'));
+
+    const standing = useCanvasStore.getState().flyTo;
+    expect(standing?.id).toBe('tablet');
+    expect(standing?.seq).toBe((first?.seq ?? 0) + 1);
+
+    useCanvasStore.getState().noteFlownTo();
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
+  it('leaves the page’s own camera to land first, so the pan measures from where the view arrives', async () => {
+    const saved = { x: -240, y: 96, zoom: 0.75 };
+    await connect(
+      {
+        ...docOf([browserNode('a'), browserNode('b', { pageId: 'pg_b', order: 1 })], 1),
+        pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 }, pg_b: { id: 'pg_b', name: 'Notes', order: 1 } },
+      },
+      { pg_b: saved },
+    );
+    useCanvasStore.getState().seedPageCameras(DOC_ID, { pg_b: saved });
+    useCanvasStore.getState().setCurrentPage('pg_b', 'link');
+
+    fakeUpdate(entryOf(2, { type: 'create', node: { ...phone(), pageId: 'pg_b' } }, 'agent'));
+
+    expect(useCanvasStore.getState().viewportRequest?.camera).toEqual(saved);
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'phone', move: 'pan-to-fit' });
   });
 
   it('never re-places the camera on a resync, which would move the user mid-session', async () => {
@@ -7440,7 +7537,7 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
     expect(wire.sentPages.at(-1)).toEqual({ docId: DOC_ID, pageId: 'pg_b' });
     const state = useCanvasStore.getState();
     // The centre resolves against the composed array the switch just rebuilt: a success that moves nothing is the bug.
-    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+    expect(canvasFlyToBox(state.flyTo, state.nodes)).not.toBeNull();
   });
 
   it('never names a rule, however the page was reached: main refuses one, and the two sides would part', async () => {
@@ -7480,7 +7577,7 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
     expect(currentCanvasPageId(useCanvasStore.getState())).toBe('pg_a');
     expect(wire.sentPages).toEqual([{ docId: DOC_ID, pageId: 'pg_a' }]);
     const state = useCanvasStore.getState();
-    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+    expect(canvasFlyToBox(state.flyTo, state.nodes)).not.toBeNull();
   });
 
   it('answers false for a node the document no longer holds, and moves nothing', async () => {
@@ -7516,7 +7613,7 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
 
     expect(selection()).toEqual(['beside']);
     const state = useCanvasStore.getState();
-    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+    expect(canvasFlyToBox(state.flyTo, state.nodes)).not.toBeNull();
   });
 
   it('replaces the selection the person left behind when a followed reference crosses to another page (ONL-3693)', async () => {

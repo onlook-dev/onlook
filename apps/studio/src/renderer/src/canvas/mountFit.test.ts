@@ -63,7 +63,15 @@ describe('the fit a document opening earns (ONL-2486)', () => {
 
 describe('the fit an arrival onto an empty canvas earns (ONL-2486, ONL-2960)', () => {
   const arrival = (over: Partial<Parameters<typeof arrivalFit>[0]> = {}) =>
-    arrivalFit({ hasRestoredViewport: false, previousNodeCount: 0, kind: 'browser', author: 'user', ...over });
+    arrivalFit({
+      hasRestoredViewport: false,
+      previousNodeCount: 0,
+      kind: 'browser',
+      author: 'user',
+      isFirstMomentOn: true,
+      isPersonBusy: false,
+      ...over,
+    });
 
   it('places the first frame the user makes', () => {
     expect(arrival()).toBe('place');
@@ -88,8 +96,40 @@ describe('the fit an arrival onto an empty canvas earns (ONL-2486, ONL-2960)', (
     expect(arrival({ author: 'system', hasRestoredViewport: true })).toBe('fly');
   });
 
-  it('moves for nothing once the canvas already holds something', () => {
-    expect(arrival({ previousNodeCount: 1 })).toBe('none');
-    expect(arrival({ previousNodeCount: 1, author: 'agent', kind: 'sample' })).toBe('none');
+  it("leaves the first object where it is when a blank project's first moment is off", () => {
+    expect(arrival({ author: 'agent', hasRestoredViewport: true, isFirstMomentOn: false })).toBe('none');
+    expect(arrival({ author: 'agent', isFirstMomentOn: false })).toBe('place');
+  });
+});
+
+describe('the reveal an arrival onto a canvas that already holds objects earns (ONL-3616)', () => {
+  const joined = (over: Partial<Parameters<typeof arrivalFit>[0]> = {}) =>
+    arrivalFit({
+      hasRestoredViewport: true,
+      previousNodeCount: 1,
+      kind: 'browser',
+      author: 'agent',
+      isFirstMomentOn: false,
+      isPersonBusy: false,
+      ...over,
+    });
+
+  it("reveals every kind the agent or Studio adds beside what is already there, whatever the first moment's flag says", () => {
+    for (const kind of ['browser', 'sample', 'text', 'image', 'section'] as const) {
+      expect(joined({ kind })).toBe('reveal');
+      expect(joined({ kind, author: 'system' })).toBe('reveal');
+      expect(joined({ kind, isFirstMomentOn: true })).toBe('reveal');
+    }
+  });
+
+  it('leaves what the person placed themselves exactly where they put it', () => {
+    for (const kind of ['browser', 'sample', 'text', 'image', 'section'] as const) {
+      expect(joined({ kind, author: 'user' })).toBe('none');
+    }
+  });
+
+  it('moves nothing under a hand that is on the canvas', () => {
+    expect(joined({ isPersonBusy: true })).toBe('none');
+    expect(joined({ isPersonBusy: true, author: 'system' })).toBe('none');
   });
 });
