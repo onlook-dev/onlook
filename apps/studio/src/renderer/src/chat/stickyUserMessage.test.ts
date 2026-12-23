@@ -47,7 +47,7 @@ afterEach(() => {
   restore();
 });
 
-function fixture(firstRow = '<div data-role="user"></div>') {
+function fixture(firstRow = '<div data-role="user"></div>', railHidden = false) {
   const scroller = document.createElement('div');
   scrollerElement = scroller;
   document.body.appendChild(scroller);
@@ -59,7 +59,7 @@ function fixture(firstRow = '<div data-role="user"></div>') {
     clientTop: { get: () => 0 },
   });
   // `display: none` on the rail keeps the subtree mounted and answers every geometry read with 0 (ONL-3802).
-  let collapsed = false;
+  let collapsed = railHidden;
   Object.defineProperties(scroller, {
     offsetWidth: { get: () => (collapsed ? 0 : 320) },
     offsetHeight: { get: () => (collapsed ? 0 : 640) },
@@ -87,7 +87,7 @@ function fixture(firstRow = '<div data-role="user"></div>') {
       } },
     });
   }
-  scroller.scrollTop = 260;
+  scroller.scrollTop = collapsed ? 0 : 260;
   const effect = spyOn(React, 'useEffect').mockImplementation(callback => { cleanup = callback() as () => void; });
   try { useStickyUserMessage({ current: scroller }); }
   finally { effect.mockRestore(); }
@@ -99,12 +99,10 @@ function fixture(firstRow = '<div data-role="user"></div>') {
       callback(0);
     }
   };
-  /** Collapsing reads back a scroll offset of 0 and restores it on the way out, as a hidden box does. */
-  let held = scroller.scrollTop;
-  const showRail = (shown: boolean) => {
-    if (!shown && !collapsed) held = scroller.scrollTop;
+  /** A hidden box reads back a scroll offset of 0; showing takes the offset it comes back at. */
+  const showRail = (shown: boolean, at = scroller.scrollTop) => {
     collapsed = !shown;
-    scroller.scrollTop = shown ? held : 0;
+    scroller.scrollTop = shown ? at : 0;
     resize([{ target: scroller, contentRect: { width: shown ? 320 : 0 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
   };
   return { scroller, inner, rows, tops, reads, scroll, showRail, beforeRead: (callback: () => void) => { onRead = callback; } };
@@ -161,7 +159,16 @@ it('writes no pin while the rail is collapsed, and resumes on the measurements i
   for (const [frame, callback] of [...frames]) { frames.delete(frame); callback(0); }
   expect(rows.map(row => row.getAttribute('style'))).toEqual(pinned);
 
-  showRail(true);
+  showRail(true, 260);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+  expect(rows[1]!.style.top).toBe('8px');
+});
+
+it('pins from the box it is given when the rail was already collapsed at mount (ONL-3802)', () => {
+  const { rows, showRail } = fixture('<div data-role="user"></div>', true);
+  expect(rows.every(row => row.getAttribute('style') === null)).toBe(true);
+
+  showRail(true, 260);
   expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
   expect(rows[1]!.style.top).toBe('8px');
 });
@@ -357,6 +364,21 @@ it('keeps suggestion prompts and prompts without a reply on their original pin p
   scroll(440);
   expect(rows[2]!.style.position).toBe('sticky');
   expect(rows[2]!.style.top).toBe('8px');
+});
+
+it('remeasures a pin held mid-entrance across a collapse (ONL-3802)', () => {
+  const { rows, scroll, showRail } = withReply();
+  scroll(252);
+  expect(rows[1]!.style.position).toBe('relative');
+  const entering = rows[1]!.getAttribute('style');
+
+  showRail(false);
+  expect(rows[1]!.getAttribute('style')).toBe(entering);
+
+  showRail(true, 300);
+  expect(rows[1]!.style.position).toBe('sticky');
+  expect(rows[1]!.style.top).toBe('8px');
+  expect(rows[1]!.style.getPropertyValue('--stuck')).toBe('1');
 });
 
 it('rechecks the opening when the reply moves without scrolling', () => {
