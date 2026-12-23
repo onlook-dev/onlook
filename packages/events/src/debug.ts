@@ -79,10 +79,11 @@ export const DEBUG_SELECTOR_MAX = 2048;
 /** Main's half of the performance probe, on the diagnostics gate (ONL-2471). */
 export const PERF_PROBE_GLOBAL = '__studioPerfProbe';
 
-/** The two spans the capture path and the compositor mark under, named apart so a regression carries its cause. */
+/** The spans main's slow paths mark under, named apart so a regression carries its cause. */
 export const PERF_SPAN = {
   guestCapture: 'thumbnail-guest-capture',
   composite: 'thumbnail-composite',
+  agentPublication: 'agent-publication',
 } as const;
 
 export type PerfSpanName = (typeof PERF_SPAN)[keyof typeof PERF_SPAN];

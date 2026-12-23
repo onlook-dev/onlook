@@ -109,6 +109,8 @@ it('releases a held chunk in front of the next event and leaves no gap in seq', 
   test.log.push({ type: 'text.start', blockId: 'b1' });
   test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'first ' });
   test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta']);
   test.log.push({ type: 'session.error', message: 'stopped' });
   expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'session.error']);
   expect(test.seqs()).toEqual(test.dense());
@@ -143,10 +145,28 @@ it('publishes a block opening while another block is held behind it', () => {
   test.log.push({ type: 'text.start', blockId: 'b1' });
   test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'one ' });
   test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'held ' });
+  expect(test.armed()).toBe(1);
+  expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta']);
   test.log.push({ type: 'text.start', blockId: 'b2' });
   test.log.push({ type: 'text.delta', blockId: 'b2', delta: 'two ' });
   expect(test.seqs()).toEqual(test.dense());
   expect(test.emitted.map(event => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'text.start', 'text.delta']);
+});
+
+it('publishes what the window holds when the session closes, and holds nothing after', () => {
+  const test = framed('closing');
+  test.log.push({ type: 'text.start', blockId: 'b1' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'half ' });
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: 'a tail' });
+  expect(test.armed()).toBe(1);
+  expect(test.chunks()).toHaveLength(1);
+  test.log.close();
+  expect(test.armed()).toBe(0);
+  expect(test.chunks().map(event => event.delta).join('')).toBe('half a tail');
+  test.log.push({ type: 'text.delta', blockId: 'b1', delta: ' and more' });
+  // A window that will never open again would hold this one for good.
+  expect(test.chunks().map(event => event.delta).join('')).toBe('half a tail and more');
+  expect(test.armed()).toBe(0);
 });
 
 it('keeps a reply whose block never opened', () => {

@@ -618,7 +618,7 @@ describe('a streamed reply', () => {
   it('keeps a tool call between two chunks in arrival order (ONL-3790)', () => {
     const { log, emitted } = makeLog();
     for (const message of [textStart(1), textDelta(1, 'Looking '), textDelta(1, 'it up. ')]) handleSdkMessage(log, message);
-    log.push({ type: 'tool.start', toolCallId: 'c1', name: 'Read', input: { file_path: '/tmp/studio-workspace/page.tsx' } });
+    log.push({ type: 'tool.start', toolCallId: 'c1', name: 'Read', kind: 'read', title: 'Read', status: 'in_progress' });
     for (const message of [textDelta(1, 'Found '), textDelta(1, 'it.'), stop(1)]) handleSdkMessage(log, message);
     const order = emitted
       .filter((event) => event.type === 'text.delta' || event.type === 'tool.start')

@@ -9,7 +9,8 @@ import type {
 } from '@studio/events';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { deleteProjectFilesOutcome, isRecord } from '@studio/events';
+import { deleteProjectFilesOutcome, isRecord, PERF_SPAN } from '@studio/events';
+import { measureSpan } from '../perf/probe.js';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
 import { inWorktree, reportWrittenPaths, writeTarget } from './written-paths.js';
@@ -18,6 +19,7 @@ import { TurnFileChanges } from './turn-file-changes.js';
 import { TurnWatchdog } from './turn-watchdog.js';
 import { compactCompletedBlocks } from './transcript-journal.js';
 import { isQuotaEvent } from './rate-limits.js';
+import { unrefTimer } from '../tabs/timers.js';
 import { emptyToolKindCounts, emptyUnfinishedByKind, turnToolKind, type TurnToolKind, type TurnToolKindCounts, type UnfinishedByKind, type UnfinishedOutcome } from './turn-tool-kinds.js';
 
 const FRAME_INSPECTION_TOOLS: ReadonlySet<string> = new Set([CAPTURE_FRAME_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL]);
@@ -57,14 +59,7 @@ export interface PublicationClock {
   clear: (timer: ReturnType<typeof setTimeout>) => void;
 }
 
-const FRAME_CLOCK: PublicationClock = {
-  delay: (run, ms) => {
-    const timer = setTimeout(run, ms);
-    timer.unref();
-    return timer;
-  },
-  clear: (timer) => clearTimeout(timer),
-};
+const FRAME_CLOCK: PublicationClock = { delay: unrefTimer, clear: clearTimeout };
 
 type ToolCall = {
   name: string;
@@ -433,7 +428,10 @@ export class EventLog {
     if (this.held.size === 0) return;
     const rows = [...this.held.values()];
     this.held.clear();
-    for (const row of rows) this.emit(row);
+    // Counted, so the merge factor a window realizes is measurable in the running app (ONL-3790).
+    measureSpan(PERF_SPAN.agentPublication, () => {
+      for (const row of rows) this.emit(row);
+    });
   }
 
   /** Publishes the window's last chunks, then refuses to hold again: cancelling here would drop a reply's tail. */
