@@ -69,7 +69,7 @@ describe('the fit an arrival onto an empty canvas earns (ONL-2486, ONL-2960)', (
       kind: 'browser',
       author: 'user',
       isFirstMomentOn: true,
-      isPersonBusy: false,
+      isCameraTaken: false,
       ...over,
     });
 
@@ -110,7 +110,7 @@ describe('the reveal an arrival onto a canvas that already holds objects earns (
       kind: 'browser',
       author: 'agent',
       isFirstMomentOn: false,
-      isPersonBusy: false,
+      isCameraTaken: false,
       ...over,
     });
 
@@ -128,8 +128,8 @@ describe('the reveal an arrival onto a canvas that already holds objects earns (
     }
   });
 
-  it('moves nothing under a hand that is on the canvas', () => {
-    expect(joined({ isPersonBusy: true })).toBe('none');
-    expect(joined({ isPersonBusy: true, author: 'system' })).toBe('none');
+  it('moves nothing while the camera already has an owner', () => {
+    expect(joined({ isCameraTaken: true })).toBe('none');
+    expect(joined({ isCameraTaken: true, author: 'system' })).toBe('none');
   });
 });

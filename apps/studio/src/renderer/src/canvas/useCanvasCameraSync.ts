@@ -5,7 +5,7 @@ import { flyToPolicy } from './flyTo.js';
 import type { PanelCover } from './panelCover.js';
 import type { CanvasFlowNode } from './model.js';
 import { setCanvasCenterSource, setCanvasZoomSource } from './gestures.js';
-import { useCanvasStore } from './store.js';
+import { isCameraTaken, useCanvasStore } from './store.js';
 import { studio } from '../bridge.js';
 import { personMovedCamera } from './agentCursor/personCamera.js';
 
@@ -97,32 +97,43 @@ export function useCanvasCameraSync(options: {
   useEffect(() => {
     if (fitRequest === null || nodes.length === 0) return;
     placeOnOpen(nodes, { duration: fitRequest.animate === true ? FLY_MS : 0 });
-    useCanvasStore.getState().noteFitted();
+    useCanvasStore.getState().noteFitted(fitRequest.seq);
   }, [fitRequest, nodes, placeOnOpen]);
 
   // Zero duration: a page switch restores where the user was, and an animated pan there reads as the app moving on its own (ONL-2488).
   useEffect(() => {
     if (viewportRequest === null) return;
     void setViewport(viewportRequest.camera, { duration: 0 });
-    useCanvasStore.getState().noteViewportSet();
+    useCanvasStore.getState().noteViewportSet(viewportRequest.seq);
   }, [viewportRequest, setViewport]);
 
   useEffect(() => {
     if (flyTo === null) return;
     const { endsFollowing, whenMissing } = flyToPolicy(flyTo.by);
+    const done = (): void => useCanvasStore.getState().noteFlownTo(flyTo.seq);
+    const giveUpIfAsked = (): void => {
+      if (whenMissing === 'give-up') done();
+    };
+    // Read again here: the request was raised an update ago, and a hand that reached the canvas since owns the camera (ONL-3616).
+    if (flyTo.by === 'onlook' && isCameraTaken(useCanvasStore.getState())) {
+      done();
+      return;
+    }
     const box = canvasFlyToBox(flyTo, nodes);
     // Not on the canvas yet: the request waits for it to arrive, or gives up.
     if (box === null) {
-      if (whenMissing === 'give-up') useCanvasStore.getState().noteFlownTo();
+      giveUpIfAsked();
       return;
     }
     if (endsFollowing === 'at-once') personMovedCamera('pan');
-    const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+    const paneRect = (): DOMRect | undefined =>
+      document.querySelector('.react-flow')?.getBoundingClientRect();
     const current = getViewport();
     if (flyTo.move === 'pan' || flyTo.move === 'pan-to-fit') {
       // A pan is measured against the pane it has to land inside, so without one it waits.
+      const pane = paneRect();
       if (pane == null) {
-        if (whenMissing === 'give-up') useCanvasStore.getState().noteFlownTo();
+        giveUpIfAsked();
         return;
       }
       const showing = flyTo.move === 'pan-to-fit' ? cameraShowingNode : cameraRevealingNode;
@@ -132,16 +143,15 @@ export function useCanvasCameraSync(options: {
         // A pan the person asked for lands at once; one that changes the zoom is flown, so they see where the view went.
         void setViewport(next, { duration: flyTo.move === 'pan' ? 0 : FLY_MS });
       }
-      useCanvasStore.getState().noteFlownTo();
+      done();
       return;
     }
+    const fitting = flyTo.move === 'center-to-fit' ? paneRect() : undefined;
     void setCenter(box.x + box.width / 2, box.y + box.height / 2, {
-      zoom: flyTo.move === 'center-to-fit' && pane != null
-        ? revealZoom(current.zoom, pane, box.width, box.height)
-        : current.zoom,
+      zoom: fitting == null ? current.zoom : revealZoom(current.zoom, fitting, box.width, box.height),
       duration: FLY_MS,
     });
-    useCanvasStore.getState().noteFlownTo();
+    done();
   }, [flyTo, nodes, setCenter, getViewport, setViewport, coverStart, coverEnd]);
 
   useEffect(

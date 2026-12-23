@@ -67,6 +67,7 @@ import type { FrameLoadFailure } from './frame/loadFailure.js';
 import type { FramePatch } from './frame/navigation.js';
 import { applyEntryToMirror } from './readModel.js';
 import { canvasFlyToBox } from './useCanvasCameraSync.js';
+import { noteCameraMotion, resetCameraMotion } from './cameraMotion.js';
 import {
   armedNodeId,
   isChromeHidden,
@@ -74,6 +75,7 @@ import {
   dimensionBadgeNodeId,
   drawnImageBox,
   drawnTextBox,
+  isCameraTaken,
   isFrameShielded,
   isLoneSelectedNode,
   primaryFrameId,
@@ -425,6 +427,22 @@ async function connect(
 function fakeUpdate(entry: CanvasOpEntry): void {
   if (!currentWire) throw new Error('fakeUpdate before connect');
   currentWire.emitUpdate({ docId: DOC_ID, entry });
+}
+
+/** Reads whichever camera request is standing, as the canvas does: each clear names the `seq` it consumed. */
+function consumeFit(): void {
+  const seq = useCanvasStore.getState().fitRequest?.seq;
+  if (seq !== undefined) useCanvasStore.getState().noteFitted(seq);
+}
+
+function consumeFlyTo(): void {
+  const seq = useCanvasStore.getState().flyTo?.seq;
+  if (seq !== undefined) useCanvasStore.getState().noteFlownTo(seq);
+}
+
+function consumeViewport(): void {
+  const seq = useCanvasStore.getState().viewportRequest?.seq;
+  if (seq !== undefined) useCanvasStore.getState().noteViewportSet(seq);
 }
 
 function singleOp(request: CanvasOpRequest | undefined): CanvasOp {
@@ -1630,7 +1648,7 @@ describe('selection is a set with one armed frame (ONL-2043)', () => {
     expect(selection()).toEqual(['a']);
     expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', move: 'pan', by: 'designs' });
 
-    useCanvasStore.getState().noteFlownTo();
+    consumeFlyTo();
     useCanvasStore.getState().selectFrame('b', true, { reveal: true });
     expect(selection()).toEqual(['a', 'b']);
     expect(useCanvasStore.getState().flyTo).toBeNull();
@@ -6720,7 +6738,7 @@ describe('the camera places itself only for what it is owed (ONL-2486)', () => {
 
   it('leaves the camera alone for a frame the person makes beside nodes already there', async () => {
     await connect(docOf([textNode('t')], 1));
-    useCanvasStore.getState().noteFitted();
+    consumeFit();
     const joined = browserNode('a') as CanvasNode & { provenance?: never };
     fakeUpdate(entryOf(2, { type: 'create', node: joined }));
 
@@ -6736,7 +6754,7 @@ describe('an object the agent adds beside what is already there comes into view 
 
   async function openOnOneFrame(): Promise<void> {
     await connect(docOf([browserNode('a')], 1));
-    useCanvasStore.getState().noteFitted();
+    consumeFit();
   }
 
   it('asks the view to show it whole, without ending a follow the person started', async () => {
@@ -6761,7 +6779,7 @@ describe('an object the agent adds beside what is already there comes into view 
       ...docOf([browserNode('a')], 1),
       pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 }, pg_b: { id: 'pg_b', name: 'Notes', order: 1 } },
     });
-    useCanvasStore.getState().noteFitted();
+    consumeFit();
 
     fakeUpdate(entryOf(2, { type: 'create', node: { ...phone(), pageId: 'pg_b' } }, 'agent'));
 
@@ -6779,6 +6797,20 @@ describe('an object the agent adds beside what is already there comes into view 
     useCanvasStore.setState({ gesture: {} });
     fakeUpdate(entryOf(3, { type: 'create', node: browserNode('tablet', { x: 3000, width: 834, height: 1112, order: 2 }) as CanvasNode & { provenance?: never } }, 'agent'));
     expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'tablet', move: 'pan-to-fit' });
+  });
+
+  it('never pans against a camera the person is moving themselves, or under a file they are dragging in', async () => {
+    for (const held of [{ isSpacePanning: true }, { fileDrag: { isOverCanvas: true } }] as const) {
+      await openOnOneFrame();
+      useCanvasStore.setState(held);
+
+      fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+
+      expect(useCanvasStore.getState().flyTo).toBeNull();
+      useCanvasStore.setState({ isSpacePanning: false, fileDrag: null });
+      disconnect?.();
+      disconnect = null;
+    }
   });
 
   it('leaves the canvas to a place that is already standing, which brings the whole page in anyway', async () => {
@@ -6802,7 +6834,7 @@ describe('an object the agent adds beside what is already there comes into view 
     expect(standing?.id).toBe('tablet');
     expect(standing?.seq).toBe((first?.seq ?? 0) + 1);
 
-    useCanvasStore.getState().noteFlownTo();
+    consumeFlyTo();
     expect(useCanvasStore.getState().flyTo).toBeNull();
   });
 
@@ -6826,11 +6858,110 @@ describe('an object the agent adds beside what is already there comes into view 
 
   it('never re-places the camera on a resync, which would move the user mid-session', async () => {
     await connect(docOf([browserNode('a')], 1));
-    useCanvasStore.getState().noteFitted();
+    consumeFit();
 
     useCanvasStore.getState().replaceDoc(docOf([browserNode('a'), browserNode('b')], 7));
 
     expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it('drops a reveal whose object the resync took away, so an undo cannot fire it later', async () => {
+    await openOnOneFrame();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+    expect(useCanvasStore.getState().flyTo?.id).toBe('phone');
+
+    useCanvasStore.getState().replaceDoc(docOf([browserNode('a')], 7));
+
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
+  it('keeps a reveal the resync still holds the object for', async () => {
+    await openOnOneFrame();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+    useCanvasStore.getState().replaceDoc(docOf([browserNode('a'), phone()], 7));
+
+    expect(useCanvasStore.getState().flyTo?.id).toBe('phone');
+  });
+
+  it('drops a reveal when the canvas closes', async () => {
+    await openOnOneFrame();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+    useCanvasStore.getState().clearFrames();
+
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
+  it('leaves the newer reveal standing when the one it replaced is read', async () => {
+    await openOnOneFrame();
+
+    fakeUpdate(entryOf(2, { type: 'create', node: phone() }, 'agent'));
+    const superseded = useCanvasStore.getState().flyTo?.seq ?? 0;
+    fakeUpdate(entryOf(3, { type: 'create', node: browserNode('tablet', { x: 3000, width: 834, height: 1112, order: 2 }) as CanvasNode & { provenance?: never } }, 'agent'));
+
+    useCanvasStore.getState().noteFlownTo(superseded);
+
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'tablet' });
+  });
+});
+
+describe('the camera already has an owner (ONL-3616)', () => {
+  type CameraOwner = Parameters<typeof isCameraTaken>[0];
+
+  const free: CameraOwner = {
+    gesture: {},
+    resizeInFlightId: null,
+    textEditId: null,
+    textDraft: null,
+    duplicateDrag: null,
+    isSpacePanning: false,
+    fileDrag: null,
+    frameDraw: null,
+    captureCameraHeld: false,
+  };
+
+  const point = { x: 0, y: 0 };
+
+  afterEach(() => {
+    resetCameraMotion();
+    resetAgentCursor();
+  });
+
+  it('is free while the person is doing nothing to it', () => {
+    expect(isCameraTaken(free)).toBe(false);
+  });
+
+  it('is taken by every gesture the person can have under way', () => {
+    const held: Partial<CameraOwner>[] = [
+      { resizeInFlightId: 'a' },
+      { textEditId: 'a' },
+      { textDraft: { id: 'a', x: 0, y: 0, size: 'medium', text: '' } },
+      { duplicateDrag: { ids: ['a'], members: new Set(['a']), settled: {}, isCancelled: false } },
+      { isSpacePanning: true },
+      { fileDrag: { isOverCanvas: true } },
+      { frameDraw: { anchor: point, cursor: point, screenAnchor: point, screenCursor: point } },
+      { captureCameraHeld: true },
+      { gesture: { a: { x: 40, y: 40 } } },
+    ];
+    for (const one of held) expect(isCameraTaken({ ...free, ...one })).toBe(true);
+  });
+
+  it('is free again once a hold is only waiting on its own echo', () => {
+    expect(isCameraTaken({ ...free, gesture: { a: { x: 40, y: 40, isSettling: true } } })).toBe(false);
+  });
+
+  it('is taken while a trackpad pan is still settling', () => {
+    noteCameraMotion();
+
+    expect(isCameraTaken(free)).toBe(true);
+  });
+
+  it('is taken while the person is following an outside agent', () => {
+    useAgentCursorStore.setState({ following: true });
+
+    expect(isCameraTaken(free)).toBe(true);
   });
 });
 
@@ -6978,7 +7109,7 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
     useCanvasStore.getState().noteCameraSettled({ x: -400, y: 120, zoom: 0.6 });
 
     useCanvasStore.getState().setCurrentPage('pg_b', 'click');
-    useCanvasStore.getState().noteFitted();
+    consumeFit();
     useCanvasStore.getState().setCurrentPage('pg_a', 'click');
 
     expect(useCanvasStore.getState().viewportRequest?.camera).toEqual({ x: -400, y: 120, zoom: 0.6 });
@@ -7048,7 +7179,7 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
     useCanvasStore.getState().seedCamera({ x: -300, y: 180, zoom: 0.5 }, 'pg_a');
     await connect(pagedDoc([]));
     useCanvasStore.getState().setCurrentPage('pg_b', 'click');
-    useCanvasStore.getState().noteViewportSet();
+    consumeViewport();
     useCanvasStore.getState().noteCameraSettled({ x: 0, y: 0, zoom: 1 });
     addFirstAgentFrameToSecondPage();
 
@@ -7062,7 +7193,7 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
         textNode('b1', { pageId: 'pg_b', order: 1 }),
       ]),
     );
-    useCanvasStore.getState().noteFitted();
+    consumeFit();
 
     useCanvasStore.getState().setCurrentPage('pg_b', 'click');
 
@@ -7756,7 +7887,7 @@ describe('each page opens at the camera the LAST session left it at (ONL-2488)',
     await connect(pagedDoc([textNode('b1', { pageId: 'pg_b', order: 0 })]), {
       pg_a: { x: 5, y: 5, zoom: 2 },
     });
-    useCanvasStore.getState().noteFitted();
+    consumeFit();
 
     useCanvasStore.getState().setCurrentPage('pg_b', 'click');
 

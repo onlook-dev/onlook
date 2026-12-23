@@ -126,6 +126,20 @@ describe('showing an object that has to come into view whole (ONL-3616)', () => 
     const camera = { x: 10, y: 20, zoom: 0.75 };
     expect(cameraShowingNode(camera, { x: 0, y: 0, width: 0, height: 0 }, pane, cover).zoom).toBe(0.75);
   });
+
+  it('never answers a sane camera with a zoom the canvas cannot be panned back from', () => {
+    const camera = { x: 10, y: 20, zoom: 0.75 };
+    const hostile = [
+      { x: 0, y: 0, width: Number.NaN, height: 844 },
+      { x: 0, y: 0, width: 390, height: Number.NaN },
+      { x: 0, y: 0, width: Number.POSITIVE_INFINITY, height: 844 },
+      { x: 0, y: 0, width: -390, height: -844 },
+    ];
+    for (const node of hostile) {
+      const zoom = cameraShowingNode(camera, node, pane, cover).zoom;
+      expect(Number.isFinite(zoom) && zoom > 0).toBe(true);
+    }
+  });
 });
 
 const inset = (side: 'left' | 'right', view: 'designs' | 'code'): number =>

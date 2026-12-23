@@ -98,9 +98,11 @@ export function cameraShowingNode(
   const bounds = paneBounds(pane, cover);
   const room = { width: bounds.maxX - bounds.minX, height: bounds.maxY - bounds.minY };
   // Clamped where the canvas clamps: a zoom the pane would refuse leaves the pan below measuring against one it never took.
-  const zoom = node.width > 0 && node.height > 0 && room.width > 0 && room.height > 0
+  const fitted = node.width > 0 && node.height > 0 && room.width > 0 && room.height > 0
     ? Math.max(ZOOM_BOUNDS.min, Math.min(camera.zoom, room.width / node.width, room.height / node.height))
     : camera.zoom;
+  // A zoom of zero, NaN or Infinity draws a canvas React Flow cannot pan back from.
+  const zoom = Number.isFinite(fitted) && fitted > 0 ? fitted : camera.zoom;
   // Anchored on the object's own corner, so the zoom alone leaves it where it stands.
   const anchored = zoom === camera.zoom ? camera : {
     zoom,

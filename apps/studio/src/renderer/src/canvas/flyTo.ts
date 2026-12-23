@@ -25,6 +25,9 @@ export interface FlyToPolicy {
 
 export function flyToPolicy(by: FlyToAsker): FlyToPolicy {
   if (by === 'designs') return { endsFollowing: 'if-moved', whenMissing: 'give-up' };
-  if (by === 'onlook') return { endsFollowing: 'never', whenMissing: 'wait' };
-  return { endsFollowing: 'at-once', whenMissing: 'wait' };
+  // The arrival composes the object in the same update that asks, so waiting would only outlive the moment (ONL-3616).
+  if (by === 'onlook') return { endsFollowing: 'never', whenMissing: 'give-up' };
+  if (by === 'person') return { endsFollowing: 'at-once', whenMissing: 'wait' };
+  const unreachable: never = by;
+  return unreachable;
 }

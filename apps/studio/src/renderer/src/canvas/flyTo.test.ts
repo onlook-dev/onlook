@@ -10,13 +10,14 @@ describe('what a camera request does about following and about an object not on 
     expect(flyToPolicy('designs')).toEqual({ endsFollowing: 'if-moved', whenMissing: 'give-up' });
   });
 
-  it('never ends following for a move Onlook made itself', () => {
-    expect(flyToPolicy('onlook')).toEqual({ endsFollowing: 'never', whenMissing: 'wait' });
+  it('never ends following for a move Onlook made itself, and drops it rather than outliving the arrival', () => {
+    expect(flyToPolicy('onlook')).toEqual({ endsFollowing: 'never', whenMissing: 'give-up' });
   });
 
-  it('answers every asker, so a new one cannot fall through unhandled', () => {
-    for (const by of ['person', 'designs', 'onlook'] satisfies FlyToAsker[]) {
-      expect(flyToPolicy(by).endsFollowing).toBeString();
-    }
+  it('answers every asker with a policy of its own', () => {
+    const answers = (['person', 'designs', 'onlook'] satisfies FlyToAsker[]).map((by) => flyToPolicy(by));
+
+    expect(answers.map((policy) => policy.endsFollowing)).toEqual(['at-once', 'if-moved', 'never']);
+    expect(answers.map((policy) => policy.whenMissing)).toEqual(['wait', 'give-up', 'give-up']);
   });
 });

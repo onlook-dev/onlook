@@ -86,7 +86,8 @@ import {
   type TextFields,
 } from './text/actions.js';
 import { canvasTransport, endCanvasSwitch, setCanvasDocSource } from './wire.js';
-import { stopFollowing } from './agentCursor/store.js';
+import { stopFollowing, useAgentCursorStore } from './agentCursor/store.js';
+import { useCameraMotion } from './cameraMotion.js';
 
 /** Where a page with no camera opens: keeping the outgoing page's pan strands the user on blank canvas at an arbitrary world position (ONL-2488). */
 const CANVAS_ORIGIN: CanvasCamera = { x: 0, y: 0, zoom: 1 };
@@ -330,7 +331,8 @@ export interface CanvasState
   setCurrentPage: (pageId: CanvasPageId, method: CanvasPageSwitchMethod) => void;
   /** The camera at rest, recorded against the current page and persisted; lossy, since main debounces. */
   noteCameraSettled: (camera: CanvasCamera) => void;
-  noteViewportSet: () => void;
+  /** Consumed, named by the `seq` that was read: a request raised since then is another one, and is left standing (ONL-3616). */
+  noteViewportSet: (seq: number) => void;
   holdCaptureCamera: (isHeld: boolean) => void;
   replaceDoc: (doc: CanvasDoc | null) => void;
   /** `doc` already has `entry` applied. */
@@ -351,18 +353,32 @@ export interface CanvasState
   flyToFrame: (id: string, move?: FlyToMove) => boolean;
   /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
   goToNode: (id: CanvasNodeId) => boolean;
-  noteFitted: () => void;
-  noteFlownTo: () => void;
+  noteFitted: (seq: number) => void;
+  noteFlownTo: (seq: number) => void;
   beginInspiration: (frameId: CanvasNodeId) => void;
   endInspiration: (frameId: CanvasNodeId) => void;
 }
 
-/** The person's hand is on the canvas: Onlook moves nothing under a drag, a resize or a label being written (ONL-3616). */
-function isPersonBusy(
-  state: Pick<CanvasState, 'gesture' | 'resizeInFlightId' | 'textEditId' | 'textDraft' | 'duplicateDrag'>,
+/** The camera already has an owner, so Onlook moves nothing: a hand on the canvas, a capture holding it, or an outside agent being followed (ONL-3616). */
+export function isCameraTaken(
+  state: Pick<
+    CanvasState,
+    | 'gesture'
+    | 'resizeInFlightId'
+    | 'textEditId'
+    | 'textDraft'
+    | 'duplicateDrag'
+    | 'isSpacePanning'
+    | 'fileDrag'
+    | 'frameDraw'
+    | 'captureCameraHeld'
+  >,
 ): boolean {
-  if (state.resizeInFlightId !== null || state.textEditId !== null) return true;
-  if (state.textDraft !== null || state.duplicateDrag !== null) return true;
+  if (state.resizeInFlightId !== null || state.textEditId !== null || state.isSpacePanning) return true;
+  if (state.textDraft !== null || state.duplicateDrag !== null || state.fileDrag !== null) return true;
+  if (state.frameDraw !== null || state.captureCameraHeld) return true;
+  // A trackpad pan settles 150ms after the fingers lift, and the camera is still moving until it does.
+  if (useCameraMotion.getState().moving || useAgentCursorStore.getState().following) return true;
   // A settling hold is waiting on its own echo, not a hand still moving.
   return Object.values(state.gesture).some((held) => held !== undefined && held.isSettling !== true);
 }
@@ -709,8 +725,8 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     });
   },
 
-  noteViewportSet: () => {
-    set({ viewportRequest: null });
+  noteViewportSet: (seq) => {
+    set((state) => (state.viewportRequest?.seq === seq ? { viewportRequest: null } : state));
   },
 
   holdCaptureCamera: (isHeld) => {
@@ -729,8 +745,11 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
         composable(state, { doc, gesture: {}, ...(pin === null ? {} : { currentPageId: pin }) }),
         state,
       );
+      // An object the resync took away leaves a request nothing will consume, which an undo restoring its id would fire long after the moment (ONL-3616).
+      const flown =
+        state.flyTo === null || (doc !== null && doc.nodes[state.flyTo.id] !== undefined) ? {} : { flyTo: null };
       // A closed canvas is not a document opening, so it leaves the fit unspent for the one that follows.
-      if (state.pageArrival.phase === 'entered' || doc === null) return next;
+      if (state.pageArrival.phase === 'entered' || doc === null) return { ...next, ...flown };
       // The composed page, not the project: a fit raised against an off-page node is never consumed, and sits waiting to land on the next array (ONL-2488).
       const earns = documentEarnsFit({
         hasRestoredViewport: state.restoredViewport !== null,
@@ -738,6 +757,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       });
       return {
         ...next,
+        ...flown,
         pageArrival: {
           phase: 'entered',
           restoredPageId: state.restoredViewport === null ? null : composedPageId(doc, pin ?? state.currentPageId),
@@ -791,7 +811,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
               kind: arrived.kind,
               author: entry.author,
               isFirstMomentOn: flagEnabled('blank-first-moment'),
-              isPersonBusy: isPersonBusy(state),
+              isCameraTaken: isCameraTaken(state),
             });
       if (fit === 'none' || arrived === null) return next;
       if (fit === 'reveal') {
@@ -878,6 +898,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       captureCameraHeld: false,
       pageArrival: { phase: 'opening' },
       fitRequest: null,
+      flyTo: null,
       inspiration: null,
     }));
   },
@@ -938,12 +959,12 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     return true;
   },
 
-  noteFlownTo: () => {
-    set({ flyTo: null });
+  noteFlownTo: (seq) => {
+    set((state) => (state.flyTo?.seq === seq ? { flyTo: null } : state));
   },
 
-  noteFitted: () => {
-    set({ fitRequest: null });
+  noteFitted: (seq) => {
+    set((state) => (state.fitRequest?.seq === seq ? { fitRequest: null } : state));
   },
 
   beginInspiration: (frameId) => {

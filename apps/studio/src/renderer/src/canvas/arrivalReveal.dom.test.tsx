@@ -3,8 +3,9 @@ import type { CanvasCamera, StudioBridge } from '@studio/events';
 import { takeComplaints } from '../testing/dom.js';
 import { mountHook } from '../testing/mountHook.js';
 import { REGION } from '../layout.js';
-import type { CameraControls } from './camera.js';
+import { cameraShowingNode, type CameraControls } from './camera.js';
 import type { CanvasFlowNode } from './model.js';
+import { useCanvasStore } from './store.js';
 import { useCanvasCameraSync } from './useCanvasCameraSync.js';
 
 const PANE = { width: 1280, height: 900 };
@@ -36,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   window.studio = bridge;
+  useCanvasStore.setState({ flyTo: null, isSpacePanning: false });
   pane?.remove();
   pane = undefined;
   expect(takeComplaints()).toEqual([]);
@@ -61,24 +63,59 @@ function sync(flyTo: Parameters<typeof useCanvasCameraSync>[0]['flyTo'], camera:
   };
 }
 
-test('the canvas shows an arriving phone frame whole, clear of both panels (ONL-3616)', async () => {
+test('the canvas installs the reveal that shows an arriving phone frame (ONL-3616)', async () => {
   const hook = await mountHook(useCanvasCameraSync, sync(null, SITTING));
   try {
     await hook.rerender(sync({ id: 'phone', seq: 1, move: 'pan-to-fit', by: 'onlook' }, SITTING));
 
-    expect(installed).toHaveLength(1);
-    const camera = installed[0]!;
-    const seen = {
-      left: camera.x + PHONE.position.x * camera.zoom,
-      top: camera.y + PHONE.position.y * camera.zoom,
-      width: PHONE.width * camera.zoom,
-      height: PHONE.height * camera.zoom,
-    };
-    expect(seen.left).toBeGreaterThanOrEqual(COVER.start + MARGIN - 1e-9);
-    expect(seen.left + seen.width).toBeLessThanOrEqual(PANE.width - COVER.end - MARGIN + 1e-9);
-    expect(seen.top).toBeGreaterThanOrEqual(REGION.topBar + REGION.modeBand + MARGIN - 1e-9);
-    expect(seen.top + seen.height).toBeLessThanOrEqual(PANE.height - REGION.canvasToolbar - MARGIN + 1e-9);
+    // Against the reveal itself, whose own tests hold it to the room past both panels: this is the wiring.
+    expect(installed).toEqual([
+      cameraShowingNode(SITTING, { ...PHONE.position, width: PHONE.width, height: PHONE.height }, PANE, COVER),
+    ]);
+    expect(installed[0]).not.toEqual(SITTING);
     expect(centered).toEqual([]);
+  } finally {
+    await hook.unmount();
+  }
+});
+
+test('a reveal is dropped when the person takes the camera between the request and the move (ONL-3616)', async () => {
+  const request = { id: 'phone', seq: 1, move: 'pan-to-fit', by: 'onlook' } as const;
+  const hook = await mountHook(useCanvasCameraSync, sync(null, SITTING));
+  try {
+    useCanvasStore.setState({ flyTo: request, isSpacePanning: true });
+    await hook.rerender(sync(request, SITTING));
+
+    expect(installed).toEqual([]);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  } finally {
+    await hook.unmount();
+  }
+});
+
+test('a reveal for an object the canvas is not showing gives up rather than waiting for one (ONL-3616)', async () => {
+  const request = { id: 'gone', seq: 1, move: 'pan-to-fit', by: 'onlook' } as const;
+  const hook = await mountHook(useCanvasCameraSync, sync(null, SITTING));
+  try {
+    useCanvasStore.setState({ flyTo: request });
+    await hook.rerender(sync(request, SITTING));
+
+    expect(installed).toEqual([]);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  } finally {
+    await hook.unmount();
+  }
+});
+
+test('a centre-to-fit lowers the zoom until the whole object fits the pane', async () => {
+  const close: CanvasCamera = { ...SITTING, zoom: 1.2 };
+  const hook = await mountHook(useCanvasCameraSync, sync(null, close));
+  try {
+    await hook.rerender(sync({ id: 'phone', seq: 1, move: 'center-to-fit', by: 'person' }, close));
+
+    // Against the pane's own shorter side, which the phone's height is measured into.
+    expect(centered).toEqual([{ x: 1755, y: 422, zoom: (PANE.height * 0.8) / PHONE.height }]);
+    expect(installed).toEqual([]);
   } finally {
     await hook.unmount();
   }
