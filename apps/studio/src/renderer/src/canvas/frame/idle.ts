@@ -1,3 +1,28 @@
+export interface FramePauseFacts {
+  readonly live: boolean;
+  readonly working: boolean;
+  readonly resizing: boolean;
+  readonly inlineChat: boolean;
+  readonly hidden: boolean;
+  readonly held: boolean;
+  readonly element: boolean;
+  readonly onCamera: boolean;
+}
+
+export type FramePause = 'pausable' | 'not-live' | 'working' | 'resizing' | 'inline-chat' | 'held' | 'element' | 'on-camera';
+
+/** A hidden page answers for the camera and the user's hold, and never for work in flight (ONL-3788). */
+export function framePause(facts: FramePauseFacts): FramePause {
+  if (!facts.live) return 'not-live';
+  if (facts.working) return 'working';
+  if (facts.resizing) return 'resizing';
+  if (facts.inlineChat) return 'inline-chat';
+  if (facts.hidden) return 'pausable';
+  if (facts.held) return 'held';
+  if (facts.element) return 'element';
+  return facts.onCamera ? 'on-camera' : 'pausable';
+}
+
 export function isFrameVisible(
   frame: { x: number; y: number; width: number; height: number },
   viewport: { width: number; height: number; transform: readonly number[] },
