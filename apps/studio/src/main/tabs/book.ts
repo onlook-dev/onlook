@@ -81,11 +81,10 @@ export class TabBook {
     return `tab-${String(this.seq)}`;
   }
 
-  /** At the end of the order, or at `index` for a Tab coming back to where it was closed. */
-  enter(tab: Tab, index?: number): void {
+  /** At the end of the order; a Tab coming back to where it was closed is placed after it enters. */
+  enter(tab: Tab): void {
     this.tabs.set(tab.id, tab);
-    if (index === undefined) this.order.push(tab.id);
-    else this.order.splice(index, 0, tab.id);
+    this.order.push(tab.id);
   }
 
   /** The record goes first; `unlist` takes its place in the order once the close has released what the Tab held. */

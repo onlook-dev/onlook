@@ -37,10 +37,10 @@ describe('the tab book', () => {
     live.close();
   });
 
-  it('keeps Tabs in the order they entered, and one coming back takes the place it left', () => {
+  it('keeps Tabs in the order they entered', () => {
     const book = bookOf({ id: 'a', isWorking: false }, { id: 'b', isWorking: false });
-    book.enter({ id: 'c', isWorking: false }, 1);
-    expect(book.tabIds).toEqual(['a', 'c', 'b']);
+    book.enter({ id: 'c', isWorking: false });
+    expect(book.tabIds).toEqual(['a', 'b', 'c']);
     expect(book.openTabCount).toBe(3);
   });
 
