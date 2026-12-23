@@ -1087,6 +1087,40 @@ describe('a publication run crosses IPC as one message (ONL-3790)', () => {
       expect(batches[0]?.map(event => event.seq)).toEqual([1, 2]);
     } finally { views.unregister(9_613); await host.dispose(); }
   });
+
+  test('keeps two Projects streaming at once in their own messages', async () => {
+    const [first, second] = registerWorkspaces('two-streams', ['a', 'b']) as [string, string];
+    const backends = new Map<string, ReturnType<typeof fakeSession>>();
+    const sent: Array<{ viewId: number; channel: string; payload: unknown }> = [];
+    const host = new AgentHost(false, new SessionMap(), (path, _harness, _tools, emit) => {
+      const made = fakeSession(path, 'claude', { emit });
+      backends.set(path, made);
+      return made.session;
+    });
+    views.register(9_616, first, { send: (channel, payload) => sent.push({ viewId: 9_616, channel, payload }) });
+    views.register(9_617, second, { send: (channel, payload) => sent.push({ viewId: 9_617, channel, payload }) });
+    try {
+      await host.command({ type: 'session.start', cwd: first }, first);
+      await host.command({ type: 'session.start', cwd: second }, second);
+      const left = backends.get(first);
+      const right = backends.get(second);
+      if (left === undefined || right === undefined) throw new Error('both sessions did not start');
+      sent.length = 0;
+      left.push(chunk(first, 1, 'a1', 'left '));
+      right.push(chunk(second, 1, 'b1', 'right '));
+      left.push(chunk(first, 2, 'a1', 'again '));
+      await drain();
+      const batches = sent.filter(message => message.channel === 'agent:events');
+      expect(batches).toHaveLength(2);
+      // One Project's seq space per message: a chat handed another Project's rows reads them as a foreign session.
+      for (const message of batches) expect([...new Set((message.payload as StudioEvent[]).map(event => event.cwd))]).toHaveLength(1);
+      const deltas = (viewId: number): string[] =>
+        ((batches.find(message => message.viewId === viewId)?.payload ?? []) as StudioEvent[])
+          .map(event => ('delta' in event ? event.delta : ''));
+      expect(deltas(9_616)).toEqual(['left ', 'again ']);
+      expect(deltas(9_617)).toEqual(['right ']);
+    } finally { views.unregister(9_616); views.unregister(9_617); await host.dispose(); }
+  });
 });
 
 describe('a session writes its own tail, and every close has a limit (ONL-2254)', () => {
