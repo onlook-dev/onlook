@@ -91,6 +91,7 @@ import { briefing, type StarterBriefing } from '../../instructions/context.js';
 import { sessionBriefingContext } from './briefing-context.js';
 import { DELETE_PROJECT_FILE_TOOL, SHARE_CANVAS_ITEM_TOOL, STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
 import { validateDeleteProjectFiles } from './delete-project-file.js';
+import type { DeadlineClock } from '../env/deadline.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, settleWithin } from './close-limits.js';
 import {
   STUDIO_MCP_SERVER,
@@ -161,6 +162,8 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
   onGithubProject?: import('./studio-tools.js').StudioToolSinks['onGithubProject'];
   placement?: 'in-place';
+  /** The clock this session's close limit runs on; a test drives it so quit's window is measured, not timed (ONL-3513). */
+  clock?: DeadlineClock;
 }
 
 /** Before the login-shell capture settles, `process.env` stands in, pinned here all the same (ONL-3438). */
@@ -1214,7 +1217,7 @@ export class AgentSession {
     this.wake?.();
     this.wake = undefined;
     // Bounded: a hung interrupt must not hold `session.ended` past quit's limit (ONL-2254).
-    await settleWithin((async () => this.q?.interrupt())(), CLOSE_INTERRUPT_LIMIT_MS);
+    await settleWithin((async () => this.q?.interrupt())(), CLOSE_INTERRUPT_LIMIT_MS, this.opts.clock);
     const reason = sessionEndReason({
       failed: this.failed,
       streaming: wasStreaming,
