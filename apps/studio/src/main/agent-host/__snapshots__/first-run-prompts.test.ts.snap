@@ -804,14 +804,14 @@ Point one frame on the Onlook canvas at a URL, so the user sees this page in it.
 
 ## rename_project
 
-Name this project in Onlook's project list and tab, and move its git branch to match. Call it once, when a project has no name yet and you are told to name it; a project the user has named, or that was named already, keeps its name and the call is skipped. The name is at most three words.
+Name this project in Onlook's project list and tab, and move its git branch to match where the name can make one; a name with no Latin letters or digits keeps the branch it has. Call it once, when a project has no name yet and you are told to name it; a project the user has named, or that was named already, keeps its name and the call is skipped. The name is at most three words.
 
 {
   "type": "object",
   "properties": {
     "name": {
       "type": "string",
-      "description": "The name, at most three words, derived from what the user asked for — e.g. \\"Pricing Page\\" or \\"Portfolio Redesign\\". Longer names are cut to three words."
+      "description": "The name, at most three words, derived from what the user asked for and in the language they used — e.g. \\"Pricing Page\\" or \\"カフェ\\". Longer names are cut to three words."
     }
   },
   "required": [

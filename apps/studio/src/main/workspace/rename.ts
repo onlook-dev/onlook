@@ -28,7 +28,7 @@ export function renameTargetFor(branchName: string | undefined, name: string): s
   return slug === '' ? undefined : `${handle}/${slug}`;
 }
 
-/** Undefined keeps the Project's branch: it has no history, the branch is the person's own, or the name has no slug to move it to (ONL-3498). */
+/** Undefined keeps the Project's branch; a name with no slug is one of the reasons (ONL-3498). */
 function branchTargetFor(worktreePath: string, record: ProjectRecord, name: string): string | undefined {
   if (projectHasNoHistory(worktreePath) || isInPlaceWorkspace(record)) return undefined;
   return renameTargetFor(record.branchName, name);
