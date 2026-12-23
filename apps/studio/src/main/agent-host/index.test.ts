@@ -1286,11 +1286,11 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
       // One window for all three projects: quit arms every limit before it waits on any close.
       expect(clock.pending - armedBeforeQuit).toBe(3);
       await interrupted.wait();
-      // Both closes are inside their own interrupt limit, and one window less a tick covers both: closes
-      // taken one after another would leave the second still waiting when the window ran out.
+      // A tick inside one window: both hung interrupts are abandoned at their own limit, which is shorter,
+      // and closes taken one after another would leave the second still waiting when the window ran out.
       clock.advanceBy(DISPOSE_SESSION_LIMIT_MS - 1);
       await quit;
-      // No limit elapsed: the clock never reached one, so every close cleared its own.
+      // No quit window could fire inside that step, so nothing left armed means every close cleared its own.
       expect(clock.pending).toBe(0);
 
       expect([...ended].sort()).toEqual([live, closingCwd].sort());
