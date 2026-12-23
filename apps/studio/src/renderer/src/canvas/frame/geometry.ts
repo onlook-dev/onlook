@@ -83,17 +83,32 @@ export const FRAME_CHROME_ABOVE = CHROME_BAR_HEIGHT + CHROME_GAP;
 export function restingLabel(data: FrameNodeData, preferFrameName = false): string {
   const name = data.name.trim();
   const customName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl) ? '' : name;
-  const atHome = labelAddress(data.homeUrl) === labelAddress(data.currentUrl);
+  const atHome = pageAddress(data.homeUrl) === pageAddress(data.currentUrl);
   if (preferFrameName && atHome && customName !== '') return customName;
   const title = data.health === 'live' && data.serverCover === undefined ? data.title.trim() : '';
   if (title === '' || (!atHome && title === customName)) return atHome ? customName : '';
   return customName === '' || title === customName ? title : `${title} · ${customName}`;
 }
 
-export function labelAddress(url: string): string {
+function hashRoute(url: string): string {
   const fragment = url.indexOf('#');
-  const hashRoute = fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
-  return `${displayUrl(url)}${hashRoute}`;
+  return fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
+}
+
+export function labelAddress(url: string): string {
+  return `${displayUrl(url)}${hashRoute(url)}`;
+}
+
+/** Which page an address names, to compare with another: a query is no page of its own, wherever it sits, so an app that holds its theme in `?theme=` renames no design (ONL-3660). */
+function pageAddress(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const route = hashRoute(url);
+    const query = route.indexOf('?');
+    return `${parsed.host}${parsed.pathname}${query === -1 ? route : route.slice(0, query)}`;
+  } catch {
+    return url;
+  }
 }
 
 export function chromeBarHeight(wrapsName: boolean): number {
