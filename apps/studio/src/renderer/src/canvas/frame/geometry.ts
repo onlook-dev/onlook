@@ -83,7 +83,7 @@ export const FRAME_CHROME_ABOVE = CHROME_BAR_HEIGHT + CHROME_GAP;
 export function restingLabel(data: FrameNodeData, preferFrameName = false): string {
   const name = data.name.trim();
   const customName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl) ? '' : name;
-  const atHome = labelAddress(data.homeUrl) === labelAddress(data.currentUrl);
+  const atHome = pageAddress(data.homeUrl) === pageAddress(data.currentUrl);
   if (preferFrameName && atHome && customName !== '') return customName;
   const title = data.health === 'live' && data.serverCover === undefined ? data.title.trim() : '';
   if (title === '' || (!atHome && title === customName)) return atHome ? customName : '';
@@ -94,6 +94,18 @@ export function labelAddress(url: string): string {
   const fragment = url.indexOf('#');
   const hashRoute = fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
   return `${displayUrl(url)}${hashRoute}`;
+}
+
+/** Which page an address names: the query is no page of its own, so an app that holds its theme in `?theme=` renames no design (ONL-3660). */
+function pageAddress(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return labelAddress(url);
+  }
+  parsed.search = '';
+  return labelAddress(parsed.href);
 }
 
 export function chromeBarHeight(wrapsName: boolean): number {

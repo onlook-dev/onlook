@@ -115,6 +115,16 @@ it.each(['compact', 'prefersFrameName', 'below'] as const)('prioritizes the save
   expect(pill.querySelector('span[title="Welcome · Home"]')?.textContent).toBe('Home');
 });
 
+it.each(['compact', 'prefersFrameName', 'below'] as const)('keeps the saved name when only the query changes, with %s (ONL-3660)', async (placement) => {
+  const pill = await mount({ [placement]: true, data: { ...DATA, currentUrl: `${URL}?theme=dark`, title: 'Welcome' } });
+  expect(pill.textContent?.trim()).toBe('Home');
+});
+
+it('shows the page it moved to when a route change carries a query too (ONL-3660)', async () => {
+  const pill = await mount({ prefersFrameName: true, data: { ...DATA, currentUrl: `${URL}?theme=dark#/pricing`, title: 'Pricing' } });
+  expect(pill.textContent?.trim()).toBe('Pricing · Home');
+});
+
 it('shows the current address when the destination has no useful title', async () => {
   const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing` } });
   expect(pill.textContent?.trim()).toBe('localhost:3000/pricing');
