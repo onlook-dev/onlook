@@ -306,6 +306,8 @@ const CATEGORIES: Category[] = [
         id: `tabs-gallery-at-limit-${state}`,
         title: `the + at the tab limit · ${state}`,
         note: 'dimmed, and a press raises the refusal',
+        // The `+` sits at the far end of the master width, which the title column would crop off (ONL-2499).
+        wide: true,
         render: () => <AtLimitStrip state={state} />,
       })),
       ...(['default', 'hover', 'focus'] as const).map((state) => ({
