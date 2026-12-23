@@ -36,7 +36,6 @@ apps/studio/src/renderer/src/dev/showroom/color.tsx | useFamilies | Todo | (Buil
 apps/studio/src/renderer/src/fan/FannedPreview.tsx | FannedPreview | Refs | Cannot access refs during render | 2
 apps/studio/src/renderer/src/projects/DiscoveredWorktrees.tsx | DiscoveredWorktrees | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
 apps/studio/src/renderer/src/reorder/DropLine.tsx | DropLine | Todo | (BuildHIR::lowerExpression) Expected Identifier, got ConditionalExpression key in ObjectExpression | 1
-apps/studio/src/renderer/src/sidebar/DesignsList.tsx | DesignRow | Todo | (BuildHIR::lowerExpression) Expected Identifier, got TSAsExpression key in ObjectExpression | 4
 apps/studio/src/renderer/src/sidebar/PagesList.tsx | PageRow | Todo | (BuildHIR::lowerExpression) Expected Identifier, got TSAsExpression key in ObjectExpression | 2
 apps/studio/src/renderer/src/sidebar/TipGrowth.tsx | TipGrowth | Refs | Cannot access refs during render | 1
 apps/studio/src/renderer/src/task-manager/TaskManager.tsx | Totals | UseMemo | Expected the first argument to be an inline function expression | 1

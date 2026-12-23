@@ -22,17 +22,9 @@ mock.module('@astryxdesign/core/utils', () => ({
   },
 }));
 
-/* zustand reads its hooks off React's default export, which a namespace spy does not reach, so the row's store reads answer from state directly. */
-const store = await import('../canvas/store.js');
-const canvas = store.useCanvasStore.getState();
-mock.module('../canvas/store.js', () => ({
-  ...store,
-  useCanvasStore: Object.assign(<T,>(selector: (state: typeof canvas) => T): T => selector(canvas), store.useCanvasStore),
-}));
+const { DesignRowView } = await import('./DesignsList.js');
 
-const { DesignRow } = await import('./DesignsList.js');
-
-type RowProps = Parameters<typeof DesignRow>[0];
+type RowProps = Parameters<typeof DesignRowView>[0];
 
 const FACTS: DesignRowFacts = { kind: 'browser', name: 'Checkout' };
 const PROPS: RowProps = {
@@ -44,6 +36,15 @@ const PROPS: RowProps = {
   phase: 0,
   depth: 0,
   reservesCaret: false,
+  isHighlighted: false,
+  isFocused: false,
+  isRenaming: false,
+  isArriving: false,
+  onSelect: () => undefined,
+  onBeginRename: () => undefined,
+  onHoverChange: () => undefined,
+  onCommitRename: () => undefined,
+  onCancelRename: () => undefined,
 };
 
 /** The declared stack, which reads the same before and after the swap — the whole reason a cached width can be wrong. */
@@ -129,7 +130,7 @@ function mountRow(over: Partial<RowProps> = {}, labelWidth = 100) {
       ]),
     ];
     try {
-      DesignRow(props);
+      DesignRowView(props);
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
@@ -221,14 +222,12 @@ it('follows the row onto its new element when a rename swaps the host tag', () =
   expect(registrations[0]!.element).toBe(before);
 
   /* `as={isRenaming ? 'div' : 'button'}` is an element-type swap: React mounts a new node and the old one detaches (ONL-2650). */
-  canvas.renamingFrameId = 'frame-a';
   const after = row.swapElement();
-  row.rerender({});
+  row.rerender({ isRenaming: true });
 
   expect(releases).toContain(before);
   expect(registrations[1]!.element).toBe(after);
 
-  canvas.renamingFrameId = null;
   row.unmount();
   expect(releases).toContain(after);
 });

@@ -30,6 +30,7 @@ import { useWorkspaceStore } from '../../workspace/store.js';
 import type { Category, Gallery } from './Showroom.js';
 import { AGENT_STATUS } from './agentStatus.js';
 import { SIDEBAR_RECOVERY } from './sidebarRecovery.js';
+import { DESIGN_ROWS, PAGE_ROWS, PROJECT_TITLE, RAIL_MENUS } from './sidebarViews.js';
 
 const PANEL = {
   width: 259,
@@ -749,5 +750,5 @@ export const SIDEBAR_GALLERY: Gallery = {
   title: 'Sidebar',
   subtitle:
     'The panel’s two sections — the pages of a project, and the designs on the page you are reading.',
-  categories: [PAGES, DESIGNS, FOOT, AGENT_STATUS, SIDEBAR_RECOVERY],
+  categories: [PAGES, DESIGNS, FOOT, AGENT_STATUS, SIDEBAR_RECOVERY, PROJECT_TITLE, PAGE_ROWS, DESIGN_ROWS, RAIL_MENUS],
 };

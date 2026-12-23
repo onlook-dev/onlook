@@ -169,7 +169,6 @@ export function PagesList(): React.JSX.Element | null {
   const deletePage = useCanvasStore((state) => state.deletePage);
   const raiseCanvasRefusal = useCanvasStore((state) => state.raiseCanvasRefusal);
   const [ask, setAsk] = useState<PageDeleteRequest | null>(null);
-  const [isScrolled, setIsScrolled] = useState(false);
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   // The hook owns the tab stop; the keys are this list's own, since the registry's listener is global (ONL-2488).
@@ -232,14 +231,129 @@ export function PagesList(): React.JSX.Element | null {
   };
 
   return (
+    <PagesListView
+      scrollerRef={(node) => {
+        scrollerRef.current = node;
+        listRef.current = node;
+      }}
+      onAdd={() => {
+        createPage(nextPageName(doc));
+      }}
+      onClickCapture={(event) => {
+        if (drag.wasDrag()) event.stopPropagation();
+      }}
+      onFocus={handleFocus}
+      onKeyDown={(event) => {
+        // The caret owns the arrows and Delete for as long as a name is open.
+        if (renamingPageId !== null) return;
+        const row = (event.target as HTMLElement).closest('[data-page-row]');
+        const intent = pageKeyIntent(rows, row?.getAttribute('data-page-row') ?? null, event);
+        if (intent === null) return;
+        event.preventDefault();
+        if (intent.kind === 'switch') {
+          setCurrentPage(intent.pageId, 'keyboard');
+          focusRow(intent.pageId);
+          return;
+        }
+        if (intent.kind === 'reorder') {
+          reorderPage(intent.pageId, intent.order);
+          return;
+        }
+        if (intent.kind === 'rename') {
+          beginPageRename(intent.pageId);
+          return;
+        }
+        requestDelete(intent.pageId);
+      }}
+      dialog={
+        <DeletePageDialog
+          isOpen={ask !== null}
+          name={ask?.name ?? ''}
+          nodeCount={ask?.nodeCount ?? 0}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setAsk(null);
+          }}
+          onConfirm={() => {
+            if (ask !== null) deletePage(ask.pageId, true);
+            setAsk(null);
+          }}
+        />
+      }
+    >
+      {rows.map((facts, index) => {
+        // Always drawn while dragging, at the gap nearest the pointer — even the dragged row's own, where the drop is no move.
+        const dropMark =
+          drag.drag === null ? null : dropMarkFor(drag.drag.index, index, rows.length);
+        return (
+          <PageRowMenu
+            key={facts.id}
+            canDelete={rows.length > 1}
+            onRename={() => {
+              beginPageRename(facts.id);
+            }}
+            onDelete={() => {
+              requestDelete(facts.id);
+            }}
+          >
+            <div
+              data-page-row={facts.id}
+              data-row-selected={facts.isCurrent ? 'true' : undefined}
+              style={{
+                position: 'relative',
+                userSelect: 'none',
+                opacity: drag.drag?.id === facts.id ? 0.5 : 1,
+              }}
+              onPointerDown={(event) => {
+                drag.begin(facts.id, event);
+              }}
+            >
+              <PageRow
+                facts={heldName(facts.id) === undefined ? facts : { ...facts, name: heldName(facts.id)! }}
+                phase={index}
+                isRenaming={renamingPageId === facts.id}
+                onSelect={() => {
+                  setCurrentPage(facts.id, 'click');
+                }}
+                onBeginRename={() => {
+                  beginPageRename(facts.id);
+                }}
+                onCommitRename={(name) => {
+                  commitRename(facts.id, name);
+                }}
+                onCancelRename={endPageRename}
+                onWarm={() => {
+                  pageWarmer.post({ doc, pageId: facts.id });
+                }}
+              />
+              {dropMark === null ? null : (
+                <DropLine edge={dropMark.edge} isAtListEnd={dropMark.isAtListEnd} />
+              )}
+            </div>
+          </PageRowMenu>
+        );
+      })}
+    </PagesListView>
+  );
+}
+
+export function PagesListView({ scrollerRef, onAdd, onClickCapture, onFocus, onKeyDown, dialog, children }: {
+  scrollerRef?: React.Ref<HTMLDivElement>;
+  onAdd: () => void;
+  onClickCapture?: (event: React.MouseEvent) => void;
+  onFocus?: (event: React.FocusEvent) => void;
+  onKeyDown?: (event: React.KeyboardEvent) => void;
+  dialog?: React.ReactNode;
+  /** The rows, one per page. */
+  children?: React.ReactNode;
+}): React.JSX.Element {
+  const [isScrolled, setIsScrolled] = useState(false);
+  return (
     <VStack
       gap={0}
       width="100%"
       data-testid="sidebar-pages"
       // On the section, not the rows: a drag released over another row clicks their common ancestor, which no row sees.
-      onClickCapture={(event: React.MouseEvent) => {
-        if (drag.wasDrag()) event.stopPropagation();
-      }}
+      onClickCapture={onClickCapture}
       // The height is the split's, not this section's: `Sidebar` sizes the box (ONL-2488).
       style={{ flex: '1 1 auto', minHeight: 0 }}
     >
@@ -274,9 +388,7 @@ export function PagesList(): React.JSX.Element | null {
           // Zero layout height, so this header matches the Designs header's text-only height.
           style={{ marginBlock: -14 }}
           data-testid="sidebar-pages-add"
-          onClick={() => {
-            createPage(nextPageName(doc));
-          }}
+          onClick={onAdd}
         />
       </HStack>
       <VStack
@@ -284,36 +396,12 @@ export function PagesList(): React.JSX.Element | null {
         width="100%"
         // The quiet scrollbar treatment lives in styles.css.
         className="designs-scroller"
-        ref={(node: HTMLDivElement | null) => {
-          scrollerRef.current = node;
-          listRef.current = node;
-        }}
-        onFocus={handleFocus}
+        ref={scrollerRef}
+        onFocus={onFocus}
         onScroll={(e: React.UIEvent<HTMLElement>) => {
           setIsScrolled(e.currentTarget.scrollTop > 0);
         }}
-        onKeyDown={(event: React.KeyboardEvent) => {
-          // The caret owns the arrows and Delete for as long as a name is open.
-          if (renamingPageId !== null) return;
-          const row = (event.target as HTMLElement).closest('[data-page-row]');
-          const intent = pageKeyIntent(rows, row?.getAttribute('data-page-row') ?? null, event);
-          if (intent === null) return;
-          event.preventDefault();
-          if (intent.kind === 'switch') {
-            setCurrentPage(intent.pageId, 'keyboard');
-            focusRow(intent.pageId);
-            return;
-          }
-          if (intent.kind === 'reorder') {
-            reorderPage(intent.pageId, intent.order);
-            return;
-          }
-          if (intent.kind === 'rename') {
-            beginPageRename(intent.pageId);
-            return;
-          }
-          requestDelete(intent.pageId);
-        }}
+        onKeyDown={onKeyDown}
         style={{
           flex: '1 1 auto',
           minHeight: 0,
@@ -322,71 +410,9 @@ export function PagesList(): React.JSX.Element | null {
           overflowY: 'auto',
         }}
       >
-        {rows.map((facts, index) => {
-          // Always drawn while dragging, at the gap nearest the pointer — even the dragged row's own, where the drop is no move.
-          const dropMark =
-            drag.drag === null ? null : dropMarkFor(drag.drag.index, index, rows.length);
-          return (
-            <PageRowMenu
-              key={facts.id}
-              canDelete={rows.length > 1}
-              onRename={() => {
-                beginPageRename(facts.id);
-              }}
-              onDelete={() => {
-                requestDelete(facts.id);
-              }}
-            >
-              <div
-                data-page-row={facts.id}
-                data-row-selected={facts.isCurrent ? 'true' : undefined}
-                style={{
-                  position: 'relative',
-                  userSelect: 'none',
-                  opacity: drag.drag?.id === facts.id ? 0.5 : 1,
-                }}
-                onPointerDown={(event) => {
-                  drag.begin(facts.id, event);
-                }}
-              >
-                <PageRow
-                  facts={heldName(facts.id) === undefined ? facts : { ...facts, name: heldName(facts.id)! }}
-                  phase={index}
-                  isRenaming={renamingPageId === facts.id}
-                  onSelect={() => {
-                    setCurrentPage(facts.id, 'click');
-                  }}
-                  onBeginRename={() => {
-                    beginPageRename(facts.id);
-                  }}
-                  onCommitRename={(name) => {
-                    commitRename(facts.id, name);
-                  }}
-                  onCancelRename={endPageRename}
-                  onWarm={() => {
-                    pageWarmer.post({ doc, pageId: facts.id });
-                  }}
-                />
-                {dropMark === null ? null : (
-                  <DropLine edge={dropMark.edge} isAtListEnd={dropMark.isAtListEnd} />
-                )}
-              </div>
-            </PageRowMenu>
-          );
-        })}
+        {children}
       </VStack>
-      <DeletePageDialog
-        isOpen={ask !== null}
-        name={ask?.name ?? ''}
-        nodeCount={ask?.nodeCount ?? 0}
-        onOpenChange={(isOpen) => {
-          if (!isOpen) setAsk(null);
-        }}
-        onConfirm={() => {
-          if (ask !== null) deletePage(ask.pageId, true);
-          setAsk(null);
-        }}
-      />
+      {dialog}
     </VStack>
   );
 }
