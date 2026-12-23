@@ -144,6 +144,20 @@ describe('closing a Tab', () => {
     expect(book.selectedId).toBe('b');
   });
 
+  it('remembers where a Tab sat among the Project Tabs, and spends that place once (ONL-3621)', () => {
+    const { book, closer, enter, show } = rig();
+    enter('home', 1);
+    enter('a', 2, '/p/a');
+    enter('b', 3, '/p/b');
+    enter('c', 4, '/p/c');
+    book.select('home');
+    show('home');
+    closer.close('b');
+    expect(closer.takeClosedPlace('/p/b')).toBe(1);
+    expect(closer.takeClosedPlace('/p/b')).toBeUndefined();
+    expect(closer.canReopen).toBe(false);
+  });
+
   it('the Tab on screen, with another selected behind it, brings the selected one on screen (ONL-3121)', () => {
     const { book, closer, log, enter, show } = rig();
     enter('home', 1);

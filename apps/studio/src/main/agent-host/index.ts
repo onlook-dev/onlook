@@ -122,7 +122,7 @@ import { registerView, views } from '../tabs/views.js';
 import type { HeldPromptOutcome } from '../telemetry/events.js';
 import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryProperties, recordAgentCost } from '../telemetry/index.js';
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
-import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
+import { knownProject } from '../workspace/index.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
 import { startHolds } from '../project-setup/start-holds.js';
@@ -1485,9 +1485,6 @@ export class AgentHost {
     }
 
     this.stale.delete(projectKey(cwd));
-
-    // Here, not in `projects:open`: two entries skip that channel (ONL-1913).
-    noteWorkspaceOpened(cwd);
 
     if (isInPlaceWorkspace(workspace) && !flagOn('in-place-chat')) {
       logger.info('no session in a Project shown in place while in-place-chat is off (ONL-3462)');

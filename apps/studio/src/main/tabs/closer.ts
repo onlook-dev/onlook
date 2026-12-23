@@ -60,12 +60,17 @@ export class TabCloser {
     return this.closed.has(canReopenWorkspace);
   }
 
+  /** Where this Project's Tab sat when it closed in this run, taken because it is coming back (ONL-3621). */
+  takeClosedPlace(workspacePath: string): number | undefined {
+    return this.closed.takeFor(workspacePath)?.place;
+  }
+
   reopenClosed(): void {
     const plan = reopenPlan(this.closed, {
       canReopen: canReopenWorkspace,
       openTabFor: (workspacePath) => this.book.tabForWorkspace(workspacePath),
       isAtLimit: this.port.isAtProjectLimit(),
-      openCount: this.book.openTabCount,
+      openProjectCount: this.book.projectTabCount(),
     });
     if (plan.kind === 'none') {
       this.port.tabsChanged();
@@ -78,7 +83,8 @@ export class TabCloser {
     if (plan.kind === 'blocked') return;
     const id = this.book.nextTabId();
     const tab: Tab = { id, workspacePath: plan.workspacePath, isWorking: false };
-    this.book.enter(tab, plan.index);
+    this.book.enter(tab);
+    this.book.placeAmongProjects(id, plan.place);
     capture('tab_created', tabCreated({ tab, openCount: this.book.openTabCount, method: 'reopen' }, resolveWorkspaceTelemetryProperties));
     this.port.activate(id, 'tab_created');
     this.book.persist();
@@ -165,7 +171,7 @@ export class TabCloser {
     const registered = tab.view === undefined ? undefined : workspaceOf(tab.view.webContents.id);
     // Held before the exit arm deletes the field it resolves from, so the ask cannot be moved past its own input (ONL-2471).
     const leaving = tab.workspacePath;
-    if (leaving !== undefined && method !== 'remove') this.closed.push({ workspacePath: leaving, index: this.book.tabIds.indexOf(id) });
+    if (leaving !== undefined && method !== 'remove') this.closed.push({ workspacePath: leaving, place: this.book.projectPlaceOf(id) });
     const decision = tabCloseDecision(
       { workspacePath: tab.workspacePath, registeredWorkspace: registered },
       this.book.recordCount === 1,

@@ -116,6 +116,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     open: (createFrom, method, request) => pieces.opener.open(createFrom, method, request),
     activate,
     close: (id, method) => pieces.closer.close(id, method),
+    takeClosedPlace: (workspacePath) => pieces.closer.takeClosedPlace(workspacePath),
     projectShown: (by) => pieces.presence.noteActiveProjectShown(by),
     tabsChanged,
   });

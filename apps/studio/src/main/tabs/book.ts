@@ -11,6 +11,7 @@ import { createFromSource } from './create-from.js';
 import { tabDecisions, type TabDecisions } from './decisions.js';
 import { windowRecordFor } from './persist.js';
 import { rekeyed } from './rekey.js';
+import { reorderedTabs } from './reorder.js';
 import type { Owned, Tab } from './tab.js';
 import type { SelectionOwner } from './activation.js';
 import type { PreviewRecord } from './preview-state.js';
@@ -149,12 +150,25 @@ export class TabBook {
 
   /** The projects-list tab is not a project and never counts. */
   projectTabCount(): number {
-    let count = 0;
-    for (const id of this.order) {
+    return this.projectIds().length;
+  }
+
+  /** Where a Tab sits among the Project Tabs, which is the sequence the user sees (ONL-2364). */
+  projectPlaceOf(id: string): number {
+    return this.projectIds().indexOf(id);
+  }
+
+  /** Moves a Tab to `place` among the Project Tabs; a projects-list Tab keeps its absolute position (ONL-2364). */
+  placeAmongProjects(id: string, place: number): void {
+    const next = reorderedTabs(this.order, this.projectIds(), id, place);
+    if (next !== this.order) this.order = [...next];
+  }
+
+  private projectIds(): string[] {
+    return this.order.filter((id) => {
       const tab = this.tabs.get(id);
-      if (tab !== undefined && this.purposeOf(tab) === 'project') count += 1;
-    }
-    return count;
+      return tab !== undefined && this.purposeOf(tab) === 'project';
+    });
   }
 
   hasReachedProduct(): boolean {

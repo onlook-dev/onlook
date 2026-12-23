@@ -5,6 +5,7 @@ import { projectCreations } from '../workspace/create-project.js';
 import { needsTelling } from './assignment.js';
 import type { TabBook } from './book.js';
 import { logger } from './log.js';
+import { noteProjectOpened, opensProject } from './opened.js';
 import { awaitsFirstPaint } from './presentation-machine.js';
 import type { TabPresence } from './presence.js';
 import type { TabPresentation } from './presentation.js';
@@ -214,5 +215,6 @@ export class TabActivation {
     this.book.persist();
     this.presence.pushOnScreen();
     this.presence.noteActiveProjectShown(method);
+    if (tab.workspacePath !== undefined && opensProject(method)) noteProjectOpened(tab.workspacePath);
   }
 }
