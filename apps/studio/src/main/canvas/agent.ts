@@ -85,6 +85,7 @@ import { readGuestPageError } from './cdp.js';
 import { livePageWait, type LivePageWait } from './live-page.js';
 import { frameMirror } from './mirror.js';
 import { hasOpenProjectView } from '../tabs/views.js';
+import { tabHost } from '../tabs/host.js';
 import { readPageErrors, type FramePageError, type GuestReadOutcome } from './page-error.js';
 import { electronImageOps } from './thumbnail/compose.js';
 import { logger, type CanvasAuthorResult, nodesByPage, type CanvasHistoryResult, host, opNodeId, withLandingPage, frameShownOver, frameQuoteSource } from './host.js';
@@ -692,6 +693,12 @@ function offPageOf(
 
 const PROJECT_CLOSED = frameRefusal('project_not_open', "this session's project is no longer open");
 
+/** A tab of the Project, whether or not its renderer has registered: a tab that is still opening has its Frames on their way (ONL-3503). */
+function hasProjectTab(worktreePath: string): boolean {
+  const host = tabHost();
+  return host === undefined ? hasOpenProjectView(worktreePath) : host.tabForWorkspace(worktreePath) !== undefined;
+}
+
 /** A tab that has just opened has its document back before its Frames report their pages, so the live tools wait for one the canvas is showing (ONL-3503). */
 function settlingLivePage(deps: {
   doc: CanvasDoc;
@@ -704,7 +711,7 @@ function settlingLivePage(deps: {
   const node = deps.doc.nodes[deps.frameId];
   if (deps.offPage !== undefined || (node?.kind !== 'browser' && node?.kind !== 'sample')) return undefined;
   // No tab of the Project is open, so nothing is on its way to mount it.
-  if (!hasOpenProjectView(deps.worktreePath)) return undefined;
+  if (!hasProjectTab(deps.worktreePath)) return undefined;
   const mirror = frameMirror();
   return livePageWait({
     mirror,

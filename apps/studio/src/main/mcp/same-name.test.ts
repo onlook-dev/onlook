@@ -33,7 +33,8 @@ mock.module('./inside.js', () => ({
 mock.module('../starter/index.js', () => ({ ...realStarter, starterHost: () => (served.size === 0 ? starterHost() : { portFor: servedPort }) }));
 const { registerTools } = await import('./tools.js');
 const { openCanvasForProject } = await import('../canvas/index.js');
-const { resetCanvasRegistryCache } = await import('../canvas/registry.js');
+const { canvasDocIdFor, resetCanvasRegistryCache } = await import('../canvas/registry.js');
+const { noteFramesForTesting } = await import('../canvas/mirror.js');
 const { canonicalPath } = await import('../lib/canonical-path.js');
 const { refreshWorkspaceAvailability, rememberProject, resetWorkspaceCache } = await import('../workspace/store.js');
 
@@ -170,6 +171,8 @@ it('each tool counts its own reason: looking inside a Frame says what was wrong,
   const text_id = /"id":"([^"]+)"/.exec((await call('create_text', { project: at, text: 'Notes' })).text)![1]!;
   const page_id = /"id":"([^"]+)"/.exec((await call('create_page', { project: at, name: 'Later' })).text)![1]!;
   const elsewhere = /"id":"([^"]+)"/.exec((await call('create_frame', { project: at, url: 'http://localhost:3000', name: 'Later', page_id })).text)![1]!;
+  // The renderer has given up on this Frame, so the live tools refuse at once instead of waiting for a mount (ONL-3503).
+  noteFramesForTesting(1, { docId: canvasDocIdFor(at), frames: [{ id: frame_id, currentUrl: 'http://localhost:3000/', health: 'unreachable', title: 'Home' }] });
   const looks: [string, Record<string, unknown>][] = [['evaluate_in_frame', { script: '1' }], ['read_frame', {}], ['capture_frame', {}]];
   const refusals: [string, Record<string, unknown>, OutsideAgentErrorReason][] = [
     ...looks.flatMap(([tool, rest]): [string, Record<string, unknown>, OutsideAgentErrorReason][] => [
