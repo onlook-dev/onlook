@@ -11,7 +11,7 @@ import {
   type InterruptCause,
   type PromptAttachment,
   type QuestionAnswers,
-  type QuestionAnswerInput,
+  type AnswerMethod,
   type SessionState,
   type EffortLevel,
   type MidTurnPolicy,
@@ -57,8 +57,7 @@ export interface AgentSessionHandle {
     requestId: string,
     optionId: string,
     answers?: QuestionAnswers,
-    input?: QuestionAnswerInput,
-    wentBack?: boolean,
+    method?: AnswerMethod,
   ) => Promise<AgentCommandAcceptance>;
   startSession: (cwd: string) => void;
   setModel: (model: string) => Promise<AgentCommandAcceptance>;
@@ -357,14 +356,13 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   const switchAgent = useCallback((harness: HarnessId, entry: AgentSwitchEntry) => command({ type: 'session.switchHarness', harness, entry }), [command]);
   // The acceptance is returned, not swallowed: a refusal the renderer drops looks like a click that did nothing (ONL-2190).
   const respond = useCallback(
-    (requestId: string, optionId: string, answers?: QuestionAnswers, input?: QuestionAnswerInput, wentBack?: boolean) =>
+    (requestId: string, optionId: string, answers?: QuestionAnswers, method?: AnswerMethod) =>
       command({
         type: 'permission.respond',
         requestId,
         optionId,
         answers,
-        ...(input === undefined ? {} : { input }),
-        ...(wentBack === true ? { wentBack } : {}),
+        ...(method === undefined ? {} : { method }),
         ...(sessionCwd === undefined ? {} : { cwd: sessionCwd }),
       }),
     [command, sessionCwd],

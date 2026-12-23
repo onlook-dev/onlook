@@ -8,7 +8,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { withoutRecommended, type Question } from '@studio/events';
 import { fill } from './fill.js';
 import { questionNumberIndex } from './questionAnswers.js';
-import { draftOf, goTo, next, openSheet, pick, sheetAnswers, sheetHeader, sheetInput, sheetKey, sheetSteps, writeNote, type SheetState } from './questionSheet.js';
+import { draftOf, goTo, next, openSheet, pick, sheetAnswers, sheetHeader, sheetKey, sheetMethod, sheetSteps, writeNote, type SheetState } from './questionSheet.js';
 import { fade, growHeight, SHEET_TIMING as T } from './questionSheetMotion.js';
 import type { RespondToPermission } from './ToolApproval.js';
 import type { QuestionSheetStrings } from './strings.js';
@@ -79,13 +79,13 @@ export function QuestionSheet({
   onClosed,
   onResize,
 }: QuestionSheetProps): ReactNode {
-  const [state, setState] = useState<SheetState>(() => openSheet(requestId));
+  const [state, setState] = useState<SheetState>(() => openSheet(requestId, questions));
   const [isPending, setPending] = useState(false);
   const row = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const note = useRef<HTMLDivElement>(null);
   const isFocusOwed = useRef(false);
-  const live = state.requestId === requestId ? state : openSheet(requestId);
+  const live = state.requestId === requestId ? state : openSheet(requestId, questions);
   if (live !== state) setState(live);
 
   useLayoutEffect(() => {
@@ -121,18 +121,20 @@ export function QuestionSheet({
   const question = questions[live.at];
   const key = sheetKey(live, questions);
   const isLocked = isPending || phase === 'closing';
+  /** The key opens lit, so it goes live only once the card has arrived: a click mid-fade would send the agent's own picks (ONL-3615). */
+  const canPress = key.isLit && !isLocked && phase === 'open';
 
   const send = (): void => {
     if (isLocked) return;
     const answers = sheetAnswers(questions, live);
     if (Object.keys(answers).length < questions.length) return;
     setPending(true);
-    void Promise.resolve(onRespond(requestId, 'allow', answers, sheetInput(live), live.wentBack))
+    void Promise.resolve(onRespond(requestId, 'allow', answers, sheetMethod(live, questions)))
       .then((accepted) => { if (accepted !== true) setPending(false); }, () => setPending(false));
   };
 
   const press = (): void => {
-    if (!key.isLit || isLocked) return;
+    if (!canPress) return;
     if (key.action === 'send') send();
     else setState((current) => next(current, questions));
   };
@@ -269,7 +271,7 @@ export function QuestionSheet({
             label={key.action === 'send' ? strings.send : strings.next}
             size="sm"
             variant="primary"
-            isDisabled={!key.isLit || isLocked}
+            isDisabled={!canPress}
             onClick={press}
             data-testid={key.action === 'send' ? 'question-send' : 'question-next'}
             className="chat-question-key"

@@ -380,15 +380,18 @@ export interface TelemetryEventMap {
   notification_invite_shown: Forwarded<'notification_invite_shown'>;
   notification_invite_acted: Forwarded<'notification_invite_acted'>;
   question_answered: {
-    /** Questions answered with the option the agent listed first, its recommendation. */
+    /** Questions answered with the option the agent listed first, which the card opens on, whether the person picked it or left it (ONL-3615). */
     first_option_picks: number;
+    /** Of those, the ones sent untouched: the card opened on that option and the person left it (ONL-3615). */
+    kept_defaults: number;
     /** Questions answered with a pick and typed words beside it. */
     notes: number;
     option_count: number;
     question_count: number;
     multi_select: boolean;
     used_other: boolean;
-    input: 'tap' | 'number-key' | 'typed';
+    /** `default`: sent as the card opened, on the agent's own first options (ONL-3615). */
+    input: 'default' | 'tap' | 'number-key' | 'typed';
     /** The person used a step number to return to an earlier question before sending. */
     went_back: boolean;
     time_to_answer_bucket: 'under-10s' | '10-30s' | '30-120s' | 'over-120s';

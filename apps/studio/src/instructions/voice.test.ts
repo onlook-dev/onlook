@@ -106,3 +106,18 @@ describe('the asking line (ONL-2901)', () => {
     expect(asking).not.toContain('go with your first options');
   });
 });
+
+describe('what the card does with the first option (ONL-3615)', () => {
+  it('tells every harness with a question tool that Onlook opens the question on that option', () => {
+    for (const harness of ['claude', 'codex'] as const) {
+      expect(briefing(workspace, { harness })).toContain('already chosen');
+    }
+    expect(voice({ ask: {} })).not.toContain('already chosen');
+  });
+
+  it('names the box for the person’s own words, and no option called Other', () => {
+    const asking = voice({ ask: askMethod('claude') });
+    expect(asking).toContain('their own words');
+    expect(asking).toContain('no option called Other');
+  });
+});

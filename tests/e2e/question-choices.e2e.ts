@@ -18,7 +18,7 @@ async function expectWrappedText(text: Locator, minLines: number): Promise<void>
   }, minLines)).toBe(true);
 }
 
-test('long answer choices are fully readable before picking one or several', async () => {
+test('long answer choices are fully readable, and the agent’s first option is picked from the start', async () => {
   const storyId = 'question-sheet-long-choices';
   const app = await launchStudio('build', { STUDIO_SHOWROOM: `chat/question-sheet/${storyId}`, ...FIRST_RUN_ENV });
   try {
@@ -27,17 +27,24 @@ test('long answer choices are fully readable before picking one or several', asy
     await story.getByTestId('question-sheet-ask').click();
     const choice = story.getByTestId('question-option').first();
     const next = story.getByTestId('question-next');
-    await expect(next).toBeDisabled();
+    await expect(choice).toHaveAttribute('data-selected', 'true');
+    // The control itself, in whichever shape the list renders: the same pair the sheet focuses by.
+    await expect(choice.locator('input:checked, [aria-checked="true"]')).toHaveCount(1);
+    await expect(next).toBeEnabled();
     await expectWrappedText(choice.locator('label'), 2);
     await expectWrappedText(choice.locator('span[id]'), 3);
 
-    await choice.locator('label').click();
     await next.click();
-    await expect(story.getByTestId('question-send')).toBeDisabled();
+    const send = story.getByTestId('question-send');
+    await expect(choice).toHaveAttribute('data-selected', 'true');
+    await expect(choice.locator('input:checked, [aria-checked="true"]')).toHaveCount(1);
+    await expect(send).toBeEnabled();
     await expectWrappedText(choice.locator(':scope > button > span:first-child'), 2);
     await expectWrappedText(choice.locator(':scope > button > span:nth-child(2)'), 3);
     await choice.locator(':scope > button').click();
-    await expect(story.getByTestId('question-send')).toBeEnabled();
+    await expect(send).toBeDisabled();
+    await choice.locator(':scope > button').click();
+    await expect(send).toBeEnabled();
   } finally {
     await closeStudio(app);
   }

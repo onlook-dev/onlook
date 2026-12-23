@@ -34,7 +34,7 @@ export function joinAnswer(picks: readonly string[], note: string): string {
 }
 
 export interface AnswerCounts {
-  /** Questions whose answer took the option the agent listed first. */
+  /** Questions whose answer took the option the agent listed first, which the card opens on (ONL-3615). */
   firstOptionPicks: number;
   /** Questions answered with a pick and typed words beside it. */
   notes: number;

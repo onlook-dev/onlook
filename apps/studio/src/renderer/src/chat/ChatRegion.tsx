@@ -644,9 +644,9 @@ export function ChatRegion(): React.JSX.Element {
   // Optimistic across the round trip like the model pick; a refusal takes the label back off (ONL-2190).
   // An answer that reached no held request must not read as a click that did nothing (ONL-2190).
   const respondToPermission = useCallback(
-    (requestId: string, optionId: string, answers?: QuestionAnswers, input?: import('@studio/events').QuestionAnswerInput, wentBack?: boolean): Promise<boolean> => {
+    (requestId: string, optionId: string, answers?: QuestionAnswers, method?: import('@studio/events').AnswerMethod): Promise<boolean> => {
       return session
-        .respond(requestId, optionId, answers, input, wentBack)
+        .respond(requestId, optionId, answers, method)
         .then((acceptance) => {
           if (!acceptance.accepted) showToast({ body: t('chat.permission.notDelivered'), type: 'info' });
           return acceptance.accepted;

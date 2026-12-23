@@ -1345,7 +1345,7 @@ export class AgentHost {
         const accepted = target?.respond(command.requestId, command.optionId, command.answers) ?? false;
         if (accepted && ending !== undefined) ending('picked');
         if (accepted && command.answers !== undefined && request?.type === 'permission.requested' && request.questions !== undefined && target !== undefined) {
-          capture('question_answered', questionAnsweredProperties(request.questions, command.answers, command.input ?? 'tap', request.ts, target.harness, command.wentBack === true));
+          capture('question_answered', questionAnsweredProperties(request.questions, command.answers, command.method, request.ts, target.harness));
         }
         return { accepted };
       }
