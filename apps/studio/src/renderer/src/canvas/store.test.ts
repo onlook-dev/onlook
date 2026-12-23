@@ -66,7 +66,7 @@ import { frameLoadAfter, type FrameLoad, type FrameLoadEvent } from './frame/fra
 import type { FrameLoadFailure } from './frame/loadFailure.js';
 import type { FramePatch } from './frame/navigation.js';
 import { applyEntryToMirror } from './readModel.js';
-import { canvasFlyToCenter } from './useCanvasCameraSync.js';
+import { canvasFlyToBox } from './useCanvasCameraSync.js';
 import {
   armedNodeId,
   isChromeHidden,
@@ -1079,6 +1079,61 @@ describe('user mutations become ops', () => {
     const node = useCanvasStore.getState().nodes[0];
     expect({ width: node?.width, height: node?.height }).toEqual({ width: 402, height: 874 });
   });
+
+  it('a device preset draws the new size at once and asks the view to bring the frame into sight (ONL-3662)', async () => {
+    await connect(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 1));
+
+    useCanvasStore.getState().resizeFrame('a', 1512, 982);
+
+    const held = useCanvasStore.getState().nodes[0];
+    expect({ width: held?.width, height: held?.height }).toEqual({ width: 1512, height: 982 });
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', move: 'pan-to-fit' });
+
+    fakeUpdate(entryOf(2, { type: 'resize', id: 'a', x: 10, y: 20, width: 1512, height: 982 }));
+    expect(useCanvasStore.getState().gesture).toEqual({});
+  });
+
+  it('a second device preset supersedes the first request rather than queueing behind it (ONL-3662)', async () => {
+    await connect(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 1));
+
+    useCanvasStore.getState().resizeFrame('a', 1512, 982);
+    const first = useCanvasStore.getState().flyTo;
+    useCanvasStore.getState().resizeFrame('a', 744, 1133);
+
+    const standing = useCanvasStore.getState().flyTo;
+    expect(standing?.seq).toBe((first?.seq ?? 0) + 1);
+    const held = useCanvasStore.getState().nodes[0];
+    expect({ width: held?.width, height: held?.height }).toEqual({ width: 744, height: 1133 });
+
+    useCanvasStore.getState().noteFlownTo();
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
+  it('a refused device preset lets the resync, not an echo, release the hold (ONL-3662)', async () => {
+    const wire = await connect(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 1));
+
+    useCanvasStore.getState().resizeFrame('a', 1512, 982);
+    expect(useCanvasStore.getState().gesture.a?.isSettling).toBe(true);
+
+    wire.answerSnapshotsWith(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 2));
+    wire.emitRejected({ docId: DOC_ID, reason: 'op declined' });
+    await settled();
+
+    expect(useCanvasStore.getState().gesture).toEqual({});
+    const node = useCanvasStore.getState().nodes[0];
+    expect({ width: node?.width, height: node?.height }).toEqual({ width: 402, height: 874 });
+  });
+
+  it('a device preset with no wire open holds nothing and moves no view (ONL-3662)', async () => {
+    await connect(docOf([browserNode('a', { x: 10, y: 20, width: 402, height: 874 })], 1));
+    disconnect?.();
+    disconnect = null;
+
+    useCanvasStore.getState().resizeFrame('a', 1512, 982);
+
+    expect(useCanvasStore.getState().gesture).toEqual({});
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
 });
 
 describe('the menu’s stacking verbs (ONL-2486)', () => {
@@ -1236,7 +1291,7 @@ describe('duplicate and create gestures (ONL-1994)', () => {
       const op = singleOp(wire.sent[0]);
       if (op.type !== 'duplicate' && op.type !== 'create') throw new Error('expected a new node');
       expect({ x: op.node.x, y: op.node.y }).toEqual({ x: 1450, y: 100 });
-      expect(useCanvasStore.getState().flyTo).toMatchObject({ id: minted, panOnly: true });
+      expect(useCanvasStore.getState().flyTo).toMatchObject({ id: minted, move: 'pan' });
       fakeUpdate(entryOf(2, op));
       expect(selection()).toEqual([minted!]);
       expect(useCanvasStore.getState().doc?.nodes.a).toEqual(source);
@@ -1628,7 +1683,7 @@ describe('selection is a set with one armed frame (ONL-2043)', () => {
     expect(useCanvasStore.getState().flyTo).toBeNull();
     useCanvasStore.getState().selectFrame('a', false, { reveal: true });
     expect(selection()).toEqual(['a']);
-    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', panOnly: true });
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', move: 'pan' });
 
     useCanvasStore.getState().noteFlownTo();
     useCanvasStore.getState().selectFrame('b', true, { reveal: true });
@@ -7440,7 +7495,7 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
     expect(wire.sentPages.at(-1)).toEqual({ docId: DOC_ID, pageId: 'pg_b' });
     const state = useCanvasStore.getState();
     // The centre resolves against the composed array the switch just rebuilt: a success that moves nothing is the bug.
-    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+    expect(canvasFlyToBox(state.flyTo, state.nodes)).not.toBeNull();
   });
 
   it('never names a rule, however the page was reached: main refuses one, and the two sides would part', async () => {
@@ -7480,7 +7535,7 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
     expect(currentCanvasPageId(useCanvasStore.getState())).toBe('pg_a');
     expect(wire.sentPages).toEqual([{ docId: DOC_ID, pageId: 'pg_a' }]);
     const state = useCanvasStore.getState();
-    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+    expect(canvasFlyToBox(state.flyTo, state.nodes)).not.toBeNull();
   });
 
   it('answers false for a node the document no longer holds, and moves nothing', async () => {
@@ -7516,7 +7571,7 @@ describe('reaching a node that is not on screen (ONL-2488)', () => {
 
     expect(selection()).toEqual(['beside']);
     const state = useCanvasStore.getState();
-    expect(canvasFlyToCenter(state.flyTo, state.nodes)).not.toBeNull();
+    expect(canvasFlyToBox(state.flyTo, state.nodes)).not.toBeNull();
   });
 
   it('replaces the selection the person left behind when a followed reference crosses to another page (ONL-3693)', async () => {

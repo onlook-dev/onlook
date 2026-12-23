@@ -230,6 +230,9 @@ export interface CanvasProject {
   name: string;
 }
 
+/** What a fly request asks of the camera: `pan` moves the least that shows the object, `center` flies to its middle, and `-to-fit` also zooms out, never in, until the whole object is on screen. */
+export type CanvasFlyMove = 'pan' | 'pan-to-fit' | 'center' | 'center-to-fit';
+
 export interface CanvasState
   extends ImageFields,
     ImageActions,
@@ -299,7 +302,7 @@ export interface CanvasState
   closedSectionIds: CanvasNodeId[];
 
   /** Sequenced: the same link clicked twice is two requests, and an effect keyed on the id alone drops the second (ONL-1995). */
-  flyTo: { id: string; seq: number; reveal?: boolean; panOnly?: true; source?: 'designs' } | null;
+  flyTo: { id: string; seq: number; move: CanvasFlyMove; source?: 'designs' } | null;
   /** A fit the canvas owes: what a document opens with, placed at once, and the first object onto an empty page, flown to. A label or a picture the user placed never raises it (ONL-2486). */
   fitRequest: { seq: number; animate?: true } | null;
   /** The first document spends the opening fit. After that, only the page entered with a saved view can suppress its first-frame fit. */
@@ -347,8 +350,8 @@ export interface CanvasState
   deselectObjects: (ids: readonly CanvasNodeId[]) => void;
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
-  /** The view alone, never the selection (ONL-3693): `false` is the frame-gone outcome the caller surfaces and nothing moves, and `reveal` zooms out, never in, until the whole node is on screen. */
-  flyToFrame: (id: string, reveal?: boolean) => boolean;
+  /** The view alone, never the selection (ONL-3693): `false` is the frame-gone outcome the caller surfaces and nothing moves. */
+  flyToFrame: (id: string, move?: CanvasFlyMove) => boolean;
   /** The person followed a reference to this object: it becomes the selection and the view centres on it (ONL-3693). */
   goToNode: (id: CanvasNodeId) => boolean;
   noteFitted: () => void;
@@ -866,7 +869,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
         : [id];
       const next = recomposed(composable(state, { selectedNodeIds }), state.nodes);
       if (!gather && options?.reveal && next.nodes.some((node) => node.id === id)) {
-        return { ...next, flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, panOnly: true, source: 'designs' } };
+        return { ...next, flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, move: 'pan', source: 'designs' } };
       }
       return next;
     });
@@ -894,14 +897,14 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     set({ closedSectionIds: closed.includes(id) ? closed.filter((held) => held !== id) : [...closed, id] });
   },
 
-  flyToFrame: (id, reveal = false) => {
+  flyToFrame: (id, move = 'center') => {
     const state = get();
     const doc = state.doc;
     const node = doc === null ? undefined : doc.nodes[id];
     if (doc === null || node === undefined) return false;
     // Before the request: the centre resolves against the composed array, so a node off the current page would answer success and move nothing (ONL-2488).
     get().setCurrentPage(resolveNodePageId(doc, node), 'link');
-    set((current) => ({ flyTo: { id, seq: (current.flyTo?.seq ?? 0) + 1, ...(reveal ? { reveal } : {}) } }));
+    set((current) => ({ flyTo: { id, seq: (current.flyTo?.seq ?? 0) + 1, move } }));
     return true;
   },
 

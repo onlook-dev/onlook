@@ -66,7 +66,7 @@ describe("the person's own camera moves end following", () => {
     pane.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 800);
     document.body.appendChild(pane);
     const hook = await mountHook(useCanvasCameraSync, sync(null));
-    const request = { id: 'a', seq: 1, panOnly: true, source: 'designs' } as const;
+    const request = { id: 'a', seq: 1, move: 'pan', source: 'designs' } as const;
     try {
       await hook.rerender({ ...sync(request), getViewport: () => ({ x: 400, y: 200, zoom: 1 }) });
       expect(follows).toEqual([]);
@@ -82,7 +82,7 @@ describe("the person's own camera moves end following", () => {
   test('flying to an object the person picked from a list', async () => {
     const hook = await mountHook(useCanvasCameraSync, sync(null));
     expect(useAgentCursorStore.getState().following).toBe(true);
-    await hook.rerender(sync({ id: 'a', seq: 1 }));
+    await hook.rerender(sync({ id: 'a', seq: 1, move: 'center' }));
     expect(useAgentCursorStore.getState().following).toBe(false);
     expect(follows).toEqual([{ docId: 'doc', intent: 1, following: false, why: 'pan' }]);
     await hook.unmount();

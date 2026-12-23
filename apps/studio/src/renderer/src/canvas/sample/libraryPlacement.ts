@@ -33,7 +33,7 @@ const REVEAL_WAIT_MS = 5_000;
 
 function revealWhenPlaced(id: string, pageId: string | null, waitMs = REVEAL_WAIT_MS): void {
   const reveal = (state: ReturnType<typeof useCanvasStore.getState>): void => {
-    if (state.currentPageId === pageId) state.flyToFrame(id, true);
+    if (state.currentPageId === pageId) state.flyToFrame(id, 'center-to-fit');
   };
   if (useCanvasStore.getState().doc?.nodes[id] !== undefined) {
     reveal(useCanvasStore.getState());
