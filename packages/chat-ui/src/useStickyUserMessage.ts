@@ -82,6 +82,11 @@ function isCleared(row: HTMLElement): boolean {
   return row.style.position === '' && !row.hasAttribute('data-stuck');
 }
 
+/** A rail collapsed with `display: none` keeps this subtree mounted, and every read in an unrendered box answers 0: that pins the last unanswered prompt under a fully opaque scrim (ONL-3802). */
+function hasLayoutBox(scroller: HTMLElement): boolean {
+  return scroller.offsetWidth > 0 && scroller.offsetHeight > 0;
+}
+
 function unshiftedTop(row: HTMLElement, scroller: HTMLElement): number {
   let top = 0;
   let node: HTMLElement | null = row;
@@ -153,6 +158,8 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
 
     function apply(): void {
       if (!scroller) return;
+      /* The pass holds its last decision until it can measure again; the box coming back wakes the observer below. */
+      if (!hasLayoutBox(scroller)) return;
       const rows = Array.from(scroller.querySelectorAll<HTMLElement>(PIN_ROWS));
       if (rows.length === 0) return;
 
