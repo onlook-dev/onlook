@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { LOOP_READING_FIELDS, RESOURCE_MEASURES, SUMMED_READING_FIELDS, UNBOUNDED_RESOURCE_MEASURES, emptyLoopReading, type AppResourcesSample, type BoundedResourceMeasure, type LoopReading } from '@studio/events';
+import { LAST_READING_FIELDS, LOOP_READING_FIELDS, RESOURCE_MEASURES, SUMMED_READING_FIELDS, UNBOUNDED_RESOURCE_MEASURES, emptyLoopReading, type AppResourcesSample, type BoundedResourceMeasure, type LoopReading } from '@studio/events';
 import { createResourceReports } from './reports.js';
 import { summarizeResources } from './resources.js';
 
@@ -102,6 +102,11 @@ describe('hourly resource reports', () => {
       tab_mb_median: 40,
     });
     expect((reports[1] as unknown as Record<string, unknown>)['tab_mb_min']).toBeUndefined();
+  });
+
+  it('names every field a reading actually carries in exactly one fold rule', () => {
+    const named: string[] = [...RESOURCE_MEASURES, ...SUMMED_READING_FIELDS, ...LAST_READING_FIELDS];
+    expect(named.sort()).toEqual(Object.keys(reading(10)).sort());
   });
 
   it('sums every summed field across the report’s readings', () => {

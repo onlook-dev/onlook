@@ -45,6 +45,7 @@ export function createLoopWatch(overrides: LoopWatchOverrides = {}): { take(): L
     const lateness = Math.max(0, at - state.anchorMs - LOOP_SAMPLE_MS);
     if (lateness >= LOOP_CEILING_MS) {
       state.totals.loop_dropped_samples += 1;
+      state.totals.loop_dropped_cpu_ms += spent - state.cpuAtAnchorMs;
     } else {
       let side: 'busy' | 'idle';
       try {
@@ -55,7 +56,7 @@ export function createLoopWatch(overrides: LoopWatchOverrides = {}): { take(): L
       state.totals[`loop_${side}_samples`] += 1;
       state.totals[`loop_${side}_lag_ms`] += lateness;
       state.totals[`loop_${side}_cpu_ms`] += spent - state.cpuAtAnchorMs;
-      if (lateness >= LOOP_OVER_MS) state.totals[`loop_${side}_over_100_ms`] += 1;
+      if (lateness >= LOOP_OVER_MS) state.totals[`loop_${side}_over_100`] += 1;
     }
     state.anchorMs = at;
     state.cpuAtAnchorMs = spent;

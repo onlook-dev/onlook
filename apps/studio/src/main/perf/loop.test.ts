@@ -59,7 +59,7 @@ describe('main loop watch', () => {
       const watch = watcher(timers, { streaming: () => true });
       watch.tick(LOOP_SAMPLE_MS);
       expect(watch.take()).toMatchObject({
-        loop_busy_samples: 1, loop_busy_lag_ms: 0, loop_busy_over_100_ms: 0,
+        loop_busy_samples: 1, loop_busy_lag_ms: 0, loop_busy_over_100: 0,
         loop_idle_samples: 0, loop_dropped_samples: 0,
       });
     } finally {
@@ -73,7 +73,7 @@ describe('main loop watch', () => {
       const watch = watcher(timers, { streaming: () => false });
       watch.tick(400);
       expect(watch.take()).toMatchObject({
-        loop_idle_samples: 1, loop_idle_lag_ms: 150, loop_idle_over_100_ms: 1,
+        loop_idle_samples: 1, loop_idle_lag_ms: 150, loop_idle_over_100: 1,
         loop_busy_lag_ms: 0, loop_dropped_samples: 0,
       });
     } finally {
@@ -86,9 +86,9 @@ describe('main loop watch', () => {
     try {
       const watch = watcher(timers, { streaming: () => false });
       watch.tick(340);
-      expect(watch.take()).toMatchObject({ loop_idle_samples: 1, loop_idle_lag_ms: 90, loop_idle_over_100_ms: 0 });
+      expect(watch.take()).toMatchObject({ loop_idle_samples: 1, loop_idle_lag_ms: 90, loop_idle_over_100: 0 });
       watch.tick(340 + LOOP_SAMPLE_MS + LOOP_OVER_MS);
-      expect(watch.take()).toMatchObject({ loop_idle_samples: 1, loop_idle_lag_ms: LOOP_OVER_MS, loop_idle_over_100_ms: 1 });
+      expect(watch.take()).toMatchObject({ loop_idle_samples: 1, loop_idle_lag_ms: LOOP_OVER_MS, loop_idle_over_100: 1 });
     } finally {
       timers.restore();
     }
@@ -117,13 +117,13 @@ describe('main loop watch', () => {
       busy.tick(250, 5);
       expect(busy.take()).toMatchObject({
         loop_busy_samples: 1, loop_busy_cpu_ms: 5,
-        loop_idle_samples: 0, loop_idle_cpu_ms: 0, loop_idle_lag_ms: 0, loop_idle_over_100_ms: 0,
+        loop_idle_samples: 0, loop_idle_cpu_ms: 0, loop_idle_lag_ms: 0, loop_idle_over_100: 0,
       });
       const quiet = watcher(timers, { streaming: () => false });
       quiet.tick(250, 5);
       expect(quiet.take()).toMatchObject({
         loop_idle_samples: 1, loop_idle_cpu_ms: 5,
-        loop_busy_samples: 0, loop_busy_cpu_ms: 0, loop_busy_lag_ms: 0, loop_busy_over_100_ms: 0,
+        loop_busy_samples: 0, loop_busy_cpu_ms: 0, loop_busy_lag_ms: 0, loop_busy_over_100: 0,
       });
     } finally {
       timers.restore();
@@ -153,8 +153,8 @@ describe('main loop watch', () => {
       watch.tick(45_000, 5_000);
       watch.tick(45_000 + LOOP_SAMPLE_MS, 5_010);
       expect(watch.take()).toMatchObject({
-        loop_dropped_samples: 1,
-        loop_idle_samples: 1, loop_idle_lag_ms: 0, loop_idle_cpu_ms: 10, loop_idle_over_100_ms: 0,
+        loop_dropped_samples: 1, loop_dropped_cpu_ms: 5_000,
+        loop_idle_samples: 1, loop_idle_lag_ms: 0, loop_idle_cpu_ms: 10, loop_idle_over_100: 0,
         loop_busy_samples: 0, loop_busy_cpu_ms: 0, loop_busy_lag_ms: 0,
       });
     } finally {
@@ -171,8 +171,34 @@ describe('main loop watch', () => {
       watch.tick(atCeiling + LOOP_SAMPLE_MS + LOOP_CEILING_MS - 1);
       expect(watch.take()).toMatchObject({
         loop_dropped_samples: 1,
-        loop_idle_samples: 1, loop_idle_lag_ms: LOOP_CEILING_MS - 1, loop_idle_over_100_ms: 1,
+        loop_idle_samples: 1, loop_idle_lag_ms: LOOP_CEILING_MS - 1, loop_idle_over_100: 1,
       });
+    } finally {
+      timers.restore();
+    }
+  });
+
+  it('keeps a discarded interval’s processor time, so the three buckets sum to the counter’s advance', () => {
+    const timers = spyTimers();
+    try {
+      const watch = watcher(timers, { streaming: () => true });
+      watch.tick(LOOP_SAMPLE_MS, 40);
+      watch.tick(LOOP_SAMPLE_MS + 45_000, 5_040);
+      watch.tick(LOOP_SAMPLE_MS + 45_000 + LOOP_SAMPLE_MS, 5_050);
+      const reading = watch.take();
+      expect(reading).toMatchObject({ loop_dropped_samples: 1, loop_dropped_cpu_ms: 5_000, loop_busy_cpu_ms: 50 });
+      expect(reading.loop_busy_cpu_ms + reading.loop_idle_cpu_ms + reading.loop_dropped_cpu_ms).toBe(5_050);
+    } finally {
+      timers.restore();
+    }
+  });
+
+  it('charges no processor time to a discarded sample the machine slept through', () => {
+    const timers = spyTimers();
+    try {
+      const watch = watcher(timers, { streaming: () => false });
+      watch.tick(8 * 60 * 60_000, 0);
+      expect(watch.take()).toMatchObject({ loop_dropped_samples: 1, loop_dropped_cpu_ms: 0 });
     } finally {
       timers.restore();
     }
@@ -273,7 +299,7 @@ describe('main loop watch', () => {
       watch.tick(650, 9);
       expect(watch.take()).toMatchObject({
         loop_idle_samples: 2, loop_idle_lag_ms: 150, loop_idle_cpu_ms: 9,
-        loop_busy_samples: 0, loop_busy_cpu_ms: 0, loop_busy_lag_ms: 0, loop_busy_over_100_ms: 0,
+        loop_busy_samples: 0, loop_busy_cpu_ms: 0, loop_busy_lag_ms: 0, loop_busy_over_100: 0,
       });
     } finally {
       timers.restore();
@@ -287,7 +313,7 @@ describe('main loop watch', () => {
       const watch = watcher(timers);
       expect(() => watch.tick(400, 7)).not.toThrow();
       expect(watch.take()).toMatchObject({
-        loop_idle_samples: 1, loop_idle_lag_ms: 150, loop_idle_over_100_ms: 1, loop_idle_cpu_ms: 7,
+        loop_idle_samples: 1, loop_idle_lag_ms: 150, loop_idle_over_100: 1, loop_idle_cpu_ms: 7,
         loop_busy_samples: 0, loop_busy_cpu_ms: 0,
       });
     } finally {

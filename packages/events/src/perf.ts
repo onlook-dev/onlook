@@ -155,9 +155,10 @@ export const LOOP_READING_FIELDS = [
   'loop_idle_samples',
   'loop_busy_lag_ms',
   'loop_idle_lag_ms',
-  'loop_busy_over_100_ms',
-  'loop_idle_over_100_ms',
+  'loop_busy_over_100',
+  'loop_idle_over_100',
   'loop_dropped_samples',
+  'loop_dropped_cpu_ms',
 ] as const;
 export type LoopReadingField = (typeof LOOP_READING_FIELDS)[number];
 export type LoopReading = Record<LoopReadingField, number>;
