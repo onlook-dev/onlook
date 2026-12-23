@@ -292,10 +292,11 @@ describe('main loop watch', () => {
     }
   });
 
-  it('puts every sample in the idle bucket with no streaming provider registered', () => {
+  it('puts every sample in the idle bucket while no session streams', () => {
     const timers = spyTimers();
     try {
       const watch = watcher(timers);
+      agentActivity.note(false);
       watch.tick(400, 7);
       watch.tick(650, 9);
       expect(watch.take()).toMatchObject({
@@ -303,6 +304,7 @@ describe('main loop watch', () => {
         loop_busy_samples: 0, loop_busy_cpu_ms: 0, loop_busy_lag_ms: 0, loop_busy_over_100: 0,
       });
     } finally {
+      agentActivity.note(false);
       timers.restore();
     }
   });
