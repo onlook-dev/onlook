@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesSample, type BoundedResourceMeasure } from '@studio/events';
+import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesReading, type AppResourcesSample, type BoundedResourceMeasure } from '@studio/events';
 import { createResourceReports } from './reports.js';
 import { summarizeResources } from './resources.js';
 
@@ -46,6 +46,19 @@ describe('hourly resource reports', () => {
       expect(reports[1]![`${field}_max`]).toBeGreaterThanOrEqual(median!);
     }
     expect(Object.values(reports[1]!).every((value) => typeof value !== 'number' || Number.isFinite(value))).toBe(true);
+  });
+
+  it('sums every duration a reading carries, so none of them reports one reading as the hour', () => {
+    const reports: AppResourcesSample[] = [];
+    const reporter = createResourceReports((report) => reports.push(report));
+    reporter.sample(reading(10), 0);
+    const folded = Array.from({ length: 12 }, (_, index) => reading(index + 1));
+    folded.forEach((sample, index) => reporter.sample(sample, (index + 1) * 300_000));
+    const durations = (Object.keys(folded[0]!) as (keyof AppResourcesReading)[]).filter((field) => field.endsWith('_ms'));
+    expect(durations).toContain('window_ms');
+    for (const field of durations) {
+      expect(reports[1]?.[field]).toBe(folded.reduce((total, sample) => total + sample[field], 0));
+    }
   });
 
   it('reports available samples after a missing hour and flushes a partial window once on stop', () => {

@@ -173,6 +173,10 @@ export type AppResourcesReading = ResourceClassReading & {
   instrument_ms: number;
 };
 
+/** Summed across the readings a report folds; every other field outside `RESOURCE_MEASURES` is the last reading's (ONL-3793). */
+export const RESOURCE_TOTALS = ['window_ms', 'instrument_ms'] as const satisfies readonly (keyof AppResourcesReading)[];
+export type ResourceTotal = (typeof RESOURCE_TOTALS)[number];
+
 export type AppResourcesSample = AppResourcesReading
   & Record<`${Exclude<BoundedResourceMeasure, DescendantFields>}_${'min' | 'max'}`, number>
   & Record<`${DescendantFields}_${'min' | 'max'}`, number | null>
