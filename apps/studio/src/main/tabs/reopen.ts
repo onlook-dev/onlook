@@ -1,6 +1,7 @@
 export interface ClosedTab {
   workspacePath: string;
-  index: number;
+  /** Among the Project Tabs, which is the sequence the user sees; the projects-list Tab comes and goes (ONL-2364). */
+  place: number;
 }
 
 export const CLOSED_TAB_LIMIT = 10;
@@ -25,19 +26,27 @@ export class ClosedTabs {
     }
     return undefined;
   }
+
+  /** One Project's entry, taken: it is open again, so ⇧⌘T must not reach for it (ONL-3621). */
+  takeFor(workspacePath: string): ClosedTab | undefined {
+    const entry = this.entries.find((held) => held.workspacePath === workspacePath);
+    if (entry === undefined) return undefined;
+    this.entries = this.entries.filter((held) => held !== entry);
+    return entry;
+  }
 }
 
 export type ReopenPlan =
   | { kind: 'none' }
   | { kind: 'activate'; tabId: string }
   | { kind: 'blocked' }
-  | { kind: 'mint'; workspacePath: string; index: number };
+  | { kind: 'mint'; workspacePath: string; place: number };
 
 export interface ReopenFacts {
   canReopen: (workspacePath: string) => boolean;
   openTabFor: (workspacePath: string) => string | undefined;
   isAtLimit: boolean;
-  openCount: number;
+  openProjectCount: number;
 }
 
 /** Takes the entry it plans for; a blocked one goes back, so the next ⇧⌘T can still reach it. */
@@ -50,5 +59,5 @@ export function reopenPlan(closed: ClosedTabs, facts: ReopenFacts): ReopenPlan {
     closed.push(entry);
     return { kind: 'blocked' };
   }
-  return { kind: 'mint', workspacePath: entry.workspacePath, index: Math.min(entry.index, facts.openCount) };
+  return { kind: 'mint', workspacePath: entry.workspacePath, place: Math.min(entry.place, facts.openProjectCount) };
 }

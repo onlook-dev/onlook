@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { TabActivation } from './activation.js';
 import { TabBook } from './book.js';
+import { observeProjectOpened, resetProjectOpened } from './opened.js';
 import { observeAgentBringingTab, observePersonSwitchingTab } from './signals.js';
 import type { TabPresence } from './presence.js';
 import type { TabPresentation } from './presentation.js';
@@ -365,5 +366,32 @@ describe('a press on a sleeping Tab', () => {
     activation.activate('a', 'click');
     observeAgentBringingTab(undefined);
     expect(brought).toBe(1);
+  });
+});
+
+describe('the Project a Tab brings in front of the person (ONL-3621)', () => {
+  afterEach(() => {
+    resetProjectOpened();
+  });
+
+  it('records the open when the person reaches the Tab, and not when another Tab closing moved the selection', () => {
+    const opened: string[] = [];
+    observeProjectOpened((workspacePath) => { opened.push(workspacePath); });
+    const { activation, enter, view } = rig();
+    enter({ id: 'a', workspacePath: '/p/open-a', isWorking: false, view: view(2) });
+    enter({ id: 'b', workspacePath: '/p/open-b', isWorking: false, view: view(3) });
+    activation.activate('b', 'tab_closed');
+    expect(opened).toEqual([]);
+    activation.activate('a', 'click');
+    expect(opened).toEqual(['/p/open-a']);
+  });
+
+  it('records nothing for the projects-list Tab, which holds no Project', () => {
+    const opened: string[] = [];
+    observeProjectOpened((workspacePath) => { opened.push(workspacePath); });
+    const { activation, enter, view } = rig();
+    enter({ id: 'home', isWorking: false, view: view(2) });
+    activation.activate('home', 'click');
+    expect(opened).toEqual([]);
   });
 });

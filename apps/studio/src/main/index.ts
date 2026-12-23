@@ -65,7 +65,7 @@ import { disposeServerBook, registerServerBook } from './server/index.js';
 import { disposeStarter, registerStarter } from './starter/index.js';
 import { sweepBlankBuckets } from './workspace/blank.js';
 import { registerBlankCreateHandlers } from './workspace/create-blank.js';
-import { registerWorkspaceHandlers } from './workspace/index.js';
+import { noteWorkspaceOpened, registerWorkspaceHandlers } from './workspace/index.js';
 import { githubImportBackend, registerGithubImportHandlers } from './github-import/index.js';
 import { registerGithubProjectHandlers } from './github-project/index.js';
 import { initAutoUpdater, registerUpdaterHandlers } from './updater/index.js';
@@ -95,6 +95,7 @@ import { appViewPreferences } from './window/preferences.js';
 import { registerTelemetryHandlers } from './telemetry/ipc.js';
 import { broadcastToRenderers } from './tabs/broadcast.js';
 import { createTabHost, tabHost, type TabHost } from './tabs/host.js';
+import { observeProjectOpened } from './tabs/opened.js';
 import { openWorkspaces } from './tabs/views.js';
 import { startOutsideAgentServer } from './mcp/index.js';
 import { endAllAgentVisits } from './mcp/visit-telemetry.js';
@@ -314,6 +315,8 @@ function instrumentHash(): string | undefined {
 }
 
 function createTabbedWindow(): TabHost {
+  // A Project's time on its card is when the person opened it, not when its session happened to start (ONL-3621).
+  observeProjectOpened(noteWorkspaceOpened);
   const host = createTabHost();
   const refresh = flagRefresh;
   if (refresh !== undefined) host.window.on('focus', () => { void refresh.request(); });

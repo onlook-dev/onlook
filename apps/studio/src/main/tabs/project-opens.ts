@@ -17,6 +17,7 @@ import { isRemovingProject } from '../workspace/remove-project.js';
 import { knownProject, projectAt } from '../workspace/store.js';
 import type { TabBook } from './book.js';
 import { sendToRenderer } from './broadcast.js';
+import { noteProjectOpened } from './opened.js';
 import { send } from './send.js';
 import type { Tab } from './tab.js';
 import type { TabCloseMethod, TabCreateMethod, TabSelectMethod } from './telemetry.js';
@@ -27,6 +28,8 @@ export interface ProjectOpensPort {
   open(createFrom: string, method: TabCreateMethod, request: ProjectCreateRequest): string | undefined;
   activate(id: string, method: TabSelectMethod): void;
   close(id: string, method: TabCloseMethod): void;
+  /** Where this Project's Tab sat when it closed in this run, taken; absent when it did not close here. */
+  takeClosedPlace(workspacePath: string): number | undefined;
   /** The selected Tab now shows a Project. */
   projectShown(by: TurnSeenShownBy): void;
   tabsChanged(): void;
@@ -189,7 +192,13 @@ export class ProjectOpens {
       if (wasFresh) this.port.close(tab.id, 'switch');
       return;
     }
+    const takingIt = tab.workspacePath === undefined;
+    const fromProjectsTab = this.book.purposeOf(tab) === 'projects';
     this.book.setWorkspace(tab, workspacePath);
+    // Only the Projects Tab is placed, and never in its own slot: a Tab creating a Project already draws among the Project Tabs and keeps its place (ONL-3621).
+    if (fromProjectsTab) this.book.placeAmongProjects(tab.id, this.port.takeClosedPlace(workspacePath) ?? this.book.projectTabCount() - 1);
+    // Taking the Project is the open; a Tab that already held it is told by its own activation, which asks `opensProject` (ONL-3621).
+    if (takingIt) noteProjectOpened(workspacePath);
     this.port.tabsChanged();
     // Where a tab ACQUIRES its identity; without this a single-tab launch restores nothing (ONL-2208).
     this.book.persist();

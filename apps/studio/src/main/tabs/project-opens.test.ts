@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { IPC_EMIT, MAX_PROJECT_TABS } from '@studio/events';
+import { projectCreations } from '../workspace/create-project.js';
 import { TabBook } from './book.js';
+import { observeProjectOpened, resetProjectOpened } from './opened.js';
 import { testSelection } from './selection.test-support.js';
 import { ProjectOpens, type ProjectOpensPort } from './project-opens.js';
 import { planRestore } from './restore.js';
 import type { Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
 
-function rig() {
+function rig(closedPlaces: Record<string, number> = {}) {
   const log: string[] = [];
   const sent: [number, string][] = [];
   const book = new TabBook(undefined, testSelection());
@@ -19,6 +21,11 @@ function rig() {
     open: (createFrom, method) => { log.push(`open:${createFrom}:${method}`); return 'new-tab'; },
     activate: (id, method) => { log.push(`activate:${id}:${method}`); },
     close: (id, method) => { log.push(`close:${id}:${method}`); },
+    takeClosedPlace: (workspacePath) => {
+      const place = closedPlaces[workspacePath];
+      delete closedPlaces[workspacePath];
+      return place;
+    },
     projectShown: (by) => { log.push(`shown:${by}`); },
     tabsChanged: () => { log.push('tabs-changed'); },
   };
@@ -142,10 +149,77 @@ describe('a Tab naming its Project', () => {
     expect(log).toEqual(['tabs-changed']);
   });
 
+  it('lands after the Tabs already open, not in the Projects Tab\'s place at the front of the band (ONL-3621)', () => {
+    const { book, opens, enter } = rig();
+    enter('home', 5);
+    enter('a', 6, '/p/a');
+    enter('b', 7, '/p/b');
+    book.select('home');
+    opens.noteWorkspace(5, '/p/c');
+    expect(book.tabIds).toEqual(['a', 'b', 'home']);
+  });
+
+  it('comes back where it was closed when it closed in this run (ONL-3621)', () => {
+    const { book, opens, enter } = rig({ '/p/c': 1 });
+    enter('home', 5);
+    enter('a', 6, '/p/a');
+    enter('b', 7, '/p/b');
+    book.select('home');
+    opens.noteWorkspace(5, '/p/c');
+    expect(book.tabIds).toEqual(['a', 'home', 'b']);
+  });
+
+  it('leaves a Tab already holding its Project where it is', () => {
+    const { book, opens, enter } = rig();
+    enter('a', 6, '/p/a');
+    enter('b', 7, '/p/b');
+    opens.noteWorkspace(6, '/p/a');
+    expect(book.tabIds).toEqual(['a', 'b']);
+  });
+
   it('ignores a view that is no Tab', () => {
     const { opens, log } = rig();
     opens.noteWorkspace(99, '/p/a');
     expect(log).toEqual([]);
+  });
+});
+
+describe('the Project a Tab takes (ONL-3621)', () => {
+  // Every other case in this file lands a Project too, and the once-per-run guard outlives them.
+  beforeEach(() => {
+    resetProjectOpened();
+  });
+
+  afterEach(() => {
+    resetProjectOpened();
+  });
+
+  it('records the open when a Tab takes a Project, and not when a Tab reports the one it already holds', () => {
+    const opened: string[] = [];
+    observeProjectOpened((workspacePath) => { opened.push(workspacePath); });
+    const { opens, enter } = rig();
+    enter('home', 5);
+    enter('a', 6, '/p/a');
+    opens.noteWorkspace(6, '/p/a');
+    expect(opened).toEqual([]);
+    opens.noteWorkspace(5, '/p/c');
+    expect(opened).toEqual(['/p/c']);
+  });
+
+  it('leaves a Tab creating a Project where it is when the Project lands', () => {
+    const creating = spyOn(projectCreations, 'stateFor').mockImplementation(
+      (tabId: string) => (tabId === 'home' ? { kind: 'copying', sourceRepoName: 'site', workspaceName: 'site' } : undefined),
+    );
+    try {
+      const { book, opens, enter } = rig();
+      enter('home', 5);
+      enter('a', 6, '/p/a');
+      enter('b', 7, '/p/b');
+      opens.noteWorkspace(5, '/p/c');
+      expect(book.tabIds).toEqual(['home', 'a', 'b']);
+    } finally {
+      creating.mockRestore();
+    }
   });
 });
 

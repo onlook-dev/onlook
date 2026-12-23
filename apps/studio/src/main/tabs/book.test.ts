@@ -37,10 +37,10 @@ describe('the tab book', () => {
     live.close();
   });
 
-  it('keeps Tabs in the order they entered, and one coming back takes the place it left', () => {
+  it('keeps Tabs in the order they entered', () => {
     const book = bookOf({ id: 'a', isWorking: false }, { id: 'b', isWorking: false });
-    book.enter({ id: 'c', isWorking: false }, 1);
-    expect(book.tabIds).toEqual(['a', 'c', 'b']);
+    book.enter({ id: 'c', isWorking: false });
+    expect(book.tabIds).toEqual(['a', 'b', 'c']);
     expect(book.openTabCount).toBe(3);
   });
 
@@ -137,6 +137,21 @@ describe('the tab book', () => {
     expect(book.projectTabCount()).toBe(2);
     book.remove('b');
     expect(book.projectTabCount()).toBe(1);
+  });
+
+  it('places a Tab among the Project Tabs, leaving the projects-list Tab where it is (ONL-3621)', () => {
+    const book = bookOf(
+      { id: 'home', isWorking: false },
+      { id: 'a', workspacePath: '/p/a', isWorking: false },
+      { id: 'b', workspacePath: '/p/b', isWorking: false },
+      { id: 'c', workspacePath: '/p/c', isWorking: false },
+    );
+    expect(book.projectPlaceOf('b')).toBe(1);
+    expect(book.projectPlaceOf('home')).toBe(-1);
+    book.placeAmongProjects('c', 0);
+    expect(book.tabIds).toEqual(['home', 'c', 'a', 'b']);
+    book.placeAmongProjects('c', 99);
+    expect(book.tabIds).toEqual(['home', 'a', 'b', 'c']);
   });
 
   it('reports a Tab busy while it works or waits on an answer', () => {
