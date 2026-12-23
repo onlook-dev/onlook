@@ -101,12 +101,6 @@
     display: none;
   }
 
-  .frame-failure-action button * {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
   @container (max-width: 260px) or (max-height: 220px) {
     .frame-failure-detail {
       display: none;

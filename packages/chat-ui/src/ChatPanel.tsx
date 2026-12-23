@@ -54,7 +54,7 @@ import { NoConnection, type ConnectionRemedy } from './NoConnection.js';
 import { StickyScrim } from './StickyScrim.js';
 import { UserMessageClamp } from './UserMessageClamp.js';
 import { useStickyUserMessage } from './useStickyUserMessage.js';
-import { useTranscriptFollow } from './useTranscriptFollow.js';
+import { LIBRARY_SCROLLS_NOTHING, useTranscriptFollow } from './useTranscriptFollow.js';
 import { ShimmerText } from './ShimmerText.js';
 import { ROW_CLASS, SHIMMER_BASE, SHIMMER_CREST, ToolRowStyles } from './tool-rows/ink.js';
 import type { ResolveImage } from './ImageThumbnail.js';
@@ -172,10 +172,12 @@ export interface ChatPanelProps {
   composerValue: string;
   composerValueSlot?: (render: (value: string) => ReactNode) => ReactNode;
   onComposerChange: (value: string) => void;
+  /** Asked at each change; true drops it, for a write the app made itself. */
+  ignoresComposerChange?: () => boolean;
   onComposerKeyDown?: (event: KeyboardEvent) => boolean;
-  /** Without `onAction` the action sends; with one it stays pressable while the composer is disabled. */
   /** The placeholder shimmers while there is nothing yet to change (ONL-2744). */
   isPlaceholderShimmering?: boolean;
+  /** Without `onAction` the action sends; with one it stays pressable while the composer is disabled. */
   composerNotice?: { message: string; actionLabel: string; onAction?: () => void; testId?: string };
   composerAttachments?: PromptAttachment[];
   composerEditVersion?: string;
@@ -471,7 +473,7 @@ const PERMISSION_MODE_STYLE = {
   lineHeight: 'normal',
 } as const;
 
-// Inline: the send button's theme class never reaches the DOM at Astryx 0.1.9.
+// Inline: the two looks follow whether the button can send, which is known here and not to the theme.
 const SEND_BUTTON_CIRCLE = {
   borderRadius: 'var(--radius-full)',
 } as const;
@@ -506,6 +508,7 @@ export function ChatPanel({
   composerValue,
   composerValueSlot,
   onComposerChange,
+  ignoresComposerChange,
   onComposerKeyDown,
   composerNotice,
   isPlaceholderShimmering = false,
@@ -635,7 +638,7 @@ export function ChatPanel({
   const isConnectionBannerShown = surface === 'banner';
   const isEmpty = state.items.length === 0;
   const isResting = isEmpty || (welcomeSlot !== undefined && isChatUntouched(state));
-  // Astryx 0.1.9's context predicate is text-only; this widened one makes an
+  // Astryx's context predicate is text-only; this widened one makes an
   // attached payload a first-class send without forking the library.
   /* `paused` and `baseAt` do not move with the clock, so the row's own tick stays the only timer. */
   const turn = turnElapsed(state, Date.now());
@@ -686,7 +689,7 @@ export function ChatPanel({
   const sheetScope = useMemo<QuestionSheetScope>(() => ({ justAnswered: sheet.answered, justDismissed: sheet.dismissed }), [sheet.answered, sheet.dismissed]);
   const follow = useTranscriptFollow(state.items.length);
   const { scrollerRef } = follow;
-  const sendPrompt = (text: string) => onSend(text, follow.followOnSend);
+  const sendPrompt = (text: string) => onSend(text, follow.scrollToEnd);
   // The last prompt stays on screen as the transcript scrolls past it — the row
   // itself, not a copy. See the hook.
   useStickyUserMessage(scrollerRef);
@@ -696,11 +699,10 @@ export function ChatPanel({
     <QuestionSheetContext.Provider value={sheetScope}>
     <VStack height="100%">
       <ChatLayout
-        /* Turns off scroll anchoring, which releases the follow lock mid-turn (ONL-1815). */
+        /* Makes the root the scroll container, which the library leaves to us once it has a `scrollRef`. */
         className="chat-transcript-scroller"
-        // `ChatLayout`'s root IS the scroll container while no `scrollRef` is
-        // passed, so this ref is what `useTranscriptFollow` measures.
         ref={scrollerRef}
+        scrollRef={LIBRARY_SCROLLS_NOTHING}
         scrollButton={
           isEmpty ? null : (
             <ChatScrollButton
@@ -708,7 +710,7 @@ export function ChatPanel({
               isStreaming={state.isStreaming}
               label={follow.hasNewMessages ? strings.newMessages : undefined}
               actionLabel={strings.scrollToBottom}
-              onClick={follow.scrollToBottom}
+              onClick={follow.scrollToEnd}
             />
           )
         }
@@ -803,7 +805,6 @@ export function ChatPanel({
                 closeIcon={closeIcon ?? <Icon icon="close" size="sm" color="inherit" />}
                 onOpened={sheet.onOpened}
                 onClosed={sheet.onClosed}
-                onResize={follow.holdEnd}
               />
             ) : null}
             {state.isStreaming && turn != null && !(turn.paused && sheet.call !== undefined) && !isRetryLine && (
@@ -999,6 +1000,7 @@ export function ChatPanel({
           {...(composerRootRef ? { ref: composerRootRef } : {})}
           value={composerValue}
           onChange={(value) => {
+            if (ignoresComposerChange?.() === true) return;
             finishRecall('edit');
             onComposerChange(value);
           }}

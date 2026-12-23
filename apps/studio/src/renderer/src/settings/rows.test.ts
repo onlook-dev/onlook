@@ -41,7 +41,7 @@ describe('DefaultAgentRow', () => {
             ? 'Continue sign-in'
             : 'Set up';
         expect(button).toContain(action);
-        expect(/\sdisabled(?:=|\s|>)/.test(button!)).toBe(readiness === 'checking');
+        expect(/\saria-disabled="true"/.test(button!)).toBe(readiness === 'checking');
       });
     }
   }

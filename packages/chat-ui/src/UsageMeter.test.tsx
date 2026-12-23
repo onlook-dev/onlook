@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { UsageMeter, UsageTooltipBody, type UsageMeterProps } from './UsageMeter.js';
+import { UsageBody, UsageMeter, UsageTooltipBody, type UsageMeterProps } from './UsageMeter.js';
 
 const PROPS: UsageMeterProps = {
   percent: 0, label: 'Context and plan usage', tooltipTitle: 'Context window', tooltipDetail: 'Context reading',
   limitsTitle: 'Plan usage limits', limits: [],
 };
 const LIMITS = [{ id: 'session', label: 'Session quota', percentLabel: '32%', resetLabel: '', percent: 32 }];
+const BODY = { title: 'Context window', detail: 'Context reading', limitsTitle: 'Plan usage limits', limits: LIMITS };
 
 describe('neutral context usage', () => {
   it('uses inherited menu tokens rather than compact tooltip overrides', () => {
@@ -34,12 +35,12 @@ describe('neutral context usage', () => {
     expect(markup).toContain('padding-top var(--duration-medium-min) var(--ease-standard)');
   });
   it('suppresses supplied limits when there is no signed-in account, but not for unscoped usage', () => {
-    expect(renderToStaticMarkup(<UsageMeter {...PROPS} limits={LIMITS} />)).toContain('Session quota');
-    expect(renderToStaticMarkup(<UsageMeter {...PROPS} account="first" limits={LIMITS} />)).toContain('Session quota');
-    expect(renderToStaticMarkup(<UsageMeter {...PROPS} account={null} limits={LIMITS} />)).not.toContain('Session quota');
+    expect(renderToStaticMarkup(<UsageBody {...BODY} />)).toContain('Session quota');
+    expect(renderToStaticMarkup(<UsageBody {...BODY} account="first" />)).toContain('Session quota');
+    expect(renderToStaticMarkup(<UsageBody {...BODY} account={null} />)).not.toContain('Session quota');
   });
   it('blocks replay of the panel that contains signed-in usage values', () => {
-    const markup = renderToStaticMarkup(<UsageMeter {...PROPS} account="first" limits={LIMITS} />);
+    const markup = renderToStaticMarkup(<UsageBody {...BODY} account="first" />);
     expect(markup).toMatch(/data-usage-surface="rest"[^>]*data-replay-block=""/u);
   });
   it('leaves the context block dot-free', () => {

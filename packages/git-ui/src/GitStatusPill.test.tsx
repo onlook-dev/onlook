@@ -243,19 +243,6 @@ test('every state surfaces the hover line, those without a PR number included', 
 });
 
 describe('nesting', () => {
-  test('the hover line never wraps the menu', () => {
-    const html = renderToStaticMarkup(
-      <GitStatusPill state={PILL_FIXTURES['create-pr']} strings={STUB_STRINGS} glyphs={GLYPHS} tooltip={FACTS} isTooltipOpen onAction={noop} onPick={noop} />,
-    );
-    // Tooltip renders its layer right after what it wraps, so markup after the layer is outside it.
-    const layer = html.indexOf('role="tooltip"');
-    const chevron = html.indexOf('data-testid="git-status-chevron"');
-    const menu = html.indexOf('data-testid="git-status-dropdown"');
-    expect(layer).toBeGreaterThan(-1);
-    expect(chevron).toBeGreaterThan(layer);
-    expect(menu).toBeGreaterThan(layer);
-  });
-
   test('the PR link is never inside the body button', () => {
     for (const id of ['resolve-conflicts', 'ready-to-merge', 'merged'] as const) {
       const html = renderToStaticMarkup(

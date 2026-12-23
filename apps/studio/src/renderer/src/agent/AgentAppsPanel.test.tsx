@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import type { AgentAppRow } from '@studio/events';
 import { t } from '@studio/i18n';
 import { seedFlags } from '../flags/store.js';
+import { isControlDisabled } from '../testing/disabled.js';
 import { takeComplaints } from '../testing/dom.js';
 import { AgentAppsPanel } from './AgentAppsPanel.js';
 import { useAgentAppsStore } from './agentApps.js';
@@ -116,7 +117,7 @@ test('pressing Connect keeps the same button through the busy row, so keyboard f
     const [before] = panel.query('[data-testid="agent-app-claude-code-action"]');
     await act(async () => useAgentAppsStore.setState({ busy: ['claude-code'] }));
     const [during] = panel.query('[data-testid="agent-app-claude-code-action"]');
-    const isDisabledDuring = (during as HTMLButtonElement | undefined)?.disabled;
+    const isDisabledDuring = isControlDisabled(during);
     await act(async () => useAgentAppsStore.setState({ busy: [], rows: [{ id: 'claude-code', isInstalled: true, entry: 'current', connects }] }));
     const [after] = panel.query('[data-testid="agent-app-claude-code-action"]');
     expect(before).toBeDefined();

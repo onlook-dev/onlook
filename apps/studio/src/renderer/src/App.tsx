@@ -105,8 +105,8 @@ export function App({
   const setWidth = usePanelsStore((state) => state.setWidth);
   const panelResizeConfig = (panel: keyof PanelsState) => ({
     defaultSize: usePanelsStore.getState()[panel],
-    minSizePx: PANEL_LIMITS[panel].min,
-    maxSizePx: PANEL_LIMITS[panel].max,
+    minSize: PANEL_LIMITS[panel].min,
+    maxSize: PANEL_LIMITS[panel].max,
     collapsible: false,
     onSizeChange: (size: number) => {
       if (resizePhase.current === 'applying-broadcast') return;

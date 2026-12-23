@@ -208,11 +208,11 @@
   },
   {
     "name": "@astryxdesign/core",
-    "version": "0.1.9",
+    "version": "0.7.31",
     "license": "MIT",
     "flag": "permissive",
     "textStatus": "missing-owner-review",
-    "source": "https://registry.npmjs.org/@astryxdesign/core/0.1.9",
+    "source": "https://registry.npmjs.org/@astryxdesign/core/0.7.31",
     "texts": [],
     "evidence": "d04273d16034faf6e7016968ce2b6bd0fdfdc4e5199edb9b8d6b5c6edd935b97",
     "surfaces": [
@@ -1487,11 +1487,11 @@
   },
   {
     "name": "@stylexjs/stylex",
-    "version": "0.19.0",
+    "version": "0.19.2",
     "license": "MIT",
     "flag": "permissive",
     "textStatus": "missing-owner-review",
-    "source": "https://registry.npmjs.org/@stylexjs/stylex/0.19.0",
+    "source": "https://registry.npmjs.org/@stylexjs/stylex/0.19.2",
     "texts": [],
     "evidence": "d04273d16034faf6e7016968ce2b6bd0fdfdc4e5199edb9b8d6b5c6edd935b97",
     "surfaces": [
@@ -2211,25 +2211,6 @@
     "surfaces": [
       "main",
       "preload",
-      "renderer",
-      "other-production-build"
-    ]
-  },
-  {
-    "name": "css-mediaquery",
-    "version": "0.1.2",
-    "license": "BSD",
-    "flag": "custom-or-compound-review",
-    "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/css-mediaquery/0.1.2",
-    "texts": [
-      {
-        "file": "LICENSE",
-        "text": "Copyright 2014 Yahoo! Inc.\nAll rights reserved.\n\nRedistribution and use in source and binary forms, with or without\nmodification, are permitted provided that the following conditions are met:\n\n    * Redistributions of source code must retain the above copyright\n      notice, this list of conditions and the following disclaimer.\n\n    * Redistributions in binary form must reproduce the above copyright\n      notice, this list of conditions and the following disclaimer in the\n      documentation and/or other materials provided with the distribution.\n\n    * Neither the name of the Yahoo! Inc. nor the\n      names of its contributors may be used to endorse or promote products\n      derived from this software without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND\nANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED\nWARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE\nDISCLAIMED. IN NO EVENT SHALL YAHOO! INC. BE LIABLE FOR ANY\nDIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES\n(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;\nLOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND\nON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT\n(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS\nSOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n"
-      }
-    ],
-    "evidence": "200819b505a20ccf0c36338ffb98e1bb3606081245d4d2498b08b64d3f67b9a3",
-    "surfaces": [
       "renderer",
       "other-production-build"
     ]
@@ -3279,25 +3260,6 @@
     ]
   },
   {
-    "name": "invariant",
-    "version": "2.2.4",
-    "license": "MIT",
-    "flag": "permissive",
-    "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/invariant/2.2.4",
-    "texts": [
-      {
-        "file": "LICENSE",
-        "text": "MIT License\n\nCopyright (c) 2013-present, Facebook, Inc.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
-      }
-    ],
-    "evidence": "752ade8778a7252c70b81aa5ec23d8f7afb01fa4dd7a84d7888bf090ed96d591",
-    "surfaces": [
-      "renderer",
-      "other-production-build"
-    ]
-  },
-  {
     "name": "ip-address",
     "version": "10.7.4",
     "license": "MIT",
@@ -3398,25 +3360,6 @@
     "surfaces": [
       "main",
       "preload",
-      "renderer",
-      "other-production-build"
-    ]
-  },
-  {
-    "name": "js-tokens",
-    "version": "4.0.0",
-    "license": "MIT",
-    "flag": "permissive",
-    "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/js-tokens/4.0.0",
-    "texts": [
-      {
-        "file": "LICENSE",
-        "text": "The MIT License (MIT)\n\nCopyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.\n"
-      }
-    ],
-    "evidence": "21dc4bd5bc0afe11b0eccf827e7a3c83ff126196cd1101e0a092facac17f9922",
-    "surfaces": [
       "renderer",
       "other-production-build"
     ]
@@ -3580,25 +3523,6 @@
     "surfaces": [
       "main",
       "preload",
-      "renderer",
-      "other-production-build"
-    ]
-  },
-  {
-    "name": "loose-envify",
-    "version": "1.4.0",
-    "license": "MIT",
-    "flag": "permissive",
-    "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/loose-envify/1.4.0",
-    "texts": [
-      {
-        "file": "LICENSE",
-        "text": "The MIT License (MIT)\n\nCopyright (c) 2015 Andres Suarez <zertosh@gmail.com>\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in\nall copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN\nTHE SOFTWARE.\n"
-      }
-    ],
-    "evidence": "e368f9c02f07959a02389ed20b08c4adc2511b6be74747debc7b2998a5c11610",
-    "surfaces": [
       "renderer",
       "other-production-build"
     ]

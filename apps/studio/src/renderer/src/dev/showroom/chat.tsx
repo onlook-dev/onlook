@@ -1537,7 +1537,7 @@ function bubble(
           onSubmit={noop}
           onDismiss={noop}
           surface="inline"
-          sendIcon={<Icon icon={SendArrowIcon} />}
+          sendIcon={<Icon icon={SendArrowIcon} size="md" />}
           {...props}
         />
       </Anchored>

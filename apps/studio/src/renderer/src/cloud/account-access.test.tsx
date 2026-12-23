@@ -136,7 +136,7 @@ describe('pure account access surfaces', () => {
       expect(html).toContain('aria-busy="true"');
       expect(html).toContain(t(busy === 'sign-out' ? 'account.cancellingSignIn' : busy === 'email' ? 'account.hostedSignIn' : 'account.browserPending'));
       expect(html).toContain('account-cancel-sign-in');
-      expect(html.includes('disabled=""')).toBe(busy === 'sign-out');
+      expect(html.includes('aria-disabled="true"')).toBe(busy === 'sign-out');
     });
   }
 

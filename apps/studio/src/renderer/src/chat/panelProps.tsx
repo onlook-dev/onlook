@@ -36,7 +36,7 @@ export interface ComposerInput
       | 'isComposerRestoring' | 'onRecallStart' | 'recallHandleRef' | 'onRecallStateChange' | 'onRestoreComposer' | 'onRecallAction'
     > {
   attachments?: PromptAttachment[];
-  skill?: Pick<SkillComposerHandle, 'selected' | 'standing' | 'removeSkill' | 'onKeyDown' | 'composerRootRef'>;
+  skill?: Pick<SkillComposerHandle, 'selected' | 'standing' | 'removeSkill' | 'onKeyDown' | 'composerRootRef' | 'isRestoringToken'>;
   permission?: { control: ComposerPermissionControl; isInModelMenu?: boolean };
   usage?: Parameters<typeof usageMeter>[0];
 }
@@ -88,6 +88,7 @@ function composerProps({ attachments, skill, permission, usage, ...asWritten }: 
         ? { message: t('chat.skills.stale'), actionLabel: t('chat.skills.removeSkill'), onAction: skill.removeSkill, testId: 'chat-skill-remove' }
         : undefined,
       composerRootRef: skill.composerRootRef,
+      ignoresComposerChange: skill.isRestoringToken,
     }),
   };
 }

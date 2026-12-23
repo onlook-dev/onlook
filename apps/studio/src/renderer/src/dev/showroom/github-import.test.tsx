@@ -6,6 +6,7 @@ import { t } from '@studio/i18n';
 import { seedCapabilities } from '../../capabilities.js';
 import { seedFlags } from '../../flags/store.js';
 import { GITHUB_IMPORT_GALLERY } from './github-import.js';
+import { isControlDisabled } from '../../testing/disabled.js';
 
 afterEach(() => {
   seedCapabilities();
@@ -39,7 +40,7 @@ test('the disabled story shows a disabled Connect GitHub button, not Checking', 
   try {
     await act(async () => { root.render(story.render()); });
     const connect = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === t('github.connect'))!;
-    expect(connect.disabled).toBe(true);
+    expect(isControlDisabled(connect)).toBe(true);
     expect(container.textContent).not.toContain(t('github.checking'));
   } finally {
     await act(async () => { root.unmount(); });

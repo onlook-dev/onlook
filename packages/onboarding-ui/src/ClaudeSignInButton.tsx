@@ -38,7 +38,7 @@ const MENU_SEAM = {
 } as React.CSSProperties;
 
 // Each half dims on its own hover, as New project's do in the Studio stylesheet (ONL-2593).
-const HOVER_RULES = '[data-split-sign-in] button:hover:not(:disabled){filter:brightness(0.9)}';
+const HOVER_RULES = '[data-split-sign-in] button:hover:not(:disabled, [aria-disabled="true"]){filter:brightness(0.9)}';
 
 function Chevron(): React.JSX.Element {
   return (
@@ -65,7 +65,7 @@ export function ClaudeSignInButton({ browsers, strings, onSignIn, isDisabled, si
         style={{ ...(variant === 'primary' ? NO_BORDER : undefined), ...responsiveStyle }} onClick={() => onSignIn?.(chosen?.id)} data-testid={`${testId}-main`} />
       <DropdownMenu hasChevron={false} placement="below" menuWidth={220} data-testid={`${testId}-menu`}
         button={{ label: strings.chooseBrowser, variant, size: size ?? 'md', isIconOnly: true, isDisabled, style: { ...(variant === 'primary' ? MENU_SEAM : undefined), ...(!wrapLabel ? {} : { height: 'auto', width: `var(--size-element-${size ?? 'md'})`, flexShrink: 0 }) }, icon: <Chevron /> }}>
-        <DropdownMenuRadioGroup value={chosen?.id} onChange={setChosenId} aria-label={strings.chooseBrowser}>
+        <DropdownMenuRadioGroup value={chosen?.id} onChange={setChosenId} label={strings.chooseBrowser}>
           {browsers.map((browser) => (
             <DropdownMenuRadioItem key={browser.id} value={browser.id} label={browser.isDefault ? fill(strings.browserDefault, { browser: browser.name }) : browser.name} />
           ))}

@@ -5,7 +5,7 @@ export function isTooltipWarm(openNow: number, lastClosedAt: number, now: number
   return openNow > 0 || now - lastClosedAt < TOOLTIP_WARM_MS;
 }
 
-/** Astryx 0.1.9 has no tooltip group, so warmth is read from every `.astryx-tooltip` popover. */
+/** Astryx's own tooltip group ends the moment a tooltip closes, so warmth is read from every `.astryx-tooltip` popover. */
 export function trackTooltipWarmth(): void {
   const shown = new Set<HTMLElement>();
   let lastClosedAt = Number.NEGATIVE_INFINITY;

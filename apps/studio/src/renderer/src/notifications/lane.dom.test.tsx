@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { takeComplaints } from '../testing/dom.js';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { LayerProvider } from '@astryxdesign/core/Layer';
+import { useToast } from '@astryxdesign/core/Toast';
 import { useToastFootClaim } from './foot.js';
 import { TOAST_FOOT_PROPERTY, TOAST_LANE, TOAST_LANE_BOTTOM, TOAST_LANE_START } from './lane.js';
 
@@ -23,19 +24,23 @@ function Claimer(): React.JSX.Element {
   return <div ref={useToastFootClaim()} />;
 }
 
-async function mount(tree: React.ReactNode): Promise<HTMLElement> {
+function Notifier(): null {
+  const toast = useToast();
+  useEffect(() => { toast({ body: 'Saved' }); }, [toast]);
+  return null;
+}
+
+async function mount(tree: React.ReactNode): Promise<void> {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => { root!.render(<LayerProvider toast={TOAST_LANE}>{tree}</LayerProvider>); });
-  const lane = document.querySelector<HTMLElement>('[role="region"]');
-  if (lane === null) throw new Error('the layer provider drew no toast lane');
-  return lane;
 }
 
 test('toasts land in the lower left, above the controls at the foot of the Left Rail', async () => {
   expect(TOAST_LANE.position).toBe('bottomStart');
-  const lane = await mount(<div />);
+  await mount(<Notifier />);
+  const lane = document.querySelector<HTMLElement>('[role="region"]')!;
   /* The lane reads the same tokens the corner's own furniture is placed with, so one change moves both. */
   expect(lane.style.bottom).toBe(TOAST_LANE_BOTTOM);
   expect(lane.style.insetInlineStart).toBe(TOAST_LANE_START);

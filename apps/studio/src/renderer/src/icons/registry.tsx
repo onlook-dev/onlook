@@ -1,11 +1,14 @@
 import { registerIcons, type IconRegistry } from '@astryxdesign/core/Icon';
 
 import { IconArrowDown } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconArrowDown';
+import { IconArrowOutOfBox } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconArrowOutOfBox';
 import { IconArrowUp } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconArrowUp';
 import { IconBarsThree } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconBarsThree';
 import { IconCalendar1 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCalendar1';
 import { IconCheckmark1 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCheckmark1';
 import { IconChevronBottom } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChevronBottom';
+import { IconChevronDoubleLeft } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChevronDoubleLeft';
+import { IconChevronDoubleRight } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChevronDoubleRight';
 import { IconChevronLeft } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChevronLeft';
 import { IconChevronRight } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChevronRight';
 import { IconCircleCheck } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCircleCheck';
@@ -40,6 +43,8 @@ const studioIcons: IconRegistry = {
   chevronDown: <IconChevronBottom size="1em" mode="raw" />,
   chevronLeft: <IconChevronLeft size="1em" mode="raw" />,
   chevronRight: <IconChevronRight size="1em" mode="raw" />,
+  chevronsLeft: <IconChevronDoubleLeft size="1em" mode="raw" />,
+  chevronsRight: <IconChevronDoubleRight size="1em" mode="raw" />,
   clock: <IconClock size="1em" mode="raw" />,
   close: <IconCrossMedium size="1em" mode="raw" />,
   copy: <IconSquareBehindSquare1 size="1em" mode="raw" />,
@@ -54,6 +59,7 @@ const studioIcons: IconRegistry = {
   search: <IconMagnifyingGlass size="1em" mode="raw" />,
   stop: <IconStop size="1em" mode="raw" />,
   success: <IconCircleCheck size="1em" mode="raw" />,
+  upload: <IconArrowOutOfBox size="1em" mode="raw" />,
   viewColumns: <IconColumns3 size="1em" mode="raw" />,
   warning: <IconExclamationTriangle size="1em" mode="raw" />,
   wrench: <IconToolbox size="1em" mode="raw" />,

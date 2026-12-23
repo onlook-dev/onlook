@@ -89,7 +89,7 @@ export interface InlineElementBubbleProps {
   width?: CSSProperties['width'];
 }
 
-/** Inline: `ChatSendButton`'s class never reaches the DOM (@astryxdesign/core 0.1.9); mirrors `ChatPanel`'s pair, whose note covers the quiet one. */
+/** Mirrors `ChatPanel`'s pair, whose note covers the quiet one. */
 const SEND_BUTTON_CIRCLE = {
   borderRadius: 'var(--radius-full)',
 } as const;

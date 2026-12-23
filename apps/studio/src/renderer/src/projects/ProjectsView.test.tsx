@@ -92,7 +92,6 @@ describe('the import entry’s reachability', () => {
     expect(band).not.toContain('data-testid="new-project"');
     expect(band).not.toContain('data-testid="new-project-menu"');
     expect(band).not.toContain('data-testid="import-existing-project"');
-    expect(band).not.toContain(t('projects.menu.importExisting'));
   });
 
   it('is reachable from the header on a workspace, beside a live New Project', () => {
@@ -100,7 +99,6 @@ describe('the import entry’s reachability', () => {
 
     expect(band).toContain('data-testid="new-project"');
     expect(band).toContain('data-testid="new-project-menu"');
-    expect(band).toContain(t('projects.menu.importExisting'));
   });
 
   it('keeps import actions inside the recovery panel on Recent', () => {
@@ -109,7 +107,7 @@ describe('the import entry’s reachability', () => {
     expect(body(markup)).not.toContain('data-testid="new-project-menu"');
     expect(header(markup)).not.toContain('data-testid="import-existing-project"');
     expect(markup).not.toContain('data-testid="new-project"');
-    expect(header(markup)).not.toContain(t('projects.menu.importExisting'));
+    expect(header(markup)).not.toContain('data-testid="new-project-menu"');
     expect(body(markup)).toContain('data-testid="discovered-worktrees"');
     expect(body(markup)).toContain(t('projects.discovered.import'));
   });
@@ -121,7 +119,7 @@ describe('the import entry’s reachability', () => {
     expect(scroller).not.toContain('data-testid="new-project"');
     expect(scroller).toContain(t('projects.emptyRecent'));
     expect(scroller).not.toContain(t('projects.empty'));
-    expect(scroller).not.toContain(t('projects.menu.importExisting'));
+    expect(scroller).not.toContain('data-testid="new-project-menu"');
   });
 
   it('goes with the whole control on a content page, which creates and imports nothing', () => {

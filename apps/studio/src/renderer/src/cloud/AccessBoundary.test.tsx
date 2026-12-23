@@ -10,6 +10,7 @@ import AccessBoundary from './AccessBoundary.js';
 import Account from './Account.js';
 import type { SignInMethod } from './useAccountAction.js';
 import { ShareSignIn } from '../app/shareSignIn.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 mock.module('../tabIdentity.js', () => ({ TAB_ID: 'account-tab', isTabView: true }));
 const { useFillWindowBar } = await import('../topbar/slots.js');
@@ -109,7 +110,7 @@ describe('account access gate', () => {
     await act(async () => { cloud.publish({ ...SIGNED_OUT, revision: 2, signInStep: step }); });
     const text = t(step === 'email-verification' ? 'account.emailVerification' : 'account.hostedSignIn');
     expect(node.textContent).toContain(text);
-    expect(node.querySelector<HTMLButtonElement>('[data-testid="account-cancel-sign-in"]')?.disabled).toBe(false);
+    expect(isControlDisabled(node.querySelector<HTMLButtonElement>('[data-testid="account-cancel-sign-in"]'))).toBe(false);
     await act(async () => { cloud.publish({ ...SIGNED_IN, revision: 3 }); cloud.signIn.settle({ ok: true }); });
     expect(node.querySelector('[data-testid="account-access-gate"]')).toBeNull();
     expect(node.textContent).not.toContain(text);
@@ -331,13 +332,13 @@ describe('account access gate', () => {
     const signIn = node.querySelector<HTMLButtonElement>('[data-testid="account-continue-google"]')!;
     await act(async () => { signIn.click(); });
     const cancel = node.querySelector<HTMLButtonElement>('[data-testid="account-cancel-sign-in"]')!;
-    expect(cancel.disabled).toBe(false);
+    expect(isControlDisabled(cancel)).toBe(false);
     await act(async () => { cancel.click(); cancel.click(); signIn.click(); });
     expect(cloud.signOutCalls()).toBe(1);
     expect(cloud.methods).toEqual(['google']);
-    expect(cancel.disabled).toBe(true);
+    expect(isControlDisabled(cancel)).toBe(true);
     await act(async () => { cloud.signOut.settle({ ok: true }); });
-    expect(signIn.disabled).toBe(false);
+    expect(isControlDisabled(signIn)).toBe(false);
     expect(node.querySelector('[data-testid="account-cancel-sign-in"]')).toBeNull();
     await act(async () => { cloud.signIn.settle({ ok: false, code: 'superseded' }); });
     expect(node.querySelector('[role="alert"]')).toBeNull();

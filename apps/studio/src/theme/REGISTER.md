@@ -124,11 +124,11 @@ the affirmative CTA is `bg/foreground` white. Astryx's `Button variant="primary"
 component where the accent means "important", so the theme re-points `variant:primary` at the
 inverted CTA.
 
-Two library facts, at core 0.1.9:
+Two library facts, at core 0.7.31:
 
-- **A new token name cannot be minted.** `TokenName` is a closed union derived from the
-  library's defaults, so a `--color-brand-*` in `tokens:` is a type error. App-owned values live
-  in `styles.css` as `--studio-*` properties.
+- **`tokens:` takes only the library's names.** `TokenName` is a closed union, so a
+  `--color-brand-*` there is a type error; a theme declares a name of its own in `localTokens:`.
+  App-owned values live in `styles.css` as `--studio-*` properties.
 - **A custom Button variant carries all of its own paint.** `Button.js` resolves paint through a
   four-key object, so an unknown variant gets no background, ink, hover, press or focus outline
   from the library. `variant:outline` (ONL-2961) supplies each in `components.button`; its ring
@@ -527,7 +527,7 @@ carry the state. This holds for the product's look generally.
 
 | Value | Status | Number | Rule |
 |---|---|---|---|
-| toast ground, all states | **FILLED** | `var(--color-background-popover)` | A toast is a floating surface and takes the token every floating surface takes. `--color-background-inverted` and `--color-background-error-inverted` re-point at it on `toast` alone, so `type` still selects `role="alert"` or `role="status"` and changes nothing about the paint. |
+| toast ground, all states | **FILLED** | `var(--color-background-popover)` | A toast is a floating surface and takes the token every floating surface takes. `--color-background-inverted` and `--color-background-error-inverted` re-point at it on `toast` alone, so `type` still selects how urgently it is announced and changes nothing about the paint. |
 | `onLight` / `onDark` | **FILLED** | the app's own dark palette | below |
 
 `MediaTheme` inverts by flipping `color-scheme`, which only moves `light-dark()` pairs, plus three
@@ -537,7 +537,7 @@ at `#929292` on white measures 3.2:1. The answer is not inverting: both blocks r
 `color-scheme` and the primaries to the dark side and let every other token inherit, so a media
 context reads like anywhere else. `--color-accent` re-points at `--color-text-accent`, because
 core's default collapses it to the on-colour, which draws a black focus ring on a dark ground.
-`Toast` and `OverlayScrim` are core 0.1.9's only `MediaTheme` consumers. These rules cannot reach
+`Toast`, `OverlayScrim` and `Lightbox` are core 0.7.31's `MediaTheme` consumers. These rules cannot reach
 the document root: `<html>` is also the `@scope` root, and a bare compound selector inside
 `@scope` never matches the scoping root.
 
@@ -743,11 +743,9 @@ panel fill that sits above the canvas.
 
 ### Syntax palette
 
-The 14 `--color-syntax-*` tokens are the OKLCH **T30 (light) / T80 (dark)** stops of the
-categorical ramps, the same colours `--color-icon-*` carries: keyword and type → purple; string →
-green (saturated T30 / pastel T80); number and constant → orange; function → blue H=255; tag →
-red; attribute → yellow; property → teal; variable → near-black/near-white; comment, operator and
-punctuation → neutral.
+The library derives every `--color-syntax-*` token from the theme's own text ramps, so neither theme
+declares a palette. `studioTheme` sets one: `--color-syntax-punctuation`, at `--color-text-disabled`.
+The code view has its own palette (§25).
 
 ### The non-colour derivations
 
@@ -880,7 +878,7 @@ product. Each row is a `components` entry in the theme.
 
 | Value | Status | What was chosen | Why |
 |---|---|---|---|
-| Banner, every status | **FILLED** | the app's own surface and foreground: the four `*-muted` grounds re-point at `--color-background-popover` on `banner`, each `status:*` variant sets the ink, and `banner-icon` re-points the four status colours at `--color-icon-primary` | §16's rule for a toast, applied to a Banner: the words carry the state. Core paints the header from one `*-muted` ground per status and colours the glyph from the status colour; the theme sets none of them, so each would fall through to the base theme's pale reds and greens. `status` still selects `role="alert"` or `role="status"`. It applies to every Banner in the app, and not to the transcript's error ink below. |
+| Banner, every status | **FILLED** | the app's own surface and foreground: the four `*-muted` grounds re-point at `--color-background-popover` on `banner`, each `status:*` variant sets the ink, and `banner-icon` re-points the four status colours at `--color-icon-primary` | §16's rule for a toast, applied to a Banner: the words carry the state. Core paints the header from one `*-muted` ground per status and colours the glyph from the status colour; the theme sets none of them, so each would fall through to the base theme's pale reds and greens. `status` sets no role: a banner that must be announced passes `role="alert"`. It applies to every Banner in the app, and not to the transcript's error ink below. |
 | Chat panel accent | **FILLED** | monochrome: on `chat-layout` the four accent slots re-point at neutrals (`--color-accent` → `--color-background-gray`; `--color-on-accent`, `--color-text-accent` and `--color-icon-accent` → the primaries) and `--color-success` → `--color-text-secondary` | The accent already marks state in the chrome (§3); a second use inside the chat makes the panel loud, so colour there is opt-in. The re-points sit on `.astryx-chat-layout`, so they reach every component inside the panel and nothing outside it. #333333 is the design's top rung, so a primary action still reads as a filled control. |
 | Chat panel error ink | **LEFT** | `--color-error` is not re-pointed | Failure is the one thing in a transcript that should stand out before it is read. |
 | Chat panel chips | **LEFT** | the categorical ramps are not re-pointed | A `Chip` takes its ground and ink from the blue and teal families by meaning, so the welcome turn keeps its colour. The monochrome rule covers what renders per turn. |

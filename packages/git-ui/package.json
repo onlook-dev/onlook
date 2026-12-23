@@ -21,7 +21,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@astryxdesign/core": "0.1.9",
+    "@astryxdesign/core": "0.7.31",
     "@studio/chat-ui": "workspace:*",
     "@studio/events": "workspace:*",
     "@types/react": "^19.2.17",

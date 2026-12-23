@@ -6,6 +6,7 @@ import type { OnlookState, TeamCommand, TeamResult } from '@studio/events';
 import { takeComplaints } from '../testing/dom.js';
 import { TeamsDialog } from './TeamsDialog.js';
 import { t } from '@studio/i18n';
+import { isControlDisabled } from '../testing/disabled.js';
 
 const STATE: OnlookState = {
   teamsEnabled: true,
@@ -54,7 +55,7 @@ test('selects a listed workspace through the provider, never a local id change',
   const node = await mount(async (command) => { commands.push(command); return { ok: true }; });
   await act(async () => { button(node, t('teams.switch')).click(); });
   expect(commands).toEqual([{ type: 'switch', workspaceId: 'team' }]);
-  expect(button(node, t('teams.current')).disabled).toBe(true);
+  expect(isControlDisabled(button(node, t('teams.current')))).toBe(true);
 });
 
 test('confirms leave and explains a last-admin refusal without losing the team', async () => {
@@ -76,7 +77,7 @@ test('prevents repeated submission while pending and disables writes offline', a
   expect(node.querySelector('[aria-busy="true"]')).not.toBeNull();
   await act(async () => { resolve({ ok: true }); });
   await act(async () => { root?.render(<TeamsDialog state={{ ...STATE, connection: 'offline' }} onClose={() => {}} onCommand={async () => ({ ok: true })} isInline />); });
-  expect(button(node, t('teams.switch')).disabled).toBe(true);
+  expect(isControlDisabled(button(node, t('teams.switch')))).toBe(true);
   expect(node.textContent).toContain(t('teams.error.offline'));
 });
 

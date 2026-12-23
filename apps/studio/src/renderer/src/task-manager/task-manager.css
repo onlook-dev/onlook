@@ -1,17 +1,41 @@
 @layer app {
+  [data-testid='task-manager'] th {
+    line-height: 1.5;
+  }
+
   /* The arrow goes before the label, so the label's end meets the values' end whether an arrow shows or not. */
-  [data-testid='task-manager'] th[data-align='end'] button {
+  [data-testid='task-manager'] th[data-align='end'] div:has(> .astryx-button) {
     flex-direction: row-reverse;
     justify-content: flex-start;
+    max-width: 100%;
   }
 
-  [data-testid='task-manager'] th:not([aria-sort]) button > span:nth-child(2) {
-    visibility: hidden;
+  [data-testid='task-manager'] th div:has(> .astryx-button) > span {
+    flex-shrink: 0;
   }
 
-  [data-testid='task-manager'] th:not([aria-sort]):hover button > span:nth-child(2),
-  [data-testid='task-manager'] th:not([aria-sort]) button:focus-visible > span:nth-child(2) {
-    visibility: visible;
+  /* The header cell sorts and carries the ring, so the button is only its arrow. */
+  [data-testid='task-manager'] th .astryx-button {
+    width: 12px;
+    height: 12px;
+    margin: 0;
+    background: none;
+    outline: none;
+  }
+
+  [data-testid='task-manager'] th .astryx-icon {
+    width: 12px;
+    height: 12px;
+    font-size: 12px;
+  }
+
+  [data-testid='task-manager'] th:not([aria-sort]) .astryx-button {
+    opacity: 0;
+  }
+
+  [data-testid='task-manager'] th:not([aria-sort]):hover .astryx-button,
+  [data-testid='task-manager'] th:not([aria-sort]) .astryx-button:focus-visible {
+    opacity: 1;
   }
 
   /* The library's ghost button clears its outline with four-id specificity, so this matches it. */

@@ -35,7 +35,7 @@ interface PillPalette {
   ink: string;
   leadingInk: string;
   /* A leading button ignores inherited `color`; these are the vars our theme's
-     `.astryx-button.ghost` override in `studio.css` reads, not Astryx's own
+     `variant:ghost` rule in `studioTheme.ts` reads, not Astryx's own
      `--color-text-primary`, which re-pointed alone changes nothing. */
   leadingVars?: Record<string, string>;
 }

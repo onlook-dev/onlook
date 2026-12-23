@@ -66,7 +66,7 @@
 
 /* Overrides Astryx's not-allowed cursor and half-opacity fade, so a spent arrow dims as the band's own does (ONL-3777). */
 @layer app {
-  .preview-toolbar button:disabled {
+  .preview-toolbar button:is(:disabled, [aria-disabled='true']) {
     cursor: default;
     opacity: 1;
     color: var(--color-icon-disabled);

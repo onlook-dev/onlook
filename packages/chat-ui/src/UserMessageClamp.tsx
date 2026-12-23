@@ -44,7 +44,7 @@ const CLAMP_CSS = `
 }
 /* A user prompt reads better wide: the stock bubble caps well short of the
    panel, which costs a long prompt several lines of wrapping. */
-.astryx-chat-message-bubble.user {
+.astryx-chat-message-bubble[data-sender="user"] {
   max-width: 93%;
 }
 `;

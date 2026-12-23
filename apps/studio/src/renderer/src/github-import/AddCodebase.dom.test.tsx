@@ -12,6 +12,7 @@ import { SidebarRow, SIDEBAR_ROW_HEIGHT } from '../projects/SidebarRow.js';
 import { AddCodebase } from './AddCodebase.js';
 import { GithubImportFlow, GithubSettings } from './GithubImport.js';
 import { EMPTY_GITHUB, GITHUB_STATUS_TIMEOUT_MS, githubCommand, useGithubImport } from './store.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -76,7 +77,7 @@ test('the repository choice opens a modal and focus moves in once preparation en
   expect(dialog()!.querySelector('[data-testid="github-import-connect"] button')).toBeNull();
   await act(async () => { beginning.settle(disconnected); });
   const connect = dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-import-connect"] button');
-  expect(connect?.disabled).toBe(false);
+  expect(isControlDisabled(connect)).toBe(false);
   expect(document.activeElement).toBe(connect);
 });
 
@@ -88,7 +89,7 @@ test('Settings shows Checking without Connect GitHub until the first answer arri
   expect(row.textContent).toContain(t('github.checking'));
   expect(row.textContent?.split(t('github.checking')).length).toBe(2);
   expect(row.textContent).not.toContain(t('github.connect'));
-  expect(row.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true);
+  expect(isControlDisabled(row.querySelector<HTMLButtonElement>('button'))).toBe(true);
   const checking = githubCommand({ kind: 'status' });
   await act(async () => {
     answer.settle({ ...EMPTY_GITHUB, enabled: true, connection: { status: 'connected', scopes: [], expiresAt: null } });
@@ -107,7 +108,7 @@ test('Settings settles to a pressable Connect GitHub when no account is availabl
   const row = document.querySelector('[data-testid="github-settings"]')!;
   const connect = row.querySelector<HTMLButtonElement>('button')!;
   expect(connect.textContent).toBe(t('github.connect'));
-  expect(connect.disabled).toBe(false);
+  expect(isControlDisabled(connect)).toBe(false);
   expect(row.textContent).not.toContain(t('github.checking'));
 });
 
@@ -150,7 +151,7 @@ test('Settings replaces an unanswered initial check with a pressable Try again',
     let checking!: Promise<GithubImportState>;
     await act(async () => { checking = githubCommand({ kind: 'status' }); });
     const row = document.querySelector('[data-testid="github-settings"]')!;
-    expect(row.querySelector<HTMLButtonElement>('button')!.disabled).toBe(true);
+    expect(isControlDisabled(row.querySelector<HTMLButtonElement>('button'))).toBe(true);
     await act(async () => {
       jest.advanceTimersByTime(GITHUB_STATUS_TIMEOUT_MS);
       await checking;
@@ -159,7 +160,7 @@ test('Settings replaces an unanswered initial check with a pressable Try again',
     expect(row.textContent).toContain(t('github.unavailable'));
     expect(row.textContent).not.toContain(t('github.checking'));
     expect(retry.textContent).toBe(t('github.tryAgain'));
-    expect(retry.disabled).toBe(false);
+    expect(isControlDisabled(retry)).toBe(false);
     await act(async () => { answer.settle(disconnected); });
   } finally { jest.useRealTimers(); }
 });
@@ -204,7 +205,7 @@ test('Settings offers a working Try again action after the first check fails', a
   expect(row.textContent).toContain(t('github.unavailable'));
   const retry = row.querySelector<HTMLButtonElement>('button')!;
   expect(retry.textContent).toBe(t('github.tryAgain'));
-  expect(retry.disabled).toBe(false);
+  expect(isControlDisabled(retry)).toBe(false);
   await act(async () => { retry.click(); });
   expect(commands.some((command) => command.kind === 'status')).toBe(true);
   expect(row.textContent).toContain(t('github.manage'));
@@ -221,7 +222,7 @@ for (const entryPoint of ['projects', 'settings'] as const) test(`${entryPoint} 
     root!.render(<GithubImportFlow entryPoint={entryPoint} onClose={() => {}} onOpen={() => {}} />);
   });
   const retry = [...container!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === t('github.tryAgain'))!;
-  expect(retry.disabled).toBe(false);
+  expect(isControlDisabled(retry)).toBe(false);
   await act(async () => { retry.click(); });
   expect(commands.some((command) => command.kind === 'status')).toBe(true);
   expect(container!.textContent).not.toContain(t('github.unavailable'));
@@ -326,9 +327,9 @@ test('background checks leave every picker control unchanged and selection is im
   await act(async () => { row.click(); row.click(); });
   expect(row.getAttribute('aria-disabled')).not.toBe('true');
   expect(row.getAttribute('aria-selected')).toBe('true');
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!.disabled).toBe(false);
+  expect(isControlDisabled(document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]'))).toBe(false);
   expect(document.querySelector('[data-testid="github-repo-2"]')!.getAttribute('aria-disabled')).not.toBe('true');
-  expect(document.querySelector<HTMLInputElement>('[data-testid="github-search"]')!.disabled).toBe(false);
+  expect(isControlDisabled(document.querySelector<HTMLInputElement>('[data-testid="github-search"]'))).toBe(false);
   expect(calls.filter((command) => command.kind === 'select')).toHaveLength(1);
   await act(async () => { selection.settle({ ...connected, repositoryId: 1, branches: ['main'], destination: '/clones' }); });
   expect(row.getAttribute('aria-disabled')).not.toBe('true');
@@ -402,9 +403,9 @@ test('a submitted clone immediately shows progress and locks navigation and dupl
   });
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
   await act(async () => { clone.click(); clone.click(); });
-  expect(clone.disabled).toBe(true);
+  expect(isControlDisabled(clone)).toBe(true);
   expect(document.querySelector('[data-testid="github-repositories"]')).toBeNull();
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(true);
+  expect(isControlDisabled(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]'))).toBe(true);
   expect(document.querySelector('[data-testid="github-cancel"]')).not.toBeNull();
   expect(calls).toEqual([{ kind: 'clone', repositoryId: 1, branch: 'main', entryPoint: 'projects' }]);
   await act(async () => { answer.settle(connected); });
@@ -429,12 +430,12 @@ test('pointerdown selection queues one default-branch clone before selection IPC
   expect(row.getAttribute('aria-selected')).toBe('true');
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
   const back = document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!;
-  expect(clone.disabled).toBe(false);
+  expect(isControlDisabled(clone)).toBe(false);
   expect(useGithubImport.getState().state.destination).toBeUndefined();
   expect(calls).toEqual([{ kind: 'select', repositoryId: 1 }]);
   await act(async () => { clone.click(); clone.click(); });
-  expect(clone.disabled).toBe(true);
-  expect(back.disabled).toBe(true);
+  expect(isControlDisabled(clone)).toBe(true);
+  expect(isControlDisabled(back)).toBe(true);
   expect(document.querySelector('[data-testid="github-cancel"]')).not.toBeNull();
   expect(calls).toEqual([{ kind: 'select', repositoryId: 1 }]);
   const pendingCommands: GithubImportCommand[] = [{ kind: 'select', repositoryId: 1 }, { kind: 'clone', repositoryId: 1, branch: 'design', entryPoint: 'projects' }];
@@ -451,14 +452,14 @@ test('pointerdown selection queues one default-branch clone before selection IPC
   const expectedCalls: GithubImportCommand[] = [{ kind: 'select', repositoryId: 1 }, { kind: 'clone', repositoryId: 1, branch: 'design', entryPoint: 'projects' }];
   expect(calls).toEqual(expectedCalls);
   expect(useGithubImport.getState().state.destination).toBe('/clones');
-  expect(clone.disabled).toBe(true);
-  expect(back.disabled).toBe(true);
+  expect(isControlDisabled(clone)).toBe(true);
+  expect(isControlDisabled(back)).toBe(true);
   await act(async () => { cloning.settle({ ...selected, phase: 'cloning' }); });
   expect(calls).toEqual(expectedCalls);
   expect(useGithubImport.getState().pendingCommands).toEqual([]);
   expect(useGithubImport.getState().state.repositoryId).toBe(repository.id);
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!.disabled).toBe(true);
-  expect(back.disabled).toBe(true);
+  expect(isControlDisabled(document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]'))).toBe(true);
+  expect(isControlDisabled(back)).toBe(true);
 });
 
 test('a queued clone never reaches the bridge when replacement selection IPC rejects', async () => {
@@ -483,7 +484,7 @@ test('a queued clone never reaches the bridge when replacement selection IPC rej
     queuedClone = githubCommand(cloneCommand);
   });
   expect(calls).toEqual([{ kind: 'select', repositoryId: repository.id }]);
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(true);
+  expect(isControlDisabled(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]'))).toBe(true);
   expect(useGithubImport.getState().pendingCommands).toEqual([{ kind: 'select', repositoryId: repository.id }, cloneCommand]);
   await act(async () => {
     selection.refuse(new Error('Selection IPC failed'));
@@ -493,7 +494,7 @@ test('a queued clone never reaches the bridge when replacement selection IPC rej
   expect(useGithubImport.getState().state).toMatchObject({ repositoryId: repository.id, phase: 'failed', failure: 'network', branches: [] });
   expect(useGithubImport.getState().pendingCommands).toEqual([]);
   expect(useGithubImport.getState().progressCommands).toEqual([]);
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(false);
+  expect(isControlDisabled(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]'))).toBe(false);
   expect(document.querySelector('[data-testid="github-cancel"]')).toBeNull();
 });
 
@@ -606,18 +607,18 @@ test('a repository the search hides cannot be cloned until it is listed again', 
     root!.render(<GithubImportFlow entryPoint="projects" onClose={() => {}} onOpen={() => {}} />);
   });
   await act(async () => { document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
-  expect(action('clone')!.disabled).toBe(false);
+  expect(isControlDisabled(action('clone'))).toBe(false);
   await act(async () => { typeSearch('components'); });
   expect(document.querySelector('[data-testid="github-repo-1"]')).toBeNull();
   expect(document.querySelector('[data-testid="github-repo-2"]')).not.toBeNull();
   expect(document.querySelector('[aria-selected="true"]')).toBeNull();
-  expect(action('clone')!.disabled).toBe(true);
+  expect(isControlDisabled(action('clone'))).toBe(true);
   await act(async () => { action('clone')!.click(); });
   expect(calls).toEqual([{ kind: 'select', repositoryId: 1 }]);
   expect(useGithubImport.getState().state.repositoryId).toBe(1);
   await act(async () => { clearSearch(); });
   expect(document.querySelector('[data-testid="github-repo-1"]')!.getAttribute('aria-selected')).toBe('true');
-  expect(action('clone')!.disabled).toBe(false);
+  expect(isControlDisabled(action('clone'))).toBe(false);
   await act(async () => { selection.settle({ ...connected, repositoryId: 1, branches: ['design'], destination: '/clones' }); });
 });
 
@@ -630,10 +631,10 @@ test('a search that matches nothing leaves no repository to clone', async () => 
     useGithubImport.setState({ state: connected });
     root!.render(<GithubImportFlow entryPoint="projects" onClose={() => {}} onOpen={() => {}} />);
   });
-  expect(action('clone')!.disabled).toBe(false);
+  expect(isControlDisabled(action('clone'))).toBe(false);
   await act(async () => { typeSearch('missing-owner/missing-repository'); });
   expect(document.querySelector('[data-testid="github-list"]')!.textContent).toContain(t('github.noMatch'));
-  expect(action('clone')!.disabled).toBe(true);
+  expect(isControlDisabled(action('clone'))).toBe(true);
   await act(async () => { action('clone')!.click(); });
   expect(calls).toEqual([]);
 });
@@ -650,10 +651,10 @@ test('a local copy discovered during a search names the repository instead of ac
   });
   await act(async () => { document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
   await act(async () => { typeSearch('components'); });
-  expect(action('clone')!.disabled).toBe(true);
+  expect(isControlDisabled(action('clone'))).toBe(true);
   await act(async () => { selection.settle({ ...connected, repositoryId: 1, branches: ['design'], existingPath: '/Workspaces/website' }); });
   expect(document.querySelector('[data-testid="github-existing"]')?.textContent).toContain('team/website');
-  expect(action('open')!.disabled).toBe(false);
+  expect(isControlDisabled(action('open'))).toBe(false);
   await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.click(); });
   expect(search()).not.toBeNull();
 });
@@ -686,15 +687,15 @@ test('a local repository the search hides offers no Open project either', async 
     useGithubImport.setState({ state: connected });
     root!.render(<GithubImportFlow entryPoint="projects" onClose={() => {}} onOpen={() => { opened = true; }} />);
   });
-  expect(action('open')!.disabled).toBe(false);
+  expect(isControlDisabled(action('open'))).toBe(false);
   await act(async () => { typeSearch('components'); });
   expect(action('open')).toBeNull();
-  expect(action('clone')!.disabled).toBe(true);
+  expect(isControlDisabled(action('clone'))).toBe(true);
   await act(async () => { action('clone')!.click(); });
   expect(calls).toEqual([]);
   expect(opened).toBe(false);
   await act(async () => { clearSearch(); });
-  expect(action('open')!.disabled).toBe(false);
+  expect(isControlDisabled(action('open'))).toBe(false);
 });
 
 /* The rendered height is asserted in `tests/e2e/github-import-dialog.e2e.ts`, which has layout;
@@ -832,7 +833,7 @@ test('a repository an organization blocks opens its reason and never clones', as
   });
   await act(async () => { document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
   expect(document.querySelector('[data-testid="github-repo-explanation"]')?.textContent).toContain(t('github.blocked.sso.action'));
-  expect(action('clone')!.disabled).toBe(true);
+  expect(isControlDisabled(action('clone'))).toBe(true);
   await act(async () => { action('clone')!.click(); });
   expect(calls).toEqual([{ kind: 'select', repositoryId: 1 }]);
 });
@@ -881,11 +882,11 @@ test('while a blank project is being created the card is there, out of reach', a
   const card = (isBusy: boolean): React.JSX.Element =>
     <AddCodebase entryPoint="onboarding" presentation="card" isBusy={isBusy} onFolder={() => {}} onOpen={() => {}} />;
   await act(async () => { root!.render(card(false)); });
-  expect(cardPress().disabled).toBe(false);
+  expect(isControlDisabled(cardPress())).toBe(false);
   expect(cardPress().getAttribute('aria-haspopup')).toBe('dialog');
   await act(async () => { root!.render(card(true)); });
   expect(document.querySelector('[data-testid="add-codebase"]')).not.toBeNull();
-  expect(cardPress().disabled).toBe(true);
+  expect(isControlDisabled(cardPress())).toBe(true);
   /* The press target survives the change, so the menu it no longer has must be taken off it. */
   expect(cardPress().getAttribute('aria-haspopup')).toBeNull();
   expect(cardPress().getAttribute('aria-expanded')).toBeNull();

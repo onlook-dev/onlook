@@ -32,7 +32,8 @@ dialog.astryx-dialog {
 }
 
 /* A dialog's sentence reads as one block set a step under its title, not spaced body copy (ONL-2744). */
-.astryx-alert-dialog h2 + .astryx-text {
+.astryx-alert-dialog-description {
+  display: block;
   line-height: 1.4;
   margin-block-start: var(--spacing-1);
 }

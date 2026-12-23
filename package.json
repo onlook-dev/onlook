@@ -76,7 +76,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "0.115.0",
-    "@astryxdesign/cli": "0.1.9",
+    "@astryxdesign/cli": "0.7.31",
     "@babel/core": "7.29.7",
     "@changesets/cli": "2.31.0",
     "@playwright/test": "1.62.0",
@@ -97,7 +97,7 @@
   },
   "patchedDependencies": {
     "@xyflow/react@12.11.2": "patches/@xyflow%2Freact@12.11.2.patch",
-    "@astryxdesign/core@0.1.9": "patches/@astryxdesign%2Fcore@0.1.9.patch",
-    "electron-vite@5.0.0": "patches/electron-vite@5.0.0.patch"
+    "electron-vite@5.0.0": "patches/electron-vite@5.0.0.patch",
+    "@astryxdesign/core@0.7.31": "patches/@astryxdesign%2Fcore@0.7.31.patch"
   }
 }

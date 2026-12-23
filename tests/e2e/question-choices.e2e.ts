@@ -1,6 +1,15 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { closeStudio, FIRST_RUN_ENV, launchStudio } from './launch.js';
 
+const ONE = {
+  label: 'Warm serif with the original type for prices',
+  description: 'Use a warmer typeface for the headline and keep the prices in the original typeface. That way the numbers still line up in each column.',
+};
+const SEVERAL = {
+  label: 'Weekly specials and the note under the menu',
+  description: 'Give the weekly specials the same treatment as the headline. Carry it through to the note under the menu, but keep the opening hours unchanged.',
+};
+
 async function expectWrappedText(text: Locator, minLines: number): Promise<void> {
   await expect(text).toBeVisible();
   await expect.poll(() => text.evaluate((element, minLines) => {
@@ -28,15 +37,17 @@ test('long answer choices are fully readable before picking one or several', asy
     const choice = story.getByTestId('question-option').first();
     const next = story.getByTestId('question-next');
     await expect(next).toBeDisabled();
-    await expectWrappedText(choice.locator('label'), 2);
-    await expectWrappedText(choice.locator('span[id]'), 3);
+    /* By its words, not its markup; a row that also names its checkbox writes the label twice, and the last is the one drawn. */
+    const words = (text: string): Locator => choice.getByText(text, { exact: true }).last();
+    await expectWrappedText(words(ONE.label), 2);
+    await expectWrappedText(words(ONE.description), 3);
 
-    await choice.locator('label').click();
+    await words(ONE.label).click();
     await next.click();
     await expect(story.getByTestId('question-send')).toBeDisabled();
-    await expectWrappedText(choice.locator(':scope > button > span:first-child'), 2);
-    await expectWrappedText(choice.locator(':scope > button > span:nth-child(2)'), 3);
-    await choice.locator(':scope > button').click();
+    await expectWrappedText(words(SEVERAL.label), 2);
+    await expectWrappedText(words(SEVERAL.description), 3);
+    await words(SEVERAL.label).click();
     await expect(story.getByTestId('question-send')).toBeEnabled();
   } finally {
     await closeStudio(app);

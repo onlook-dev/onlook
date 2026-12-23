@@ -234,7 +234,6 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
 
     apply();
     // The transcript changes height without scrolling — a streaming reply, a tool group expanding — and that moves the rows this measures.
-    // Native, not Astryx's shared `observeResize`: it keys one callback per element, and `useTranscriptFollow` observes this same scroller and children, so one registration would drop the other's (ONL-2650).
     const widths = new WeakMap<Element, number>();
     const observer = new ResizeObserver((entries) => {
       for (const entry of entries) {

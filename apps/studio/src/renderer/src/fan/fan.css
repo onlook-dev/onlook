@@ -78,6 +78,6 @@
   background: rgba(0, 0, 0, 0.55);
   backdrop-filter: blur(20px) saturate(1.4);
 }
-.preview-fan-remove > button:hover:not(:disabled) { background: rgba(72, 72, 72, 0.82); }
-.preview-fan-remove > button:active:not(:disabled) { background: rgba(96, 96, 96, 0.88); }
-.preview-fan-remove > button:disabled { opacity: 0.5; cursor: default; }
+.preview-fan-remove > button:hover:not(:disabled, [aria-disabled='true']) { background: rgba(72, 72, 72, 0.82); }
+.preview-fan-remove > button:active:not(:disabled, [aria-disabled='true']) { background: rgba(96, 96, 96, 0.88); }
+.preview-fan-remove > button:is(:disabled, [aria-disabled='true']) { opacity: 0.5; cursor: default; }

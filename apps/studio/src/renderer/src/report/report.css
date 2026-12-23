@@ -10,6 +10,10 @@
 /* The field is sized by `rows`; a drag handle offers a size the dialog does not keep. */
 .report-message-field textarea {
   resize: none;
+  padding: 0;
+}
+.report-message-field textarea[aria-invalid='true'] {
+  padding-inline-end: var(--spacing-6);
 }
 
 /* One height for every state: an error line or the image pill takes rows from the message box, never height from the dialog. */
@@ -24,7 +28,7 @@
   min-height: 56px;
 }
 .report-content .report-message-field > div,
-.report-content .report-message-field .astryx-textarea {
+.report-content .report-message-field .astryx-text-area {
   flex: 1 1 0;
   min-height: 0;
 }

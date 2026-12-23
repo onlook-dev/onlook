@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ArtifactExportResult, CanvasDoc, CanvasImageExportRequest, CanvasNode, RendererTelemetryEvent } from '@studio/events';
 import { deferred, installBridge } from '../../testing/bridge.js';
+import { isControlDisabled } from '../../testing/disabled.js';
 import { resetCanvasStoreForTests, useCanvasStore } from '../store.js';
 import { ExportPanel, ExportPanelSurface } from './ExportPanel.js';
 import { closeExportPanel, exportPanelEpoch, IMAGE_FORMATS, openExportPanel, useExportPanel } from './exportPanelState.js';
@@ -103,7 +104,7 @@ it('keeps a batch of selected frames exportable (ONL-3776)', async () => {
   expect(useExportPanel.getState().isOpen).toBe(true);
   const run = panel()!.querySelector<HTMLButtonElement>('[data-testid="artifact-export-run"]')!;
   expect(run.textContent).toBe('Export 2 files');
-  expect(run.disabled).toBe(false);
+  expect(isControlDisabled(run)).toBe(false);
 });
 
 it('keeps the panel on a selection it cannot export yet (ONL-3776)', async () => {

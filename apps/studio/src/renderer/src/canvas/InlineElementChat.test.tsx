@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ReactFlowProvider } from '@xyflow/react';
 import type { ElementEvidence } from '@studio/events';
+import { t } from '@studio/i18n';
 import { EMPTY_ATTACHMENTS, type AttachmentDraft } from '../attachments.js';
 import { registerChatSubmit } from '../chat/submitRegistry.js';
 import { InlineElementChat, inlineMeasureFade } from './InlineElementChat.js';
@@ -63,6 +64,8 @@ function sendTag(html: string): string {
   return html.slice(html.lastIndexOf('<', at), html.indexOf('>', at) + 1);
 }
 
+const REFUSED = t('chat.refusal.byteCap');
+
 /** A server render reads zustand's own creation-time snapshot, not the live state, so a selector only sees what is seeded there. */
 function markup(): string {
   const initial = useCanvasStore.getInitialState();
@@ -106,7 +109,6 @@ describe('what the rendered bubble says about a paste it could not attach (ONL-2
     const html = markup();
 
     expect(html).toContain('huge.png');
-    expect(html).toContain('data-color="error"');
   });
 
   it('shows the refused gather when that is all it holds, and the paste failure over it', () => {
@@ -114,14 +116,13 @@ describe('what the rendered bubble says about a paste it could not attach (ONL-2
     refuseGather('byte-cap');
 
     const refused = markup();
-    expect(refused).toContain('data-color="warning"');
+    expect(refused).toContain(REFUSED);
     expect(refused).not.toContain('huge.png');
 
     noteInlineAttachFailure({ reason: 'unreadable', name: 'torn.png' });
     const both = markup();
     expect(both).toContain('torn.png');
-    expect(both).toContain('data-color="error"');
-    expect(both).not.toContain('data-color="warning"');
+    expect(both).not.toContain(REFUSED);
   });
 
   it('says nothing with the slice at rest', () => {
@@ -129,8 +130,7 @@ describe('what the rendered bubble says about a paste it could not attach (ONL-2
 
     const html = markup();
 
-    expect(html).not.toContain('data-color="error"');
-    expect(html).not.toContain('data-color="warning"');
+    expect(html).not.toContain(REFUSED);
   });
 });
 

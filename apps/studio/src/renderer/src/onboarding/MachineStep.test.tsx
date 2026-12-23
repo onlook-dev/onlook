@@ -6,6 +6,7 @@ import { MACHINE_CHECK_IDS, type HarnessId } from '@studio/events';
 import { takeComplaints } from '../testing/dom.js';
 import { MachineStepView } from './MachineStep.js';
 import type { MachineState } from './machine-rows.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -54,14 +55,14 @@ async function press(element: Element | null): Promise<void> {
 test('every check starts at once, and nothing blocks Continue while they run', async () => {
   const view = await render(state({ checking: true }));
   expect(view.querySelectorAll('[data-phase="checking"]')).toHaveLength(4);
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(false);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(false);
 });
 
 test('all four ready reads as four ticks, and Continue lights up', async () => {
   const view = await render(state({ snapshot: { checks: MACHINE_CHECK_IDS.map((id) => ({ id, status: 'passed' })), platform: 'mac', canChooseFolder: true } }));
   expect(view.querySelectorAll('[data-phase="ready"]')).toHaveLength(4);
   expect(view.textContent).toContain('Where Onlook saves the projects you make.');
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(false);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(false);
 });
 
 test('Onlook installs the developer tools, and you choose the folder', async () => {
@@ -71,7 +72,7 @@ test('Onlook installs the developer tools, and you choose the folder', async () 
   expect(view.querySelector('[data-testid="machine-check-git"]')?.textContent).toContain('Not on your Mac yet. Onlook can install them.');
   expect(view.querySelector('[data-testid="machine-action-git"]')?.textContent).toContain('Install');
   expect(view.querySelector('[data-testid="machine-action-workspace"]')?.textContent).toContain('Choose folder');
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(true);
 });
 
 test('a row Onlook is acting on shows what it is doing, and offers nothing to press', async () => {
@@ -95,8 +96,8 @@ test('while Onlook is acting, no other row can take the floor from it', async ()
     action: { id: 'git', kind: 'install', token: 1 },
   }));
   // A second action would take the owner token and the running install's answer would be dropped.
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="machine-action-workspace"]')?.disabled).toBe(true);
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="machine-action-port"]')?.disabled).toBe(true);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="machine-action-workspace"]'))).toBe(true);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="machine-action-port"]'))).toBe(true);
 });
 
 test('an install that did not finish turns the row over to the person', async () => {
@@ -128,7 +129,7 @@ test('a check that cannot answer says so and leaves Continue alone', async () =>
   const row = view.querySelector('[data-testid="machine-check-port"]');
   expect(row?.textContent).toContain('Couldn’t confirm. You can still continue.');
   expect(row?.textContent).toContain('Not confirmed');
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(false);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(false);
 });
 
 test('a status the row only draws is still spoken, and changes when a check settles', async () => {
@@ -207,7 +208,7 @@ test('a refused check never leaves its rows claiming to still be running', async
   const view = await render(state({ notice: 'machine.unavailable' }));
   expect(view.querySelectorAll('[data-phase="checking"]')).toHaveLength(0);
   expect(view.querySelectorAll('[data-phase="unconfirmed"]')).toHaveLength(4);
-  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(false);
+  expect(isControlDisabled(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]'))).toBe(false);
 });
 
 test('a Mac without developer tools and a Linux box without Git are not the same row', async () => {

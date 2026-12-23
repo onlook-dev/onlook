@@ -66,7 +66,7 @@ const WAITING_CREST = 'color-mix(in srgb, var(--color-text-primary) 50%, var(--c
  * Keyboard focus lifts the label as hover does, so a focused Remove never reads as a ring around a disabled control.
  * The sibling quieted while the other button runs takes no pointer, so it never answers hover as if it were live.
  */
-const GHOST_RULES = '[data-agent-app-ghost]:not(:disabled){color:var(--color-text-secondary)}[data-agent-app-ghost]:not(:disabled):is(:hover,:active,:focus-visible){color:var(--color-icon-primary)}:is([data-agent-app-ghost],[data-agent-app-main]):disabled{pointer-events:none}';
+const GHOST_RULES = '[data-agent-app-ghost]:not([aria-disabled="true"]){color:var(--color-text-secondary)}[data-agent-app-ghost]:not([aria-disabled="true"]):is(:hover,:active,:focus-visible){color:var(--color-icon-primary)}:is([data-agent-app-ghost],[data-agent-app-main])[aria-disabled="true"]{pointer-events:none}';
 
 /**
  * The outward arrow trails the label, where a link off the app carries it, at the button's 16px icon size.

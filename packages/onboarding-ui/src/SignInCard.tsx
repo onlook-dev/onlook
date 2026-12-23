@@ -143,10 +143,10 @@ export function SignInCard({ state, host, strings, glyphs, onAction, onCodeChang
   }
 
   const heading = titleFor(state, strings);
-  // Neutral's fill is the disabled ink, the same grey as the track; the board's fill is near-white.
+  // Neutral's fill is the secondary ink; the board's fill is near-white.
   const progress =
     state.state === 'downloading' ? (
-      <HStack width="100%" style={{ '--color-text-disabled': 'var(--color-text-primary)' } as CSSProperties} data-testid="sign-in-progress">
+      <HStack width="100%" style={{ '--color-text-secondary': 'var(--color-text-primary)' } as CSSProperties} data-testid="sign-in-progress">
         <ProgressBar label={heading} isLabelHidden value={state.percent} variant="neutral" />
       </HStack>
     ) : null;

@@ -6,6 +6,7 @@ import type { PreviewAction, PreviewState } from '@studio/events';
 import { Preview } from './Preview.js';
 import { Tab } from '../tabs/Tab.js';
 import { t } from '@studio/i18n';
+import { isControlDisabled } from '../../testing/disabled.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -43,8 +44,8 @@ it('typing and cancelling produce zero navigation actions, and submit produces e
 it('disables unavailable history and sends each toolbar press once without a timer', async () => {
   const { actions } = await mount();
   const buttons = [...container!.querySelectorAll('button')];
-  expect(buttons[0]?.disabled).toBe(true);
-  expect(buttons[1]?.disabled).toBe(true);
+  expect(isControlDisabled(buttons[0])).toBe(true);
+  expect(isControlDisabled(buttons[1])).toBe(true);
   await act(async () => { buttons[2]!.click(); expect(actions).toEqual([{ kind: 'reload' }]); });
   await act(async () => { container!.querySelector<HTMLButtonElement>('[data-testid="preview-transfer"]')!.click();
     expect(actions).toEqual([{ kind: 'reload' }, { kind: 'detach' }]); });
@@ -53,13 +54,13 @@ it('disables unavailable history and sends each toolbar press once without a tim
 it('keeps the spent arrows disabled and gains history without a sheet hover rule on the address', async () => {
   await mount();
   const spent = [...container!.querySelectorAll('button')];
-  expect([spent[0]?.disabled, spent[1]?.disabled]).toEqual([true, true]);
+  expect([isControlDisabled(spent[0]), isControlDisabled(spent[1])]).toEqual([true, true]);
   await act(async () => { root!.render(<Preview state={{ ...STATE, canGoBack: true, canGoForward: true }} onAction={() => undefined} />); });
   const live = [...container!.querySelectorAll('button')];
-  expect([live[0]?.disabled, live[1]?.disabled]).toEqual([false, false]);
+  expect([isControlDisabled(live[0]), isControlDisabled(live[1])]).toEqual([false, false]);
   const sheet = await Bun.file(new URL('./preview.css', import.meta.url)).text();
   expect(sheet).not.toContain('.preview-address:hover');
-  expect(sheet).toMatch(/@layer app \{[^}]*\.preview-toolbar button:disabled \{[^}]*cursor: default/);
+  expect(sheet).toMatch(/@layer app \{[^}]*\.preview-toolbar button:is\(:disabled, \[aria-disabled='true'\]\) \{[^}]*cursor: default/);
 });
 
 it('shows a recoverable error and offers return to tab in a detached window', async () => {

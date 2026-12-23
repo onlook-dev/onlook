@@ -1,26 +1,6 @@
 // Every value here is derived, not chosen — the OKLCH/HCT stops, per-hue sources and
 // chroma table are in `REGISTER.md` §21.
-import {defineTheme, defineSyntaxTheme} from '@astryxdesign/core/theme';
-
-const neutralSyntax = defineSyntaxTheme({
-  name: 'xds-neutral',
-  tokens: {
-    keyword: ['#700084', '#efa8ff'],
-    string: ['#005600', '#a6d2a2'],
-    comment: ['#737373', '#a3a3a3'],
-    number: ['#6e3500', '#ffb37f'],
-    function: ['#00458c', '#a0caff'],
-    type: ['#700084', '#efa8ff'],
-    variable: ['#171717', '#e5e5e5'],
-    operator: ['#737373', '#a3a3a3'],
-    constant: ['#6e3500', '#ffb37f'],
-    tag: ['#89001a', '#ffaeaa'],
-    attribute: ['#584400', '#eec12f'],
-    property: ['#005348', '#83dac9'],
-    punctuation: ['#a3a3a3', '#525252'],
-    background: ['#fafafa', '#0a0a0a'],
-  },
-});
+import {defineTheme} from '@astryxdesign/core/theme';
 
 export const neutralTheme = defineTheme({
   name: 'neutral',
@@ -46,8 +26,6 @@ export const neutralTheme = defineTheme({
   },
 
   motion: {fast: 125, medium: 300, slow: 700, ratio: 0.75},
-
-  syntax: neutralSyntax,
 
   tokens: {
     '--color-background-surface': ['#ffffff', '#262626'],
@@ -242,7 +220,7 @@ export const neutralTheme = defineTheme({
 
     // `variant:neutral` is left off on purpose: the neutral badge ground is
     // near-invisible at 8px, so the dot keeps the component's own mid-gray.
-    statusdot: {
+    'status-dot': {
       'variant:success': {backgroundColor: 'light-dark(#198100, #64af4c)'},
       'variant:warning': {backgroundColor: '#ffce2f'},
       'variant:error': {backgroundColor: 'light-dark(#e33f4a, #ff705d)'},
@@ -285,7 +263,7 @@ export const neutralTheme = defineTheme({
       },
     },
 
-    progressbar: {
+    'progress-bar': {
       base: {
         '--color-background-muted': 'var(--color-border-emphasized)',
       },

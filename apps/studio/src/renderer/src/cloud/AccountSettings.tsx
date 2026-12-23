@@ -72,7 +72,7 @@ export function AccountSettingsDialog({ isOpen, onClose, isInline, ...props }: A
       <div className="panel-main" style={{ width: '100%' }}>
         <div className="panel-head">
           <h1 className="panel-title">{t('account.settingsTitle')}</h1>
-          <IconButton label={t('account.closeSettings')} icon={<Icon icon={CloseIcon} color="inherit" />} variant="ghost" size="sm"
+          <IconButton label={t('account.closeSettings')} icon={<Icon icon={CloseIcon} size="md" color="inherit" />} variant="ghost" size="sm"
             isDisabled={props.busy !== undefined && props.busy !== null} onClick={onClose} style={{ minWidth: 40, minHeight: 40 }} data-testid="account-settings-close" />
         </div>
         <div className="panel-content" style={{ paddingTop: 12 }}><AccountSettings {...props} /></div>

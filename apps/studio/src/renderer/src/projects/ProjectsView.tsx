@@ -169,7 +169,7 @@ export function ProjectsView({
             style={isScrolled ? HEADER_INNER_STUCK : HEADER_INNER}
           >
             <VStack gap={1} style={{ minWidth: 0 }}>
-            <Heading level={1} type="display-3" color="primary" onDoubleClick={onTitleRename}>
+            <Heading level={1} color="primary" onDoubleClick={onTitleRename}>
               {isTitleRenaming && sidebar.selectedWorkspaceId !== undefined ? (
                 <RenameField
                   initialValue={title}

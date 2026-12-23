@@ -11,6 +11,7 @@ import { PreviewUrlEditor } from './PreviewUrlEditor.js';
 import { ProjectSetupSection } from './ProjectSetupSection.js';
 import { resetProjectSetup, useProjectSetupStore } from './store.js';
 import type { PreviewUrlRequest, SavePreviewUrl } from './previewUrlState.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -103,13 +104,13 @@ test('saves only on an explicit press, disables repeat saves, and acknowledges i
   expect(calls).toEqual([]);
   await key('Enter');
   expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', preview: { kind: 'manual', url: 'https://web.localhost/designs?theme=dark' } }]);
-  expect(button().disabled).toBe(true);
+  expect(isControlDisabled(button())).toBe(true);
   expect(field().readOnly).toBe(true);
   expect(container!.textContent).toContain(t('projectSetup.preview.saving'));
   const setting = calls[0]!.preview;
   const reply = result(setting.kind === 'manual' ? setting.url : '');
   await render(reply.snapshot.saved!, onSave);
-  expect(button().disabled).toBe(true);
+  expect(isControlDisabled(button())).toBe(true);
   await act(async () => { answer.settle(reply); });
   expect(phase()).toBe('resting');
   expect(toggle().textContent).toContain('https://web.localhost/designs?theme=dark');
@@ -150,7 +151,7 @@ test('main refusals and thrown bridge errors remain visible and retryable', asyn
   await open();
   await save();
   expect(container!.querySelector('[role="alert"]')?.textContent).toBe(t('projectSetup.failure.staleRevision'));
-  expect(button().disabled).toBe(false);
+  expect(isControlDisabled(button())).toBe(false);
   await render(setupSnapshot().saved!, async () => { throw new Error('IPC unavailable'); });
   await save();
   expect(container!.querySelector('[role="alert"]')?.textContent).toBe(t('projectSetup.preview.unavailable'));
@@ -173,7 +174,7 @@ test('Escape cancels a pending save and the old acknowledgement cannot close a n
   await act(async () => { answer.settle(result('https://first.localhost/')); });
   expect(field().value).toBe('https://second.localhost/');
   expect(phase()).toBe('editing');
-  expect(button().disabled).toBe(false);
+  expect(isControlDisabled(button())).toBe(false);
 });
 
 test('a competing revision invalidates the request, retains the draft, and becomes the next expected revision', async () => {

@@ -10,6 +10,7 @@ import { primeSettings, resetSettingsPrimeForTests, useSettingsStore } from '../
 import { deferred, installBridge, type Deferred } from '../testing/bridge.js';
 import { takeComplaints } from '../testing/dom.js';
 import { t } from '@studio/i18n';
+import { isControlDisabled } from '../testing/disabled.js';
 
 describe('source telemetry question', () => {
   it('shows two clear choices and explains data, recipient and later withdrawal', () => {
@@ -95,7 +96,7 @@ describe('mounted source telemetry question', () => {
     expect(requests.map((request) => request.enabled)).toEqual([true]);
     expect(useSettingsStore.getState().isAnalyticsSaving).toBe(true);
     for (const choice of ['accept', 'decline']) {
-      expect(node.querySelector<HTMLButtonElement>(`[data-testid="telemetry-${choice}"]`)?.disabled).toBe(true);
+      expect(isControlDisabled(node.querySelector<HTMLButtonElement>(`[data-testid="telemetry-${choice}"]`))).toBe(true);
     }
 
     await act(async () => { requests[0]!.answer.refuse(new Error('save failed')); });
@@ -105,7 +106,7 @@ describe('mounted source telemetry question', () => {
     expect(node.querySelector('[data-testid="telemetry-consent"]')).not.toBeNull();
     expect(node.querySelector('[role="alert"]')?.textContent).toBe(t('settings.analytics.saveFailed'));
     for (const choice of ['accept', 'decline']) {
-      expect(node.querySelector<HTMLButtonElement>(`[data-testid="telemetry-${choice}"]`)?.disabled).toBe(false);
+      expect(isControlDisabled(node.querySelector<HTMLButtonElement>(`[data-testid="telemetry-${choice}"]`))).toBe(false);
     }
 
     await act(async () => { node.querySelector<HTMLButtonElement>('[data-testid="telemetry-accept"]')!.click(); });

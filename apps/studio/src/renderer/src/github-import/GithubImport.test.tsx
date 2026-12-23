@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { t } from '@studio/i18n';
 import { GithubImportView, GithubSettingsView } from './GithubImport.js';
 import { EMPTY_GITHUB } from './store.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 const noop = (): void => {};
 const props = { onCommand: noop, onClose: noop, onOpen: noop, entryPoint: 'projects' as const };
@@ -24,7 +25,7 @@ test('a listed repository lights Clone immediately, before selection IPC or dest
   const html = renderToStaticMarkup(<GithubImportView {...props} pendingCommands={[command]}
     state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'loading' }} />);
   const document = new DOMParser().parseFromString(html, 'text/html');
-  expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(false);
+  expect(isControlDisabled(document.querySelector('[data-testid="github-clone"]'))).toBe(false);
   expect(document.querySelector<HTMLElement>('[data-testid="github-clone"]')?.style.transition).toBe('none');
 });
 
@@ -32,7 +33,7 @@ test('the unselected Clone action uses the handoff disabled colors without opaci
   const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository] }} />);
   const document = new DOMParser().parseFromString(html, 'text/html');
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
-  expect(clone.disabled).toBe(true);
+  expect(isControlDisabled(clone)).toBe(true);
   expect(clone.style.backgroundColor).toBe('var(--color-background-gray)');
   expect(clone.style.color).toBe('var(--color-text-disabled)');
   expect(clone.style.opacity).toBe('1');
@@ -45,7 +46,7 @@ test('the picker uses the handoff title and labels archived repositories without
   const document = new DOMParser().parseFromString(html, 'text/html');
   expect(html).toContain('Import from GitHub');
   expect(html).toContain('Archived');
-  expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(false);
+  expect(isControlDisabled(document.querySelector('[data-testid="github-clone"]'))).toBe(false);
 });
 
 test('a clone rejected after receiving credentials keeps its repository and offers access review', () => {
@@ -55,7 +56,7 @@ test('a clone rejected after receiving credentials keeps its repository and offe
   expect(html).toContain(t('github.access'));
   expect(html).toContain('team/repo');
   const document = new DOMParser().parseFromString(html, 'text/html');
-  expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(false);
+  expect(isControlDisabled(document.querySelector('[data-testid="github-clone"]'))).toBe(false);
 });
 
 test('a clone whose token GitHub rejected asks to reconnect while the account reads connected', () => {
@@ -233,7 +234,7 @@ test('search is outside the only scrolling list and matches the handoff dimensio
 test('a known local repository stays in the list with an immediately enabled Open project action', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [{ ...repository, onThisComputer: true }], repositoryId: 1 }} />);
   const document = new DOMParser().parseFromString(html, 'text/html');
-  expect(document.querySelector('[data-testid="github-open"]')?.hasAttribute('disabled')).toBe(false);
+  expect(isControlDisabled(document.querySelector('[data-testid="github-open"]'))).toBe(false);
   expect(html).toContain(t('github.onComputer'));
   expect(html).toContain('github-repo-1');
   expect(html).not.toContain('github-existing');
@@ -246,9 +247,9 @@ test('pending selection leaves both the selected row and Clone enabled', () => {
   const document = new DOMParser().parseFromString(html, 'text/html');
   const row = document.querySelector('[data-testid="github-repo-1"]')!;
   expect(row.querySelector('[aria-busy="true"]')).toBeNull();
-  expect(row.querySelector('[disabled]')).toBeNull();
+  expect(row.querySelector(':disabled, [aria-disabled="true"]')).toBeNull();
   expect(row.getAttribute('aria-selected')).toBe('true');
-  expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(false);
+  expect(isControlDisabled(document.querySelector('[data-testid="github-clone"]'))).toBe(false);
 });
 
 test('credential recovery leaves the repository list and its selection visible', () => {
@@ -309,7 +310,7 @@ test('the cloning action carries the handoff label', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'cloning', progress: 5 }} />);
   const document = new DOMParser().parseFromString(html, 'text/html');
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
-  expect(clone.disabled).toBe(true);
+  expect(isControlDisabled(clone)).toBe(true);
   expect(clone.textContent).toBe(t('github.cloning'));
 });
 
@@ -324,17 +325,17 @@ test('a repository an organization blocks is greyed, explains itself and leaves 
     expect(row.style.color).toBe('var(--color-text-gray)');
     expect(html).toContain(t(access === 'sso' ? 'github.blocked.sso' : 'github.blocked.approval'));
     expect(document.querySelector('[data-testid="github-repo-explanation"]')?.textContent).toContain(t(access === 'sso' ? 'github.blocked.sso.action' : 'github.blocked.approval.action'));
-    expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(true);
+    expect(isControlDisabled(document.querySelector('[data-testid="github-clone"]'))).toBe(true);
   }
 });
 
 test('an organization block stops the clone, never the copy already on this computer', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [{ ...repository, access: 'sso', onThisComputer: true }], repositoryId: 1 }} />);
   const document = new DOMParser().parseFromString(html, 'text/html');
-  expect(document.querySelector('[data-testid="github-open"]')?.hasAttribute('disabled')).toBe(false);
+  expect(isControlDisabled(document.querySelector('[data-testid="github-open"]'))).toBe(false);
   expect(html).toContain(t('github.blocked.sso'));
   const duplicate = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [{ ...repository, access: 'sso' }], repositoryId: 1, existingPath: '/Workspaces/repo' }} />);
-  expect(new DOMParser().parseFromString(duplicate, 'text/html').querySelector('[data-testid="github-open"]')?.hasAttribute('disabled')).toBe(false);
+  expect(isControlDisabled(new DOMParser().parseFromString(duplicate, 'text/html').querySelector('[data-testid="github-open"]'))).toBe(false);
 });
 
 test('an empty repository list offers one refresh action without duplicate access links', () => {

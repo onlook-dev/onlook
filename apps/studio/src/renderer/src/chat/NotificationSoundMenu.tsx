@@ -102,7 +102,7 @@ export function SoundPickerDialog({
         <HStack justify="between" vAlign="center">
           <Button
             label={t(state.isMuted ? 'chat.sound.unmute' : 'chat.sound.mute')}
-            icon={<Icon icon={state.isMuted ? VolumeOnIcon : VolumeOffIcon} />}
+            icon={<Icon icon={state.isMuted ? VolumeOnIcon : VolumeOffIcon} size="md" />}
             variant={state.isMuted ? 'secondary' : 'ghost'}
             size="sm"
             isDisabled={isSaving}

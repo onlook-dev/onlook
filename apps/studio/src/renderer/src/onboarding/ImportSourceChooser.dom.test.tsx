@@ -8,6 +8,7 @@ import { seedFlags } from '../flags/store.js';
 import { t } from '@studio/i18n';
 import { installBridge } from '../testing/bridge.js';
 import { ImportSourceChooser, type ImportSourceChooserProps } from './ImportSourceChooser.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -52,7 +53,7 @@ test('a blank project being created leaves both choices standing and starts no s
   await act(async () => { useBlankCreateStore.setState({ status: { kind: 'creating', stage: 'setting-up' } }); });
   expect(row().querySelector('[data-testid="onboarding-import-blank"]')!.textContent).toContain(t('blank.create.busy'));
   expect(choices()).toHaveLength(2);
-  expect(press('add-codebase').disabled).toBe(true);
+  expect(isControlDisabled(press('add-codebase'))).toBe(true);
   expect(press('add-codebase').getAttribute('aria-haspopup')).toBeNull();
 });
 

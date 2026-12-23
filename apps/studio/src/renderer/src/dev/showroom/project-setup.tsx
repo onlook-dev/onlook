@@ -145,7 +145,7 @@ function Page({ children }: { children: React.ReactNode }): React.JSX.Element {
 }
 
 const FOCUS_TARGET: Record<string, string> = {
-  'verified-focus': '[data-testid="project-setup-install"] [role="group"]',
+  'verified-focus': '[data-testid="project-setup-install"] button',
   'repair-focus': '[data-testid="project-setup-ask"]',
   'empty-focus': '[data-testid="project-setup-ask"]',
   'preview-empty-focus': '[data-testid="project-setup-preview-web"] input',

@@ -14,6 +14,7 @@ import { useAgentSetupStore } from '../agent-setup/store.js';
 import { useNextTasksOfferStore } from '../sidebar/footStore.js';
 import { useSetupTurnStore } from '../create/setupProgress.js';
 import { dispatchAgentStatus, useAgentStatusStore } from '../agentStatus/store.js';
+import { isControlDisabled } from '../testing/disabled.js';
 
 /** Everything the chat does that something outside it can see, in the order it happened. */
 const trace: string[] = [];
@@ -377,7 +378,7 @@ describe('ChatRegion: draft restore', () => {
       expect(panel?.composerAttachments).toEqual([image]);
       expect(send).not.toHaveBeenCalled();
       const submit = chat.container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]');
-      expect(submit?.disabled).toBe(false);
+      expect(isControlDisabled(submit)).toBe(false);
       await act(async () => submit?.click());
       expect(send).toHaveBeenCalledTimes(1);
       expect(send.mock.calls[0]?.[0]).toBe(prefix + suffix);

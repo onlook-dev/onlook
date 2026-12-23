@@ -36,8 +36,9 @@ export function NoConnection({
 
   return (
     <Banner
-      // `error` selects `role="alert"`; the theme paints every banner alike.
+      // `status` carries no live-region role; the theme paints every banner alike.
       status="error"
+      role="alert"
       title={title}
       /* The button lives in the description, not `endContent`: core's `endArea`
          never shrinks and starves the text column to a word per line. */

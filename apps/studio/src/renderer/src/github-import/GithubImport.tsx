@@ -193,7 +193,7 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
     </HStack>
     {/* Last in the tab order so the dialog's first focus stays on the flow's own action; drawn in the header's corner. */}
     <div style={{ position: 'absolute', top: 0, insetInlineEnd: 14, height: HEADER_HEIGHT, display: 'flex', alignItems: 'center' }}>
-      <IconButton label={t('github.close')} icon={<Icon icon={CloseIcon} color="inherit" />} variant="ghost" size="sm"
+      <IconButton label={t('github.close')} icon={<Icon icon={CloseIcon} size="md" color="inherit" />} variant="ghost" size="sm"
         isDisabled={cloning} onClick={onClose} data-testid="github-close" />
     </div>
   </div>;

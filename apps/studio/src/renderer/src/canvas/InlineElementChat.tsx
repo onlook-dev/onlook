@@ -233,7 +233,7 @@ export function InlineElementChat({
                 escapeInlineChat();
               }}
               onFiles={acceptInlineFiles}
-              sendIcon={<Icon icon={SendArrowIcon} />}
+              sendIcon={<Icon icon={SendArrowIcon} size="md" />}
               // No chip term: an element is the prompt's subject, not its request (ONL-2455).
               hasComposerPayload={attachments.length > 0}
               isSessionUsable={hasSendPath && isComposerConnected(connectionStatus)}
@@ -259,7 +259,7 @@ export function InlineElementChat({
           </div>
           <InlineElementBall
             label={t('chat.inline.ball')}
-            icon={<Icon icon={SparkleIcon} />}
+            icon={<Icon icon={SparkleIcon} size="md" />}
             onExpand={expandInlineChat}
             isExpanded={record.expanded}
             count={selections.length}

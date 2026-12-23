@@ -16,7 +16,7 @@ describe('the connection remedy', () => {
   test('an unusable install offers setup', () => {
     const html = renderToStaticMarkup(<NoConnection connection={{ status: 'cli_missing', harness: 'codex' }} strings={strings} onRemedy={() => {}} />);
     expect(html).toContain('chat-connection-remedy');
-    expect(html).not.toContain('disabled=""');
+    expect(html).not.toContain('aria-disabled="true"');
     expect(html).toContain(strings.connectionCodexMissingBody);
   });
 
@@ -26,13 +26,13 @@ describe('the connection remedy', () => {
     expect(html).toContain(reason);
     expect(html).toContain(strings.connectionCodexMissingAction);
     expect(html).toContain('chat-connection-remedy');
-    expect(html).not.toContain('disabled=""');
+    expect(html).not.toContain('aria-disabled="true"');
   });
 
   test('a restore in progress keeps setup busy without showing an old failure', () => {
     const html = renderToStaticMarkup(<NoConnection connection={{ status: 'cli_missing', harness: 'codex', detail: 'Previous failure' }} strings={strings} onRemedy={() => {}} remedyBusy="setUpCodex" />);
     expect(html).toContain(strings.connectionCodexMissingAction);
-    expect(html).toContain('disabled=""');
+    expect(html).toContain('aria-disabled="true"');
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain('Previous failure');
   });
@@ -45,7 +45,7 @@ describe('the connection remedy', () => {
   test.each(['setUpCodex', 'signInCodex'] as const)('%s stays visible and disabled while setup reports unknown', (remedy) => {
     const html = renderToStaticMarkup(<NoConnection connection={{ status: 'unknown', harness: 'codex' }} strings={strings} onRemedy={() => {}} remedyBusy={remedy} />);
     expect(html).toContain('chat-connection-remedy');
-    expect(html).toContain('disabled=""');
+    expect(html).toContain('aria-disabled="true"');
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain(remedy === 'signInCodex' ? 'Sign in' : 'Set up ChatGPT');
   });
