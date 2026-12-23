@@ -2,6 +2,7 @@ import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod';
 import { quoteBriefWords, quoteLiftWords } from '../../instructions/frame-quote.js';
 import { frameShownWords } from '../../instructions/frame-shown.js';
+import { SERVER_STOPPED } from '../server/user-stop.js';
 import {
   CANVAS_SECTION_DEFAULT_BOX,
   CANVAS_TEXT_SIZES,
@@ -320,7 +321,9 @@ export function listFramesTool(onListFrames: CanvasToolSinks['onListFrames']): L
       'and the file when the screen names one — or says the frame rendered nothing at all, or ' +
       'that it could not be read. It is read from the frame’s page itself each time this tool is ' +
       'called, not accumulated, so it disappears on its own once the frame renders again. A ' +
-      'frame that loaded reports no `pageError` at all when the site is fine. A text object ' +
+      'frame that loaded reports no `pageError` at all when the site is fine. A frame reading ' +
+      '`unreachable` with `serverStopped` is waiting on the user: they pressed Stop for its ' +
+      'server, so leave it stopped and edit the code instead. A text object ' +
       'reports its words, a picture its description. Every canvas page is reported, including ' +
       'the ones the user is not looking at; pass page_id to narrow it to one. A canvas page ' +
       'holding nothing appears here not at all — list_pages is what reports the pages ' +
@@ -1436,7 +1439,11 @@ export function captureFrameTool(
       if (setup !== undefined && !setup.ok) {
         return failure(`Onlook did not capture: the setup script could not run: ${setup.reason}`);
       }
-      const shown = frameShownWords(outcome.shown, inProjectChat ? CLEAR_FRAME_QUOTE_TOOL_NAME : undefined, covers);
+      const shown = frameShownWords(outcome.shown, {
+        covers,
+        ...(inProjectChat ? { clearQuoteTool: CLEAR_FRAME_QUOTE_TOOL_NAME } : {}),
+        ...(outcome.serverStopped ? { stopped: SERVER_STOPPED } : {}),
+      });
       const withShown = (text: string): string => (shown === undefined ? text : `${text} ${shown}`);
       const setupWords = setup === undefined
         ? ''

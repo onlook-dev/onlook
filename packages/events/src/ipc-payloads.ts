@@ -74,4 +74,8 @@ export type EvaluateResult =
 export type FrameCaptureResult = (
   | { ok: true; pngBase64: string; source?: 'fresh-page'; freshBecause?: string; shown?: FrameShown }
   | { ok: false; reason: string; shown?: FrameShown }
-) & { setup?: EvaluateResult };
+) & {
+  setup?: EvaluateResult;
+  /** The person pressed Stop for this Frame's server, so the words over `shown` never offer Start (ONL-3763). */
+  serverStopped?: true;
+};

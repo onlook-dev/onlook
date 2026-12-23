@@ -194,6 +194,43 @@ describe('what the gate hands the runner', () => {
   });
 });
 
+describe('a frame main knows has no page (ONL-3763)', () => {
+  const noPage = 'frame frame-a has no live page: its server is not running at http://localhost:3000/.';
+  const covered = mirrorWith('http://localhost:3000/');
+
+  it('refuses a script with the named reason instead of guessing at the agent’s timing', async () => {
+    const result = await evaluateInFrame({ mirror: covered, docId: 'doc-1', frameId: 'frame-a', script: '1', noPage, run: async () => { throw new Error('must not run'); } });
+    expect(result).toEqual({ ok: false, failure: 'frame_not_loaded', reason: noPage });
+  });
+
+  it('refuses a read and a capture the same way', async () => {
+    const read = await readFrame({ mirror: covered, docId: 'doc-1', frameId: 'frame-a', noPage, run: async () => { throw new Error('must not read'); } });
+    expect(read).toMatchObject({ ok: false, reason: noPage });
+    const shot = await captureFrame({ mirror: covered, docId: 'doc-1', frameId: 'frame-a', noPage, run: async () => { throw new Error('must not capture'); } });
+    expect(shot).toMatchObject({ ok: false, reason: noPage });
+  });
+
+  it('leaves an addressable page alone, reason or not', async () => {
+    let ran = false;
+    const result = await evaluateInFrame({
+      mirror: mirrorWith('http://localhost:3000/', 7),
+      docId: 'doc-1',
+      frameId: 'frame-a',
+      script: '1',
+      noPage,
+      run: async () => { ran = true; return { ok: true, value: '1' }; },
+    });
+    expect(ran).toBe(true);
+    expect(result).toEqual({ ok: true, value: '1' });
+  });
+
+  it('still names the page a frame sits on, which the canvas is not showing', async () => {
+    const result = await evaluateInFrame({ mirror: covered, docId: 'doc-1', frameId: 'frame-a', script: '1', noPage, offPage: { name: 'Settings' } });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toContain('Settings');
+  });
+});
+
 describe('a capture, which any page a Frame shows admits (ONL-2658)', () => {
   it('photographs a local page, handing the mirrored id to the capture', async () => {
     const { ok, ran, sawWebContentsId } = await capture(mirrorWith('http://localhost:3000/products', 7));

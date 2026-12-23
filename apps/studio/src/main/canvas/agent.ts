@@ -16,6 +16,7 @@ import {
   type CanvasPageId,
   type CanvasTextSize,
   type FrameConsoleLine,
+  type FrameFacts,
   type FrameHealth,
   type ImageRejectReason,
   type MirroredFrame,
@@ -27,8 +28,10 @@ import {
   matchServerPort,
   frameLinkMarkdown,
 } from '@studio/events';
+import { flagOn } from '../flags/index.js';
 import { registerImage, settlePending } from '../images/store.js';
 import { projectOwnsPage, serverBookEntries } from '../server/book.js';
+import { serverStopReader } from '../server/user-stop.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import type { OutsideAgentMade } from '../telemetry/events.js';
 import type { RevealFacts } from './capture-view.js';
@@ -83,6 +86,7 @@ import {
 } from './authors.js';
 import { readGuestPageError } from './cdp.js';
 import { frameMirror } from './mirror.js';
+import { agentFrameHealth, frameServerStopped, frameWithoutPage, noPageReason, type FrameWithoutPage } from './no-page.js';
 import { readPageErrors, type FramePageError, type GuestReadOutcome } from './page-error.js';
 import { electronImageOps } from './thumbnail/compose.js';
 import { logger, type CanvasAuthorResult, nodesByPage, type CanvasHistoryResult, host, opNodeId, withLandingPage, frameShownOver, frameQuoteSource } from './host.js';
@@ -563,6 +567,8 @@ export interface AgentFrameReading {
   health?: FrameHealth;
   title?: string;
   server?: ServerPortMeasurement;
+  /** The person pressed Stop for this Frame's server (ONL-3763). */
+  serverStopped?: true;
   console?: FrameConsoleLine[];
   errorCount?: number;
   /** Present only while the page is showing something other than the site (ONL-2297). */
@@ -616,12 +622,17 @@ export async function listAgentFrames(
   );
   const servers = serverBookEntries(worktreePath);
   const numericClaims = [...servers].reverse();
+  const stopped = serverStopReader(worktreePath);
 
   return objects.map((node) => {
     const facts = live.get(node.id);
     const pageError = pageErrors.get(node.id);
     const port = isBrowserNode(node) ? localPort(node.content.homeUrl) : null;
     const claim = isBrowserNode(node) ? matchServerPort(port === null ? servers : numericClaims, node.content.homeUrl)?.port.measured : undefined;
+    // The guest leaves with the cover that replaces it, so the page health main last heard outlives the page (ONL-3763).
+    const withoutPage = facts !== undefined && isBrowserNode(node)
+      ? frameWithoutPage(stopped, servers, node, facts)
+      : undefined;
     const rect = { x: node.x, y: node.y, width: node.width, height: node.height };
     const page = pageOf.get(node.id) as { id: CanvasPageId; name: string; stack: number };
     const overlaps = (neighbours.get(node.id) ?? [])
@@ -660,7 +671,7 @@ export async function listAgentFrames(
       ...(facts
         ? {
             currentUrl: facts.currentUrl,
-            health: facts.health,
+            health: withoutPage === undefined ? facts.health : agentFrameHealth(withoutPage.shown),
             title: facts.title,
             ...(facts.console.length > 0
               ? { console: facts.console, errorCount: facts.errorCount }
@@ -669,6 +680,7 @@ export async function listAgentFrames(
           }
         : {}),
       ...(claim ? { server: claim } : {}),
+      ...(withoutPage !== undefined && frameServerStopped(withoutPage) ? { serverStopped: true as const } : {}),
       ...(overlaps.length > 0 ? { overlaps } : {}),
     };
   });
@@ -695,6 +707,20 @@ function namingFrame<R extends { ok: true } | FrameRefusal>(node: CanvasNode | u
   return result.ok || node?.kind === 'browser' || node?.kind === 'sample' ? result : { ...result, failure: 'not_found' };
 }
 
+/** What this Frame shows, for the gate to refuse with and the capture to narrate from, instead of guessing at the agent's timing (ONL-3763). */
+function frameWithoutPageOf(worktreePath: string, node: CanvasNode | undefined, facts: FrameFacts | undefined): FrameWithoutPage | undefined {
+  if (node === undefined || !isBrowserNode(node) || facts === undefined) return undefined;
+  return frameWithoutPage(serverStopReader(worktreePath), serverBookEntries(worktreePath), node, facts);
+}
+
+const noPageOf = (worktreePath: string, docId: string, frameId: CanvasNodeId, node: CanvasNode | undefined): string | undefined => {
+  const facts = frameMirror().peek(docId, frameId);
+  // Only a Frame with no guest to address takes a reason, so the usual call reads no server book.
+  if (facts?.webContentsId !== undefined) return undefined;
+  const page = frameWithoutPageOf(worktreePath, node, facts);
+  return page === undefined ? undefined : noPageReason(frameId, page, flagOn('frame-covers'));
+};
+
 export async function evaluateInAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
@@ -704,6 +730,7 @@ export async function evaluateInAgentFrame(
   if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
+  const noPage = noPageOf(worktreePath, doc.docId, frameId, node);
   return namingFrame(node, await evaluateInFrame({
     mirror: frameMirror(),
     docId: doc.docId,
@@ -711,6 +738,7 @@ export async function evaluateInAgentFrame(
     script,
     ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
+    ...(noPage === undefined ? {} : { noPage }),
   }));
 }
 
@@ -744,6 +772,12 @@ async function captureAgentFrameResult(
       signal => captureOffPageFrame(doc.nodes[frameId]!, worktreePath, signal),
       options?.signal);
   }
+  const facts = doc === null ? undefined : frameMirror().peek(doc.docId, frameId);
+  const page = doc === null ? undefined : frameWithoutPageOf(worktreePath, doc.nodes[frameId], facts);
+  // Only a Frame with no guest to address takes a reason; `page` still answers for the words over `shown`.
+  const noPage = page === undefined || facts?.webContentsId !== undefined
+    ? undefined
+    : noPageReason(frameId, page, flagOn('frame-covers'));
   const result: FrameCapture = doc
     ? await captureFrame({
         mirror: frameMirror(),
@@ -751,6 +785,7 @@ async function captureAgentFrameResult(
         frameId,
         ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
+        ...(noPage === undefined ? {} : { noPage }),
         revealed,
         ...(options?.setupScript === undefined ? {} : { setupScript: options.setupScript }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
@@ -773,9 +808,12 @@ async function captureAgentFrameResult(
     logger.error('capture_frame failed', { frame_id: frameId, reason: result.reason });
   }
   if (result.ok && offPage === undefined) frameQuoteSource?.looked(worktreePath, frameId);
-  const shown = offPage === undefined ? frameShownOver(worktreePath, frameId) : undefined;
+  // A refusal naming what the Frame shows carries those words already; `shown` beside it would say them twice (ONL-3763).
+  const shown = offPage === undefined && noPage === undefined ? frameShownOver(worktreePath, frameId) : undefined;
   const named = namingFrame(node, result);
-  return shown === undefined ? named : { ...named, shown };
+  if (shown === undefined) return named;
+  // Beside `shown`, so the words over it never offer Start for a server the person stopped (ONL-3763).
+  return { ...named, shown, ...(page !== undefined && frameServerStopped(page) ? { serverStopped: true as const } : {}) };
 }
 
 const frameRefs = new FrameRefBook();
@@ -791,12 +829,14 @@ export async function readAgentFrame(
   if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
+  const noPage = noPageOf(worktreePath, doc.docId, frameId, node);
   const result = await readFrame({
     mirror: frameMirror(),
     docId: doc.docId,
     frameId,
     ...(node?.kind === 'sample' ? { sampleId: node.content.sampleId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
+    ...(noPage === undefined ? {} : { noPage }),
   });
   if (!result.ok) return namingFrame(node, result);
   frameRefs.remember(refKey(doc.docId, frameId), result.read);
@@ -820,6 +860,7 @@ export async function clipAgentFramePictures(
   const began = performance.now();
   const { doc, currentPageId } = await host.paged(worktreePath);
   const offPage = doc === null ? undefined : offPageOf(doc, currentPageId, frameId);
+  const noPage = doc === null ? undefined : noPageOf(worktreePath, doc.docId, frameId, doc.nodes[frameId]);
   const result = doc
     ? await clipFrame({
         mirror: frameMirror(),
@@ -828,6 +869,7 @@ export async function clipAgentFramePictures(
         targets: targets.map((target) => clipTargetOf(doc.docId, frameId, target)),
         ...(doc.nodes[frameId]?.kind === 'sample' ? { sampleId: doc.nodes[frameId].content.sampleId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
+        ...(noPage === undefined ? {} : { noPage }),
       })
     : { ok: false as const, reason: "this session's project is no longer open", retried: false };
   const captureFailure = result.ok ? 'none' : frameCaptureFailureReason(result.reason);
