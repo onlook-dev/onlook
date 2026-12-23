@@ -79,7 +79,8 @@ export function MenuRow({
       data-value={value}
       data-selected={isSelected ? 'true' : undefined}
       aria-haspopup={hasPopout ? 'menu' : undefined}
-      onClick={onClick}
+      // Withheld, not guarded inside: `Item` hands a row with a `role` its own `onClick` unchecked, so a disabled row ran its command (ONL-3185).
+      onClick={isDisabled ? undefined : onClick}
       endContent={
         <>
           {keys !== undefined && <MenuKeyHint keys={keys} />}

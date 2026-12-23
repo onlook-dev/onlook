@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ChromeSlots, UpdateState, WindowControlsEdge } from '@studio/events';
+import { IDLE_UPDATE_STATE, type ChromeSlots, type UpdateState, type WindowControlsEdge } from '@studio/events';
 import { TopBarView } from './TopBar.js';
 import { UpdatePillView } from './UpdatePill.js';
 import { AppMenuView } from './AppMenu.js';
@@ -8,7 +8,7 @@ import { appMenuSections } from './appMenuSections.js';
 
 const noop = (): void => {};
 
-const APP_MENU = <AppMenuView sections={appMenuSections(['new-tab', 'quit'], [], true)} onCommand={noop} onHelp={noop} />;
+const APP_MENU = <AppMenuView sections={appMenuSections(['new-tab', 'quit'], [], true, IDLE_UPDATE_STATE)} onCommand={noop} onHelp={noop} />;
 
 function bar(slots: ChromeSlots, isHome = true, update?: UpdateState, windowControls: WindowControlsEdge = 'leading', history: { canGoBack?: boolean; canGoForward?: boolean } = {}): string {
   return renderToStaticMarkup(

@@ -99,8 +99,12 @@ export function runAppCommand(
       requestSettingsView();
       return;
     case 'check-for-updates':
-      // The application menu disables this item mid-download; a check restarted there hides the progress.
-      if (deps.isCheckable()) deps.checkForUpdates();
+      // Every menu that draws this row greys it out when the updater would not take a check, so reaching here is a row drawn from a state main has since left.
+      if (!deps.isCheckable()) {
+        logger.info('check refused: the updater would not take one now');
+        return;
+      }
+      deps.checkForUpdates();
       return;
     case 'reset-studio':
       // Re-checked here, not only where the menus are drawn: a build that never offers Reset must not run it.

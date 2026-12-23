@@ -795,7 +795,8 @@
     cursor: pointer;
   }
 
-  .composer-menu-item:hover,
+  /* A greyed row takes no highlight: lit under the pointer it reads as live, and it answers nothing (ONL-3185). */
+  .composer-menu-item:hover:not([aria-disabled='true'], [data-disabled='true']),
   .composer-menu-item:focus-visible,
   .composer-menu-item[data-selected='true'],
   [data-submenu-open='true'] .composer-menu-item {

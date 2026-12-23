@@ -9,8 +9,10 @@ import { MENU_DIVIDER } from '../menu/surface.js';
 import { Submenu } from '../menu/Submenu.js';
 import { helpMenuItems } from '../rail/helpMenu.js';
 import { useRailMenu } from '../rail/useRailMenu.js';
+import { studioChrome } from '../bridge.js';
 import { ignoreRefusal } from '../refusal.js';
 import { comboText } from '../shortcuts/combo.js';
+import { useUpdateState } from '../app/updateState.js';
 import { appMenuSections, type AppMenuItem, type AppMenuSection } from './appMenuSections.js';
 import { useChromeExpansion, useHoverExpansion } from './expansion.js';
 import './chrome.css';
@@ -43,9 +45,9 @@ function Row({ item, onChosen }: { item: AppMenuItem; onChosen: (item: AppMenuIt
   const value = item.kind === 'command' ? item.command : item.action;
   return (
     <MenuRow
-      label={t(item.label)}
+      label={t(item.label, { percent: (item.kind === 'command' ? item.percent : undefined) ?? 0 })}
       isSelected={false}
-      isDisabled={item.kind === 'help' && item.isDisabled}
+      isDisabled={item.isDisabled === true}
       {...(item.kind === 'command' && item.keys !== undefined ? { keys: comboText(item.keys, 'windows') } : {})}
       testId="app-menu-item"
       value={value}
@@ -181,9 +183,10 @@ function useOfferedCommands(): readonly AppCommand[] {
 /** Windows' application menu, behind a chevron beside the caption buttons. Every command runs main's own dispatch against the active tab (ONL-3127). */
 export function AppMenu({ hasRails }: { hasRails: boolean }): React.JSX.Element {
   const offered = useOfferedCommands();
+  const update = useUpdateState(studioChrome, 'chrome');
   return (
     <AppMenuView
-      sections={appMenuSections(offered, helpMenuItems(), hasRails)}
+      sections={appMenuSections(offered, helpMenuItems(), hasRails, update)}
       onCommand={(command) => window.studioChrome.runAppCommand({ command, entryPoint: 'app_menu' })}
       onHelp={(action) => window.studioChrome.runHelpAction(action)}
     />

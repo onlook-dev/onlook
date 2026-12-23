@@ -34,10 +34,11 @@ export function usePopoverMenu({ hasSubmenus }: {
     hasSurface: false,
   });
 
+  // A disabled row is out of the walk, as it is in an OS menu: landing on one offers a press that does nothing (ONL-3185).
   const { listRef, handleKeyDown, focusFirst } = useListFocus<HTMLDivElement>({
     itemSelector: hasSubmenus
-      ? '[role="menuitem"]:not([data-submenu] [role="menuitem"])'
-      : '[role="menuitem"]',
+      ? '[role="menuitem"]:not([aria-disabled="true"]):not([data-submenu] [role="menuitem"])'
+      : '[role="menuitem"]:not([aria-disabled="true"])',
     onEscape: () => {
       menu.hide();
     },

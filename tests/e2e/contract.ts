@@ -324,6 +324,10 @@ export const TESTID = {
   // <story>`; inside one, a tab and its parts are `tabPrefix|tabClosePrefix|
   // tabLabelPrefix + <tab id>`. The strip's own furniture is unprefixed.
   showroomTabs: 'showroom-tabs',
+  // The window-bar gallery, which holds the app menu Windows draws in place of the OS menu.
+  showroomTopbar: 'showroom-topbar',
+  appMenuButton: 'app-menu-button',
+  appMenuItem: 'app-menu-item',
   tabsGalleryPrefix: 'tabs-gallery-',
   tabPrefix: 'tab-',
   tabClosePrefix: 'tab-close-',

@@ -41,6 +41,19 @@ export function presentation(status: UpdateStatus, message?: string): StatusPres
   return UPDATE_PRESENTATION[status];
 }
 
+export interface UpdateMenuRow {
+  key: StringKey;
+  /** Fills `{percent}` in the label that carries one. */
+  percent: number;
+  isDisabled: boolean;
+}
+
+/** The one answer to what an update row reads and whether it is live. The OS menu, Windows' app menu and the logo menu each draw one, and a row that ignored this read "Check for Updates…" on a build that cannot update (ONL-3185). */
+export function menuRow(state: UpdateState): UpdateMenuRow {
+  const { key, enabled } = presentation(state.status).menu;
+  return { key, percent: state.percent ?? 0, isDisabled: !enabled };
+}
+
 /** A check and its all-clear are the user's answer, not news: unasked they widen the band for nothing (ONL-2620). */
 const ONLY_WHEN_ASKED: readonly UpdateStatus[] = ['checking', 'up-to-date'];
 

@@ -13,7 +13,7 @@ import { closeTaskManager, isTaskManagerWindow } from '../task-manager/window.js
 import { flagOn } from '../flags/index.js';
 // One catalog for both processes: the menu exists before the renderer mounts, and the i18n guardrail applies in main too.
 import { t } from '@studio/i18n';
-import { presentation } from '@studio/i18n/update';
+import { menuRow } from '@studio/i18n/update';
 import { isResetAvailable } from '../reset/index.js';
 import { onUpdateStateChange, restartToUpdate, updateState } from '../updater/index.js';
 import { log } from '../log/index.js';
@@ -57,11 +57,11 @@ function commandItem(
 }
 
 function checkItem(state: UpdateState): MenuItemConstructorOptions {
-  const { key, enabled } = presentation(state.status).menu;
+  const row = menuRow(state);
   return {
     // The label follows the update state, so it is the one shared item whose words are not the descriptor's.
-    label: t(key, { percent: state.percent ?? 0 }),
-    enabled,
+    label: t(row.key, { percent: row.percent }),
+    enabled: !row.isDisabled,
     click: (_item, window, event) => runFromMenu('check-for-updates', window, event),
   };
 }

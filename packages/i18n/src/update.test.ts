@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { UpdateState, UpdateStatus } from '@studio/events';
-import { pillKey, presentation } from './update.js';
+import { menuRow, pillKey, presentation } from './update.js';
 
 /** Written out: derived from the table it would always agree. */
 const ALL_STATUSES: UpdateStatus[] = [
@@ -57,5 +57,26 @@ describe('the Check item is clickable exactly where clicking helps', () => {
   it('stays reachable after a failed check — the offline-bricks-the-menu regression', () => {
     expect(presentation('error').menu.enabled).toBe(true);
     expect(presentation('unsupported').menu.enabled).toBe(false);
+  });
+});
+
+describe('the update row every menu draws (ONL-3185)', () => {
+  it('says updates are unavailable, and offers no press, on a build that cannot update', () => {
+    expect(menuRow({ status: 'unsupported', message: 'Source builds do not update themselves.' }))
+      .toEqual({ key: 'menu.update.unavailable', percent: 0, isDisabled: true });
+  });
+
+  it('offers a check on an idle build and after a failed one', () => {
+    expect(menuRow({ status: 'idle' })).toEqual({ key: 'menu.update.check', percent: 0, isDisabled: false });
+    expect(menuRow({ status: 'error', message: 'download interrupted' })).toEqual({ key: 'menu.update.check', percent: 0, isDisabled: false });
+  });
+
+  it('carries the percent for the one label that holds it', () => {
+    expect(menuRow({ status: 'downloading', percent: 42 })).toEqual({ key: 'menu.update.downloadingPercent', percent: 42, isDisabled: true });
+  });
+
+  it('greys every state whose own words are the answer', () => {
+    const live = ALL_STATUSES.filter((status) => !menuRow(background(status)).isDisabled);
+    expect(live).toEqual(['idle', 'error']);
   });
 });
