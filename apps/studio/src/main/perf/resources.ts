@@ -1,4 +1,4 @@
-import type { AppResourcesReading, ProcessClass, RamBucket, ResourceClassReading, ThermalState } from '@studio/events';
+import type { AppResourcesReading, LoopReading, ProcessClass, RamBucket, ResourceClassReading, ThermalState } from '@studio/events';
 import { DESCENDANT_PROCESS_CLASSES, PROCESS_CLASSES, THERMAL_STATES } from '@studio/events';
 import { harnessRunning } from '../agent-host/harness.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
@@ -150,6 +150,7 @@ export interface SampleContext {
   ramBucket: RamBucket;
   instrumentMs: number;
   processList: ProcessListState;
+  loop: LoopReading;
   hiddenMs: number;
   unfocusedMs: number;
   focusedMs: number;
@@ -194,6 +195,7 @@ export function summarizeResources(
   const duration = (ms: number): number => Math.min(windowMs, Math.max(0, Math.round(ms)));
   return {
     ...(perClass as ResourceClassReading),
+    ...context.loop,
     memory_measure: 'resident',
     total_mb: mb(processes.reduce((total, process) => total + process.residentKb, 0)),
     total_cpu_pct: Math.round(processes.reduce((total, process) => total + cpuPct(process), 0)),

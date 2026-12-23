@@ -39,8 +39,8 @@ async function withSampling(options: SamplingOptions, body: (sampling: Sampling)
     starts.push(callback);
     return { unref: () => undefined };
   }) as unknown as typeof setTimeout);
-  const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void) => {
-    repeats.push(callback);
+  const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void, milliseconds: number) => {
+    if (milliseconds === 300_000) repeats.push(callback);
     return { unref: () => undefined };
   }) as unknown as typeof setInterval);
   const calls: { file: string; args: string[]; timeout: number }[] = [];

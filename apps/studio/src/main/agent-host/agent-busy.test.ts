@@ -193,3 +193,32 @@ test('a session adopted at startup while already streaming starts the clock busy
   hosts.push(new AgentHost(false, sessions));
   expect(busyPhaseIsOpen()).toBe(true);
 });
+
+test('answers whether a session is streaming right now, from the phase it opened on and every report since', () => {
+  let now = 0;
+  expect(createAgentActivity(true, () => now).streaming()).toBe(true);
+  const activity = createAgentActivity(false, () => now);
+  expect(activity.streaming()).toBe(false);
+  now = 100;
+  activity.note(true);
+  expect(activity.streaming()).toBe(true);
+  now = 200;
+  activity.note(true);
+  expect(activity.streaming()).toBe(true);
+  now = 300;
+  activity.note(false);
+  expect(activity.streaming()).toBe(false);
+});
+
+test('a turn reported through the host answers streaming while the turn runs (ONL-3796)', async () => {
+  const { paths, stream } = await hostWithProjects('streaming-now', ['alpha', 'beta']);
+  const [alpha, beta] = paths as [string, string];
+  expect(agentActivity.streaming()).toBe(false);
+  stream(alpha, true);
+  expect(agentActivity.streaming()).toBe(true);
+  stream(beta, true);
+  stream(alpha, false);
+  expect(agentActivity.streaming()).toBe(true);
+  stream(beta, false);
+  expect(agentActivity.streaming()).toBe(false);
+});
