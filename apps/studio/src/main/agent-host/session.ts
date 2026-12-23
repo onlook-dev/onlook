@@ -9,6 +9,8 @@ import { ClaudePlanUsage } from './plan-usage.js';
 import { obj } from './coerce.js';
 import { t } from '@studio/i18n';
 import { CLAUDE_STARTING_RECHECK, claudeConnectors, ConnectorMonitor } from './connectors.js';
+import { ProjectConnectors } from './project-connectors.js';
+import { isolateProjectStdio, projectConnectorErrorMessage } from './project-connector-process.js';
 import { isOnlookMcpAddress, onlookBridgeCommands, onlookMcpAddresses, onlookMcpDenials } from '../mcp/own-addresses.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
 import { recordConnectorActivity } from './connector-telemetry.js';
@@ -19,6 +21,7 @@ import {
   query,
   type EffortLevel as SdkEffortLevel,
   type Query,
+  type McpServerConfig,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
@@ -356,6 +359,8 @@ export class AgentSession {
   private get turnOpen(): boolean { return this.lifecycle.turnOpen; }
   private get interrupting(): boolean { return this.lifecycle.interrupting; }
   private connectors?: ConnectorMonitor;
+  private projectConnectors?: ProjectConnectors;
+  private studioMcp?: ReturnType<typeof studioToolServer>;
   private planUsage?: ClaudePlanUsage;
   private connectorSignIn?: ConnectorSignIn;
   private savedAt: string | undefined;
@@ -474,13 +479,17 @@ export class AgentSession {
   /** Streaming input mode is what makes `query.interrupt()` exist. */
   private async *prompts(inbox: LocalPrompt[]): AsyncGenerator<SDKUserMessage> {
     while (!this.closed && this.inbox === inbox) {
-      const queued = inbox.shift();
+      const queued = inbox[0];
       if (queued === undefined) {
         await new Promise<void>((resolve) => {
           this.wake = resolve;
         });
         continue;
       }
+      try { await this.projectConnectors?.synchronize(); } catch {}
+      if (this.closed || this.inbox !== inbox) return;
+      if (inbox[0] !== queued) continue;
+      inbox.shift();
       this.cliTurnOrigin = queued.origin;
       // Split first: `resolveAttachments` drops every element id.
       const { images, files, skills, elements } = splitAttachments(queued.attachments);
@@ -508,6 +517,7 @@ export class AgentSession {
     if (this.closed || this.q) return;
     this.planUsage?.close();
     this.connectors?.close();
+    this.projectConnectors?.close();
     this.connectorSignIn?.close();
     this.start();
     this.log.push({ type: 'session.settings', connectors: null });
@@ -531,12 +541,32 @@ export class AgentSession {
   private monitorConnectors(): void {
     if (!flagOn('connectors')) return;
     const connectorQuery = this.q;
+    const studioMcp = this.studioMcp;
+    let runtime: import('@studio/events').AgentConnector[] = [];
+    let signIn: ConnectorSignIn | undefined;
+    const inventory = (): import('@studio/events').AgentConnector[] => projectConnectors.merge(runtime);
+    const projectConnectors = new ProjectConnectors(this.cwd, async (servers) => {
+      if (connectorQuery === undefined || studioMcp === undefined) throw new Error('Session not ready');
+      const isolated: Record<string, McpServerConfig> = {};
+      const errors: Record<string, string> = {};
+      for (const [id, server] of Object.entries(servers)) {
+        try { isolated[id] = isolateProjectStdio(server, this.cwd); }
+        catch (error) { errors[id] = projectConnectorErrorMessage(error); }
+      }
+      const result = await connectorQuery.setMcpServers({ ...isolated, [STUDIO_MCP_SERVER]: studioMcp });
+      return { ...errors, ...Object.fromEntries(Object.keys(result.errors).map((id) => [id, t('chat.connectors.project.applyFailed')])) };
+    }, undefined, { changed: () => signIn?.update({ servers: inventory(), ...projectConnectors.notes }) });
+    this.projectConnectors = projectConnectors;
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
+    signIn = this.connectorSignIn;
     this.connectors = new ConnectorMonitor(async () => {
       if (connectorQuery === undefined) throw new Error('Session not ready');
+      try { await projectConnectors.synchronize(); } catch {}
       const own = onlookMcpAddresses();
-      return claudeConnectors(await connectorQuery.mcpServerStatus(), (url) => isOnlookMcpAddress(url, own));
-    }, (connectors) => this.connectorSignIn?.update(connectors), { startingRecheck: CLAUDE_STARTING_RECHECK });
+      const statuses = await connectorQuery.mcpServerStatus();
+      runtime = claudeConnectors(statuses.map((server) => ({ ...server, source: projectConnectors.owns(server.name) ? undefined : server.source })), (url) => isOnlookMcpAddress(url, own));
+      return inventory();
+    }, (connectors) => signIn?.update({ ...connectors, ...projectConnectors.notes }), { startingRecheck: CLAUDE_STARTING_RECHECK });
     this.connectorSignIn?.whenSettled((server) => this.connectors?.settle(server));
     void this.connectors.refresh();
   }
@@ -549,8 +579,23 @@ export class AgentSession {
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.start(provider) ?? false);
   }
 
-  actOnConnector(id: string): boolean {
+  actOnConnector(id: string, project?: import('@studio/events').ProjectConnectorApproval): boolean {
+    if (project !== undefined) {
+      const accepted = flagOn('connectors') && !this.closed && (this.projectConnectors?.approve(id, project) ?? false);
+      if (accepted) void this.connectors?.revalidate();
+      return accepted;
+    }
+    if (flagOn('connectors') && !this.closed && this.projectConnectors?.retry(id)) {
+      void this.connectors?.revalidate();
+      return true;
+    }
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
+  }
+
+  decideProjectTrust(fingerprint: string, trusted: boolean): boolean {
+    const accepted = flagOn('connectors') && !this.closed && (this.projectConnectors?.decide(fingerprint, trusted) ?? false);
+    if (accepted) void this.connectors?.revalidate();
+    return accepted;
   }
 
   prompt(
@@ -820,6 +865,16 @@ export class AgentSession {
         source: 'hook',
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
+    }
+    if (input.tool_name !== undefined && this.projectConnectors?.allowsTool(input.tool_name) === false) {
+      return {
+        continue: true,
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: t('chat.files.denied'),
+        },
+      };
     }
     if (input.tool_name === SHARE_CANVAS_ITEM_TOOL) return {
       continue: true,
@@ -1146,6 +1201,7 @@ export class AgentSession {
     this.cancelModelChanges();
     this.log.closeFileChanges();
     this.connectors?.close();
+    this.projectConnectors?.close();
     this.connectorSignIn?.close();
     // Read before teardown: a turn streaming here is the one this close kills.
     const wasStreaming = this.isStreaming;
@@ -1234,7 +1290,7 @@ export class AgentSession {
           SessionStart: [{ hooks: [this.sessionStart as never] }],
         },
         mcpServers: {
-          [STUDIO_MCP_SERVER]: studioToolServer({
+          [STUDIO_MCP_SERVER]: this.studioMcp = studioToolServer({
             ...(this.opts.placement === undefined ? {} : { placement: this.opts.placement }),
             ...(this.opts.projectSetup ? { projectSetup: this.opts.projectSetup } : {}),
             ...(this.opts.onSaveAttachment ? { onSaveAttachment: this.opts.onSaveAttachment } : {}),
@@ -1420,6 +1476,7 @@ export class AgentSession {
     } finally {
       planUsage?.close();
       this.connectors?.close();
+      this.projectConnectors?.close();
       this.connectorSignIn?.close();
       if (!this.closed) this.log.push({ type: 'session.settings', connectors: { servers: [], unavailable: true } });
     }

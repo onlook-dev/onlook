@@ -195,8 +195,8 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     const file = recoverProjectFile(path);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
-    let legacyAttachments = false;
-    const onLegacy = (): void => { legacyAttachments = true; };
+    let needsCheckpoint = false;
+    const onLegacy = (): void => { needsCheckpoint = true; };
     const stored = (): ProjectTranscripts => file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data, onLegacy);
     let project = stored();
     if (project.cwd !== cwd) throw new Error('transcript ownership mismatch');
@@ -218,9 +218,9 @@ export class TranscriptStorage {
       this.replaceRoots(cwd, harness, project.byHarness[harness] ?? []);
     }
     this.projects.set(cwd, project);
-    if (legacyAttachments) {
+    if (needsCheckpoint) {
       try { this.checkpointProject(cwd, project, new Set()); }
-      catch (error) { logger.error('Sample attachment migration could not be saved', { error }); }
+      catch (error) { logger.error('Transcript migration could not be saved', { error }); }
     }
     return project;
   }

@@ -674,7 +674,8 @@ describe('setup runner failures and state', () => {
       const project = makeDirWithFiles({});
       const root = makeDirWithFiles({});
       let reports = 0;
-      const service = createProjectSetupService({ state: createSetupState(() => root), env: async () => process.env, report: async () => { reports += 1; }, installTimeoutMs: 100, stopGraceMs: 25 });
+      /* The command that exits on its own gets a timeout no loaded machine reaches, so its exit is never read as a timeout. */
+      const service = createProjectSetupService({ state: createSetupState(() => root), env: async () => process.env, report: async () => { reports += 1; }, installTimeoutMs: entry.exitCode === undefined ? 100 : 30000, stopGraceMs: 25 });
       try {
         service.save(project, { ...definition, prepare: entry.prepare, install: { ...definition.install, script: entry.install } }, null);
         const failed = await service.run(project, { action: 'start' });

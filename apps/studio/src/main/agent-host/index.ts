@@ -1155,10 +1155,14 @@ export class AgentHost {
     if (cwd === undefined) return undefined;
     const key = projectKey(cwd);
     await this.idleProcesses.resume(key);
+    const observed = this.sessions.get(cwd);
+    try {
+      if (await observed?.needsConnectorRestart?.() && this.sessions.get(cwd) === observed) this.stale.add(key);
+    } catch {}
     const inFlight = this.restarting.get(key);
     if (inFlight !== undefined) {
       await inFlight;
-      return this.sessions.get(cwd);
+      return this.restartIfStale(cwd);
     }
     const session = this.sessions.get(cwd);
     if (this.stale.size === 0) return session;
@@ -1181,7 +1185,7 @@ export class AgentHost {
     } finally {
       this.restarting.delete(key);
     }
-    return this.sessions.get(cwd);
+    return this.restartIfStale(cwd);
   }
 
   noteCodexSetup(status: CodexSetupStatus): void {
@@ -1235,7 +1239,10 @@ export class AgentHost {
       }
       case 'connectors.act':
         if (!flagOn('connectors') || typeof command.id !== 'string') return { accepted: false };
-        return { accepted: session?.actOnConnector?.(command.id) ?? false };
+        return { accepted: session?.actOnConnector?.(command.id, command.project) ?? false };
+      case 'connectors.trust':
+        if (!flagOn('connectors') || typeof command.fingerprint !== 'string' || typeof command.trusted !== 'boolean') return { accepted: false };
+        return { accepted: session?.decideProjectTrust?.(command.fingerprint, command.trusted) ?? false };
       case 'connectors.add':
         if (!flagOn('connectors') || (command.provider !== 'figma' && command.provider !== 'mobbin')) return { accepted: false };
         return { accepted: session?.addConnector?.(command.provider) ?? false };

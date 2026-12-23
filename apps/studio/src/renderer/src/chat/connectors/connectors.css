@@ -22,3 +22,191 @@
 .chat-connectors-fading[data-overflows='true'] { mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
 /* No transition: a fade here would read as the hover lag just removed (ONL-3181). */
 .chat-connector-row[data-recent='true'] { background-color: var(--color-background-green); }
+.chat-project-connector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding-bottom: var(--spacing-2);
+}
+
+.chat-project-connector-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-project-connector-host {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chat-project-connector-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  color: var(--color-text-gray);
+}
+
+.chat-project-connector-field strong {
+  color: var(--color-on-dark);
+  font-weight: 600;
+  unicode-bidi: isolate;
+}
+
+.chat-project-connector-definition {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-2);
+  margin: var(--spacing-1) var(--spacing-2);
+  max-height: 192px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--color-on-dark);
+  unicode-bidi: isolate;
+  user-select: text;
+}
+
+.chat-project-connector-definition:focus-visible,
+.chat-project-connector-disclosure:focus-visible,
+.chat-project-connector-status:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.chat-project-connector-actions,
+.chat-project-connector-secondary,
+.chat-project-connector-disclosure {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+.chat-project-connector-actions { gap: var(--spacing-2); flex-shrink: 0; white-space: nowrap; }
+.chat-project-connector-secondary {
+  justify-content: space-between;
+  padding: 0 var(--spacing-2) var(--spacing-1);
+  color: var(--color-text-gray);
+}
+.chat-project-connector-field pre,
+.chat-project-connector-definition > pre {
+  margin: 0;
+  font-family: var(--font-family-code);
+  font-size: inherit;
+  line-height: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-on-dark);
+}
+.chat-project-connector-value { color: var(--color-on-dark); }
+.chat-project-connector-word { display: inline-block; max-width: 100%; vertical-align: top; }
+.chat-project-connector-message {
+  padding: var(--spacing-1) var(--spacing-2) 0;
+  color: var(--color-text-gray);
+}
+.chat-project-connector-disclosure,
+.chat-project-connector-status {
+  border: 0;
+  border-radius: var(--radius-container);
+  padding: 0;
+  background: transparent;
+  color: var(--color-text-gray);
+  font: inherit;
+  cursor: pointer;
+}
+.chat-project-connector-disclosure:hover,
+.chat-project-connector-disclosure[data-project-hover],
+.chat-project-connector-status:hover { color: var(--color-on-dark); }
+
+.chat-project-connector-toggle {
+  align-self: flex-start;
+  border: 0;
+  border-radius: var(--radius-container);
+  padding: var(--spacing-1) var(--spacing-2);
+  background: var(--color-overlay-hover);
+  color: var(--color-on-dark);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-project-connector-toggle:hover,
+.chat-project-connector-toggle[data-project-hover] {
+  background: var(--color-overlay-pressed);
+}
+
+.chat-project-connector-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.chat-project-connector-toggle:disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
+}
+
+.chat-project-trust-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 220px;
+  overflow: auto;
+  border: 0.5px solid var(--color-border);
+  border-radius: var(--radius-container);
+}
+
+.chat-project-trust-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--spacing-0-5);
+  padding: var(--spacing-1-5) var(--spacing-2);
+}
+
+.chat-project-trust-tool + .chat-project-trust-tool { border-top: 0.5px solid var(--color-border); }
+
+.chat-project-trust-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--spacing-1);
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--color-on-dark);
+  font-size: var(--text-supporting-size);
+  line-height: var(--text-supporting-leading);
+}
+
+.chat-project-trust-tag {
+  flex-shrink: 0;
+  padding: 0 var(--spacing-1);
+  border: 0.5px solid var(--color-border-yellow);
+  border-radius: var(--radius-element);
+  color: var(--color-text-yellow);
+  font-size: var(--text-supporting-size);
+}
+
+/* The whole command stays reachable: an edit hidden past the end is an edit nobody approved (ONL-3563). */
+.chat-project-trust-runs {
+  width: 100%;
+  min-width: 0;
+  color: var(--color-text-gray);
+  font-family: var(--font-family-code);
+  font-size: var(--text-supporting-size);
+  line-height: var(--text-supporting-leading);
+  text-align: start;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.chat-project-trust-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-2);
+  padding: 0 var(--spacing-2) var(--spacing-1);
+  color: var(--color-text-gray);
+}
+
+.chat-project-trust-summary .chat-project-connector-toggle { align-self: center; }

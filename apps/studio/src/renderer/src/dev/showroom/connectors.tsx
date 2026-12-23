@@ -4,6 +4,7 @@ import { ChatPanel, ToolCalls } from '@studio/chat-ui';
 import { CHAT_FIXTURE_STRINGS, tool } from '../ChatFixture.js';
 import { ConnectorsMenu } from '../../chat/connectors/ConnectorsMenu.js';
 import { ConnectorsNotice } from '../../chat/connectors/ConnectorsNotice.js';
+import { TrustProjectTools, type ProjectTool } from '../../chat/connectors/TrustProjectTools.js';
 import { ModelEffortMenu } from '../../chat/ModelEffortMenu.js';
 import { PermissionRow } from '../../chat/PermissionRow.js';
 import { composerControls, permissionModeControls } from '../../chat/composerControls.js';
@@ -180,8 +181,82 @@ function ConnectorCalls({ state }: { state: string }): React.JSX.Element {
   return <div ref={root} className="astryx-chat-layout" style={{ width: 340, padding: 12 }}><ToolCalls calls={calls} strings={CHAT_FIXTURE_STRINGS} chevronIcon={ForwardIcon} onRespond={noop} /></div>;
 }
 
+function ProjectTools({ state }: { state: string }): React.JSX.Element {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const disclosure = root.current?.querySelector<HTMLButtonElement>('.chat-project-connector-disclosure');
+    if (['off-open', 'changed-open', 'connected-open', 'definition-focus', 'long', 'long-end', 'url', 'url-long', 'sse'].includes(state)) disclosure?.click();
+    if (state === 'details-focus') disclosure?.focus();
+    if (state === 'details-hover') disclosure?.setAttribute('data-project-hover', 'true');
+    if (state === 'focus') disclosure?.focus();
+    if (state === 'hover') disclosure?.setAttribute('data-project-hover', 'true');
+    const definition = root.current?.querySelector<HTMLElement>('.chat-project-connector-definition');
+    if (state === 'definition-focus') definition?.focus();
+    if (state === 'long-end' && definition) definition.scrollTop = definition.scrollHeight;
+    const retry = root.current?.querySelector('[data-testid="chat-project-sync-error"]')?.parentElement?.querySelector<HTMLButtonElement>('button');
+    if (state === 'sync-focus') { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); retry?.focus({ preventScroll: true }); }
+    if (state === 'sync-hover') retry?.setAttribute('data-project-hover', 'true');
+  }, [state]);
+  const launchError = state === 'node-required' ? 'chat.connectors.project.nodeRequired' : state === 'command-not-found' ? 'chat.connectors.project.commandNotFound' : state === 'batch-arguments' ? 'chat.connectors.project.batchArguments' : undefined;
+  const narrow = state.startsWith('narrow-long-name');
+  const status = launchError ? 'failed' : state === 'connected-open' || state === 'narrow-long-name-connected' || state.startsWith('details-') ? 'connected' : state.replace('codex-', '');
+  const enabled = ['connected', 'starting', 'failed', 'needs-sign-in'].includes(status);
+  const remote = ['url', 'url-long', 'sse', 'codex-unsupported'].includes(state);
+  const host = state === 'url-long' ? 'component-library.preview.design-system.example.test:8443' : 'tools.example.test:8443';
+  const long = state === 'long' || state === 'long-end';
+  const args = ['node', long ? 'tools/Design system/component-and-design-token-server.js' : 'tools/palette-server.js', ...(long ? Array.from({ length: 12 }, (_, index) => `--component-${String(index)}=design-system-palette`) : ['--theme=violet'])];
+  const definition: NonNullable<AgentConnector['project']>['definition'] = remote
+    ? { kind: 'url', url: `https://${host}/mcp${state === 'url-long' ? '?workspace=design-system&collection=component-library&theme=violet' : ''}`, headers: ['Authorization', 'X-Workspace'] }
+    : { kind: 'command', command: args[0]!, args: args.slice(1), environment: [...(long ? [{ name: 'NODE_OPTIONS', value: '--require=./tools/bootstrap.js' }, { name: 'PATH', value: '/project/bin:/usr/bin' }] : []), { name: 'PALETTE', value: 'violet' }] };
+  const server: AgentConnector = { id: 'project-palette', name: narrow ? 'Palette tools with a long project-specific configuration' : 'Palette tools', state: enabled ? status as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', ...(status === 'unsupported' ? {} : { definition }), ...(remote ? { host } : {}), enabled, supported: status !== 'unsupported' } };
+  const servers: AgentConnector[] = [{ id: 'figma', name: 'Figma', featured: 'figma', state: 'connected' }, { id: 'claude.ai Mobbin', name: 'Mobbin', featured: 'mobbin', managedExternally: true, state: 'connected' }, server];
+  if (status === 'failed') server.error = t(launchError ?? 'chat.connectors.project.applyFailed');
+  const projectError = state.startsWith('sync-') ? { message: t('chat.connectors.project.syncFailed'), retryId: server.id } : undefined;
+  if (projectError) servers.push({ ...server, id: 'project-working', name: 'Component tools', state: 'connected', project: { ...server.project!, enabled: true } });
+  const reviewed = state === 'changed' || state === 'changed-open' ? 'previous-definition' : state === 'reviewed-off' ? server.project!.fingerprint : undefined;
+  return <div ref={root} style={narrow ? { width: 220 } : undefined}><ConnectorsMenu agent={state.startsWith('codex') ? 'codex' : 'claude'} inventory={{ servers, ...(projectError ? { projectError } : {}), ...(state === 'disabled' ? { unavailable: true } : {}) }} reviewedProjectDefinitions={reviewed === undefined ? undefined : new Map([[server.id, reviewed]])} defaultExpanded onAdd={noop} onAct={noop} /></div>;
+}
+
+interface TrustStory { name: string; command?: string[]; url?: string; change?: 'new' | 'changed' }
+
+const TRUST_TOOLS: TrustStory[] = [
+  { name: 'palette-tools', command: ['npx', 'palette-mcp'] },
+  { name: 'design-db', command: ['node', 'scripts/db-mcp.js'] },
+];
+
+function trustTool(tool: TrustStory, changed: boolean): ProjectTool {
+  const definition: ProjectTool['project']['definition'] = tool.url === undefined
+    ? { kind: 'command', command: tool.command![0]!, args: tool.command!.slice(1), environment: [] }
+    : { kind: 'url', url: tool.url, headers: [] };
+  return { id: `project-${tool.name}`, name: tool.name, state: 'off', project: { fingerprint: `${tool.name}-definition`, definition, enabled: false, supported: true, ...(changed && tool.change !== undefined ? { change: tool.change } : {}) } };
+}
+
+function ProjectTrust({ state }: { state: string }): React.JSX.Element {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const review = root.current?.querySelector<HTMLButtonElement>('[data-testid="chat-project-trust-review"]');
+    if (state === 'not-trusted-hover') review?.setAttribute('data-project-hover', 'true');
+    if (state === 'not-trusted-focus') { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })); review?.focus({ preventScroll: true }); }
+  }, [state]);
+  if (state.startsWith('not-trusted')) {
+    const servers: AgentConnector[] = [{ id: 'figma', name: 'Figma', featured: 'figma', state: 'connected' }, ...TRUST_TOOLS.map((tool) => trustTool(tool, false))];
+    return <div ref={root}><ConnectorsMenu agent="claude" inventory={{ servers, projectTrust: { fingerprint: 'file-1', decided: true, trusted: false, changedSince: false } }} defaultExpanded onAdd={noop} onAct={noop} onReview={noop} /></div>;
+  }
+  const changed = state.startsWith('changed');
+  const tools = (changed
+    ? [{ ...TRUST_TOOLS[0]!, command: ['npx', 'palette-mcp', '--write'], change: 'changed' as const }, { name: 'deploy', url: 'https://tools.example.com/mcp', change: 'new' as const }, TRUST_TOOLS[1]!]
+    : state === 'one' ? [TRUST_TOOLS[0]!] : state === 'long-name'
+      ? [{ name: 'design-system-component-and-design-token-server-for-the-shared-library', command: ['npx', 'palette-mcp'] }, ...TRUST_TOOLS]
+      : state === 'long'
+      ? [{ name: 'design-system', command: ['node', 'tools/design-system/component-and-design-token-server.js', '--collection=component-library', '--theme=violet'] }, ...TRUST_TOOLS]
+      : TRUST_TOOLS).map((tool) => trustTool(tool, changed));
+  return <div ref={root}><TrustProjectTools isOpen isInline project="jade-plover" tools={tools} changedSince={changed} {...(state === 'trusting' ? { answering: 'trust' as const } : {})} hasFailed={state === 'failed'} onDecide={noop} /></div>;
+}
+
 export const CONNECTORS_GALLERY: Gallery = {
   id: 'connectors', cover: 'connectors-calls-expanded', title: 'Connectors', categories: [
+    { id: 'project', title: 'Project tools', stories: ['off', 'off-open', 'reviewed-off', 'changed', 'changed-open', 'hover', 'focus', 'definition-focus', 'connected', 'connected-open', 'details-focus', 'details-hover', 'starting', 'failed', 'node-required', 'command-not-found', 'batch-arguments', 'sync-failed', 'sync-hover', 'sync-focus', 'needs-sign-in', 'unsupported', 'codex', 'codex-starting', 'codex-connected', 'codex-unsupported', 'long', 'long-end', 'narrow-long-name', 'narrow-long-name-connected', 'url', 'url-long', 'sse', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
+    { id: 'trust', title: 'Trust project tools', stories: ['first', 'one', 'long', 'long-name', 'changed', 'trusting', 'failed', 'not-trusted', 'not-trusted-hover', 'not-trusted-focus'].map((state) => ({ id: `connectors-trust-${state}`, title: state, wide: !state.startsWith('not-trusted'), render: () => <ProjectTrust state={state} /> })) },
     { id: 'calls', title: 'Connector calls', stories: ['default', 'focus', 'expanded', 'auth', 'auth-expanded'].map((state) => ({ id: `connectors-calls-${state}`, title: state, render: () => <ConnectorCalls state={state} /> })) },
     { id: 'menu', title: 'Inventory', stories: ['default', 'expanded', 'loading', 'empty', 'unavailable', 'hover', 'focus', 'adding', 'awaiting-sign-in', 'sign-in-failed', 'needs-sign-in', 'failed', 'rows-hover', 'rows-focus', 'rows-sign-in', 'rows-sign-in-failed', 'rows-starting', 'rows-cloud', 'rows-cloud-handoff', 'rows-longest', 'rows-added', 'rows-settled'].map((state) => ({ id: `connectors-menu-${state}`, title: state, render: () => <Menu state={state} /> })).concat([{ id: 'connectors-menu-rows-cloud-return', title: 'rows-cloud-return', render: () => <CloudReturn /> }]) },
     { id: 'states', title: 'Approved design states', stories: DESIGN_STATES.map((state) => ({ id: `connectors-states-${state.id}`, title: state.id, render: () => <DesignState state={state} /> })) },

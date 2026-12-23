@@ -1,4 +1,5 @@
 export { ToolRow } from './ToolRow.js';
+export { COMMAND_PREVIEW_STYLE } from './ToolRowDetail.js';
 export type { ToolRowProps } from './ToolRow.js';
 export { ToolFileRow } from './ToolFileRow.js';
 export type { ToolFileRowProps } from './ToolFileRow.js';

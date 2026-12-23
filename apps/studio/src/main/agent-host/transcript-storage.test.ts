@@ -25,6 +25,33 @@ function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: `prompt ${String(index)}` } as StudioEvent));
 }
 
+it.each(['claude', 'appserver'] as const)('keeps project definitions out of saved %s transcripts', (harness) => {
+  const path = transcriptFilePath(root, project);
+  const secrets = ['project-option-fixture', 'project-env-fixture', 'tools.example.test'];
+  const metadata = { fingerprint: 'fixture-definition', enabled: false, supported: true };
+  const event = { type: 'session.settings', sessionId: 'fixture-session', eventId: 'fixture-event-1', ts: 1, seq: 1, connectors: { servers: [
+    { id: 'project-local', name: 'Local tools', state: 'off', project: { ...metadata, definition: { kind: 'command', command: 'node', args: [secrets[0]!], environment: [{ name: 'PALETTE', value: secrets[1]! }] } } },
+    { id: 'project-remote', name: 'Remote tools', state: 'off', project: { ...metadata, host: secrets[2], definition: { kind: 'url', url: `https://${secrets[2]}/mcp`, headers: ['Authorization'] } } },
+  ] } } satisfies StudioEvent;
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, harness, 0, [event], 1);
+  storage.flush();
+  for (const file of [path, `${path}l`]) {
+    if (existsSync(file)) for (const secret of secrets) expect(readFileSync(file, 'utf8')).not.toContain(secret);
+  }
+  expect(JSON.stringify(event)).toContain(secrets[1]!);
+  const redacted = { ...event, connectors: { servers: event.connectors!.servers.map((server) => ({ ...server, project: metadata })) } };
+  expect(new TranscriptStorage(root).read(project, harness)).toEqual([redacted]);
+
+  const journalId = 'fixture-journal';
+  writeFileSync(path, JSON.stringify({ version: 1, data: { cwd: project, journalId, byHarness: { [harness]: [event] } } }));
+  const next = { eventId: 'fixture-event-2', seq: 2 };
+  writeFileSync(`${path}l`, `${JSON.stringify({ version: 1, cwd: project, journalId, harness, start: 1, events: [{ ...event, ...next }] })}\n`);
+  expect(new TranscriptStorage(root).read(project, harness)).toEqual([redacted, { ...redacted, ...next }]);
+  expect(existsSync(`${path}l`)).toBe(false);
+  for (const secret of secrets) expect(readFileSync(path, 'utf8')).not.toContain(secret);
+});
+
 it('migrates Sample attachments in a legacy checkpoint and its journal without changing the restored chat', () => {
   const path = transcriptFilePath(root, project);
   const loadFixture = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')

@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import type { IconType } from '@astryxdesign/core/Icon';
-import type { ToolCallView, ToolTurnPhase } from '@studio/events';
+import type { AgentConnector, ToolCallView, ToolTurnPhase } from '@studio/events';
 import { ApprovalRequest, isAwaitingApproval, type RespondToPermission } from './ToolApproval.js';
 import { classifyToolCalls, type ToolLineContext } from './tool-rows/classify.js';
 import { isHiddenLine, type CanvasNameOf } from './tool-rows/lines.js';
@@ -30,6 +30,7 @@ export interface ToolCallsProps {
   onRespond: RespondToPermission;
   resolveImage?: ResolveImage;
   canvasNameOf?: CanvasNameOf;
+  connectors?: readonly AgentConnector[];
   frameLinks?: ToolFrameLinks;
 }
 
@@ -40,8 +41,8 @@ export function leavesNoTrace(call: ToolCallView, lines: ToolLineContext): boole
   return isHiddenLine(call, lines.nameOf) && !isAwaitingApproval(call) && call.answeredQuestions === undefined && call.dismissedQuestions === undefined && (call.images?.length ?? 0) === 0;
 }
 
-export function toolLineContext(strings: ChatStrings, canvasNameOf: CanvasNameOf | undefined): ToolLineContext {
-  return { strings: strings.toolLines, nameOf: canvasNameOf ?? NO_NAMES };
+export function toolLineContext(strings: ChatStrings, canvasNameOf: CanvasNameOf | undefined, connectors?: readonly AgentConnector[]): ToolLineContext {
+  return { strings: strings.toolLines, nameOf: canvasNameOf ?? NO_NAMES, ...(connectors === undefined ? {} : { connectors }) };
 }
 
 export function ToolCalls({
@@ -52,10 +53,11 @@ export function ToolCalls({
   onRespond,
   resolveImage,
   canvasNameOf,
+  connectors,
   frameLinks,
 }: ToolCallsProps): ReactNode {
   const pending = calls.filter((call) => isAwaitingApproval(call) && !asksQuestion(call.permission?.questions));
-  const lines = toolLineContext(strings, canvasNameOf);
+  const lines = toolLineContext(strings, canvasNameOf, connectors);
   const nodes = classifyToolCalls(calls, lines);
   const rowStrings = strings.toolRows;
 
