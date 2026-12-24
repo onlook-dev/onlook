@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { setLocale, t } from './index.js';
 import { en, type StringKey } from './strings.js';
 
-type Language = 'en' | 'ja' | 'zh-CN';
+type Language = 'en' | 'ja' | 'zh-CN' | 'ru';
 
-const LANGUAGES: readonly Language[] = ['en', 'ja', 'zh-CN'];
+const LANGUAGES: readonly Language[] = ['en', 'ja', 'zh-CN', 'ru'];
 
 /** Every surface that shows these offers one retry and nothing else: the creation-failure dialog's Try again, the setup card's Retry (ONL-3111). */
 const CAUSES = (Object.keys(en) as StringKey[]).filter((key) => key.startsWith('machine.failure.'));
@@ -17,13 +17,15 @@ const POINTING: Readonly<Record<Language, readonly string[]>> = {
   en: ['another folder'],
   ja: ['別のフォルダー'],
   'zh-CN': ['其他文件夹'],
+  ru: ['другую папку'],
 };
 
-/** Try again as each language writes it in a sentence (`i18n/translate/ja.md` and `zh-CN.md`, Retry). */
+/** Try again as each language writes it in a sentence (`i18n/translate/ja.md`, `zh-CN.md` and `ru.md`, Retry). */
 const TRY_AGAIN: Readonly<Record<Language, string>> = {
   en: 'then try again.',
   ja: 'もう一度お試しください。',
   'zh-CN': '后请重试。',
+  ru: 'повторите попытку.',
 };
 
 afterEach(() => setLocale(undefined));

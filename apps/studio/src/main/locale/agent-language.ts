@@ -5,6 +5,7 @@ const AGENT_LANGUAGE: Readonly<Record<Locale, string | undefined>> = {
   en: undefined,
   ja: 'Japanese',
   'zh-CN': 'Simplified Chinese',
+  ru: 'Russian',
   pseudo: undefined,
 };
 

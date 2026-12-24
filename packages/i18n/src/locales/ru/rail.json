@@ -1,0 +1,16 @@
+{
+  "rail.artifacts": "Артефакты",
+  "rail.artifacts.caption": "Арте\nфакты",
+  "rail.code": "Код",
+  "rail.files": "Файлы",
+  "rail.help": "Справка",
+  "rail.help.reportIssue": "Сообщить о проблеме",
+  "rail.help.requestFeature": "Предложить функцию",
+  "rail.help.shortcuts": "Сочетания клавиш",
+  "rail.help.tour": "Обучение",
+  "rail.label": "Панель разделов",
+  "rail.logoMenu.label": "Меню Onlook",
+  "rail.logoMenu.tooltip": "Главное меню",
+  "rail.mark": "Onlook",
+  "rail.views.label": "Вид левой панели"
+}
