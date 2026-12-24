@@ -122,6 +122,45 @@ export function classifyDescendants(
   return classified;
 }
 
+/** Electron's own processes, which is all a per-process metric can see; `other` is left out because it also holds descendants no metric reported (ONL-3795). */
+const ELECTRON_PROCESS_CLASSES = ['browser', 'gpu', 'band', 'tab', 'frame', 'utility'] as const satisfies readonly ProcessClass[];
+
+type ElectronClassMb = `${(typeof ELECTRON_PROCESS_CLASSES)[number]}_mb`;
+
+/** Onlook's own memory: a reading's `total_mb` also sums the user's dev server and agent CLIs, and sums nothing at all where no process list is read (ONL-3795). */
+export function onlookResidentMb(reading: Pick<ResourceClassReading, ElectronClassMb>): number {
+  return ELECTRON_PROCESS_CLASSES.reduce((total, processClass) => total + reading[`${processClass}_mb`], 0);
+}
+
+/** The metric types behind `ELECTRON_PROCESS_CLASSES`: `band`, `tab` and `frame` are all `Tab` to Electron, and the views that tell them apart are not readable from a crash path. */
+const ONLOOK_METRIC_TYPES = new Set(['Browser', 'GPU', 'Tab', 'Utility']);
+
+export interface CrashResources {
+  app_mb?: number;
+  main_mb?: number;
+  uptime_seconds: number;
+}
+
+/** A figure no process reported is absent rather than zero, which is also how a platform that exposes no per-process memory reads (ONL-3795). */
+export function crashResources(processes: readonly ElectronProcess[], uptimeSeconds: number): CrashResources {
+  let appKb = 0;
+  let mainKb: number | undefined;
+  let read = false;
+  for (const entry of processes) {
+    if (!ONLOOK_METRIC_TYPES.has(entry.type)) continue;
+    if (entry.type === 'Utility' && isStarter(entry)) continue;
+    if (!Number.isFinite(entry.residentKb) || entry.residentKb <= 0) continue;
+    read = true;
+    appKb += entry.residentKb;
+    if (entry.type === 'Browser') mainKb = entry.residentKb;
+  }
+  return {
+    uptime_seconds: Number.isFinite(uptimeSeconds) ? Math.max(0, Math.round(uptimeSeconds)) : 0,
+    ...(read ? { app_mb: Math.round(appKb / 1024) } : {}),
+    ...(mainKb === undefined ? {} : { main_mb: Math.round(mainKb / 1024) }),
+  };
+}
+
 export function ramBucket(totalBytes: number): RamBucket {
   const gb = totalBytes / 1024 ** 3;
   if (gb <= 8.5) return 'lte_8';

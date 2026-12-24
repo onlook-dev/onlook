@@ -14,30 +14,88 @@ interface RunningContext {
   during_workspace_creation?: boolean;
 }
 
+/** `at` is wall-clock and `uptimeSeconds` monotonic: an age taken across the two would count the machine's sleep (ONL-3795). */
+interface RunningReading {
+  at: number;
+  uptimeSeconds: number;
+  appMb?: number;
+  peakMb?: number;
+}
+
 export interface RunningMarker {
   launchId: string;
   appVersion: string | null;
+  startedAt?: number;
+  seenAt?: number;
+  packaged?: boolean;
+  reading?: RunningReading;
   context?: RunningContext;
 }
 
+/** A marker that is present but unreadable is its own answer: collapsing it into `absent` reports a clean quit that never happened (ONL-3795). */
+export type MarkerEvidence =
+  | { kind: 'absent' }
+  | { kind: 'unreadable' }
+  | { kind: 'future' }
+  | { kind: 'legacy'; marker: RunningMarker }
+  | { kind: 'running'; marker: RunningMarker };
+
+type Ownership = { phase: 'unclaimed' } | { phase: 'owned'; launchId: string } | { phase: 'released' };
+
+let ownership: Ownership = { phase: 'unclaimed' };
+
 const LAUNCH_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const APP_VERSION = /^\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?$/;
+const MAX_STAMP = 4_102_444_800_000;
+const MAX_SECONDS = 31_536_000;
+const MAX_MB = 1_048_576;
 
-function readMarker(): RunningMarker | undefined {
+const stamp = (value: unknown): number | undefined => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= MAX_STAMP ? value : undefined);
+const bounded = (value: unknown, limit: number): number | undefined => (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= limit ? value : undefined);
+
+export function readMarkerEvidence(): MarkerEvidence {
   try {
     const text = readFileSync(runningMarkerPath(), 'utf8').trim();
-    if (LAUNCH_ID.test(text)) return { launchId: text, appVersion: null };
+    if (LAUNCH_ID.test(text)) return { kind: 'legacy', marker: { launchId: text, appVersion: null } };
     const file = readStateFile(runningMarkerPath(), 1);
-    if (file.kind !== 'data') return;
-    const marker = file.data;
-    if (marker === null || typeof marker !== 'object' || !('launchId' in marker) || !('appVersion' in marker)) return;
-    if (typeof marker.launchId !== 'string' || !LAUNCH_ID.test(marker.launchId)) return;
-    if (typeof marker.appVersion !== 'string' || marker.appVersion.length > 80 || !APP_VERSION.test(marker.appVersion)) return;
-    const context = 'context' in marker ? readContext(marker.context) : undefined;
-    return { launchId: marker.launchId, appVersion: marker.appVersion, ...(context === undefined ? {} : { context }) };
-  } catch {
-    return;
+    if (file.kind === 'missing') return { kind: 'absent' };
+    if (file.kind === 'future') return { kind: 'future' };
+    const marker = readBody(file.data);
+    return marker === undefined ? { kind: 'unreadable' } : { kind: 'running', marker };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { kind: 'absent' } : { kind: 'unreadable' };
   }
+}
+
+/** An identity field decides whether the marker reads at all; a fact that fails its bound is absent, which the classification reports as its own state. */
+function readBody(data: unknown): RunningMarker | undefined {
+  if (!isRecord(data)) return;
+  if (typeof data['launchId'] !== 'string' || !LAUNCH_ID.test(data['launchId'])) return;
+  const appVersion = data['appVersion'];
+  if (typeof appVersion !== 'string' || appVersion.length > 80 || !APP_VERSION.test(appVersion)) return;
+  const startedAt = stamp(data['startedAt']);
+  const seenAt = stamp(data['seenAt']);
+  const reading = readReading(data['reading']);
+  const context = 'context' in data ? readContext(data['context']) : undefined;
+  return {
+    launchId: data['launchId'],
+    appVersion,
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(seenAt === undefined ? {} : { seenAt }),
+    ...(typeof data['packaged'] === 'boolean' ? { packaged: data['packaged'] } : {}),
+    ...(reading === undefined ? {} : { reading }),
+    ...(context === undefined ? {} : { context }),
+  };
+}
+
+function readReading(value: unknown): RunningReading | undefined {
+  if (!isRecord(value)) return;
+  const at = stamp(value['at']);
+  const uptimeSeconds = bounded(value['uptimeSeconds'], MAX_SECONDS);
+  if (at === undefined || uptimeSeconds === undefined) return;
+  const appMb = bounded(value['appMb'], MAX_MB);
+  const peakMb = bounded(value['peakMb'], MAX_MB);
+  return { at, uptimeSeconds, ...(appMb === undefined ? {} : { appMb }), ...(peakMb === undefined ? {} : { peakMb }) };
 }
 
 function readContext(value: unknown): RunningContext | undefined {
@@ -49,27 +107,55 @@ function readContext(value: unknown): RunningContext | undefined {
   return context;
 }
 
-export function updateRunningContext(event: string, properties: object): void {
-  if (!ownsRunningMarker() || !CONTEXT_EVENTS.includes(event as (typeof CONTEXT_EVENTS)[number])) return;
-  const marker = readMarker();
-  if (marker === undefined) return;
-  const context: RunningContext = { ...marker.context, last_event: event as (typeof CONTEXT_EVENTS)[number] };
-  if (event === 'onboarding_screen_shown' && 'screen' in properties && ONBOARDING_SCREENS.includes(properties.screen as (typeof ONBOARDING_SCREENS)[number])) {
-    context.last_screen = properties.screen as RunningContext['last_screen'];
-    context.during_workspace_creation = false;
-  }
-  if (event === 'workspace_creation_flow' && 'outcome' in properties) context.during_workspace_creation = properties.outcome === 'started';
-  if (event === 'project_created' || event === 'project_creation_failed' || event === 'project_setup_failed' || event === 'project_folder_refused') context.during_workspace_creation = false;
-  if (context.last_event === marker.context?.last_event && context.last_screen === marker.context?.last_screen && context.during_workspace_creation === marker.context?.during_workspace_creation) return;
+/** Refuses unless this launch claimed the marker and still owns the one on disk: a write after the clear, or from a second instance, would fabricate a death row (ONL-3795). */
+function writeOwnedMarker(change: (marker: RunningMarker) => RunningMarker | undefined, now: number): boolean {
+  if (ownership.phase !== 'owned') return false;
+  const evidence = readMarkerEvidence();
+  if (evidence.kind !== 'running' || evidence.marker.launchId !== ownership.launchId) return false;
+  const next = change(evidence.marker);
+  if (next === undefined) return false;
   try {
-    writeStateFile(runningMarkerPath(), 1, { ...marker, context });
+    return writeStateFile(runningMarkerPath(), 1, { ...next, seenAt: now });
   } catch {
-    return;
+    return false;
   }
 }
 
+export function updateRunningContext(event: string, properties: object, now: number = Date.now()): void {
+  if (!ownsRunningMarker() || !CONTEXT_EVENTS.includes(event as (typeof CONTEXT_EVENTS)[number])) return;
+  writeOwnedMarker((marker) => {
+    const context: RunningContext = { ...marker.context, last_event: event as (typeof CONTEXT_EVENTS)[number] };
+    if (event === 'onboarding_screen_shown' && 'screen' in properties && ONBOARDING_SCREENS.includes(properties.screen as (typeof ONBOARDING_SCREENS)[number])) {
+      context.last_screen = properties.screen as RunningContext['last_screen'];
+      context.during_workspace_creation = false;
+    }
+    if (event === 'workspace_creation_flow' && 'outcome' in properties) context.during_workspace_creation = properties.outcome === 'started';
+    if (event === 'project_created' || event === 'project_creation_failed' || event === 'project_setup_failed' || event === 'project_folder_refused') context.during_workspace_creation = false;
+    if (context.last_event === marker.context?.last_event && context.last_screen === marker.context?.last_screen && context.during_workspace_creation === marker.context?.during_workspace_creation) return;
+    return { ...marker, context };
+  }, now);
+}
+
+export function recordRunningReading(reading: { uptimeSeconds: number; appMb?: number }, now: number = Date.now()): void {
+  if (!ownsRunningMarker()) return;
+  writeOwnedMarker((marker) => {
+    const peak = [marker.reading?.peakMb, reading.appMb].filter((value) => value !== undefined);
+    return {
+      ...marker,
+      reading: {
+        at: now,
+        uptimeSeconds: Math.min(MAX_SECONDS, Math.max(0, Math.round(reading.uptimeSeconds))),
+        ...(reading.appMb === undefined ? {} : { appMb: reading.appMb }),
+        ...(peak.length === 0 ? {} : { peakMb: Math.max(...peak) }),
+      },
+    };
+  }, now);
+}
+
 export function readRunningContext(): RunningMarker['context'] {
-  return ownsRunningMarker() ? readMarker()?.context : undefined;
+  if (!ownsRunningMarker()) return;
+  const evidence = readMarkerEvidence();
+  return evidence.kind === 'running' || evidence.kind === 'legacy' ? evidence.marker.context : undefined;
 }
 
 export function runningMarkerPath(): string {
@@ -81,26 +167,45 @@ export function ownsRunningMarker(env?: NodeJS.ProcessEnv): boolean {
   return readSwitch('stateRoot', env) !== undefined || readSwitch('agentHeadless', env) === undefined;
 }
 
-export function claimRunningMarker(launchId: string, appVersion: string): RunningMarker | undefined {
-  const existing = readMarker();
+export function claimRunningMarker(launchId: string, appVersion: string, packaged: boolean, now: number = Date.now()): MarkerEvidence {
+  const existing = readMarkerEvidence();
   try {
-    writeStateFile(runningMarkerPath(), 1, { launchId, appVersion });
+    writeStateFile(runningMarkerPath(), 1, { launchId, appVersion, startedAt: now, seenAt: now, packaged });
   } catch {
     // An unwritable state root: nothing else writes either.
   }
-  return existing?.launchId === launchId ? undefined : existing;
+  ownership = { phase: 'owned', launchId };
+  return (existing.kind === 'running' || existing.kind === 'legacy') && existing.marker.launchId === launchId ? { kind: 'absent' } : existing;
 }
 
-export function trackRunningLaunch(appVersion: string, launchId: string = randomUUID()): { previous: RunningMarker | undefined; clear(): void } | undefined {
+export interface TrackedLaunch {
+  previous: RunningMarker | undefined;
+  evidence: MarkerEvidence;
+  clear(): void;
+}
+
+export function trackRunningLaunch(appVersion: string, packaged: boolean, launchId: string = randomUUID()): TrackedLaunch | undefined {
   if (!ownsRunningMarker()) return;
-  return { previous: claimRunningMarker(launchId, appVersion), clear: () => clearRunningMarker(launchId) };
+  const evidence = claimRunningMarker(launchId, appVersion, packaged);
+  return { previous: markerOf(evidence), evidence, clear: () => clearRunningMarker(launchId) };
+}
+
+/** What a readable previous marker was before this change, so the bit onboarding recovery reads is the one it reads today (ONL-3795). */
+function markerOf(evidence: MarkerEvidence): RunningMarker | undefined {
+  return evidence.kind === 'running' || evidence.kind === 'legacy' ? evidence.marker : undefined;
 }
 
 export function clearRunningMarker(launchId: string): void {
+  if (ownership.phase !== 'owned' || ownership.launchId !== launchId) return;
+  ownership = { phase: 'released' };
   try {
-    if (readMarker()?.launchId !== launchId) return;
+    if (markerOf(readMarkerEvidence())?.launchId !== launchId) return;
     eraseStateFile(runningMarkerPath(), 1);
   } catch {
     // Already gone.
   }
+}
+
+export function resetCrashMarkerForTesting(): void {
+  ownership = { phase: 'unclaimed' };
 }

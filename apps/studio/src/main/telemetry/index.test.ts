@@ -41,7 +41,8 @@ const { batchGrant, outboxDir, pendingBatches, readBatch } = await import('./out
 const { analyticsEnabled, dismissTipsPill, resetSettingsCache, setAnalyticsEnabled } = await import('../settings/state.js');
 const { readWebAttribution } = await import('./attribution.js');
 const { createQuitTeardown } = await import('../quit-teardown.js');
-const { claimRunningMarker, runningMarkerPath } = await import('../errors/crash-marker.js');
+const { claimRunningMarker, resetCrashMarkerForTesting, runningMarkerPath } = await import('../errors/crash-marker.js');
+const { reportPreviousLaunch } = await import('../errors/crash-evidence.js');
 const { composeReport } = await import('../report/payload.js');
 const { setLocale } = await import('@studio/i18n');
 
@@ -802,12 +803,14 @@ describe('super properties', () => {
     process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
     initTelemetry();
     const previousId = '0199e1e0-0000-7000-8000-000000000001';
-    claimRunningMarker(previousId, '0.4.0');
-    const previous = claimRunningMarker(correlation()!.launchId, '0.0.0-test')!;
-    capture('crash_detected', { previous_launch_id: previous.launchId, app_version: previous.appVersion, reporter_app_version: '0.0.0-test' });
+    const reportNow = (): ReturnType<typeof reportPreviousLaunch> => {
+      resetCrashMarkerForTesting();
+      return reportPreviousLaunch(claimRunningMarker(correlation()!.launchId, '0.0.0-test', false), { now: Date.now(), osUptimeSeconds: 60, appVersion: '0.0.0-test', ramBucket: 'lte_16' });
+    };
+    claimRunningMarker(previousId, '0.4.0', false);
+    capture('crash_detected', reportNow()!);
     writeFileSync(runningMarkerPath(), previousId);
-    const legacy = claimRunningMarker(correlation()!.launchId, '0.0.0-test')!;
-    capture('crash_detected', { previous_launch_id: legacy.launchId, app_version: legacy.appVersion, reporter_app_version: '0.0.0-test' });
+    capture('crash_detected', reportNow()!);
     const crashes = peekQueueForTesting().filter((event) => event.event === 'crash_detected');
     expect(crashes.map((event) => [event.properties['app_version'], event.properties['reporter_app_version']])).toEqual([
       ['0.4.0', '0.0.0-test'],

@@ -2,6 +2,7 @@ import { failureOwner, scrubException, type ScrubbedException, type ProcessGone 
 import { FILE_ONLY_KEYS, flushLogSync, log, scrubFields, type LogFields } from '../log/index.js';
 import { capture, captureException, flush, persistTelemetry } from '../telemetry/index.js';
 import type { RunningMarker } from './crash-marker.js';
+import type { CrashResources } from '../perf/resources.js';
 
 export type ErrorOwner = 'ours' | 'environment' | 'user_app' | 'expected';
 
@@ -56,8 +57,23 @@ export function setProcessCrashContextReader(read: typeof crashContextReader): v
   crashContextReader = read;
 }
 
+let crashResourceReader: (() => CrashResources) | undefined;
+
+/** Registered from `main/index.ts`: the reader reaches `main/perf` and Electron's metrics, and a crash path's whole contract is not to throw. */
+export function setCrashResourceReader(read: typeof crashResourceReader): void {
+  crashResourceReader = read;
+}
+
+function crashResourcesNow(): CrashResources | undefined {
+  try {
+    return crashResourceReader?.();
+  } catch {
+    return;
+  }
+}
+
 export function recordProcessExit(details: ProcessGone, deferException = false): Promise<void> | undefined {
-  capture('process_gone', details);
+  capture('process_gone', { ...details, ...crashContextReader?.() });
   if (deferException) return;
   return recordNativeProcessCrash(details);
 }
@@ -67,7 +83,7 @@ export function recordNativeProcessCrash(details: ProcessGone, fields: LogFields
   if (details.process_class === 'frame' || details.process_class === 'dev_server') return;
   const processType = details.process_class === 'tab' || details.process_class === 'band' ? 'renderer' : details.process_class === 'gpu' || details.process_class === 'utility' ? details.process_class : 'other';
   const context = crashContextReader?.();
-  captureError({ type: 'NativeProcessCrash', value: `${processType}: ${details.reason} (${details.exit_code})` }, { owner: 'ours', subsystem: 'process', process_type: processType, ...details, ...context, ...fields });
+  captureError({ type: 'NativeProcessCrash', value: `${processType}: ${details.reason} (${details.exit_code})` }, { owner: 'ours', subsystem: 'process', process_type: processType, ...details, ...crashResourcesNow(), ...context, ...fields });
   return flush();
 }
 
@@ -102,7 +118,7 @@ export function installProcessHooks(target: HookTarget = process): void {
 
 function report(error: unknown, mechanism: string): void {
   try {
-    captureError(error, { owner: failureOwner(error), subsystem: 'process', process_type: 'main', mechanism });
+    captureError(error, { owner: failureOwner(error), subsystem: 'process', process_class: 'browser', process_type: 'main', mechanism, ...crashResourcesNow() });
   } catch {
     try {
       log('process').error('the error reporter threw while reporting', { mechanism });
@@ -122,4 +138,5 @@ function report(error: unknown, mechanism: string): void {
 export function resetErrorsForTesting(): void {
   hooksInstalled = false;
   crashContextReader = undefined;
+  crashResourceReader = undefined;
 }

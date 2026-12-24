@@ -10,6 +10,7 @@ import { capture, currentTelemetryConfig, perfWindowOverride } from '../telemetr
 import {
   classifyDescendants,
   classifyElectron,
+  onlookResidentMb,
   parsePs,
   ramBucket,
   summarizeResources,
@@ -150,6 +151,13 @@ export function reportResourceSampleFailure(error: unknown): void {
   });
 }
 
+let readingRecorder: ((reading: { uptimeSeconds: number; appMb?: number }) => void) | undefined;
+
+/** Registered from `main/index.ts`: `main/errors` sits above this module, and a killed process takes no reading of its own (ONL-3795). */
+export function setResourceReadingRecorder(record: typeof readingRecorder): void {
+  readingRecorder = record;
+}
+
 export function stopResourceSampling(): void {
   if (samplingState.phase === 'reading' || samplingState.phase === 'waiting') samplingState.stop();
 }
@@ -207,6 +215,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);
+      readingRecorder?.({ uptimeSeconds: process.uptime(), appMb: onlookResidentMb(summary) });
       samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
     } catch (error) {
       if (!isCurrent()) return;

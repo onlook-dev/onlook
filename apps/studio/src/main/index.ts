@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { release, tmpdir } from 'node:os';
+import { release, tmpdir, totalmem, uptime } from 'node:os';
 import * as cloudProvider from '@onlook/cloud-provider';
 import { flag } from '@onlook/cloud-provider';
 import { followFirstSignedInRead, primeFlags, type FirstSignedInRead } from './flags/index.js';
@@ -37,7 +37,8 @@ import { capabilities } from './cloud/capabilities.js';
 import { diagnosticsPort } from './diagnostics/gate.js';
 import { registerDiagnosticsHandlers } from './diagnostics/index.js';
 import { installPerfProbe } from './perf/probe.js';
-import { refreshResourceSampling, stopResourceSampling } from './perf/sampler.js';
+import { electronProcesses, refreshResourceSampling, setResourceReadingRecorder, stopResourceSampling } from './perf/sampler.js';
+import { crashResources, ramBucket } from './perf/resources.js';
 import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
@@ -75,11 +76,12 @@ import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, curre
 import { restoreProjectPreviewDiagnostics } from './workspace/preview-diagnostics.js';
 import { registerAttributionLinks } from './telemetry/attribution-links.js';
 import { checkSetupAbandoned } from './telemetry/setup-step.js';
-import { installProcessHooks, setProcessCrashContextReader } from './errors/index.js';
+import { installProcessHooks, setCrashResourceReader, setProcessCrashContextReader } from './errors/index.js';
 import { installProcessCrashHooks } from './errors/processes.js';
 import { prepareOnboardingRecovery } from './onboarding/state.js';
 import { registerDevErrorHook } from './errors/dev-hook.js';
-import { readRunningContext, trackRunningLaunch, updateRunningContext } from './errors/crash-marker.js';
+import { readRunningContext, recordRunningReading, trackRunningLaunch, updateRunningContext } from './errors/crash-marker.js';
+import { reportPreviousLaunch } from './errors/crash-evidence.js';
 import { pruneCrashDumps } from './errors/crash-dumps.js';
 import { stateRoot } from './state/root.js';
 import { flushLog, initLog, log } from './log/index.js';
@@ -437,6 +439,8 @@ void app.whenReady().then(() => {
   registerLogHandlers((receive) => on(IPC_SEND.logLine, (_event, payload) => receive(payload)));
   installProcessHooks();
   setProcessCrashContextReader(readRunningContext);
+  setCrashResourceReader(() => crashResources(electronProcesses(), process.uptime()));
+  setResourceReadingRecorder(recordRunningReading);
   installProcessCrashHooks();
   // Dumps stay local and 0700 like the log file; nothing uploads them.
   const crashDumps = join(stateRoot(), 'crashes');
@@ -445,20 +449,18 @@ void app.whenReady().then(() => {
   crashReporter.start({ uploadToServer: false });
   setImmediate(() => pruneCrashDumps(crashDumps));
   // Only a launch that owns the state root it writes may claim the marker.
-  runningLaunch = trackRunningLaunch(app.getVersion(), correlation()?.launchId);
+  runningLaunch = trackRunningLaunch(app.getVersion(), app.isPackaged, correlation()?.launchId);
   const previous = runningLaunch?.previous;
   prepareOnboardingRecovery(runningLaunch === undefined ? undefined : previous !== undefined);
-  if (previous !== undefined) {
-    bootLog.warn('the previous launch did not quit cleanly', { previous_launch_id: previous.launchId });
-    capture('crash_detected', {
-      previous_launch_id: previous.launchId,
-      app_version: previous.appVersion,
-      reporter_app_version: app.getVersion(),
-      process_type: 'main',
-      exit_code: null,
-      reason: 'unclean_exit',
-      ...previous.context,
-    });
+  const report = runningLaunch === undefined ? undefined : reportPreviousLaunch(runningLaunch.evidence, {
+    now: Date.now(),
+    osUptimeSeconds: uptime(),
+    appVersion: app.getVersion(),
+    ramBucket: ramBucket(totalmem()),
+  });
+  if (report !== undefined) {
+    bootLog.warn('the previous launch did not quit cleanly', { previous_launch_evidence: report.previous_launch_evidence });
+    capture('crash_detected', { ...report, process_class: 'browser', process_type: 'main', ...previous?.context });
   }
   // Before any host or window: a move quits this copy, and nothing it started should outlive it (ONL-2641).
   if (offerMoveToApplications()) return;

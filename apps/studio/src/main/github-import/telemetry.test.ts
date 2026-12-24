@@ -44,7 +44,7 @@ for (const ending of ['dismiss', 'cancel', 'dispose'] as const) test(`abandoning
     creationEvent: (step) => { if (step === 'started') creationStarted('github'); else creationAbandoned('github'); },
   });
   try {
-    claimRunningMarker('0199e1e0-0000-7000-8000-000000000001', '2.0.0');
+    claimRunningMarker('0199e1e0-0000-7000-8000-000000000001', '2.0.0', false);
     await service.command({ kind: 'begin', entryPoint: 'projects' });
     expect(readRunningContext()?.during_workspace_creation).toBe(true);
     if (ending === 'dispose') service.dispose();
@@ -56,7 +56,7 @@ for (const ending of ['dismiss', 'cancel', 'dispose'] as const) test(`abandoning
       { event: 'workspace_creation_flow', properties: { source: 'github', step: 'abandoned', outcome: 'abandoned' } },
     ]);
     expect(events.some(({ properties }) => 'outcome' in properties && properties.outcome === 'failure')).toBe(false);
-    expect(claimRunningMarker('0199e1e0-0000-7000-8000-000000000002', '2.0.0')?.context?.during_workspace_creation).toBe(false);
+    expect(claimRunningMarker('0199e1e0-0000-7000-8000-000000000002', '2.0.0', false)).toMatchObject({ kind: 'running', marker: { context: { during_workspace_creation: false } } });
   } finally {
     service.dispose();
     setCrashContextRecorder(undefined);

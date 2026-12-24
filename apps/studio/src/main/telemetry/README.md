@@ -14,6 +14,14 @@ Canceling quit leaves sampling active. Accepted quit flushes the partial report 
 
 Utility exits carry an allowlisted `utility_service`, never the raw service name. Canvas reports retain per-window p50, p95 and p99 frame intervals. Per-window percentiles do not reconstruct exact pooled percentiles across windows.
 
+## Crashes
+
+Every crash `$exception` names `process_class`, the class of process that died, `browser` for main included; `process_type` stays beside it for the queries already on it. `app_mb` covers Onlook's own Electron processes, `main_mb` the main process alone, and `uptime_seconds` the app's uptime, all read as the exception is filed. A figure no process reported is absent rather than `0`, which is also how a platform exposing no per-process memory reads. The reading excludes the supervisor Onlook starts for a user's dev server, so it counts the same processes a resource reading's own figure counts.
+
+`crash_detected` is sent by the launch after a main-process death, so nothing on it is read at the moment of death: a killed process runs no code. `previous_launch_evidence` names what this launch found, not why the previous one ended — a force quit, an operating-system memory kill and a native abort leave byte-identical markers, so the ending is a definition in the analytics tool rather than a value compiled into a build. `app_mb`, `peak_mb` and `reading_uptime_seconds` come from the last resource reading the previous launch wrote into its `running` marker, on the sampler's own five-minute cadence; `reading_age_seconds` is how long after that reading the launch was last known to be alive, so an old figure reads as old instead of as a figure taken at death. A launch that died inside its first minute, or ran with analytics off, took no reading and carries none of them. `packaged` is the previous launch's own build, not the reporting one. `previous_launch_id` joins to that launch's own `$session_id` and is absent where the marker carried none.
+
+`memory-eviction` and `killed` reach `process_gone` and deliberately file no exception: an eviction reclaims a process that was working, so nothing failed. `frame` and `dev_server` are the user's own app and file none either, while `oom` is filed as Onlook's own even though `ownerForExit` calls that reason the environment's for a dead tab — the two answer different questions.
+
 ## Workspace properties
 
 Events about a Workspace carry two properties. Neither contains a repository name, URL, path or account id.

@@ -44,6 +44,9 @@ import type {
   OnboardingImportChoice,
   OnboardingScreen,
   OutsideAgentClientKind,
+  PreviousLaunchEvidence,
+  ProcessClass,
+  RamBucket,
   RendererTelemetryEventMap,
   RendererTelemetryEventName,
 } from '@studio/events';
@@ -431,13 +434,20 @@ export interface TelemetryEventMap {
     last_surface?: LastSurface;
   };
 
+  /** `previous_launch_evidence` names what this launch found, not why the previous one ended: a force quit, a memory kill and a native abort leave byte-identical markers, so the ending is a definition in the analytics tool (ONL-3795). `previous_launch_id` joins to that launch's own `$session_id`; it is absent where the marker carried none. `process_class` is canonical, `process_type` stays for the queries already on it. */
   crash_detected: {
-    previous_launch_id: string;
+    previous_launch_evidence: PreviousLaunchEvidence;
+    previous_launch_id?: string;
     app_version: string | null;
     reporter_app_version: string;
+    process_class?: ProcessClass;
     process_type?: 'main';
-    exit_code?: number | null;
-    reason?: 'unclean_exit';
+    packaged?: boolean;
+    ram_gb_bucket: RamBucket;
+    app_mb?: number;
+    peak_mb?: number;
+    reading_uptime_seconds?: number;
+    reading_age_seconds?: number;
     last_event?: string;
     last_screen?: string;
     during_workspace_creation?: boolean;
@@ -1251,7 +1261,12 @@ export interface TelemetryEventMap {
     not_drawing: FrameNotDrawing;
   };
 
-  process_gone: ProcessGone;
+  /** Carries the launch context its sibling `$exception` already carries, so the event that covers every ending is not the less contextual one (ONL-3795). */
+  process_gone: ProcessGone & {
+    last_event?: string;
+    last_screen?: string;
+    during_workspace_creation?: boolean;
+  };
 
   outside_agent_server_start_failed: {
     reason: 'port-in-use' | 'port-blocked' | 'other';
