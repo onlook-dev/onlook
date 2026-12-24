@@ -1,10 +1,11 @@
 import { useState } from 'react';
+import type { ComboStyle } from '../../shortcuts/combo.js';
 import type { PromptId, PromptTab } from '../../tips/content.js';
 import type { TipsView } from '../../tips/store.js';
 import { TipsDialogView } from '../../tips/TipsDialog.js';
 import { noop, type Category, type Gallery, type Story } from './Showroom.js';
 
-function Guide({ view = 'prompts', query: initialQuery = '', isInline = true, codeEnabled = false }: { view?: TipsView; query?: string; isInline?: boolean; codeEnabled?: boolean }): React.JSX.Element {
+function Guide({ view = 'prompts', query: initialQuery = '', isInline = true, codeEnabled = false, keyStyle = 'mac' }: { view?: TipsView; query?: string; isInline?: boolean; codeEnabled?: boolean; keyStyle?: ComboStyle }): React.JSX.Element {
   const [current, setView] = useState<TipsView>(view);
   const [tab, setTab] = useState<PromptTab>('featured');
   const [query, setQuery] = useState(initialQuery);
@@ -17,6 +18,7 @@ function Guide({ view = 'prompts', query: initialQuery = '', isInline = true, co
       query={query}
       detail={detail}
       codeEnabled={codeEnabled}
+      keyStyle={keyStyle}
       onClose={noop}
       onView={setView}
       onTab={setTab}
@@ -43,6 +45,7 @@ const CATEGORIES: Category[] = [
       { ...story('hotkeys-code-1280', 'Hotkeys with Code at 1280 × 800', 'all rows visible in a smaller window', (context) => context?.isIsolated
         ? <Guide view="hotkeys" codeEnabled isInline={false} />
         : <div style={{ width: 1280, height: 800, display: 'grid', placeItems: 'center' }}><Guide view="hotkeys" codeEnabled isInline /></div>), wide: true },
+      { ...story('hotkeys-windows', 'Hotkeys on Windows', 'the keys are named, not drawn as glyphs (ONL-3187)', (context) => <Guide view="hotkeys" codeEnabled keyStyle="windows" isInline={!context?.isIsolated} />), wide: true },
       story('empty', 'No match', 'a search with no prompt behind it', () => <Guide query="zebra" />),
     ],
   },

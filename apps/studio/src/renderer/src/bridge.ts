@@ -5,6 +5,12 @@ export function studio(): StudioBridge {
   return window.studio;
 }
 
+/** The tab's bridge only where one was installed: a Showroom still and a markup test run with no preload (ONL-3187). */
+export function studioIfPresent(): StudioBridge | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as Window & { studio?: StudioBridge }).studio;
+}
+
 export interface RendererDoor {
   process: LogProcess;
   log(line: RendererLogLine): void;

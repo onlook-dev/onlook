@@ -15,7 +15,9 @@ import { studio } from '../../bridge.js';
 import type { AddressEdit } from '../../address.js';
 import { ignoreRefusal } from '../../refusal.js';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
-import { shortcutGlyph } from '../../shortcuts/glyphs.js';
+import { keysGlyph, shortcutGlyph } from '../../shortcuts/glyphs.js';
+import { keyStyle } from '../../shortcuts/keyStyle.js';
+import { DELETE_KEYS } from '../shortcutKeys.js';
 import { normalizeDevUrl } from '@studio/events';
 import type { FrameNodeData } from '../model.js';
 import { useCanvasStore } from '../store.js';
@@ -104,6 +106,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   const openInNewFrame = useCanvasStore((state) => state.openInNewFrame);
   const beginRename = useCanvasStore((state) => state.beginRename);
   const previewEnabled = useFlag('preview-window');
+  const style = keyStyle();
 
   const [edit, setEdit] = useState<AddressEdit>(RESTING);
   const [isPointerOver, setIsPointerOver] = useState(false);
@@ -218,7 +221,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             />
           )}
-          <Tooltip content={<HStack gap={2} vAlign="center"><span>{t('frame.nav.reload')}</span><span style={TOOLTIP_KEY}>{shortcutGlyph('canvas.reload-frames')}</span></HStack>}>
+          <Tooltip content={<HStack gap={2} vAlign="center"><span>{t('frame.nav.reload')}</span><span style={TOOLTIP_KEY}>{shortcutGlyph('canvas.reload-frames', style)}</span></HStack>}>
           <IconButton
             label={t('frame.nav.reload')}
             variant="ghost"
@@ -443,14 +446,14 @@ export const FrameToolbar = memo(function FrameToolbar({
             />
             <DropdownMenuItem
               label={t('frame.menu.duplicate')}
-              endContent={<MenuKeyHint keys={shortcutGlyph('canvas.duplicate-frame')} />}
+              endContent={<MenuKeyHint keys={shortcutGlyph('canvas.duplicate-frame', style)} />}
               onClick={() => {
                 duplicateFrame(frameId);
               }}
             />
             <DropdownMenuItem
               label={t('frame.menu.remove')}
-              endContent={<MenuKeyHint keys="⌫" />}
+              endContent={<MenuKeyHint keys={keysGlyph(DELETE_KEYS, style)} />}
               onClick={() => {
                 removeFrame(frameId);
               }}

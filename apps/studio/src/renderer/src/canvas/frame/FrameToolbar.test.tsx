@@ -5,7 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { FrameToolbar } from './FrameToolbar.js';
 import { useCanvasStore } from '../store.js';
 import type { FrameNodeData } from '../model.js';
+import type { WindowControlsEdge } from '@studio/events';
 import { seedFlags } from '../../flags/store.js';
+import { installBridge } from '../../testing/bridge.js';
+import { macGlyphsIn } from '../../testing/keyGlyphs.js';
 
 const URL = 'http://localhost:3000/';
 let root: Root | undefined;
@@ -221,4 +224,33 @@ it('reports the address closed when the bar leaves with it open', async () => {
   await act(async () => { root?.unmount(); });
   root = undefined;
   expect(phases).toEqual([true, false]);
+});
+
+/** The Frame menu and the Reload tooltip are the bar's only key legends. */
+async function legendsWith(controls: WindowControlsEdge): Promise<string> {
+  const previous = window.studio;
+  installBridge({ windowControls: controls });
+  try {
+    await mount();
+    const more = container!.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    if (more === null) throw new Error('The Frame toolbar rendered no menu button');
+    await act(async () => more.click());
+    const rows = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? '');
+    return [...rows, container!.textContent ?? ''].join(' ');
+  } finally {
+    window.studio = previous;
+  }
+}
+
+it('draws the Mac glyphs where the window buttons lead (ONL-3187)', async () => {
+  const legends = await legendsWith('leading');
+  expect(legends).toContain('⌘D');
+  expect(legends).toContain('⌫');
+});
+
+it('names its keys instead of drawing Mac glyphs where the window buttons trail (ONL-3187)', async () => {
+  const legends = await legendsWith('trailing');
+  expect(macGlyphsIn(legends)).toEqual([]);
+  expect(legends).toContain('Ctrl+D');
+  expect(legends).toContain('Backspace');
 });

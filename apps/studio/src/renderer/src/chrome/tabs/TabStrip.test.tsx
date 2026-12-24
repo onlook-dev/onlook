@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MAX_PROJECT_TABS, type TabPreview } from '@studio/events';
 
 import { forgetClosedCards, previewTab, TabStrip, type TabStripProps } from './TabStrip.js';
+import { macGlyphsIn } from '../../testing/keyGlyphs.js';
 
 const noop = (): void => {};
 
@@ -133,5 +134,25 @@ describe('the new-tab control\'s layer, contained (ONL-2485)', () => {
   it('opens from that edge when the strip is full and the control says why', () => {
     const [layer] = layers(render({ tabs: full('Project'), activeTabId: 't0' }));
     expect(layer).toContain(TRAILING);
+  });
+});
+
+describe('how the strip names the keys (ONL-3187)', () => {
+  const chord = (over: Partial<TabStripProps>): string =>
+    render({ tabs: [{ id: 't1', name: 'Project' }], isChordHintHeld: true, ...over });
+
+  it('legends a held modifier with the Mac glyph where the window buttons lead', () => {
+    expect(chord({})).toContain('>⌘1<');
+  });
+
+  it('spells the modifier where the window buttons trail', () => {
+    const markup = chord({ windowControls: 'trailing' });
+    expect(markup).toContain('>Ctrl+1<');
+    expect(macGlyphsIn(markup)).toEqual([]);
+  });
+
+  it('gives the wider cap the width its own legend needs', () => {
+    expect(chord({})).toContain('width:28px');
+    expect(chord({ windowControls: 'trailing' })).toContain('width:44px');
   });
 });

@@ -10,6 +10,8 @@ import {
 
 import type { StringKey } from '@studio/i18n';
 
+import type { ComboStyle } from '../shortcuts/combo.js';
+
 export interface LogoMenuItem {
   command: AppCommand;
   label: StringKey;
@@ -27,7 +29,7 @@ export interface LogoMenuGroup {
 }
 
 /** `windows` takes the app menu's words, and its keys only where the app menu draws one: Exit has none there. */
-export type LogoMenuStyle = 'mac' | 'windows';
+export type LogoMenuStyle = ComboStyle;
 
 /** `available` is main's answer, not a guess here: whether Reset Studio exists is a fact only the host holds (`main/reset/`). */
 export function logoMenuGroups(available: readonly AppCommand[], style: LogoMenuStyle = 'mac'): LogoMenuGroup[] {

@@ -1,4 +1,4 @@
-import { MAX_PROJECT_TABS, type TabPreview } from '@studio/events';
+import { MAX_PROJECT_TABS, type TabPreview, type WindowControlsEdge } from '@studio/events';
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@astryxdesign/core/Icon';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -6,6 +6,8 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
 import { tabShortcutGlyph } from '../../shortcuts/glyphs.js';
+import type { ComboStyle } from '../../shortcuts/combo.js';
+import { keyStyleFor } from '../../shortcuts/keyStyle.js';
 import { useLatestRef } from '../../useLatestRef.js';
 
 import { PlusIcon } from '../../icons/glyphs.js';
@@ -50,8 +52,10 @@ export interface TabStripProps {
   /** Still-life overrides: a gallery cannot hover or double-click. */
   hoveredTabId?: string;
   editingTabId?: string;
-  /** Main reads ⌘: the chrome view never has the keyboard (ONL-2364). */
+  /** Main reads the modifier: the chrome view never has the keyboard (ONL-2364). */
   isChordHintHeld?: boolean;
+  /** Which key names the strip draws; the chrome view answers it from the platform (ONL-3187). */
+  windowControls?: WindowControlsEdge;
   /** `toIndex` counts the tabs this strip was given; main maps it onto its own order (ONL-2364). */
   onReorder?: (tabId: string, toIndex: number) => void;
   /** A Preview chip dragged out of the band and released, which carries no drop point: main reads the pointer itself (ONL-3777). */
@@ -163,8 +167,14 @@ const PLUS_CHIP: CSSProperties = {
 };
 
 const NEW_TAB_TRIGGER = 'strip:new';
-const REOPEN_GLYPH = tabShortcutGlyph('tabs.reopen') ?? '';
-const NEW_TAB_GLYPH = tabShortcutGlyph('tabs.new') ?? '';
+
+/** Both styles up front: the strip re-renders on every hover and drag tick. */
+const tabGlyphs = (id: string): Record<ComboStyle, string> => ({
+  mac: tabShortcutGlyph(id, 'mac') ?? '',
+  windows: tabShortcutGlyph(id, 'windows') ?? '',
+});
+const REOPEN_GLYPH = tabGlyphs('tabs.reopen');
+const NEW_TAB_GLYPH = tabGlyphs('tabs.new');
 
 export function TabStrip({
   tabs,
@@ -183,6 +193,7 @@ export function TabStrip({
   hoveredTabId,
   editingTabId,
   isChordHintHeld = false,
+  windowControls = 'leading',
   onReorder,
   onPreviewTearOff,
   onDragActive,
@@ -192,6 +203,7 @@ export function TabStrip({
   testId = 'tab-strip',
   isWindowFocused = true,
 }: TabStripProps): React.JSX.Element {
+  const keyStyle = keyStyleFor(windowControls);
   const [isNewSuppressed, setIsNewSuppressed] = useState(false);
   const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
   const newMenuExpansion = useChromeExpansion();
@@ -396,6 +408,7 @@ export function TabStrip({
               if (tab.isPreview === true) tearOff.begin(tab.id, event);
               else begin(tab.id, event);
             }}
+            keyStyle={keyStyle}
             {...(isChordHintHeld && chordFor(index) !== undefined ? { chord: chordFor(index) } : {})}
             onSelect={() => {
               setPressedId(tab.id);
@@ -479,11 +492,11 @@ export function TabStrip({
             }}
           >
             {canReopen && onReopen !== undefined ? (
-              <DropdownMenuItem label={t('tabs.newMenu.reopen')} endContent={<MenuKeyHint keys={REOPEN_GLYPH} />} onClick={onReopen} />
+              <DropdownMenuItem label={t('tabs.newMenu.reopen')} endContent={<MenuKeyHint keys={REOPEN_GLYPH[keyStyle]} />} onClick={onReopen} />
             ) : null}
             <DropdownMenuItem label={t('tabs.newMenu.draft')} onClick={onNewDraft} />
             {canNewInWorkspace ? (
-              <DropdownMenuItem label={t('tabs.newMenu.sameWorkspace')} endContent={<MenuKeyHint keys={NEW_TAB_GLYPH} />} onClick={onNew} />
+              <DropdownMenuItem label={t('tabs.newMenu.sameWorkspace')} endContent={<MenuKeyHint keys={NEW_TAB_GLYPH[keyStyle]} />} onClick={onNew} />
             ) : null}
           </DropdownMenu>
           </Tooltip>

@@ -43,6 +43,8 @@ import { FRAME_SCROLLBAR } from './frameScrollbar.js';
 import { FRAME_COVERS } from './frameCovers.js';
 import { EDITOR_POLISH_CATEGORY } from './editorPolish.js';
 import { READY_CANVAS } from './readyCanvas.js';
+import { ToolHint } from '../../canvas/ToolHint.js';
+import { SHORTCUTS } from '../../shortcuts/registry.js';
 import { SelectPreview, PanPreview, FrameToolPreview, SectionToolPreview, SampleToolPreview, TextToolPreview, ImageToolPreview, RunPreview } from '../../canvas/toolPreview/illustrations.js';
 
 /** The design's own editor framing, so the band and toolbar sit at real size. */
@@ -165,6 +167,23 @@ const TOOL_PREVIEWS: Category = {
             <Text size="sm">{label}</Text>
             <div data-tpp-pane style={{ marginTop: 12 }}>{illustration}</div>
           </div>
+        ))}
+      </div>
+    ),
+  }],
+};
+
+const TOOL_HINTS: Category = {
+  id: 'tool-hints',
+  title: 'Tool hints',
+  stories: [{
+    id: 'tool-hints',
+    title: 'The key caps a tool hint draws',
+    note: 'every chord the toolbar hints, on the hint ground it sits on (ONL-3187)',
+    render: () => (
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+        {(['canvas.tool-select', 'canvas.tool-section', 'canvas.place-image', 'canvas.mode-design'] as const).map((shortcut) => (
+          <ToolHint key={shortcut} label={SHORTCUTS[shortcut].description} shortcut={shortcut} />
         ))}
       </div>
     ),
@@ -1005,5 +1024,6 @@ export const CANVAS_GALLERY: Gallery = {
   title: 'Canvas',
   subtitle:
     'The editor frame at every rail configuration (ONL-2256), the frame’s loading label (ONL-2179), the text and image nodes’ states, their size bar and their resize controls (ONL-2486), and the artifact node’s three read states (ONL-2568).',
-  categories: [RAILS, READY_CANVAS, TOOL_PREVIEWS, CANVAS_SECTIONS, FRAME, FRAME_COVERS, FRAME_SCROLLBAR, TEXT, IMAGE, ARTIFACT, EDITOR_POLISH_CATEGORY],
+  categories: [RAILS, READY_CANVAS, TOOL_PREVIEWS,
+  TOOL_HINTS, CANVAS_SECTIONS, FRAME, FRAME_COVERS, FRAME_SCROLLBAR, TEXT, IMAGE, ARTIFACT, EDITOR_POLISH_CATEGORY],
 };

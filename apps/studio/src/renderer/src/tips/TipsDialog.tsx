@@ -7,6 +7,8 @@ import { t, type StringKey } from '@studio/i18n';
 import { GlyphSearch, GlyphTipsHotkeys, GlyphTipsPrompts, OpenExternalIcon } from '../icons/glyphs.js';
 import { telemetryProjectFields, useIsInPlace } from '../workspace/store.js';
 import { TABS, promptsFor, type PromptId, type PromptTab, type TipPrompt } from './content.js';
+import type { ComboStyle } from '../shortcuts/combo.js';
+import { keyStyle } from '../shortcuts/keyStyle.js';
 import { HotkeyList, filterHotkeys } from './HotkeyList.js';
 import { HOTKEYS, shownHotkeys } from './hotkeys.js';
 import { PANEL_HREF, PANEL_RULES } from '../panel/panelStyles.js';
@@ -81,6 +83,7 @@ export function TipsDialog(): React.JSX.Element {
       query={query}
       detail={detail}
       codeEnabled={codeEnabled}
+      keyStyle={keyStyle()}
       onClose={closeTips}
       onView={setTipsView}
       onTab={setTipsTab}
@@ -93,6 +96,7 @@ export function TipsDialog(): React.JSX.Element {
 
 export interface TipsDialogViewProps {
   codeEnabled: boolean;
+  keyStyle: ComboStyle;
   isOpen: boolean;
   view: TipsView;
   tab: PromptTab;
@@ -118,6 +122,7 @@ function filterPrompts(prompts: readonly TipPrompt[], query: string): TipPrompt[
 
 export function TipsDialogView({
   codeEnabled,
+  keyStyle: style,
   isOpen,
   view,
   tab,
@@ -260,7 +265,7 @@ export function TipsDialogView({
           <div className="panel-foot" style={{ marginTop: 0 }}>
             <span>{t('tips.footer')}</span>
             <span className="tips-key-combo">
-              <KeyCombo keys="mod+/" />
+              <KeyCombo keys="mod+/" style={style} />
             </span>
           </div>
         </aside>
@@ -330,7 +335,7 @@ export function TipsDialogView({
               )}
             </>
           ) : (
-            <HotkeyList groups={hotkeys} query={query} />
+            <HotkeyList groups={hotkeys} query={query} style={style} />
           )}
         </div>
       </div>
