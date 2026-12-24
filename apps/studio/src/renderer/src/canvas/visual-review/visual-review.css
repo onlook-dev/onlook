@@ -1,0 +1,205 @@
+/* Visual Review: the evidence surface inside its dialog. */
+
+.visual-review {
+  min-width: 0;
+}
+
+/* A fixed height for every mode: the capture is the only thing that changes size, never the
+   controls above it, so a mode click cannot move its own button out from under the pointer. */
+.visual-review-stage {
+  position: relative;
+  display: grid;
+  height: 380px;
+  place-items: center;
+  padding: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-container);
+  background:
+    repeating-conic-gradient(var(--color-background-muted) 0% 25%, transparent 0% 50%) 50% / 16px 16px;
+  box-shadow: inset 0 0 0 0.5px var(--color-border);
+}
+
+.visual-review-stack {
+  position: relative;
+}
+
+.visual-review-stack > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.visual-review-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.visual-review-layer img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.visual-review-wipe {
+  pointer-events: none;
+}
+
+.visual-review-wipe-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+
+.visual-review-region {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 1px solid rgba(255, 72, 72, 0.9);
+  border-radius: 2px;
+  background: rgba(255, 0, 0, 0.08);
+  cursor: pointer;
+}
+
+.visual-review-region[data-selected='true'] {
+  border-color: var(--color-accent);
+  background: rgba(80, 200, 255, 0.14);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.visual-review-region:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.visual-review-side {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 380px;
+  align-items: center;
+  justify-items: center;
+}
+
+.visual-review-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+
+.visual-review-frame-shot {
+  overflow: hidden;
+  border-radius: var(--radius-container);
+  background: var(--color-background-muted);
+  box-shadow: inset 0 0 0 0.5px var(--color-border);
+}
+
+.visual-review-frame-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.visual-review-figure figcaption {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.visual-review-regions,
+.visual-review-warnings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.visual-review-regions button {
+  padding: 3px 8px;
+  border: 0.5px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.visual-review-regions button[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  color: var(--color-text-primary);
+}
+
+.visual-review-regions button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.visual-review-warnings li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.visual-review-layout {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.visual-review-layout th,
+.visual-review-layout td {
+  padding: 4px 8px;
+  border-bottom: 0.5px solid var(--color-border);
+  text-align: start;
+}
+
+.visual-review-layout thead th {
+  color: var(--color-text-secondary);
+  font-weight: 500;
+}
+
+.visual-review-layout tbody th {
+  color: var(--color-text-secondary);
+  font-weight: 400;
+}
+
+.visual-review-layout-heuristic {
+  font-size: 10px;
+  color: var(--color-text-secondary);
+}
+
+.visual-review-layout-worse {
+  margin-inline-start: 6px;
+  font-size: 10px;
+  color: var(--color-text-accent);
+}
+
+.visual-review-missing {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 80px;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.visual-review-missing-what {
+  font-size: 10px;
+  opacity: 0.7;
+}

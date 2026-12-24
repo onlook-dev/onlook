@@ -37,10 +37,11 @@ import tips from './locales/en/tips.json' with { type: 'json' };
 import topbar from './locales/en/topbar.json' with { type: 'json' };
 import tour from './locales/en/tour.json' with { type: 'json' };
 import update from './locales/en/update.json' with { type: 'json' };
+import visualReview from './locales/en/visualReview.json' with { type: 'json' };
 import workspace from './locales/en/workspace.json' with { type: 'json' };
 import { edition, type EditionKey } from './edition/cloud.js';
 
-const shared = { ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...workspace };
+const shared = { ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...visualReview, ...workspace };
 
 export type StringKey = keyof typeof shared | EditionKey;
 
