@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { eraseStateFile, readStateFile, writeStateFile, type StateFileFormat } from '../state/file.js';
+import { eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
 import { readSwitch } from '../env/dev-switches.js';
 import { ONBOARDING_SCREENS, isRecord } from '@studio/events';
+import type { RecordedReading } from '../perf/resources.js';
 
 const CONTEXT_EVENTS = ['onboarding_screen_shown', 'workspace_creation_flow', 'agent_setup_step', 'project_creation_failed', 'project_setup_failed', 'project_created', 'project_folder_refused', 'dead_end_shown'] as const;
 
@@ -108,14 +109,14 @@ function readContext(value: unknown): RunningContext | undefined {
 }
 
 /** Refuses unless this launch claimed the marker and still owns the one on disk: a write after the clear, or from a second instance, would fabricate a death row (ONL-3795). */
-function writeOwnedMarker(change: (marker: RunningMarker) => RunningMarker | undefined, now: number, format: StateFileFormat = {}): boolean {
+function writeOwnedMarker(change: (marker: RunningMarker) => RunningMarker | undefined, now: number): boolean {
   if (ownership.phase !== 'owned') return false;
   const evidence = readMarkerEvidence();
   if (evidence.kind !== 'running' || evidence.marker.launchId !== ownership.launchId) return false;
   const next = change(evidence.marker);
   if (next === undefined) return false;
   try {
-    return writeStateFile(runningMarkerPath(), 1, { ...next, seenAt: now }, format);
+    return writeStateFile(runningMarkerPath(), 1, { ...next, seenAt: now });
   } catch {
     return false;
   }
@@ -136,8 +137,7 @@ export function updateRunningContext(event: string, properties: object, now: num
   }, now);
 }
 
-/** The claim's write flushes, because crash detection depends on the marker existing at all; a reading is refreshed every sampler window, and a lost one costs an older figure, which `reading_age_seconds` already reports (ONL-3795). */
-export function recordRunningReading(reading: { uptimeSeconds: number; appMb?: number }, now: number = Date.now()): void {
+export function recordRunningReading(reading: RecordedReading, now: number = Date.now()): void {
   if (!ownsRunningMarker()) return;
   writeOwnedMarker((marker) => {
     const peak = [marker.reading?.peakMb, reading.appMb].filter((value) => value !== undefined);
@@ -150,7 +150,7 @@ export function recordRunningReading(reading: { uptimeSeconds: number; appMb?: n
         ...(peak.length === 0 ? {} : { peakMb: Math.max(...peak) }),
       },
     };
-  }, now, { durable: false });
+  }, now);
 }
 
 export function readRunningContext(): RunningMarker['context'] {

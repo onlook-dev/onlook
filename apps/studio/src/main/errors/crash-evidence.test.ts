@@ -34,6 +34,16 @@ describe('what the previous launch left behind', () => {
     expect([...PREVIOUS_LAUNCH_EVIDENCE].sort()).toEqual(table.map(([, , expected]) => expected).filter((value) => value !== 'none').sort() as never);
   });
 
+  it('reads a marker left by a build from before these facts existed', () => {
+    expect(reportPreviousLaunch({ kind: 'running', marker: { launchId: LAUNCH, appVersion: '2.0.0' } }, FACTS)).toEqual({
+      previous_launch_evidence: 'running_no_reading',
+      previous_launch_id: LAUNCH,
+      app_version: '2.0.0',
+      reporter_app_version: '2.0.0',
+      ram_gb_bucket: 'lte_16',
+    });
+  });
+
   it('reads an update across a reboot as an update, not a reboot', () => {
     expect(reportPreviousLaunch(running({ appVersion: '1.9.0', seenAt: NOW - 10_800_000 }), FACTS)?.previous_launch_evidence).toBe('app_updated');
   });
@@ -44,7 +54,7 @@ describe('what the previous launch left behind', () => {
     }
   });
 
-  it('reports the reading beside its age and the uptime it was taken at', () => {
+  it('reports the reading beside the uptime it was taken at and the last uptime seen alive', () => {
     expect(reportPreviousLaunch(running({ reading: { at: NOW - 900_000, uptimeSeconds: 2_700, appMb: 1_200, peakMb: 1_500 } }), FACTS)).toEqual({
       previous_launch_evidence: 'running_with_reading',
       previous_launch_id: LAUNCH,
@@ -52,10 +62,10 @@ describe('what the previous launch left behind', () => {
       reporter_app_version: '2.0.0',
       packaged: true,
       ram_gb_bucket: 'lte_16',
+      last_seen_uptime_seconds: 3_000,
       app_mb: 1_200,
       peak_mb: 1_500,
       reading_uptime_seconds: 2_700,
-      reading_age_seconds: 300,
     });
   });
 
@@ -63,7 +73,17 @@ describe('what the previous launch left behind', () => {
     const report = reportPreviousLaunch(running({ reading: { at: NOW - 600_000, uptimeSeconds: 3_000 } }), FACTS);
     expect(report).not.toHaveProperty('app_mb');
     expect(report).not.toHaveProperty('peak_mb');
-    expect(report?.reading_age_seconds).toBe(0);
+    expect(report?.reading_uptime_seconds).toBe(3_000);
+  });
+
+  it('keeps the recorded figures on a restart and on an update, which do not unmake them', () => {
+    const reading = { at: NOW - 900_000, uptimeSeconds: 2_700, appMb: 1_200, peakMb: 1_500 };
+    expect(reportPreviousLaunch(running({ reading, seenAt: NOW - 10_800_000 }), FACTS)).toMatchObject({
+      previous_launch_evidence: 'restarted_since', app_mb: 1_200, peak_mb: 1_500, reading_uptime_seconds: 2_700,
+    });
+    expect(reportPreviousLaunch(running({ reading, appVersion: '1.9.0' }), FACTS)).toMatchObject({
+      previous_launch_evidence: 'app_updated', app_mb: 1_200, peak_mb: 1_500, reading_uptime_seconds: 2_700,
+    });
   });
 
   it('carries the packaged bit the previous launch recorded, not the reporting build’s', () => {

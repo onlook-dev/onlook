@@ -185,6 +185,15 @@ describe('who writes to it', () => {
     expect(existsSync(runningMarkerPath())).toBe(false);
   });
 
+  it('refuses a write once another instance has stamped the marker it claimed', () => {
+    const second = { launchId: SECOND_LAUNCH, appVersion: '0.5.1', startedAt: 1_700_000_100_000, seenAt: 1_700_000_100_000, packaged: false };
+    claimRunningMarker(FIRST_LAUNCH, { appVersion: '0.5.0', packaged: false }, 1_700_000_000_000);
+    writeFileSync(runningMarkerPath(), JSON.stringify({ version: 1, data: second }));
+    recordRunningReading({ uptimeSeconds: 60, appMb: 900 }, 1_700_000_200_000);
+    updateRunningContext('project_created', {}, 1_700_000_200_000);
+    expect(body()).toEqual(second);
+  });
+
   it('writes a reading, keeps the launch peak, and moves only the seen-at stamp on a context update', () => {
     claimRunningMarker(FIRST_LAUNCH, { appVersion: '0.5.0', packaged: false }, 1_700_000_000_000);
     recordRunningReading({ uptimeSeconds: 60, appMb: 900 }, 1_700_000_060_000);

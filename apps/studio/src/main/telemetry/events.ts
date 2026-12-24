@@ -59,7 +59,7 @@ import type { AgentSetupErrorClass } from './setup-failure.js';
 /** Where the launch had got to, mirroring the `running` marker's own context; `main/telemetry` may not import it from `main/errors`, so it is restated here once. */
 interface LaunchContext {
   last_event?: string;
-  last_screen?: string;
+  last_screen?: OnboardingScreen;
   during_workspace_creation?: boolean;
 }
 
@@ -441,7 +441,7 @@ export interface TelemetryEventMap {
     last_surface?: LastSurface;
   };
 
-  /** `previous_launch_evidence` names what this launch found, not why the previous one ended: a force quit, a memory kill and a native abort leave byte-identical markers, so the ending is a definition in the analytics tool (ONL-3795). `previous_launch_id` joins to that launch's own `$session_id`; it is absent where the marker carried none. `process_class` is canonical, `process_type` stays for the queries already on it. */
+  /** `previous_launch_evidence` names what this launch found, not why the previous one ended: a force quit, a memory kill and a native abort leave byte-identical markers, so the ending is a definition in the analytics tool (ONL-3795). The memory figures are the previous launch's last reading and are up to one sampler window old; nothing narrows how long before death they were taken. `previous_launch_id` joins to that launch's own `$session_id`; it is absent where the marker carried none. `process_class` is canonical, `process_type` stays for the queries already on it. */
   crash_detected: LaunchContext & {
     previous_launch_evidence: PreviousLaunchEvidence;
     previous_launch_id?: string;
@@ -454,7 +454,7 @@ export interface TelemetryEventMap {
     app_mb?: number;
     peak_mb?: number;
     reading_uptime_seconds?: number;
-    reading_age_seconds?: number;
+    last_seen_uptime_seconds?: number;
   };
 
   /** `project_id` is `workspaceTelemetryId()`'s hash; the path does not ship. `oldest_text_node_days` is absent when the op log reads back empty, where zero would read as "every label is new" (ONL-2486). */

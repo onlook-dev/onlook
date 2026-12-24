@@ -459,7 +459,7 @@ void app.whenReady().then(() => {
     ramBucket: ramBucket(totalmem()),
   });
   if (report !== undefined) {
-    bootLog.warn('the previous launch did not quit cleanly', { previous_launch_evidence: report.previous_launch_evidence });
+    bootLog.warn('the previous launch did not quit cleanly', { previous_launch_evidence: report.previous_launch_evidence, ...(report.previous_launch_id === undefined ? {} : { previous_launch_id: report.previous_launch_id }) });
     capture('crash_detected', { ...report, process_class: 'browser', process_type: 'main', ...previous?.context });
   }
   // Before any host or window: a move quits this copy, and nothing it started should outlive it (ONL-2641).

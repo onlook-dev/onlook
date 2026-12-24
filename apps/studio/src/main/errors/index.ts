@@ -67,7 +67,12 @@ export function setCrashResourceReader(read: typeof crashResourceReader): void {
 function crashResourcesNow(): CrashResources | undefined {
   try {
     return crashResourceReader?.();
-  } catch {
+  } catch (error) {
+    try {
+      log('process').warn('the crash resource reader threw', { error_class: error instanceof Error ? error.name : 'unknown' });
+    } catch {
+      // Same as `report`: a log that cannot be written must not kill the process.
+    }
     return;
   }
 }

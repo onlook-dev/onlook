@@ -3,14 +3,12 @@ import {
   classifyDescendants,
   classifyElectron,
   crashResources,
-  onlookResidentMb,
   parsePs,
   parsePsTime,
   ramBucket,
   summarizeResources,
   type Classified,
   type ElectronProcess,
-  type SampleContext,
 } from './resources.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
 
@@ -154,18 +152,6 @@ describe('the resource summary', () => {
 describe('what a crash path can read', () => {
   const electron = (overrides: Partial<ElectronProcess> & Pick<ElectronProcess, 'type' | 'residentKb'>): ElectronProcess =>
     ({ pid: 1, cpuSeconds: 0, ...overrides });
-  const context: SampleContext = {
-    windowMs: 10_000,
-    openTabs: 1,
-    webviews: 0,
-    uptimeMin: 1,
-    onBattery: false,
-    thermalState: 'nominal',
-    displayHz: 60,
-    ramBucket: 'lte_16',
-    instrumentMs: 0,
-    processList: 'read',
-  };
 
   it('sums Onlook’s own processes and names the main process separately', () => {
     expect(crashResources([
@@ -190,16 +176,12 @@ describe('what a crash path can read', () => {
     expect(crashResources([], 0)).toEqual({ uptime_seconds: 0 });
   });
 
-  it('counts the same processes a reading’s own figure counts', () => {
+  it('counts a renderer no view list names, which classifying without views would drop', () => {
     const processes = [
       electron({ pid: 1, type: 'Browser', residentKb: 100 * 1024 }),
-      electron({ pid: 2, type: 'GPU', residentKb: 20 * 1024 }),
-      electron({ pid: 3, type: 'Tab', residentKb: 30 * 1024 }),
-      electron({ pid: 4, type: 'Utility', residentKb: 10 * 1024, serviceName: 'network.mojom.NetworkService' }),
+      electron({ pid: 9, type: 'Tab', residentKb: 70 * 1024 }),
     ];
-    const views = [{ pid: 3, kind: 'tab' as const }];
-    const reading = summarizeResources(classifyElectron(processes, views), views, new Map(), context);
-    expect(onlookResidentMb(reading)).toBe(160);
-    expect(crashResources(processes, 0).app_mb).toBe(160);
+    expect(crashResources(processes, 0).app_mb).toBe(170);
+    expect(classifyElectron(processes, []).map((entry) => entry.processClass)).toEqual(['browser', 'other']);
   });
 });

@@ -10,7 +10,7 @@ import { capture, currentTelemetryConfig, perfWindowOverride } from '../telemetr
 import {
   classifyDescendants,
   classifyElectron,
-  onlookResidentMb,
+  crashResources,
   parsePs,
   ramBucket,
   summarizeResources,
@@ -19,6 +19,7 @@ import {
   type ElectronProcess,
   type ProcessListState,
   type PsRow,
+  type RecordedReading,
   type ViewProcess,
 } from './resources.js';
 import { hostPlatform, isMac, isWindows } from '../env/platform.js';
@@ -96,7 +97,7 @@ function thermal(): string | undefined {
   }
 }
 
-export async function readResourceProcesses(readers = { readPs, viewProcesses, electronProcesses }): Promise<{ processes: Classified[]; views: ViewProcess[]; syncMs: number; processList: ProcessListState }> {
+export async function readResourceProcesses(readers = { readPs, viewProcesses, electronProcesses }): Promise<{ processes: Classified[]; metrics: ElectronProcess[]; views: ViewProcess[]; syncMs: number; processList: ProcessListState }> {
   let stage = 'process-list';
   try {
     const rows = await readers.readPs();
@@ -113,7 +114,7 @@ export async function readResourceProcesses(readers = { readPs, viewProcesses, e
         .map((metric) => metric.pid),
     );
     const processes = [...classifyElectron(metrics, views), ...classifyDescendants(rows, process.pid, electronPids, starterPids, views)];
-    return { processes, views, syncMs: performance.now() - began, processList: processListState() };
+    return { processes, metrics, views, syncMs: performance.now() - began, processList: processListState() };
   } catch (cause) {
     throw new ResourceSampleError(stage, cause);
   }
@@ -151,7 +152,7 @@ export function reportResourceSampleFailure(error: unknown): void {
   });
 }
 
-let readingRecorder: ((reading: { uptimeSeconds: number; appMb?: number }) => void) | undefined;
+let readingRecorder: ((reading: RecordedReading) => void) | undefined;
 
 /** Registered from `main/index.ts`: `main/errors` sits above this module, and a killed process takes no reading of its own (ONL-3795). */
 export function setResourceReadingRecorder(record: typeof readingRecorder): void {
@@ -189,7 +190,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
     const baseline = samplingState.baseline;
     samplingState = { phase: 'reading', owner, baseline, stop };
     try {
-      const { processes, views, syncMs, processList } = await readResourceProcesses(readers ?? {
+      const { processes, metrics, views, syncMs, processList } = await readResourceProcesses(readers ?? {
         readPs: () => readPs(execFile, hostPlatform(), boot ? BOOT_PS_LIMIT_MS : PS_LIMIT_MS), viewProcesses, electronProcesses,
       });
       if (!isCurrent()) return;
@@ -216,7 +217,13 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);
-      readingRecorder?.({ uptimeSeconds, appMb: onlookResidentMb(summary) });
+      // Through the same fold the crash path uses, so the recorded figure and the one a crash carries count the same processes (ONL-3795).
+      const { app_mb: appMb } = crashResources(metrics, uptimeSeconds);
+      try {
+        readingRecorder?.({ uptimeSeconds, ...(appMb === undefined ? {} : { appMb }) });
+      } catch (error) {
+        logger.warn('recording the reading failed', { error_class: error instanceof Error ? error.name : 'unknown' });
+      }
       samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
     } catch (error) {
       if (!isCurrent()) return;

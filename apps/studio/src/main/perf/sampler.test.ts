@@ -409,11 +409,17 @@ describe('resource sampling lifecycle', () => {
     const clock = spyOn(performance, 'now').mockImplementation(() => now);
     const recorded: { uptimeSeconds: number; appMb?: number }[] = [];
     setResourceReadingRecorder((reading) => recorded.push(reading));
+    let residentKb = 100 * 1024;
+    let tabKb = 70 * 1024;
     const readers = {
-      // A shell started by main is a descendant the reading classifies but Onlook's own memory excludes.
+      // A shell started by main is a descendant of Onlook's, not one of Onlook's own processes.
       readPs: async (): Promise<PsRow[]> => [{ pid: 900001, ppid: process.pid, residentKb: 200 * 1024, cpuSeconds: 1, exe: 'bash' }],
+      // The renderer is in no view list, so classifying without views would call it `other` and drop it.
       viewProcesses: () => [],
-      electronProcesses: () => [{ pid: process.pid, type: 'Browser', residentKb: 100 * 1024, cpuSeconds: 1 }],
+      electronProcesses: () => [
+        { pid: process.pid, type: 'Browser', residentKb, cpuSeconds: 1 },
+        { pid: 900002, type: 'Tab', residentKb: tabKb, cpuSeconds: 1 },
+      ],
     };
     const settle = async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); };
     const watch = watchChildProcesses();
@@ -425,14 +431,26 @@ describe('resource sampling lifecycle', () => {
       starts.at(-1)!();
       await settle();
       expect(recorded).toHaveLength(1);
-      expect(recorded[0]?.appMb).toBe(100);
+      expect(recorded[0]?.appMb).toBe(170);
       expect(recorded[0]?.uptimeSeconds).toBeGreaterThan(0);
       const tick = repeats.at(-1)!;
-      stopResourceSampling();
+      residentKb = 0;
       now = 360_000;
       tick();
       await settle();
-      expect(recorded).toHaveLength(1);
+      expect(recorded).toHaveLength(2);
+      expect(recorded[1]?.appMb).toBe(70);
+      tabKb = 0;
+      now = 660_000;
+      tick();
+      await settle();
+      expect(recorded).toHaveLength(3);
+      expect(recorded[2]).not.toHaveProperty('appMb');
+      stopResourceSampling();
+      now = 960_000;
+      tick();
+      await settle();
+      expect(recorded).toHaveLength(3);
       expect(watch.started).toEqual([]);
     } finally {
       watch.restore();

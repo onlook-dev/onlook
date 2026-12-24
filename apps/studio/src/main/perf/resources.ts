@@ -124,17 +124,7 @@ export function classifyDescendants(
   return classified;
 }
 
-/** Electron's own processes, which is all a per-process metric can see; `other` is left out because it also holds descendants no metric reported (ONL-3795). */
-const ELECTRON_PROCESS_CLASSES = ['browser', 'gpu', 'band', 'tab', 'frame', 'utility'] as const satisfies readonly ProcessClass[];
-
-type ElectronClassMb = `${(typeof ELECTRON_PROCESS_CLASSES)[number]}_mb`;
-
-/** Onlook's own memory: a reading's `total_mb` also sums the user's dev server and agent CLIs, and sums nothing at all where no process list is read (ONL-3795). */
-export function onlookResidentMb(reading: Pick<ResourceClassReading, ElectronClassMb>): number {
-  return ELECTRON_PROCESS_CLASSES.reduce((total, processClass) => total + reading[`${processClass}_mb`], 0);
-}
-
-/** The metric types behind `ELECTRON_PROCESS_CLASSES`: `band`, `tab` and `frame` are all `Tab` to Electron, and the views that tell them apart are not readable from a crash path. */
+/** Onlook's own processes. `Zygote` and the sandbox helpers are left out with the descendants, and `band`, `tab` and `frame` are all `Tab` here because the views that tell them apart are not readable from a crash path (ONL-3795). */
 const ONLOOK_METRIC_TYPES = new Set(['Browser', 'GPU', 'Tab', 'Utility']);
 
 export interface CrashResources {
@@ -143,7 +133,13 @@ export interface CrashResources {
   uptime_seconds: number;
 }
 
-/** A figure no process reported is absent rather than zero, which is also how a platform that exposes no per-process memory reads (ONL-3795). */
+/** What a reading hands to whoever records it: the figures only, not the summary the event carries. */
+export interface RecordedReading {
+  uptimeSeconds: number;
+  appMb?: number;
+}
+
+/** The one definition of Onlook's own memory, so the figure a crash carries and the one a reading records count the same processes. A figure no process reported is absent rather than zero, which is also how a platform that exposes no per-process memory reads (ONL-3795). */
 export function crashResources(processes: readonly ElectronProcess[], uptimeSeconds: number): CrashResources {
   let appKb = 0;
   let mainKb: number | undefined;
