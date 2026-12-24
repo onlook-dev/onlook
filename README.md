@@ -4,7 +4,7 @@
   <p align="center">
     <strong>The developer tool for Designers</strong>
     <br />
-    Onlook is a free, local-first editor where designers craft exceptional experiences in code
+    Onlook is a free, local-first editor where designers craft exceptional experiences in code. Agent usage is billed separately by your model provider.
     <br />
     <br />
     <a href="https://www.onlook.com/install?utm_source=github&utm_medium=readme"><strong>→ Download today </strong></a>
