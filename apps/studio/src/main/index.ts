@@ -449,7 +449,7 @@ void app.whenReady().then(() => {
   crashReporter.start({ uploadToServer: false });
   setImmediate(() => pruneCrashDumps(crashDumps));
   // Only a launch that owns the state root it writes may claim the marker.
-  runningLaunch = trackRunningLaunch(app.getVersion(), app.isPackaged, correlation()?.launchId);
+  runningLaunch = trackRunningLaunch({ appVersion: app.getVersion(), packaged: app.isPackaged }, correlation()?.launchId);
   const previous = runningLaunch?.previous;
   prepareOnboardingRecovery(runningLaunch === undefined ? undefined : previous !== undefined);
   const report = runningLaunch === undefined ? undefined : reportPreviousLaunch(runningLaunch.evidence, {

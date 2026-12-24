@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
+import { eraseStateFile, readStateFile, writeStateFile, type StateFileFormat } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
 import { readSwitch } from '../env/dev-switches.js';
 import { ONBOARDING_SCREENS, isRecord } from '@studio/events';
@@ -108,14 +108,14 @@ function readContext(value: unknown): RunningContext | undefined {
 }
 
 /** Refuses unless this launch claimed the marker and still owns the one on disk: a write after the clear, or from a second instance, would fabricate a death row (ONL-3795). */
-function writeOwnedMarker(change: (marker: RunningMarker) => RunningMarker | undefined, now: number): boolean {
+function writeOwnedMarker(change: (marker: RunningMarker) => RunningMarker | undefined, now: number, format: StateFileFormat = {}): boolean {
   if (ownership.phase !== 'owned') return false;
   const evidence = readMarkerEvidence();
   if (evidence.kind !== 'running' || evidence.marker.launchId !== ownership.launchId) return false;
   const next = change(evidence.marker);
   if (next === undefined) return false;
   try {
-    return writeStateFile(runningMarkerPath(), 1, { ...next, seenAt: now });
+    return writeStateFile(runningMarkerPath(), 1, { ...next, seenAt: now }, format);
   } catch {
     return false;
   }
@@ -136,6 +136,7 @@ export function updateRunningContext(event: string, properties: object, now: num
   }, now);
 }
 
+/** The claim's write flushes, because crash detection depends on the marker existing at all; a reading is refreshed every sampler window, and a lost one costs an older figure, which `reading_age_seconds` already reports (ONL-3795). */
 export function recordRunningReading(reading: { uptimeSeconds: number; appMb?: number }, now: number = Date.now()): void {
   if (!ownsRunningMarker()) return;
   writeOwnedMarker((marker) => {
@@ -149,13 +150,11 @@ export function recordRunningReading(reading: { uptimeSeconds: number; appMb?: n
         ...(peak.length === 0 ? {} : { peakMb: Math.max(...peak) }),
       },
     };
-  }, now);
+  }, now, { durable: false });
 }
 
 export function readRunningContext(): RunningMarker['context'] {
-  if (!ownsRunningMarker()) return;
-  const evidence = readMarkerEvidence();
-  return evidence.kind === 'running' || evidence.kind === 'legacy' ? evidence.marker.context : undefined;
+  return ownsRunningMarker() ? markerOf(readMarkerEvidence())?.context : undefined;
 }
 
 export function runningMarkerPath(): string {
@@ -167,15 +166,20 @@ export function ownsRunningMarker(env?: NodeJS.ProcessEnv): boolean {
   return readSwitch('stateRoot', env) !== undefined || readSwitch('agentHeadless', env) === undefined;
 }
 
-export function claimRunningMarker(launchId: string, appVersion: string, packaged: boolean, now: number = Date.now()): MarkerEvidence {
+export interface LaunchBuild {
+  appVersion: string;
+  packaged: boolean;
+}
+
+export function claimRunningMarker(launchId: string, build: LaunchBuild, now: number = Date.now()): MarkerEvidence {
   const existing = readMarkerEvidence();
   try {
-    writeStateFile(runningMarkerPath(), 1, { launchId, appVersion, startedAt: now, seenAt: now, packaged });
+    writeStateFile(runningMarkerPath(), 1, { launchId, ...build, startedAt: now, seenAt: now });
   } catch {
     // An unwritable state root: nothing else writes either.
   }
   ownership = { phase: 'owned', launchId };
-  return (existing.kind === 'running' || existing.kind === 'legacy') && existing.marker.launchId === launchId ? { kind: 'absent' } : existing;
+  return markerOf(existing)?.launchId === launchId ? { kind: 'absent' } : existing;
 }
 
 export interface TrackedLaunch {
@@ -184,13 +188,13 @@ export interface TrackedLaunch {
   clear(): void;
 }
 
-export function trackRunningLaunch(appVersion: string, packaged: boolean, launchId: string = randomUUID()): TrackedLaunch | undefined {
+export function trackRunningLaunch(build: LaunchBuild, launchId: string = randomUUID()): TrackedLaunch | undefined {
   if (!ownsRunningMarker()) return;
-  const evidence = claimRunningMarker(launchId, appVersion, packaged);
+  const evidence = claimRunningMarker(launchId, build);
   return { previous: markerOf(evidence), evidence, clear: () => clearRunningMarker(launchId) };
 }
 
-/** What a readable previous marker was before this change, so the bit onboarding recovery reads is the one it reads today (ONL-3795). */
+/** The one definition of a readable marker, so onboarding recovery and the crash report cannot drift apart on it (ONL-3795). */
 function markerOf(evidence: MarkerEvidence): RunningMarker | undefined {
   return evidence.kind === 'running' || evidence.kind === 'legacy' ? evidence.marker : undefined;
 }

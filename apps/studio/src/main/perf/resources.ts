@@ -36,6 +36,8 @@ export interface Classified {
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'nu', 'pwsh']);
 
+const mb = (kb: number): number => Math.round(kb / 1024);
+
 /** `[dd-][hh:]mm:ss[.cc]`, as `ps -o time=` prints it on macOS and Linux. */
 export function parsePsTime(text: string): number {
   const [daysPart, clock] = text.includes('-') ? text.split('-', 2) : ['0', text];
@@ -156,8 +158,8 @@ export function crashResources(processes: readonly ElectronProcess[], uptimeSeco
   }
   return {
     uptime_seconds: Number.isFinite(uptimeSeconds) ? Math.max(0, Math.round(uptimeSeconds)) : 0,
-    ...(read ? { app_mb: Math.round(appKb / 1024) } : {}),
-    ...(mainKb === undefined ? {} : { main_mb: Math.round(mainKb / 1024) }),
+    ...(read ? { app_mb: mb(appKb) } : {}),
+    ...(mainKb === undefined ? {} : { main_mb: mb(mainKb) }),
   };
 }
 
@@ -201,7 +203,6 @@ export function summarizeResources(
   const seconds = Math.max(1, context.windowMs / 1000);
   const cpuPct = (process: Classified): number =>
     (Math.max(0, process.cpuSeconds - (previousCpu.get(process.pid) ?? 0)) / seconds) * 100;
-  const mb = (kb: number): number => Math.round(kb / 1024);
   const perClass = {} as Record<`${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`, number | null>;
   for (const processClass of PROCESS_CLASSES) {
     if (context.processList === 'unavailable' && DESCENDANT_CLASSES.has(processClass)) {

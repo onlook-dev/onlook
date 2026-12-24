@@ -85,7 +85,7 @@ it('leaves incomplete checkpoints intact when this launch does not own the runni
   try {
     process.env['AGENT_HEADLESS'] = '1';
     delete process.env['STUDIO_STATE_ROOT'];
-    launch = trackRunningLaunch('1.0.0', false);
+    launch = trackRunningLaunch({ appVersion: '1.0.0', packaged: false });
   } finally {
     restore('AGENT_HEADLESS', headless);
     process.env['STUDIO_STATE_ROOT'] = root;
@@ -98,16 +98,16 @@ it('leaves incomplete checkpoints intact when this launch does not own the runni
 
 it('recovers from a local crash without an analytics identity and clears the same launch on normal quit', () => {
   useOwnStateRoot('onboarding-local-launch');
-  const first = trackRunningLaunch('1.0.0', false);
+  const first = trackRunningLaunch({ appVersion: '1.0.0', packaged: false });
   expect(first?.previous).toBeUndefined();
   prepareOnboardingRecovery(first?.previous !== undefined);
   saveOnboardingProgress({ resumeAt: 'import', harness: 'codex' });
-  const afterCrash = trackRunningLaunch('1.0.0', false);
+  const afterCrash = trackRunningLaunch({ appVersion: '1.0.0', packaged: false });
   expect(afterCrash?.previous).toBeDefined();
   prepareOnboardingRecovery(afterCrash?.previous !== undefined);
   expect(readOnboardingState()).toEqual({ hasOnboarded: false, resumeAt: 'import', harness: 'codex' });
   afterCrash?.clear();
-  const afterQuit = trackRunningLaunch('1.0.0', false);
+  const afterQuit = trackRunningLaunch({ appVersion: '1.0.0', packaged: false });
   expect(afterQuit?.previous).toBeUndefined();
   prepareOnboardingRecovery(afterQuit?.previous !== undefined);
   expect(readOnboardingState()).toEqual({ hasOnboarded: false });

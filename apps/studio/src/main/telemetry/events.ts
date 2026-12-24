@@ -56,6 +56,13 @@ import type { GitStateReader, GitStateReason } from './git-state.js';
 import type { PreviewDiagnostics } from './preview-diagnostics.js';
 import type { AgentSetupErrorClass } from './setup-failure.js';
 
+/** Where the launch had got to, mirroring the `running` marker's own context; `main/telemetry` may not import it from `main/errors`, so it is restated here once. */
+interface LaunchContext {
+  last_event?: string;
+  last_screen?: string;
+  during_workspace_creation?: boolean;
+}
+
 /** An enum, not the message: the message is a shell command, which names a directory. */
 export type SetupErrorClass =
   | 'canceled'
@@ -435,7 +442,7 @@ export interface TelemetryEventMap {
   };
 
   /** `previous_launch_evidence` names what this launch found, not why the previous one ended: a force quit, a memory kill and a native abort leave byte-identical markers, so the ending is a definition in the analytics tool (ONL-3795). `previous_launch_id` joins to that launch's own `$session_id`; it is absent where the marker carried none. `process_class` is canonical, `process_type` stays for the queries already on it. */
-  crash_detected: {
+  crash_detected: LaunchContext & {
     previous_launch_evidence: PreviousLaunchEvidence;
     previous_launch_id?: string;
     app_version: string | null;
@@ -448,9 +455,6 @@ export interface TelemetryEventMap {
     peak_mb?: number;
     reading_uptime_seconds?: number;
     reading_age_seconds?: number;
-    last_event?: string;
-    last_screen?: string;
-    during_workspace_creation?: boolean;
   };
 
   /** `project_id` is `workspaceTelemetryId()`'s hash; the path does not ship. `oldest_text_node_days` is absent when the op log reads back empty, where zero would read as "every label is new" (ONL-2486). */
@@ -1262,11 +1266,7 @@ export interface TelemetryEventMap {
   };
 
   /** Carries the launch context its sibling `$exception` already carries, so the event that covers every ending is not the less contextual one (ONL-3795). */
-  process_gone: ProcessGone & {
-    last_event?: string;
-    last_screen?: string;
-    during_workspace_creation?: boolean;
-  };
+  process_gone: ProcessGone & LaunchContext;
 
   outside_agent_server_start_failed: {
     reason: 'port-in-use' | 'port-blocked' | 'other';

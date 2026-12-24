@@ -121,7 +121,7 @@ it('GPU and utility crashes carry their native reason and code without inventing
 });
 
 it('live child crashes include the current screen and active creation checkpoint', async () => {
-  claimRunningMarker('0199e1e0-0000-7000-8000-000000000001', '2.0.0', false);
+  claimRunningMarker('0199e1e0-0000-7000-8000-000000000001', { appVersion: '2.0.0', packaged: false });
   updateRunningContext('onboarding_screen_shown', { screen: 'import' });
   updateRunningContext('workspace_creation_flow', { step: 'started', outcome: 'started' });
   setProcessCrashContextReader(readRunningContext);

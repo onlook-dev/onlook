@@ -805,9 +805,9 @@ describe('super properties', () => {
     const previousId = '0199e1e0-0000-7000-8000-000000000001';
     const reportNow = (): ReturnType<typeof reportPreviousLaunch> => {
       resetCrashMarkerForTesting();
-      return reportPreviousLaunch(claimRunningMarker(correlation()!.launchId, '0.0.0-test', false), { now: Date.now(), osUptimeSeconds: 60, appVersion: '0.0.0-test', ramBucket: 'lte_16' });
+      return reportPreviousLaunch(claimRunningMarker(correlation()!.launchId, { appVersion: '0.0.0-test', packaged: false }), { now: Date.now(), osUptimeSeconds: 60, appVersion: '0.0.0-test', ramBucket: 'lte_16' });
     };
-    claimRunningMarker(previousId, '0.4.0', false);
+    claimRunningMarker(previousId, { appVersion: '0.4.0', packaged: false });
     capture('crash_detected', reportNow()!);
     writeFileSync(runningMarkerPath(), previousId);
     capture('crash_detected', reportNow()!);

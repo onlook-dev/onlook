@@ -201,11 +201,12 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
         return;
       }
       const host = tabHost();
+      const uptimeSeconds = process.uptime();
       const summary = summarizeResources(processes, views, baseline.cpu, {
         windowMs: began - baseline.openedAt,
         openTabs: host?.openTabCount ?? 0,
         webviews: views.filter((view) => view.kind === 'frame').length,
-        uptimeMin: process.uptime() / 60,
+        uptimeMin: uptimeSeconds / 60,
         onBattery: onBattery(),
         thermalState: thermalState(thermal()),
         displayHz: displayHz(),
@@ -215,7 +216,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);
-      readingRecorder?.({ uptimeSeconds: process.uptime(), appMb: onlookResidentMb(summary) });
+      readingRecorder?.({ uptimeSeconds, appMb: onlookResidentMb(summary) });
       samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
     } catch (error) {
       if (!isCurrent()) return;
