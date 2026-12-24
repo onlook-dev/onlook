@@ -3,12 +3,15 @@ import { LOOP_READING_FIELDS, emptyLoopReading, type LoopReading } from '@studio
 import {
   classifyDescendants,
   classifyElectron,
+  crashResources,
   parsePs,
   parsePsTime,
   ramBucket,
   summarizeResources,
   type Classified,
+  type ElectronProcess,
 } from './resources.js';
+import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
 
 const MAIN = 100;
 
@@ -190,5 +193,42 @@ describe('the resource summary', () => {
     expect(ramBucket(16 * 1024 ** 3)).toBe('lte_16');
     expect(ramBucket(18 * 1024 ** 3)).toBe('lte_32');
     expect(ramBucket(128 * 1024 ** 3)).toBe('gt_64');
+  });
+});
+
+describe('what a crash path can read', () => {
+  const electron = (overrides: Partial<ElectronProcess> & Pick<ElectronProcess, 'type' | 'residentKb'>): ElectronProcess =>
+    ({ pid: 1, cpuSeconds: 0, ...overrides });
+
+  it('sums Onlook’s own processes and names the main process separately', () => {
+    expect(crashResources([
+      electron({ pid: 1, type: 'Browser', residentKb: 300 * 1024 }),
+      electron({ pid: 2, type: 'GPU', residentKb: 100 * 1024 }),
+      electron({ pid: 3, type: 'Tab', residentKb: 200 * 1024 }),
+      electron({ pid: 4, type: 'Utility', residentKb: 50 * 1024, serviceName: 'network.mojom.NetworkService' }),
+    ], 123.6)).toEqual({ app_mb: 650, main_mb: 300, uptime_seconds: 124 });
+  });
+
+  it('leaves out the user’s dev server and the processes no class of ours covers', () => {
+    expect(crashResources([
+      electron({ pid: 1, type: 'Browser', residentKb: 100 * 1024 }),
+      electron({ pid: 2, type: 'Utility', residentKb: 900 * 1024, serviceName: `${STARTER_SERVICE_PREFIX}dev` }),
+      electron({ pid: 3, type: 'Zygote', residentKb: 400 * 1024 }),
+    ], 60)).toEqual({ app_mb: 100, main_mb: 100, uptime_seconds: 60 });
+  });
+
+  it('reports no memory at all rather than zero where no process reported any', () => {
+    const read = crashResources([electron({ pid: 1, type: 'Browser', residentKb: 0 }), electron({ pid: 2, type: 'Tab', residentKb: 0 })], 42);
+    expect(read).toEqual({ uptime_seconds: 42 });
+    expect(crashResources([], 0)).toEqual({ uptime_seconds: 0 });
+  });
+
+  it('counts a renderer no view list names, which classifying without views would drop', () => {
+    const processes = [
+      electron({ pid: 1, type: 'Browser', residentKb: 100 * 1024 }),
+      electron({ pid: 9, type: 'Tab', residentKb: 70 * 1024 }),
+    ];
+    expect(crashResources(processes, 0).app_mb).toBe(170);
+    expect(classifyElectron(processes, []).map((entry) => entry.processClass)).toEqual(['browser', 'other']);
   });
 });

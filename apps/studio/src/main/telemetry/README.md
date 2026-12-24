@@ -26,6 +26,16 @@ Three things these fields cannot establish. They give cost per second of streami
 
 Utility exits carry an allowlisted `utility_service`, never the raw service name. Canvas reports retain per-window p50, p95 and p99 frame intervals. Per-window percentiles do not reconstruct exact pooled percentiles across windows.
 
+## Crashes
+
+Every crash `$exception` names `process_class`, the class of process that died, `browser` for main included; `process_type` stays beside it for the queries already on it. `app_mb` covers Onlook's own Electron processes, `main_mb` the main process alone, and `uptime_seconds` the app's uptime, all read as the exception is filed. A figure no process reported is absent rather than `0`, which is also how a platform exposing no per-process memory reads. One fold produces both this figure and the one a reading records into the `running` marker, so the two count the same processes; it leaves out the supervisor Onlook starts for a user's dev server, and the helpers no process class of ours covers.
+
+`crash_detected` is sent by the launch after a main-process death, so nothing on it is read at the moment of death: a killed process runs no code. `previous_launch_evidence` names what this launch found, not why the previous one ended — a force quit, an operating-system memory kill and a native abort leave byte-identical markers, so the ending is a definition in the analytics tool rather than a value compiled into a build.
+
+`app_mb`, `peak_mb` and `reading_uptime_seconds` come from the last resource reading the previous launch wrote into its `running` marker, on the sampler's own five-minute cadence. **That reading is up to one sampler window old and nothing on the row narrows it**: the death happened somewhere after the last reading, and no figure says how long after. `reading_uptime_seconds` is the uptime when the memory was measured and `last_seen_uptime_seconds` the greatest uptime at which the launch is known to have been alive; they differ only when something other than a reading wrote to the marker afterwards, so treat the gap as a floor on how long the launch outlived its last measurement, never as its age. A launch that died inside its first minute, or ran with analytics off, took no reading and carries none of these. The figures ride every classification that has them, including `app_updated` and `restarted_since`, because they are facts about the launch that died whatever makes this one later. `packaged` is the previous launch's own build, not the reporting one. `previous_launch_id` joins to that launch's own `$session_id` and is absent where the marker carried none.
+
+`memory-eviction` and `killed` reach `process_gone` and deliberately file no exception: an eviction reclaims a process that was working, so nothing failed. `frame` and `dev_server` are the user's own app and file none either, while `oom` is filed as Onlook's own even though `ownerForExit` calls that reason the environment's for a dead tab — the two answer different questions.
+
 ## Workspace properties
 
 Events about a Workspace carry two properties. Neither contains a repository name, URL, path or account id.

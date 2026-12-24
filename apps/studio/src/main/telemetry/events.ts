@@ -44,6 +44,9 @@ import type {
   OnboardingImportChoice,
   OnboardingScreen,
   OutsideAgentClientKind,
+  PreviousLaunchEvidence,
+  ProcessClass,
+  RamBucket,
   RendererTelemetryEventMap,
   RendererTelemetryEventName,
 } from '@studio/events';
@@ -52,6 +55,13 @@ import type { Locale } from '@studio/i18n/locale';
 import type { GitStateReader, GitStateReason } from './git-state.js';
 import type { PreviewDiagnostics } from './preview-diagnostics.js';
 import type { AgentSetupErrorClass } from './setup-failure.js';
+
+/** Where the launch had got to, mirroring the `running` marker's own context; `main/telemetry` may not import it from `main/errors`, so it is restated here once. */
+interface LaunchContext {
+  last_event?: string;
+  last_screen?: OnboardingScreen;
+  during_workspace_creation?: boolean;
+}
 
 /** An enum, not the message: the message is a shell command, which names a directory. */
 export type SetupErrorClass =
@@ -431,16 +441,20 @@ export interface TelemetryEventMap {
     last_surface?: LastSurface;
   };
 
-  crash_detected: {
-    previous_launch_id: string;
+  /** `previous_launch_evidence` names what this launch found, not why the previous one ended: a force quit, a memory kill and a native abort leave byte-identical markers, so the ending is a definition in the analytics tool (ONL-3795). The memory figures are the previous launch's last reading and are up to one sampler window old; nothing narrows how long before death they were taken. `previous_launch_id` joins to that launch's own `$session_id`; it is absent where the marker carried none. `process_class` is canonical, `process_type` stays for the queries already on it. */
+  crash_detected: LaunchContext & {
+    previous_launch_evidence: PreviousLaunchEvidence;
+    previous_launch_id?: string;
     app_version: string | null;
     reporter_app_version: string;
+    process_class?: ProcessClass;
     process_type?: 'main';
-    exit_code?: number | null;
-    reason?: 'unclean_exit';
-    last_event?: string;
-    last_screen?: string;
-    during_workspace_creation?: boolean;
+    packaged?: boolean;
+    ram_gb_bucket: RamBucket;
+    app_mb?: number;
+    peak_mb?: number;
+    reading_uptime_seconds?: number;
+    last_seen_uptime_seconds?: number;
   };
 
   /** `project_id` is `workspaceTelemetryId()`'s hash; the path does not ship. `oldest_text_node_days` is absent when the op log reads back empty, where zero would read as "every label is new" (ONL-2486). */
@@ -1251,7 +1265,8 @@ export interface TelemetryEventMap {
     not_drawing: FrameNotDrawing;
   };
 
-  process_gone: ProcessGone;
+  /** Carries the launch context its sibling `$exception` already carries, so the event that covers every ending is not the less contextual one (ONL-3795). */
+  process_gone: ProcessGone & LaunchContext;
 
   outside_agent_server_start_failed: {
     reason: 'port-in-use' | 'port-blocked' | 'other';

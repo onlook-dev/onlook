@@ -225,6 +225,18 @@ export type AppResourcesSample = AppResourcesReading
   & Record<`${DescendantFields}_${'min' | 'max'}`, number | null>
   & { sample_count: number };
 
+/** What the next launch found the previous one left behind. Several distinct endings leave byte-identical markers, so a member names the evidence and the ending is a definition in the analytics tool (ONL-3795). */
+export const PREVIOUS_LAUNCH_EVIDENCE = [
+  'marker_unreadable',
+  'marker_future_version',
+  'marker_legacy',
+  'app_updated',
+  'restarted_since',
+  'running_no_reading',
+  'running_with_reading',
+] as const;
+export type PreviousLaunchEvidence = (typeof PREVIOUS_LAUNCH_EVIDENCE)[number];
+
 export const GONE_REASONS = [
   'abnormal-exit',
   'killed',

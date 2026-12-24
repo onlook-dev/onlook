@@ -9,7 +9,7 @@ import { makeStateRoot } from '@studio/fixtures';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 import { initTelemetry, onTelemetryIdentityChanged, peekQueueForTesting, refreshTelemetryConsent, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
 import { resetSettingsCache, setAnalyticsEnabled } from '../settings/state.js';
-import { readPs, readResourceProcesses, refreshResourceSampling, reportResourceSampleFailure, startResourceSampling, stopResourceSampling } from './sampler.js';
+import { readPs, readResourceProcesses, refreshResourceSampling, reportResourceSampleFailure, setResourceReadingRecorder, startResourceSampling, stopResourceSampling } from './sampler.js';
 import { LOOP_SAMPLE_MS } from './loop.js';
 import type { PsRow } from './resources.js';
 import { createQuitTeardown } from '../quit-teardown.js';
@@ -547,6 +547,73 @@ describe('resource sampling lifecycle', () => {
       expect(reports[0]?.properties).toMatchObject({ sample_count: 1, window_ms: 60_000, browser_mb: 30, browser_mb_min: 30, browser_mb_max: 30, total_cpu_pct: 2 });
     } finally {
       unsubscribe();
+      stopResourceSampling();
+      timeout.mockRestore(); interval.mockRestore(); display.mockRestore(); clock.mockRestore();
+    }
+  });
+
+  it('hands each reading Onlook’s own memory, and hands nothing over after it stops', async () => {
+    const starts: (() => void)[] = [];
+    const repeats: (() => void)[] = [];
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+      starts.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setTimeout);
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void, milliseconds: number) => {
+      if (milliseconds === 300_000) repeats.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setInterval);
+    const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => now);
+    const recorded: { uptimeSeconds: number; appMb?: number }[] = [];
+    setResourceReadingRecorder((reading) => recorded.push(reading));
+    let residentKb = 100 * 1024;
+    let tabKb = 70 * 1024;
+    const readers = {
+      // A shell started by main is a descendant of Onlook's, not one of Onlook's own processes.
+      readPs: async (): Promise<PsRow[]> => [{ pid: 900001, ppid: process.pid, residentKb: 200 * 1024, cpuSeconds: 1, exe: 'bash' }],
+      // The renderer is in no view list, so classifying without views would call it `other` and drop it.
+      viewProcesses: () => [],
+      electronProcesses: () => [
+        { pid: process.pid, type: 'Browser', residentKb, cpuSeconds: 1 },
+        { pid: 900002, type: 'Tab', residentKb: tabKb, cpuSeconds: 1 },
+      ],
+    };
+    const settle = async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); };
+    const watch = watchChildProcesses();
+    try {
+      startResourceSampling(readers);
+      await settle();
+      expect(recorded).toEqual([]);
+      now = 60_000;
+      starts.at(-1)!();
+      await settle();
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]?.appMb).toBe(170);
+      expect(recorded[0]?.uptimeSeconds).toBeGreaterThan(0);
+      const tick = repeats.at(-1)!;
+      residentKb = 0;
+      now = 360_000;
+      tick();
+      await settle();
+      expect(recorded).toHaveLength(2);
+      expect(recorded[1]?.appMb).toBe(70);
+      tabKb = 0;
+      now = 660_000;
+      tick();
+      await settle();
+      expect(recorded).toHaveLength(3);
+      expect(recorded[2]).not.toHaveProperty('appMb');
+      stopResourceSampling();
+      now = 960_000;
+      tick();
+      await settle();
+      expect(recorded).toHaveLength(3);
+      expect(watch.started).toEqual([]);
+    } finally {
+      watch.restore();
+      setResourceReadingRecorder(undefined);
       stopResourceSampling();
       timeout.mockRestore(); interval.mockRestore(); display.mockRestore(); clock.mockRestore();
     }

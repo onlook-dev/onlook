@@ -36,6 +36,8 @@ export interface Classified {
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'nu', 'pwsh']);
 
+const mb = (kb: number): number => Math.round(kb / 1024);
+
 /** `[dd-][hh:]mm:ss[.cc]`, as `ps -o time=` prints it on macOS and Linux. */
 export function parsePsTime(text: string): number {
   const [daysPart, clock] = text.includes('-') ? text.split('-', 2) : ['0', text];
@@ -122,6 +124,41 @@ export function classifyDescendants(
   return classified;
 }
 
+/** Onlook's own processes. `Zygote` and the sandbox helpers are left out with the descendants, and `band`, `tab` and `frame` are all `Tab` here because the views that tell them apart are not readable from a crash path (ONL-3795). */
+const ONLOOK_METRIC_TYPES = new Set(['Browser', 'GPU', 'Tab', 'Utility']);
+
+export interface CrashResources {
+  app_mb?: number;
+  main_mb?: number;
+  uptime_seconds: number;
+}
+
+/** What a reading hands to whoever records it: the figures only, not the summary the event carries. */
+export interface RecordedReading {
+  uptimeSeconds: number;
+  appMb?: number;
+}
+
+/** The one definition of Onlook's own memory, so the figure a crash carries and the one a reading records count the same processes. A figure no process reported is absent rather than zero, which is also how a platform that exposes no per-process memory reads (ONL-3795). */
+export function crashResources(processes: readonly ElectronProcess[], uptimeSeconds: number): CrashResources {
+  let appKb = 0;
+  let mainKb: number | undefined;
+  let read = false;
+  for (const entry of processes) {
+    if (!ONLOOK_METRIC_TYPES.has(entry.type)) continue;
+    if (entry.type === 'Utility' && isStarter(entry)) continue;
+    if (!Number.isFinite(entry.residentKb) || entry.residentKb <= 0) continue;
+    read = true;
+    appKb += entry.residentKb;
+    if (entry.type === 'Browser') mainKb = entry.residentKb;
+  }
+  return {
+    uptime_seconds: Number.isFinite(uptimeSeconds) ? Math.max(0, Math.round(uptimeSeconds)) : 0,
+    ...(read ? { app_mb: mb(appKb) } : {}),
+    ...(mainKb === undefined ? {} : { main_mb: mb(mainKb) }),
+  };
+}
+
 export function ramBucket(totalBytes: number): RamBucket {
   const gb = totalBytes / 1024 ** 3;
   if (gb <= 8.5) return 'lte_8';
@@ -167,7 +204,6 @@ export function summarizeResources(
   const seconds = Math.max(1, context.windowMs / 1000);
   const cpuPct = (process: Classified): number =>
     (Math.max(0, process.cpuSeconds - (previousCpu.get(process.pid) ?? 0)) / seconds) * 100;
-  const mb = (kb: number): number => Math.round(kb / 1024);
   const perClass = {} as Record<`${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`, number | null>;
   for (const processClass of PROCESS_CLASSES) {
     if (context.processList === 'unavailable' && DESCENDANT_CLASSES.has(processClass)) {

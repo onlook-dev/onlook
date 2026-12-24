@@ -19,8 +19,9 @@ const { capture, flush, initTelemetry, peekQueueForTesting, resetTelemetryForTes
 const { pendingBatches, readBatch } = await import('../telemetry/outbox.js');
 const { LOG_FILE_NAME } = await import('../log/file.js');
 const { flushLogFile, log, peekLinesForTesting, recordLinesForTesting, resetLogForTesting } = await import('../log/index.js');
-const { captureError, fingerprintFor, installProcessHooks, resetErrorsForTesting, recordProcessExit, recordNativeProcessCrash, setProcessCrashContextReader } = await import('./index.js');
-const { claimRunningMarker, readRunningContext, updateRunningContext } = await import('./crash-marker.js');
+const { captureError, fingerprintFor, installProcessHooks, resetErrorsForTesting, recordProcessExit, recordNativeProcessCrash, setCrashResourceReader, setProcessCrashContextReader } = await import('./index.js');
+const { claimRunningMarker, readRunningContext, resetCrashMarkerForTesting, updateRunningContext } = await import('./crash-marker.js');
+const { ownerForExit } = await import('../tabs/health.js');
 const { installProcessCrashHooks, resetProcessCrashHooksForTesting } = await import('./processes.js');
 const { reportUpdateFailure } = await import('../updater/check.js');
 
@@ -45,6 +46,7 @@ beforeEach(() => {
   resetLogForTesting();
   resetErrorsForTesting();
   resetProcessCrashHooksForTesting();
+  resetCrashMarkerForTesting();
   resetIdentityCache();
   for (const key of ENV_KEYS) delete process.env[key];
   process.env['STUDIO_STATE_ROOT'] = makeRoot('state');
@@ -119,7 +121,7 @@ it('GPU and utility crashes carry their native reason and code without inventing
 });
 
 it('live child crashes include the current screen and active creation checkpoint', async () => {
-  claimRunningMarker('0199e1e0-0000-7000-8000-000000000001', '2.0.0');
+  claimRunningMarker('0199e1e0-0000-7000-8000-000000000001', { appVersion: '2.0.0', packaged: false });
   updateRunningContext('onboarding_screen_shown', { screen: 'import' });
   updateRunningContext('workspace_creation_flow', { step: 'started', outcome: 'started' });
   setProcessCrashContextReader(readRunningContext);
@@ -128,7 +130,9 @@ it('live child crashes include the current screen and active creation checkpoint
   expect(events.filter(({ event }) => event === 'crash_detected')).toEqual([]);
   const reports = events.filter(({ event }) => event === '$exception');
   expect(reports).toHaveLength(1);
-  for (const report of reports) expect(report.properties).toMatchObject({ last_event: 'workspace_creation_flow', last_screen: 'import', during_workspace_creation: true });
+  const checkpoint = { last_event: 'workspace_creation_flow', last_screen: 'import', during_workspace_creation: true };
+  for (const report of reports) expect(report.properties).toMatchObject(checkpoint);
+  for (const gone of events.filter(({ event }) => event === 'process_gone')) expect(gone.properties).toMatchObject(checkpoint);
 });
 
 it('process crash hooks observe startup exits before performance sampling and install only once', async () => {
@@ -353,6 +357,63 @@ it('intentional child termination and a user app crash are not Onlook exceptions
   expect(exceptions()).toEqual([]);
   expect(peekQueueForTesting().filter(({ event }) => event === 'crash_detected')).toEqual([]);
   expect(peekQueueForTesting().filter(({ event }) => event === 'process_gone')).toHaveLength(3);
+});
+
+describe('what the crash surface files, and what it deliberately does not', () => {
+  it('reports a deliberate eviction and a launch failure without filing either as a crash', () => {
+    for (const reason of ['memory-eviction', 'killed', 'abnormal-exit', 'launch-failed'] as const) {
+      recordProcessExit({ process_class: 'gpu', reason, exit_code: 0 });
+    }
+    expect(exceptions()).toEqual([]);
+    expect(peekQueueForTesting().filter(({ event }) => event === 'process_gone').map(({ properties }) => properties['reason'])).toEqual(['memory-eviction', 'killed', 'abnormal-exit', 'launch-failed']);
+  });
+
+  it('files a memory kill as Onlook’s own, where the tab’s own health judgement calls the same reason the environment’s', async () => {
+    await recordProcessExit({ process_class: 'gpu', reason: 'oom', exit_code: 1 });
+    expect([...postedEvents, ...peekQueueForTesting()].filter(({ event }) => event === '$exception')).toHaveLength(1);
+    expect(errorLines().map((line) => line['owner'])).toEqual(['ours']);
+    expect(ownerForExit('oom')).toBe('environment');
+  });
+});
+
+describe('the memory and uptime a crash is filed with', () => {
+  const reading = { app_mb: 1_400, main_mb: 300, uptime_seconds: 920 };
+
+  it('names the process class that died and carries the reading taken as it was filed', async () => {
+    setCrashResourceReader(() => reading);
+    await recordProcessExit({ process_class: 'gpu', reason: 'crashed', exit_code: 11 });
+    const reports = [...postedEvents, ...peekQueueForTesting()].filter(({ event }) => event === '$exception');
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.properties).toMatchObject({ process_class: 'gpu', process_type: 'gpu', ...reading });
+  });
+
+  it('names the main process on an uncaught exception, which carried no class at all', async () => {
+    setCrashResourceReader(() => reading);
+    const target = new EventEmitter();
+    installProcessHooks(target as unknown as Parameters<typeof installProcessHooks>[0]);
+    target.emit('uncaughtException', new Error('main fell over'), 'uncaughtException');
+    await flush();
+    const reports = [...postedEvents, ...peekQueueForTesting()].filter(({ event }) => event === '$exception');
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.properties).toMatchObject({ process_class: 'browser', process_type: 'main', ...reading });
+  });
+
+  it('omits a figure no reading produced rather than sending it as zero', async () => {
+    setCrashResourceReader(() => ({ uptime_seconds: 5 }));
+    await recordProcessExit({ process_class: 'utility', reason: 'crashed', exit_code: 1 });
+    const report = [...postedEvents, ...peekQueueForTesting()].find(({ event }) => event === '$exception');
+    expect(report?.properties['uptime_seconds']).toBe(5);
+    expect(report?.properties).not.toHaveProperty('app_mb');
+    expect(report?.properties).not.toHaveProperty('main_mb');
+  });
+
+  it('files the exception anyway when the reader throws', async () => {
+    setCrashResourceReader(() => { throw new Error('metrics unavailable'); });
+    await recordProcessExit({ process_class: 'gpu', reason: 'crashed', exit_code: 7 });
+    const report = [...postedEvents, ...peekQueueForTesting()].find(({ event }) => event === '$exception');
+    expect(report?.properties).toMatchObject({ process_class: 'gpu', reason: 'crashed', exit_code: 7 });
+    expect(report?.properties).not.toHaveProperty('uptime_seconds');
+  });
 });
 
 describe('update-check network failures', () => {
