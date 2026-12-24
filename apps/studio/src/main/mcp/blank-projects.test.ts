@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { ClientKind } from './clients.js';
-import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
+import { SERVER_STOPPED } from '../server/user-stop.js';
 import { blankProjects, type BlankFrame, type BlankProjectDeps } from './blank-projects.js';
 import type { FileToolsRefusal } from './inside.js';
 

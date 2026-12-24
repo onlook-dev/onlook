@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { LOOP_READING_FIELDS, emptyLoopReading, type LoopReading } from '@studio/events';
 import {
   classifyDescendants,
   classifyElectron,
@@ -102,6 +103,11 @@ describe('the resource summary', () => {
     ramBucket: 'lte_16' as const,
     instrumentMs: 1.2,
     processList: 'read' as const,
+    hiddenMs: 0,
+    unfocusedMs: 0,
+    focusedMs: 10_000,
+    agentBusyMs: 0,
+    loop: emptyLoopReading(),
   };
 
   it('reports the classes only a process list names as absent, not as zero, where none is read', () => {
@@ -140,6 +146,47 @@ describe('the resource summary', () => {
       { pid: 20, kind: 'tab' as const },
     ];
     expect(summarizeResources(processes, views, new Map(), context)).toMatchObject({ tab_mb_max: 150, tab_mb_median: 40 });
+  });
+
+  it('carries every main-loop figure its context holds, unchanged', () => {
+    const loop = Object.fromEntries(LOOP_READING_FIELDS.map((field, index) => [field, (index + 1) * 7])) as LoopReading;
+    const summary = summarizeResources([{ pid: 1, processClass: 'browser', residentKb: 1024, cpuSeconds: 0 }], [], new Map(), { ...context, loop });
+    for (const field of LOOP_READING_FIELDS) expect(summary[field]).toBe(loop[field]);
+  });
+
+  it('carries each presence and agent duration as the whole milliseconds it was given', () => {
+    const summary = summarizeResources([], [], new Map(), {
+      ...context, windowMs: 10_000, hiddenMs: 6_000.4, unfocusedMs: 2_500.6, focusedMs: 1_499, agentBusyMs: 7_000,
+    });
+    expect(summary).toMatchObject({ window_ms: 10_000, hidden_ms: 6_000, unfocused_ms: 2_501, focused_ms: 1_499, agent_busy_ms: 7_000 });
+  });
+
+  it('reports a window nobody watched as wholly hidden, with no frontmost or agent time', () => {
+    const summary = summarizeResources([], [], new Map(), {
+      ...context, windowMs: 300_000, hiddenMs: 300_000, unfocusedMs: 0, focusedMs: 0, agentBusyMs: 0,
+    });
+    expect(summary).toMatchObject({ hidden_ms: 300_000, unfocused_ms: 0, focused_ms: 0, agent_busy_ms: 0 });
+  });
+
+  it('reports a launch that has shown no window as zero in all three presence figures against a real window', () => {
+    const summary = summarizeResources([], [], new Map(), {
+      ...context, windowMs: 300_000, hiddenMs: 0, unfocusedMs: 0, focusedMs: 0, agentBusyMs: 0,
+    });
+    expect(summary).toMatchObject({ window_ms: 300_000, hidden_ms: 0, unfocused_ms: 0, focused_ms: 0 });
+  });
+
+  it('clamps a duration into its own window, so rounding cannot put one past the window it covers', () => {
+    const summary = summarizeResources([], [], new Map(), {
+      ...context, windowMs: 1_000, hiddenMs: 1_000.6, unfocusedMs: -0.4, focusedMs: 999.5, agentBusyMs: 0,
+    });
+    expect(summary).toMatchObject({ window_ms: 1_000, hidden_ms: 1_000, unfocused_ms: 0, focused_ms: 1_000 });
+  });
+
+  it('truncates a figure that exceeds its own window rather than publishing a longer one', () => {
+    const summary = summarizeResources([], [], new Map(), {
+      ...context, windowMs: 1_000, hiddenMs: 0, unfocusedMs: 0, focusedMs: 4_000, agentBusyMs: -5,
+    });
+    expect(summary).toMatchObject({ window_ms: 1_000, focused_ms: 1_000, agent_busy_ms: 0 });
   });
 
   it('buckets the machine’s memory', () => {

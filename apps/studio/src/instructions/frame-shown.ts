@@ -8,8 +8,17 @@ const SERVER_WORDS: Record<FrameServerCover, string> = {
   container: 'a container holds this port.',
 };
 
-/** What the user sees over or instead of a frame's page, for the agent's capture; `covers` is the `frame-covers` flag, and off it names main's notices (ONL-2960). */
-export function frameShownWords(shown: FrameShown | undefined, clearQuoteTool: string | undefined, covers: boolean): string | undefined {
+export interface FrameShownContext {
+  /** The `frame-covers` flag: off it, main's notices are what the user sees (ONL-2960). */
+  covers: boolean;
+  clearQuoteTool?: string;
+  /** What to say instead of offering Start, when the person stopped this server themselves; the caller decides it applies (ONL-3763). */
+  stopped?: string;
+}
+
+/** What the user sees over or instead of a frame's page, for the agent's capture and for a frame tool that cannot reach the page. */
+export function frameShownWords(shown: FrameShown | undefined, context: FrameShownContext): string | undefined {
+  const { covers, clearQuoteTool, stopped } = context;
   switch (shown?.kind) {
     case undefined:
     case 'page':
@@ -20,7 +29,9 @@ export function frameShownWords(shown: FrameShown | undefined, clearQuoteTool: s
         ? 'The user sees a quote over this frame, not the page.'
         : `The user sees your quote over this frame, not the page. ${clearQuoteTool} removes it.`;
     case 'cover':
-      return `The user sees ${covers ? 'a cover' : 'a notice'} instead of this page: ${SERVER_WORDS[shown.cover]}`;
+      return stopped === undefined
+        ? `The user sees ${covers ? 'a cover' : 'a notice'} instead of this page: ${SERVER_WORDS[shown.cover]}`
+        : `The user sees ${covers ? 'a cover' : 'a notice'} instead of this page. ${stopped}`;
     case 'load-failed':
       return 'The user sees a notice that this page failed to load, instead of the page.';
     case 'crashed':

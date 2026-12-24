@@ -1,4 +1,4 @@
-import type { AppResourcesReading, ProcessClass, RamBucket, ResourceClassReading, ThermalState } from '@studio/events';
+import type { AppResourcesReading, LoopReading, ProcessClass, RamBucket, ResourceClassReading, ThermalState } from '@studio/events';
 import { DESCENDANT_PROCESS_CLASSES, PROCESS_CLASSES, THERMAL_STATES } from '@studio/events';
 import { harnessRunning } from '../agent-host/harness.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
@@ -187,6 +187,11 @@ export interface SampleContext {
   ramBucket: RamBucket;
   instrumentMs: number;
   processList: ProcessListState;
+  loop: LoopReading;
+  hiddenMs: number;
+  unfocusedMs: number;
+  focusedMs: number;
+  agentBusyMs: number;
 }
 
 /** `previousCpu` holds each pid's cumulative CPU seconds at the window's start; a pid absent from it was born inside the window. */
@@ -221,8 +226,12 @@ export function summarizeResources(
     })
     .sort((a, b) => a - b);
   const median = tabKb.length === 0 ? 0 : tabKb[Math.floor((tabKb.length - 1) / 2)]!;
+  const windowMs = Math.round(context.windowMs);
+  /** Rounded once and clamped here: two figures rounded from one pair of instants can otherwise land a millisecond past their own window (ONL-3793). */
+  const duration = (ms: number): number => Math.min(windowMs, Math.max(0, Math.round(ms)));
   return {
     ...(perClass as ResourceClassReading),
+    ...context.loop,
     memory_measure: 'resident',
     total_mb: mb(processes.reduce((total, process) => total + process.residentKb, 0)),
     total_cpu_pct: Math.round(processes.reduce((total, process) => total + cpuPct(process), 0)),
@@ -235,7 +244,11 @@ export function summarizeResources(
     thermal_state: context.thermalState,
     display_hz: Math.round(context.displayHz),
     ram_gb_bucket: context.ramBucket,
-    window_ms: Math.round(context.windowMs),
+    window_ms: windowMs,
     instrument_ms: Math.round(context.instrumentMs),
+    hidden_ms: duration(context.hiddenMs),
+    unfocused_ms: duration(context.unfocusedMs),
+    focused_ms: duration(context.focusedMs),
+    agent_busy_ms: duration(context.agentBusyMs),
   };
 }

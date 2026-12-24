@@ -1,13 +1,13 @@
 import { basename } from 'node:path';
 import type { OutsideAgentErrorReason } from '../telemetry/events.js';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { SERVER_STOPPED } from '../agent-host/project-setup-tools.js';
+import { SERVER_STOPPED } from '../server/user-stop.js';
 import type { StarterStart } from '../server/index.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import { macFor, type ClientKind, type Via } from './clients.js';
 import type { SetupState } from '../onboarding/reached.js';
 import type { BlankInNewTabResult } from '../workspace/create-blank.js';
-import { slugify } from '../workspace/naming.js';
+import { hasLetterOrDigit, slugify } from '../workspace/naming.js';
 import { normalizeProjectName } from '../workspace/rename.js';
 import { checkFirstPage, FIRST_PAGE_ENTRY, type FileReply } from './files.js';
 import { PANELS_HIDDEN, servingWords, type Served } from './folder.js';
@@ -85,7 +85,6 @@ const REFUSED: Record<FileToolsRefusal, string> = {
 const NO_FRAME = 'It has no Frame yet: run its dev server and show it with create_frame by url.';
 const MADE_NOTHING = 'Onlook made nothing.';
 
-const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const SUBTITLE_DASH = /\s+[–—]\s+/u;
 
 /** An agent's title often carries a subtitle after a spaced dash; the title before it names the Project. */
@@ -241,7 +240,7 @@ export function blankProjects(deps: BlankProjectDeps) {
       const page = checkFirstPage(files, macFor(via));
       if (!page.ok) return refusal(`${MADE_NOTHING} ${page.reason}`, page.errorReason);
       const displayName = titleOf(name);
-      if (!LETTER_OR_DIGIT.test(displayName)) return refusal(`${MADE_NOTHING} Give the Project a name with letters or digits in it.`, 'invalid_input');
+      if (!hasLetterOrDigit(displayName)) return refusal(`${MADE_NOTHING} Give the Project a name with letters or digits in it.`, 'invalid_input');
       if (deps.atProjectLimit() === undefined) return refusal(`${MADE_NOTHING} Onlook has no window.`, 'no_window');
       const setup = await settledSetup();
       if (setup === 'not-set-up') {

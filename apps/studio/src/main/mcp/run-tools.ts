@@ -1,10 +1,10 @@
 import { DEFAULT_DEV_PORT, localPort, normalizeDevUrl, type ProjectSetupAction, type ProjectSetupDefinition, type ProjectSetupResult } from '@studio/events';
-import { PROJECT_SETUP_RUN_ACTION, SERVER_STOPPED, stopRefusal } from '../agent-host/project-setup-tools.js';
+import { PROJECT_SETUP_RUN_ACTION, stopRefusal } from '../agent-host/project-setup-tools.js';
 import type { ProjectSetupService } from '../project-setup/runner.js';
 import { projectSetupService } from '../project-setup/service.js';
 import { resolveReportedFolder } from '../server/owner.js';
 import type { RunningReport } from '../server/report-running.js';
-import { serverWasStopped } from '../server/user-stop.js';
+import { SERVER_STOPPED, serverWasStopped } from '../server/user-stop.js';
 import { refusal, text, type Opened, type ToolResult } from './blank-projects.js';
 import type { ClientKind, Via } from './clients.js';
 import type { LocalRunToolName } from './offered.js';

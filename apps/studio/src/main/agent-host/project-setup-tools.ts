@@ -3,15 +3,13 @@ import type { ProjectSetupAction, ProjectSetupResult, ProjectSetupSnapshot } fro
 import { normalizePreviewUrl } from '@studio/events';
 import { z } from 'zod';
 import { PROJECT_SETUP_TOOL_NAMES } from './tool-names.js';
-import { serverWasStopped } from '../server/user-stop.js';
+import { SERVER_STOPPED, serverWasStopped } from '../server/user-stop.js';
 
 export interface ProjectSetupToolSinks {
   read(): ProjectSetupSnapshot;
   save(definition: unknown, expectedRevision: string | null): ProjectSetupResult;
   run(action: ProjectSetupAction): Promise<ProjectSetupResult>;
 }
-
-export const SERVER_STOPPED = 'The user stopped this server. Leave it stopped until they press Start.';
 
 export function stopRefusal(cwd: string, action: ProjectSetupAction, snapshot: ProjectSetupSnapshot): ProjectSetupResult | undefined {
   const servers = snapshot.saved?.definition.servers;

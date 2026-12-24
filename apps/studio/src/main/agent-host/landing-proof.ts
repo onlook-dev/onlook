@@ -1,33 +1,36 @@
 import { proofSwitchOn } from '../diagnostics/gate.js';
 
-/** The proof runner's seat (ONL-2265): armed, every start parks after `planSession` until `release`. */
+/** The points in a start where it can be parked: each one sits in front of an intent check (ONL-3524). */
+export type StartCheckpoint = 'planned' | 'restored';
+
+/** The proof runner's seat (ONL-2265): armed at a checkpoint, every start parks there until `release`. */
 export interface LandingProofHook {
-  arm(): void;
+  arm(checkpoint?: StartCheckpoint): void;
   parked(): string[];
   release(): void;
 }
 
-type ProofGlobal = typeof globalThis & { __studioLandingProof?: LandingProofHook };
+export type LandingProofGlobal = typeof globalThis & { __studioLandingProof?: LandingProofHook };
 
-let armed = false;
+let armedAt: StartCheckpoint | undefined;
 const held: { cwd: string; resume: () => void }[] = [];
 
 export function installLandingProofHook(): void {
   if (!proofSwitchOn('STUDIO_LANDING_PROOF')) return;
-  (globalThis as ProofGlobal).__studioLandingProof = {
-    arm: () => {
-      armed = true;
+  (globalThis as LandingProofGlobal).__studioLandingProof = {
+    arm: (checkpoint = 'planned') => {
+      armedAt = checkpoint;
     },
     parked: () => held.map((entry) => entry.cwd),
     release: () => {
-      armed = false;
+      armedAt = undefined;
       for (const entry of held.splice(0)) entry.resume();
     },
   };
 }
 
-export function holdStartForProof(cwd: string): Promise<void> {
-  if (!armed || (globalThis as ProofGlobal).__studioLandingProof === undefined) return Promise.resolve();
+export function holdStartForProof(cwd: string, checkpoint: StartCheckpoint): Promise<void> {
+  if (armedAt !== checkpoint || (globalThis as LandingProofGlobal).__studioLandingProof === undefined) return Promise.resolve();
   return new Promise((resume) => {
     held.push({ cwd, resume });
   });

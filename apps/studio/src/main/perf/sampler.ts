@@ -23,7 +23,10 @@ import {
   type ViewProcess,
 } from './resources.js';
 import { hostPlatform, isMac, isWindows } from '../env/platform.js';
+import { agentActivity } from '../agent-host/agent-busy.js';
+import { windowPresence, type PresencePhase } from '../window/presence.js';
 import { createResourceReports } from './reports.js';
+import { createLoopWatch } from './loop.js';
 
 const WINDOW_MS = 5 * 60_000;
 const FIRST_SAMPLE_MS = 60_000;
@@ -123,6 +126,8 @@ export async function readResourceProcesses(readers = { readPs, viewProcesses, e
 interface CpuBaseline {
   cpu: ReadonlyMap<number, number>;
   openedAt: number;
+  presence: Record<PresencePhase, number>;
+  agentBusyMs: number;
 }
 
 type SamplingState =
@@ -175,6 +180,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
   const owner = Symbol('resource-sampling');
   const windowMs = perfWindowOverride() ?? WINDOW_MS;
   const reports = createResourceReports((summary) => capture('app_resources_sampled', summary));
+  const loop = createLoopWatch();
   const timers: ReturnType<typeof setTimeout>[] = [];
   const isCurrent = (): boolean => (samplingState.phase === 'reading' || samplingState.phase === 'waiting') && samplingState.owner === owner;
   const stop = (): void => {
@@ -182,6 +188,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
     samplingState = { phase: 'stopped' };
     for (const timer of timers) clearTimeout(timer);
     reports.stop();
+    loop.stop();
   };
 
   const sample = async (boot = false): Promise<void> => {
@@ -189,6 +196,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
     if (!currentTelemetryConfig().enabled) { stop(); return; }
     const baseline = samplingState.baseline;
     samplingState = { phase: 'reading', owner, baseline, stop };
+    let nextBaseline: CpuBaseline | undefined;
     try {
       const { processes, metrics, views, syncMs, processList } = await readResourceProcesses(readers ?? {
         readPs: () => readPs(execFile, hostPlatform(), boot ? BOOT_PS_LIMIT_MS : PS_LIMIT_MS), viewProcesses, electronProcesses,
@@ -196,7 +204,16 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
       if (!isCurrent()) return;
       if (!currentTelemetryConfig().enabled) { stop(); return; }
       const began = performance.now();
-      const nextBaseline = { cpu: new Map(processes.map((process) => [process.pid, process.cpuSeconds])), openedAt: began };
+      const presence = windowPresence.totals(began);
+      const agentBusyMs = agentActivity.totals(began).busy;
+      nextBaseline = {
+        cpu: new Map(processes.map((process) => [process.pid, process.cpuSeconds])),
+        openedAt: began,
+        presence,
+        agentBusyMs,
+      };
+      // The one read, on the path both branches take, so the accumulation spans exactly `window_ms` (ONL-3796).
+      const loopReading = loop.take();
       if (baseline === undefined) {
         samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
         return;
@@ -214,6 +231,11 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
         ramBucket: ramBucket(totalmem()),
         instrumentMs: 0,
         processList,
+        loop: loopReading,
+        hiddenMs: presence.hidden - baseline.presence.hidden,
+        unfocusedMs: presence.unfocused - baseline.presence.unfocused,
+        focusedMs: presence.focused - baseline.presence.focused,
+        agentBusyMs: agentBusyMs - baseline.agentBusyMs,
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);
@@ -227,7 +249,8 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
       samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
     } catch (error) {
       if (!isCurrent()) return;
-      samplingState = { phase: 'waiting', owner, baseline, stop };
+      // A failure past the read has already emptied the watcher, so the baseline advances with it (ONL-3796).
+      samplingState = { phase: 'waiting', owner, baseline: nextBaseline ?? baseline, stop };
       reportResourceSampleFailure(error);
     }
   };

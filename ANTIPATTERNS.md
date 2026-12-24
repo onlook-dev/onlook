@@ -32,6 +32,11 @@ Mistakes that keep happening in this codebase, and why each one hurts here. No s
 **What:** `(window as unknown as { studio: StudioBridge }).studio` written at a new call site instead of using `studio()` from `renderer/src/bridge.ts`.
 **Why:** each cast restates the bridge's shape, so when the bridge changes, nothing fails to compile and every cast is silently wrong.
 
+## A cancel fired in the same synchronous block as the work it interrupts
+
+**What:** a test that asks for queued work and then cancels it — a quit, a tab close, a release, an abort — without suspending that work first, then claims to have interrupted it. `createKeyedQueue` runs its step off an already-resolved tail, so the step reaches no line until the block ends, and the cancel is recorded before the work starts.
+**Why:** the work then reads one already-cancelled state, so every guard in its body is satisfied by it and each one alone is enough. The case proves only that work nobody wanted does nothing, and it keeps passing with any single guard deleted (ONL-3524). Park the work at a point the test controls, flip the intent while it is parked, then release; `holdStartForProof` in `main/agent-host/landing-proof.ts` does this per checkpoint. Prove each guard by deleting it and watching the suite go red: guards that are individually unpinned but jointly pinned are what this mistake leaves behind.
+
 ## A reference nobody can look up
 
 **What:** an id in a test title, comment or doc that names nothing defined in the repository: `R12`, a chat shorthand, a spec item number. Ticket ids (`ONL-xxxx`) are the one outside reference allowed.

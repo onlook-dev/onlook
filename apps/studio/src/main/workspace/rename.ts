@@ -5,8 +5,8 @@ import { capture, workspaceTelemetryProperties, recordProjectRenamed } from '../
 import { noteTabLabelsChanged } from '../tabs/signals.js';
 import { renameBranch, type RenameBranchResult } from './git.js';
 import { broadcastWorkspacesChanged } from './workspaces-changed.js';
-import { resolveHandle, slugify } from './naming.js';
-import { knownProject, moveProjectBranch, projectHasNoHistory, renameProject } from './store.js';
+import { hasLetterOrDigit, resolveHandle, slugify } from './naming.js';
+import { knownProject, moveProjectBranch, projectHasNoHistory, renameProject, type ProjectRecord } from './store.js';
 
 const logger = log('workspace');
 
@@ -26,6 +26,12 @@ export function renameTargetFor(branchName: string | undefined, name: string): s
   const handle = slash > 0 ? branch.slice(0, slash) : resolveHandle({});
   const slug = slugify(name);
   return slug === '' ? undefined : `${handle}/${slug}`;
+}
+
+/** Undefined keeps the Project's branch; a name with no slug is one of the reasons (ONL-3498). */
+function branchTargetFor(worktreePath: string, record: ProjectRecord, name: string): string | undefined {
+  if (projectHasNoHistory(worktreePath) || isInPlaceWorkspace(record)) return undefined;
+  return renameTargetFor(record.branchName, name);
 }
 
 export interface RenameDeps {
@@ -61,11 +67,11 @@ export async function renameProjectByAgent(
   const userNamed = record.displayNameSource === 'user' || (record.displayNameSource === undefined && record.displayName !== undefined);
   if (userNamed) return skipped('the user named this project');
   if (record.displayNameSource === 'agent') return skipped('the project was already renamed');
-  const target = renameTargetFor(record.branchName, name);
-  if (target === undefined) return skipped('the name has no letters or digits in it');
+  if (!hasLetterOrDigit(name)) return skipped('the name has no letters or digits in it');
 
   renameProject(worktreePath, name, 'agent');
-  const moved = projectHasNoHistory(worktreePath) || isInPlaceWorkspace(record)
+  const target = branchTargetFor(worktreePath, record, name);
+  const moved = target === undefined
     ? { ok: true as const, branch: record.branchName, moved: false }
     : await deps.renameBranch(worktreePath, target);
   if (moved.ok) {

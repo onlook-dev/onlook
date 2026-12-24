@@ -1,5 +1,8 @@
 import { canonicalPath } from '../lib/canonical-path.js';
 
+/** The words every tool uses for a server the person stopped, so the agent hears the same answer wherever it asks. */
+export const SERVER_STOPPED = 'The user stopped this server. Leave it stopped until they press Start.';
+
 interface StopIntent {
   scope: 'project' | 'endpoints';
   folders: Set<string>;
@@ -49,12 +52,27 @@ export function noteServerStart(worktree: string, folders?: readonly string[], p
   if (stopped.scope === 'endpoints' && stopped.folders.size === 0 && stopped.ports.size === 0) stoppedFolders.delete(key);
 }
 
-export function serverWasStopped(worktree: string, endpoints?: readonly { folder: string; port: number }[]): boolean {
+export interface ServerEndpoint {
+  folder: string;
+  port: number;
+}
+
+function stopHolds(stopped: StopIntent, { folder, port }: ServerEndpoint): boolean {
+  return stopped.scope === 'project'
+    ? !stopped.folders.has(canonicalPath(folder)) || !stopped.ports.has(port)
+    : stopped.folders.has(canonicalPath(folder)) || stopped.ports.has(port);
+}
+
+export function serverWasStopped(worktree: string, endpoints?: readonly ServerEndpoint[]): boolean {
   const stopped = stoppedFolders.get(canonicalPath(worktree));
   if (stopped === undefined) return false;
-  return endpoints === undefined || endpoints.some(({ folder, port }) => stopped.scope === 'project'
-    ? !stopped.folders.has(canonicalPath(folder)) || !stopped.ports.has(port)
-    : stopped.folders.has(canonicalPath(folder)) || stopped.ports.has(port));
+  return endpoints === undefined || endpoints.some((endpoint) => stopHolds(stopped, endpoint));
+}
+
+/** One lookup for a caller asking about many endpoints: `serverWasStopped` resolves the worktree's real path every call, which is a syscall per Frame (ONL-3763). */
+export function serverStopReader(worktree: string): (endpoint: ServerEndpoint) => boolean {
+  const stopped = stoppedFolders.get(canonicalPath(worktree));
+  return stopped === undefined ? () => false : (endpoint) => stopHolds(stopped, endpoint);
 }
 
 export function serverStopContext(worktree: string, context?: string): string | undefined {

@@ -195,7 +195,7 @@ describe('renameProjectByAgent', () => {
     expect(deps.captured).toHaveLength(1);
   });
 
-  it('refuses an empty name and a name with nothing to slug, and an unknown directory', async () => {
+  it('refuses an empty name and a name with no letters or digits, and an unknown directory', async () => {
     const { worktree } = await project('empty');
     const deps = recorder();
 
@@ -253,6 +253,48 @@ describe('renameProjectByUser', () => {
     expect(knownProject(worktree)?.displayName).toBe('Pricing Page');
     expect(knownProject(worktree)?.displayNameSource).toBe('user');
     expect(labelRefreshes).toBe(1);
+  });
+});
+
+describe('a Project named in Japanese or Chinese (ONL-3498)', () => {
+  it.each([['Japanese', 'カフェ'], ['Chinese', '咖啡馆']])(
+    'takes a %s name and keeps the branch, which has nothing to slug',
+    async (script, asked) => {
+      const { worktree } = await project(script.toLowerCase());
+      const deps = recorder();
+
+      const outcome = await renameProjectByAgent(worktree, asked, deps);
+
+      expect(outcome).toEqual({ ok: true, name: asked, branchName: 'fixture/teal-skylark' });
+      expect(knownProject(worktree)?.displayName).toBe(asked);
+      expect(knownProject(worktree)?.displayNameSource).toBe('agent');
+      expect(deps.moves).toEqual([]);
+      expect(deps.captured).toHaveLength(1);
+    },
+  );
+
+  it('still moves the branch to the Latin part of a name that mixes the two', async () => {
+    const { worktree } = await project('mixed');
+    const deps = recorder();
+
+    const outcome = await renameProjectByAgent(worktree, 'カフェ Menu', deps);
+
+    expect(outcome).toEqual({ ok: true, name: 'カフェ Menu', branchName: 'fixture/menu' });
+    expect(knownProject(worktree)?.displayName).toBe('カフェ Menu');
+    expect(knownProject(worktree)?.branchName).toBe('fixture/menu');
+    expect(deps.moves).toEqual([{ worktree, target: 'fixture/menu' }]);
+  });
+
+  it("takes the name for a Project shown in place without reaching the person's branch", async () => {
+    const { worktree } = await project('in-place-japanese', { placement: 'in-place', branchName: 'main' });
+    const deps = recorder();
+
+    const outcome = await renameProjectByAgent(worktree, 'カフェ', deps);
+
+    expect(outcome).toEqual({ ok: true, name: 'カフェ', branchName: 'main' });
+    expect(knownProject(worktree)?.displayName).toBe('カフェ');
+    expect(knownProject(worktree)?.branchName).toBe('main');
+    expect(deps.moves).toEqual([]);
   });
 });
 

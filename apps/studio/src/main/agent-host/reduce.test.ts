@@ -1062,6 +1062,13 @@ describe('a failed turn reports the reason the SDK declared (ONL-2463)', () => {
     expect(failure({ subtype: 'success', terminal_reason: 'stop_hook_prevented' }).code).toBe('hook_stopped');
   });
 
+  it('reports no error code of its own when the conversation simply ended (ONL-3784)', () => {
+    // An ordinary close carries no code of its own, as `completed` carries none.
+    // `is_error` decides whether the turn paints red, before this map is read.
+    expect(failure({ subtype: 'success', terminal_reason: 'conversation_ended' }).code).toBe('unknown');
+    expect(failure({ subtype: 'success', terminal_reason: 'completed' }).code).toBe('unknown');
+  });
+
   it('reads the error subtypes, which carry no result string at all', () => {
     // The old derivation short-circuited on the missing string and reported unknown for all four.
     expect(failure({ subtype: 'error_max_turns' }).code).toBe('max_turns');

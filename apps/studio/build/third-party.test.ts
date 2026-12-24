@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, type Plugin, type Rollup } from 'vite';
@@ -95,39 +95,65 @@ test('a reused plugin recovers after a failed nested build without retaining its
   expect(JSON.parse(String(inventory.source)).map((entry: { name: string }) => entry.name)).toEqual(['starter']);
 });
 
-test('watch rebuilds replace the dependency inventory instead of accumulating old entries', async () => {
-  const { root } = fixture();
+const SETTLE_DEADLINE = 5000;
+
+async function watchedInventories(root: string, changeBeforeWatching = false) {
+  const entryPath = join(root, 'first.js');
+  let changes = 0;
+  const change = () => {
+    changes++;
+    writeFileSync(join(root, 'staged.js'), "export { value } from './node_modules/second/index.js';");
+    renameSync(join(root, 'staged.js'), entryPath);
+  };
   const inventories: string[][] = [];
   const errors: unknown[] = [];
   const watcher = await build({
     root, configFile: false, envFile: false, logLevel: 'silent',
     plugins: [thirdPartyPlugin(root), {
       name: 'inventory-observer',
+      buildEnd() { if (changeBeforeWatching && inventories.length === 0) change(); },
       generateBundle(_options, output) {
         const inventory = output['third-party.json'];
         if (inventory?.type !== 'asset') throw new Error('Inventory missing');
         inventories.push(JSON.parse(String(inventory.source)).map((entry: { name: string }) => entry.name));
       },
     }],
-    build: { ssr: true, write: false, minify: false, watch: { chokidar: { usePolling: true, interval: 20 } }, rollupOptions: { input: join(root, 'first.js') } },
+    build: { ssr: true, write: false, minify: false, watch: { chokidar: { usePolling: true, interval: 20 } }, rollupOptions: { input: entryPath } },
   }) as Rollup.RollupWatcher;
   watcher.on('event', (event) => { if (event.code === 'ERROR') errors.push(event.error); });
-  const waitForInventory = async (count: number) => {
-    const deadline = Date.now() + 5000;
-    while (inventories.length < count && errors.length === 0 && Date.now() < deadline) await Bun.sleep(20);
+  // A change written before the watcher's baseline stat is already in that baseline, so no event ever fires for it; reapply until a rebuild runs (ONL-3592).
+  const settle = async (count: number, reapply?: () => void) => {
+    const deadline = Date.now() + SETTLE_DEADLINE;
+    while (inventories.length < count && errors.length === 0 && Date.now() < deadline) {
+      reapply?.();
+      await Bun.sleep(20);
+    }
     expect(errors).toEqual([]);
-    expect(inventories.length).toBe(count);
+    expect(inventories.length).toBeGreaterThanOrEqual(count);
   };
   try {
-    await waitForInventory(1);
-    expect(inventories[0]).toEqual(['first']);
-    writeFileSync(join(root, 'first.js'), "export { value } from './node_modules/second/index.js';");
-    await waitForInventory(2);
-    expect(inventories[1]).toEqual(['second']);
+    await settle(1);
+    await settle(2, change);
   } finally {
     await watcher.close();
   }
-}, 15_000);
+  expect(errors).toEqual([]);
+  // Rollup folds writes that land during a build into one rerun, so each change costs at most one rebuild (ONL-3592).
+  expect(inventories.length).toBeLessThanOrEqual(1 + changes);
+  return inventories;
+}
+
+test('watch rebuilds replace the dependency inventory instead of accumulating old entries', async () => {
+  const inventories = await watchedInventories(fixture().root);
+  expect(inventories[0]).toEqual(['first']);
+  for (const inventory of inventories.slice(1)) expect(inventory).toEqual(['second']);
+}, 3 * SETTLE_DEADLINE);
+
+test('a watch rebuild still lands when the change precedes the watcher', async () => {
+  const inventories = await watchedInventories(fixture().root, true);
+  expect(inventories[0]).toEqual(['first']);
+  for (const inventory of inventories.slice(1)) expect(inventory).toEqual(['second']);
+}, 3 * SETTLE_DEADLINE);
 
 test('an uncovered dependency in a later isolated entry still fails the build', async () => {
   const { root, entries } = fixture();

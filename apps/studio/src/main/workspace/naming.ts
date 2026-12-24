@@ -84,6 +84,13 @@ export function isWindowsDeviceName(name: string): boolean {
   return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name);
 }
 
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+// Every script, not `slugify`'s `a-z0-9`: a name written in Japanese or Chinese is letters and slugs to nothing (ONL-3498).
+export function hasLetterOrDigit(name: string): boolean {
+  return LETTER_OR_DIGIT.test(name);
+}
+
 export function slugify(input: string, maxLength = 32): string {
   return input
     .toLowerCase()
