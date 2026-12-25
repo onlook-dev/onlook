@@ -8,6 +8,11 @@ interface FlagDef {
 }
 
 export const FLAGS = {
+  'canvas-link': {
+    default: false,
+    renderer: true,
+    removeWhen: 'Sharing a whole Canvas by a live link is available to everyone',
+  },
   'samples-publish': {
     default: false,
     removeWhen: 'Sharing Samples is available to everyone',

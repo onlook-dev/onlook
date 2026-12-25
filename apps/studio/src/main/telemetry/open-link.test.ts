@@ -159,6 +159,12 @@ describe('parseDeepLink', () => {
     expect(result?.kind).toBe('attribution');
   });
 
+  it('routes onlook://canvas with its one link, and nothing else', () => {
+    expect(parseDeepLink('onlook://canvas?link=https%3A%2F%2Fa-b.trycloudflare.com')).toEqual({ kind: 'canvas', link: 'https://a-b.trycloudflare.com' });
+    expect(parseDeepLink('onlook://canvas')).toBeUndefined();
+    expect(parseDeepLink('onlook://canvas?link=a&utm_source=website')).toBeUndefined();
+  });
+
   it('rejects unknown hosts', () => {
     expect(parseDeepLink('onlook://elsewhere?utm_source=website')).toBeUndefined();
     expect(parseDeepLink('onlook://auth/callback?code=secret')).toBeUndefined();

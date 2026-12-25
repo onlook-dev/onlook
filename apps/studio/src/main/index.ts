@@ -86,6 +86,7 @@ import { flushLog, initLog, log } from './log/index.js';
 import { registerLogHandlers } from './log/ipc.js';
 import { flushAllDomains, reportStateFaultsTo } from './state/store.js';
 import { createQuitTeardown } from './quit-teardown.js';
+import { endCanvasLink, receiveCanvasLink, registerCanvasLinkHandlers } from './canvas-link/index.js';
 import { rememberWindow, restoreWindowOptions, wasMaximized } from './window/bounds.js';
 import { createBootRun, type BootRun, type FilledScreenOutcome } from './window/show-gate.js';
 import { watchWindowBoot, type BootStep } from './window/boot.js';
@@ -170,7 +171,7 @@ if (!hasSingleInstanceLock) {
   if (capabilities().links) registerAttributionLinks(app, receiveWebAttribution, receiveOpenLink, process.argv, () => {
     app.focus({ steal: true });
     presentPrimaryWindow();
-  });
+  }, receiveCanvasLink);
   app.on('second-instance', () => {
     presentPrimaryWindow();
   });
@@ -481,6 +482,7 @@ void app.whenReady().then(() => {
   registerOnlookHandlers();
   registerLocationHandlers();
   registerAppCommandHandlers();
+  registerCanvasLinkHandlers();
   registerTaskManagerHandlers();
   registerPanelsHandlers();
   registerSidebarLayoutHandlers();
@@ -610,7 +612,7 @@ const quitTeardown = createQuitTeardown({
   // Cadence before the hosts: a timer firing mid-teardown measures against hosts being torn down.
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [() => stopFlagRefresh?.(), stopBootBackground, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
+  synchronous: [() => stopFlagRefresh?.(), stopBootBackground, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit, endCanvasLink],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).

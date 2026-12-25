@@ -145,6 +145,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   githubImport: async () => ({ enabled: false, connection: { status: 'disconnected' }, repositories: [], branches: [], phase: 'idle', progress: 0 }),
   githubProject: async () => ({ code: 'not_offered', message: t('github.project.not_offered') }),
   cancelGithubProject: async () => {},
+  canvasLink: async () => ({ phase: 'off' }),
   appInfo: async () => ({
     version: '0.0.0-lab',
     commit: 'lab',
@@ -154,7 +155,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
     platform: 'darwin',
     isPackaged: false,
   }),
-  appFlags: async () => ({ sections: false, connectors: false, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false, 'preview-window': false }),
+  appFlags: async () => ({ sections: false, connectors: false, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false, 'preview-window': false, 'canvas-link': false }),
   ptyEcho: async () => ({ output: '', error: 'no pty in the lab harness' }),
 
   agentCommand: async (command) => {
