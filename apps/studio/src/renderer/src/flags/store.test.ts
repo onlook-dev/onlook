@@ -44,7 +44,7 @@ describe('the renderer flag store (ONL-2661)', () => {
   });
 
   it('takes main answer', async () => {
-    answering(async () => ({ sections: true, connectors: true, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false, 'preview-window': false }));
+    answering(async () => ({ sections: true, connectors: true, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false, 'preview-window': false, 'canvas-link': false }));
     await primeFlags();
     expect(flagEnabled('sections')).toBe(true);
     expect(flagEnabled('connectors')).toBe(true);
@@ -55,7 +55,7 @@ describe('the renderer flag store (ONL-2661)', () => {
     answering(() => promise);
     const priming = primeFlags();
     expect(flagEnabled('connectors')).toBe(false);
-    resolve({ sections: false, connectors: true, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false, 'preview-window': false });
+    resolve({ sections: false, connectors: true, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false, 'preview-window': false, 'canvas-link': false });
     await priming;
     expect(flagEnabled('connectors')).toBe(true);
   });

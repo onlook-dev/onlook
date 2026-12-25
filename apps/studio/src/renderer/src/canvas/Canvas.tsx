@@ -42,6 +42,7 @@ import {
 import { useCameraControls, useCameraFollowsLeftPanel } from './camera.js';
 import { usePanelCover, type PanelCover } from './panelCover.js';
 import { CanvasToolbar } from './CanvasToolbar.jsx';
+import { CanvasLinkControl } from './link/CanvasLinkControl.js';
 import { CANVAS_TOOLBAR } from '../layout.js';
 import { selectProjectSetupSnapshot, useProjectSetupStore } from '../project-setup/store.js';
 import { projectRunUrls, reportProjectRunIntent, reportRunIntent } from '../project-setup/runControl.js';
@@ -584,6 +585,7 @@ export function Canvas({
   // Preview folds the add-tools out of the toolbar; their keys go with them.
   const canAdd = mode !== 'interact' && leftPanelView !== 'code';
   const hasSections = useFlag('sections');
+  const hasCanvasLink = useFlag('canvas-link');
   const isStartControlOn = useFlag('start-control');
   const projectPath = useWorkspaceStore((state) => state.workspace?.workspacePath ?? null);
   const wasAppUp = useAppBeenUp(projectPath, hasLiveServer);
@@ -942,6 +944,7 @@ export function Canvas({
             isRunEnabled={showsSetupPending || hasSavedSetup || canRun || hasStarter}
             hasSampleTool={!isInPlace}
             isOwnServer={isInPlace && !hasStarter}
+            {...(hasCanvasLink ? { link: <CanvasLinkControl /> } : {})}
           />
         </Stack>
       </CanvasCenter>

@@ -1,0 +1,140 @@
+.canvas-link-face {
+  display: flex;
+  align-items: center;
+}
+
+/* The name grows out from the icon: a `0fr` to `1fr` track is the text's own width, whatever the language. */
+.canvas-link-reveal {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition: grid-template-columns 280ms cubic-bezier(0.23, 1, 0.32, 1), opacity 200ms;
+}
+
+.canvas-link-face[data-open='true'] .canvas-link-reveal {
+  grid-template-columns: 1fr;
+  opacity: 1;
+}
+
+.canvas-link-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: start;
+}
+
+/* Padding sits inside the clipped text, so none of it shows while closed. */
+.canvas-link-name::before,
+.canvas-link-name::after {
+  content: '';
+  display: inline-block;
+  width: 8px;
+}
+
+.canvas-link-name::after {
+  width: 4px;
+}
+
+.canvas-link-button[data-phase='live'] .canvas-link-face {
+  color: var(--color-success);
+}
+
+/* As wide as its widest control, never its longest sentence. */
+.canvas-link-card {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: max-content;
+  min-width: 232px;
+  margin-block-end: 8px;
+  padding: 10px;
+  border: 0.5px solid var(--color-border);
+  border-radius: var(--radius-container);
+  background: var(--color-background-surface);
+  box-shadow: var(--shadow-med);
+  font-size: var(--text-label-size);
+  transform-origin: bottom center;
+  animation: canvas-link-open 200ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.canvas-link-card p {
+  width: 0;
+  min-width: 100%;
+  margin: 0;
+  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.canvas-link-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.canvas-link-state::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 5px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: currentColor;
+}
+
+.canvas-link-card[data-phase='live'] .canvas-link-state {
+  color: var(--color-success);
+}
+
+.canvas-link-url {
+  padding: 6px 8px;
+  border: 0.5px solid var(--color-border);
+  border-radius: var(--radius-element);
+  text-align: center;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.canvas-link-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.canvas-link-paste {
+  display: flex;
+  gap: 4px;
+  padding-block-start: 8px;
+  border-block-start: 0.5px solid var(--color-border);
+}
+
+.canvas-link-paste input {
+  flex: 1;
+  width: 0;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0.5px solid var(--color-border);
+  border-radius: var(--radius-element);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+@keyframes canvas-link-open {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvas-link-card {
+    animation: none;
+  }
+
+  .canvas-link-reveal {
+    transition: none;
+  }
+}

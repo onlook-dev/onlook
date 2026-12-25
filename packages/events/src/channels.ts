@@ -210,6 +210,7 @@ export const CHANNELS = {
     canvasShare: { name: 'canvas:share', from: TAB, scope: 'project', request: one<{ nodeId: string; requestId: string }>(), response: of<import('./canvas-share.js').CanvasShareView | null>(), tab: 'canvasShare' },
     canvasShareCommand: { name: 'canvas:share-command', from: TAB, scope: 'project', request: one<{ requestId: string; command: import('./canvas-share.js').ShareCommand | 'close' | 'copy' | 'refresh' }>(), response: of<boolean>(), tab: 'canvasShareCommand' },
     /** One Copy link gesture, which opens no run: a Share panel open for the same node keeps answering its own commands (ONL-3776). */
+    canvasLink: { name: 'canvas:link', from: TAB, scope: 'project', request: one<import('./canvas-link.js').CanvasLinkRequest>(), response: of<import('./canvas-link.js').CanvasLinkStatus>(), tab: 'canvasLink' },
     canvasShareCopy: { name: 'canvas:share-copy', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<import('./canvas-share.js').ShareCopyAnswer>(), tab: 'canvasShareCopy' },
     canvasShareSignIn: { name: 'canvas:share-sign-in', from: TAB, scope: 'project', request: one<{ requestId: string; method: OnlookSignInMethod }>(), response: of<OnlookActionResult>(), tab: 'canvasShareSignIn' },
     canvasCapturePage: { name: 'canvas:capture-page', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<import('./canvas.js').CapturedFramePage | null>(), tab: 'canvasCapturePage' },
@@ -486,6 +487,7 @@ export const CHANNELS = {
     gitStatusChanged: { name: 'git-status:changed', payload: of<GitStatusChange>(), tab: 'onGitStatusChanged' },
     githubProjectProgress: { name: 'github:project-progress', payload: of<import('./github-project.js').GithubProjectProgress>(), tab: 'onGithubProjectProgress' },
     canvasUpdate: { name: 'canvas:update', payload: of<CanvasUpdate>(), tab: 'onCanvasUpdate' },
+    canvasLinkChanged: { name: 'canvas:link-changed', payload: of<void>(), tab: 'onCanvasLinkChanged' },
     canvasShareState: { name: 'canvas:share-state', payload: of<import('./canvas-share.js').CanvasShareView>(), tab: 'onCanvasShareState' },
     canvasRejected: { name: 'canvas:rejected', payload: of<CanvasRejection>(), tab: 'onCanvasRejected' },
     canvasFrameQuotes: { name: 'canvas:frameQuotes', payload: of<CanvasFrameQuotes>(), tab: 'onCanvasFrameQuotes' },

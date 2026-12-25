@@ -817,6 +817,12 @@ export interface TelemetryEventMap {
     outcome: 'saved' | 'cancelled' | 'refused';
     count: number;
   };
+  /** One attempt to put a whole Canvas online by a live link. No address rides: an outcome and counts. */
+  canvas_link_result: {
+    outcome: 'live' | 'cancelled' | 'no_canvas' | 'no_frames' | 'no_cloudflared' | 'failed';
+    frame_count: number;
+    origin_count: number;
+  };
   /** One Copy link gesture from a canvas menu. Nothing from the item rides: an outcome and whether it had to publish (ONL-3776). */
   canvas_share_copy_result: {
     outcome: import('@studio/events').ShareCopyAnswer['outcome'];

@@ -47,6 +47,8 @@ export function openLinkParams(searchParams: URLSearchParams): OpenLinkParams | 
 export type DeepLinkResult =
   | { kind: 'attribution'; params: URLSearchParams }
   | { kind: 'open'; params: OpenLinkParams }
+  /** A shared Canvas a browser asked to open; the link is checked where it's used. */
+  | { kind: 'canvas'; link: string }
   | { kind: 'show' };
 
 export const SHOW_ONLOOK_URL = 'onlook://show';
@@ -57,6 +59,10 @@ export function parseDeepLink(raw: string): DeepLinkResult | undefined {
     const url = new URL(raw);
     if (url.protocol !== 'onlook:' || (url.pathname !== '' && url.pathname !== '/') || url.username || url.password || url.port || url.hash) return undefined;
     if (url.hostname === 'show') return url.search === '' ? { kind: 'show' } : undefined;
+    if (url.hostname === 'canvas') {
+      const link = url.searchParams.get('link');
+      return link !== null && url.searchParams.size === 1 ? { kind: 'canvas', link } : undefined;
+    }
     if (url.hostname === 'open') {
       const params = openLinkParams(url.searchParams);
       return params !== undefined ? { kind: 'open', params } : undefined;
@@ -89,11 +95,15 @@ export function registerAttributionLinks(
   receiveOpen: (params: OpenLinkParams, launch: 'cold' | 'warm') => void,
   argv: readonly string[] = process.argv,
   receiveShow: () => void = () => {},
+  receiveCanvas: (link: string) => void = () => {},
 ): void {
   const route = (result: DeepLinkResult, launch: 'cold' | 'warm'): void => {
     if (result.kind === 'attribution') receiveAttribution(result.params);
     else if (result.kind === 'open') receiveOpen(result.params, launch);
-    else if (launch === 'warm') receiveShow();
+    else if (result.kind === 'canvas') {
+      receiveCanvas(result.link);
+      if (launch === 'warm') receiveShow();
+    } else if (launch === 'warm') receiveShow();
   };
   const receiveUrl = (raw: string, launch: 'cold' | 'warm'): void => {
     const result = parseDeepLink(raw);

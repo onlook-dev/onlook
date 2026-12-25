@@ -31,6 +31,7 @@ import { IconPlay } from '@central-icons-react/round-outlined-radius-1-stroke-1.
 import { IconPause } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconPause';
 import { IconVolumeFull } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconVolumeFull';
 import { IconVolumeOff } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconVolumeOff';
+import { IconShareAndroid } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconShareAndroid';
 import { IconPlayCircle } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconPlayCircle';
 import { IconPlayground } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconPlayground';
 import { IconStopCircle } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconStopCircle';
@@ -262,6 +263,9 @@ export const GlyphImage = IconImages3;
 
 /** The artifact tool — the same drawing the Designs row and the chat chip wear (`PlaygroundGlyph`), raw here because the toolbar builds its glyphs as elements (ONL-2568). */
 export const GlyphArtifact = IconPlayground;
+
+/** The Canvas link control. */
+export const GlyphShare = IconShareAndroid;
 
 /** The idle run control — solid triangle in a circle. */
 export const GlyphPlayCircle = IconPlayCircle;

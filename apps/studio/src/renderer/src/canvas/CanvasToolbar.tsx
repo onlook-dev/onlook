@@ -61,6 +61,8 @@ export interface CanvasToolbarProps {
   hasSampleTool?: boolean;
   /** A Project shown in place runs its own server, so a Start that can do nothing there shows no preview (ONL-3462). */
   isOwnServer?: boolean;
+  /** The Canvas link control, behind the `canvas-link` flag. */
+  link?: React.ReactNode;
 }
 
 /**
@@ -193,6 +195,7 @@ export function CanvasToolbar({
   hasRunControl = true,
   hasSampleTool = true,
   isOwnServer = false,
+  link,
 }: CanvasToolbarProps): React.JSX.Element {
   // Derived once so the variant, the glyph and the label cannot come apart.
   const isRunning = state === 'running';
@@ -409,6 +412,7 @@ export function CanvasToolbar({
           }}
         />
       </Collapse>
+      {link}
     </HStack>
   );
 }
