@@ -4,6 +4,7 @@ import { IPC_SEND } from '@studio/events';
 import { setPageLifecycleState } from '../canvas/cdp.js';
 import { forgetCodeDirty, hasUnsavedCode } from '../code/dirty.js';
 import { captureError, recordNativeProcessCrash } from '../errors/index.js';
+import { noteLaunchPainted, noteTabRecoveryExhausted } from '../gpu/index.js';
 import { onceView } from '../ipc/bridge.js';
 import { forgetTelemetryRenderer, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { abandonSetupForRenderer } from '../telemetry/setup-step.js';
@@ -183,7 +184,10 @@ export class TabViewPool {
       recreate: () => this.recreate(tab, lifecycle),
       changed: () => {
         if (this.book.tabById(tab.id) !== tab) return;
-        this.setHealth(tab, lifecycle.state.phase === 'live' ? undefined : 'gone');
+        const { phase, attempts } = lifecycle.state;
+        this.setHealth(tab, phase === 'live' ? undefined : 'gone');
+        // A Tab out of reloads is the last thing a GPU crash on this launch can be read from (ONL-3632).
+        if (phase === 'failed') noteTabRecoveryExhausted(attempts > 0);
         this.port.healthReported(tab);
         this.port.tabsChanged();
       },
@@ -237,7 +241,11 @@ export class TabViewPool {
 
   private observeHealth(tab: Tab, view: WebContentsView, lifecycle: TabViewLifecycle): void {
     const contents = view.webContents;
-    onceView(contents, IPC_SEND.uiReady, () => lifecycle.ready(contents.id));
+    onceView(contents, IPC_SEND.uiReady, () => {
+      lifecycle.ready(contents.id);
+      // A Tab that came up is this launch's first paint; `ready` alone does not report one when nothing had failed (ONL-3632).
+      if (lifecycle.state.phase === 'live') noteLaunchPainted();
+    });
     contents.once('destroyed', () => {
       if (tab.view === view) lifecycle.close();
     });

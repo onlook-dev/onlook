@@ -418,6 +418,8 @@ export interface TelemetryEventMap {
     boot_outcome?: 'reported' | 'timeout' | 'renderer-gone';
     // Its own property, not folded into `startup_ms`, which measures from process start (ONL-2950).
     flag_wait_ms?: number;
+    /** Sent only when this machine is remembered as one whose GPU process crashes on launch; its absence is hardware acceleration (ONL-3632). */
+    gpu_acceleration?: 'software';
   };
   app_boot_completed: {
     boot_outcome: 'reported' | 'timeout' | 'renderer-gone';
@@ -1209,6 +1211,12 @@ export interface TelemetryEventMap {
   slow_interaction: Forwarded<'slow_interaction'>;
 
   gpu_measured: GpuProperties;
+  /** What a launch did about a GPU process that stopped itself before anything painted (ONL-3632). */
+  gpu_recovery: {
+    outcome: 'relaunching_without_acceleration' | 'dead_end';
+    trigger?: 'gpu_crash_repeated' | 'tab_recovery_exhausted';
+    gpu_crashes: number;
+  };
   canvas_pan_measured: Forwarded<'canvas_pan_measured'> & GpuProperties;
 
   app_resources_sampled: AppResourcesSample;

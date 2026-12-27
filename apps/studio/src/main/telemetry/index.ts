@@ -482,7 +482,7 @@ function drainPendingOpenLinks(): void {
 export type BootOutcome = 'reported' | 'timeout' | 'renderer-gone';
 
 // Once per launch: `ready-to-show` fires again for every window the dock reopens.
-export function noteAppShown(options: { startupMs?: number; bootOutcome?: BootOutcome; flagWaitMs?: number } = {}): void {
+export function noteAppShown(options: { startupMs?: number; bootOutcome?: BootOutcome; flagWaitMs?: number; gpuAcceleration?: 'software' } = {}): void {
   if (initialized) return;
   initialized = true;
   prepareTelemetry();
@@ -494,6 +494,7 @@ export function noteAppShown(options: { startupMs?: number; bootOutcome?: BootOu
     ui_language: activeLocale() ?? 'en',
     flag_wait_ms: options.flagWaitMs,
     ...(options.bootOutcome === undefined ? {} : { boot_outcome: options.bootOutcome }),
+    ...(options.gpuAcceleration === undefined ? {} : { gpu_acceleration: options.gpuAcceleration }),
   });
   const identity = readIdentity();
   // Only a typed email identifies from disk: an account the provider has not named is not known to be this session's (ONL-2882).

@@ -102,6 +102,7 @@ import { hasLocalSignIns, onLocalSignInsChanged, registerAgentAppHandlers } from
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
 import { gpuSwitch } from './env/gpu.js';
+import { cancelGpuRecovery, noteLaunchPainted, startLaunchAcceleration } from './gpu/index.js';
 import { gpuTelemetry } from './telemetry/gpu.js';
 import { devSwitches, rendererDevServerUrl } from './env/dev-switches.js';
 import { headlessChromiumSwitches } from './env/headless.js';
@@ -157,6 +158,9 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
   mkdirSync(sessionData, { recursive: true });
   app.setPath('sessionData', sessionData);
 }
+
+// Below the `userData` pin, which `stateRoot()` resolves against, and above `ready`, after which Chromium ignores the switch (ONL-3632).
+const launchGpuAcceleration = startLaunchAcceleration();
 
 // `STUDIO_STATE_ROOT` and `AGENT_HEADLESS` bypass the lock (ONL-1913); a drive setting neither writes the real user-data directory.
 const hasSingleInstanceLock =
@@ -260,7 +264,13 @@ function showWhenFilled(sources: readonly Electron.WebContents[], window: Electr
 function finishBoot(bootOutcome: FilledScreenOutcome, show: () => void): void {
   const headless = devSwitches.agentHeadless !== undefined;
   if (!headless) show();
-  noteAppShown({ startupMs: Date.now() - processStartedAt, bootOutcome });
+  // Only a reported screen: the gate's 4 s timeout can expire while the Tab's own reloads are still running (ONL-3632).
+  if (bootOutcome === 'reported') noteLaunchPainted();
+  noteAppShown({
+    startupMs: Date.now() - processStartedAt,
+    bootOutcome,
+    ...(launchGpuAcceleration === 'software' ? { gpuAcceleration: launchGpuAcceleration } : {}),
+  });
 }
 
 function finishBootBackground(run: BootRun): void {
@@ -610,7 +620,7 @@ const quitTeardown = createQuitTeardown({
   // Cadence before the hosts: a timer firing mid-teardown measures against hosts being torn down.
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [() => stopFlagRefresh?.(), stopBootBackground, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
+  synchronous: [() => stopFlagRefresh?.(), stopBootBackground, cancelGpuRecovery, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
