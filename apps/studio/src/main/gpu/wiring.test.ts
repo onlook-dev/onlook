@@ -1,20 +1,15 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, expect, it } from 'bun:test';
-import type { AppLike } from '../telemetry/index.js';
-
-const { flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } = await import('../telemetry/index.js');
-const { cancelGpuRecovery, noteGpuCrash, noteTabRecoveryExhausted, resetGpuRecoveryForTesting, startLaunchAcceleration } = await import('./index.js');
+import { afterAll, afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
+import * as telemetry from '../telemetry/index.js';
+import { cancelGpuRecovery, noteGpuCrash, noteTabRecoveryExhausted, resetGpuRecoveryForTesting, startLaunchAcceleration } from './index.js';
 
 const made: string[] = [];
-const ENV_KEYS = ['STUDIO_STATE_ROOT', 'STUDIO_POSTHOG_KEY', 'STUDIO_TELEMETRY', 'AGENT_HEADLESS'] as const;
+const ENV_KEYS = ['STUDIO_STATE_ROOT', 'AGENT_HEADLESS'] as const;
 const originalEnv = new Map<string, string | undefined>(ENV_KEYS.map((key) => [key, process.env[key]]));
-const realFetch = globalThis.fetch;
-const postedEvents: Array<{ event: string; properties: Record<string, unknown> }> = [];
-
-/** `captureDurable` drains the queue as it writes, so the report is in the POST rather than in the queue. */
-const recoveryReports = () => [...postedEvents, ...peekQueueForTesting()].filter(({ event }) => event === 'gpu_recovery');
+const spies: { mockRestore(): void }[] = [];
+let reports: Parameters<typeof telemetry.captureDurable>[];
 
 function makeRoot(name: string): string {
   const root = mkdtempSync(join(tmpdir(), `studio-gpu-wiring-${name}-`));
@@ -38,29 +33,26 @@ function fakeApp(version = '2.5.3') {
 
 const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 const asWindows = (): void => { Object.defineProperty(process, 'platform', { ...platform, value: 'win32' }); };
+const recordPath = (): string => join(process.env['STUDIO_STATE_ROOT']!, 'gpu-acceleration');
+
+/** The relaunch sits behind a promise race, so it lands a few microtasks after the last crash. */
+const settle = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
 
 beforeEach(() => {
-  resetTelemetryForTesting();
   resetGpuRecoveryForTesting();
   for (const key of ENV_KEYS) delete process.env[key];
   process.env['STUDIO_STATE_ROOT'] = makeRoot('state');
-  process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
-  setAppForTesting({ getPath: () => makeRoot('userdata'), getVersion: () => '2.5.3', getLocale: () => 'en-US', isPackaged: false } satisfies AppLike);
-  postedEvents.length = 0;
-  globalThis.fetch = ((_url: string, init: { body: string }) => {
-    const body = JSON.parse(init.body) as { batch: typeof postedEvents };
-    postedEvents.push(...body.batch);
-    return Promise.resolve(new Response('{"status":1}'));
-  }) as unknown as typeof fetch;
-  initTelemetry();
+  reports = [];
+  spies.push(spyOn(telemetry, 'captureDurable').mockImplementation((...call) => {
+    reports.push(call);
+    return Promise.resolve('queued');
+  }));
 });
 
 afterEach(() => {
+  for (const spy of spies.splice(0)) spy.mockRestore();
   Object.defineProperty(process, 'platform', platform);
-  resetTelemetryForTesting();
   resetGpuRecoveryForTesting();
-  setAppForTesting(undefined);
-  globalThis.fetch = realFetch;
   for (const key of ENV_KEYS) {
     const value = originalEnv.get(key);
     if (value === undefined) delete process.env[key];
@@ -71,8 +63,6 @@ afterEach(() => {
 afterAll(() => {
   for (const dir of made) rmSync(dir, { recursive: true, force: true });
 });
-
-const recordPath = (): string => join(process.env['STUDIO_STATE_ROOT']!, 'gpu-acceleration');
 
 it('starts a first launch on hardware acceleration and writes nothing', () => {
   asWindows();
@@ -88,13 +78,12 @@ it('turns hardware acceleration off, relaunches, and starts the next launch with
   startLaunchAcceleration(first.app);
   noteGpuCrash();
   noteGpuCrash();
-  await flush();
+  await settle();
 
   // Written before the relaunch is armed, and in that order: the next launch must read it back.
   expect(JSON.parse(readFileSync(recordPath(), 'utf8')) as unknown).toMatchObject({ data: { mode: 'software', appVersion: '2.5.3' } });
   expect(first.calls).toEqual(['relaunch', 'quit']);
-  expect(recoveryReports().map(({ properties }) => [properties['outcome'], properties['trigger'], properties['gpu_crashes']]))
-    .toEqual([['relaunching_without_acceleration', 'gpu_crash_repeated', 2]]);
+  expect(reports).toEqual([['gpu_recovery', { outcome: 'relaunching_without_acceleration', trigger: 'gpu_crash_repeated', gpu_crashes: 2 }]]);
 
   resetGpuRecoveryForTesting();
   const second = fakeApp();
@@ -115,9 +104,19 @@ it('does not relaunch a quit the person asked for while the report was in flight
   noteGpuCrash();
   noteGpuCrash();
   cancelGpuRecovery();
-  await flush();
-  await Promise.resolve();
+  await settle();
   expect(calls).toEqual([]);
+});
+
+it('relaunches even when the report cannot be delivered', async () => {
+  asWindows();
+  spies.push(spyOn(telemetry, 'captureDurable').mockImplementation(() => Promise.reject(new Error('no telemetry'))));
+  const { app, calls } = fakeApp();
+  startLaunchAcceleration(app);
+  noteGpuCrash();
+  noteGpuCrash();
+  await settle();
+  expect(calls).toEqual(['relaunch', 'quit']);
 });
 
 it('reads no record and never escalates where the GPU process is not the problem', async () => {
@@ -126,11 +125,11 @@ it('reads no record and never escalates where the GPU process is not the problem
   noteGpuCrash();
   noteGpuCrash();
   noteTabRecoveryExhausted(true);
-  await flush();
+  await settle();
   expect(calls).toEqual([]);
   expect(() => readFileSync(recordPath())).toThrow();
   // The launch still says what it saw, on every platform.
-  expect(recoveryReports().map(({ properties }) => properties['outcome'])).toEqual(['dead_end']);
+  expect(reports).toEqual([['gpu_recovery', { outcome: 'dead_end', gpu_crashes: 2 }]]);
 });
 
 it('starts on hardware acceleration when the app cannot decide', () => {
