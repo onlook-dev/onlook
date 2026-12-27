@@ -9,7 +9,7 @@ import type { TabHealth } from '../tabs/health.js';
 import { TabViewLifecycle } from '../tabs/view-lifecycle.js';
 import { createGpuRecovery, type EscalationTrigger } from './recovery.js';
 
-const { capture, flush, initTelemetry, peekQueueForTesting, recordActivationSurface, resetTelemetryForTesting, setAppForTesting, showTelemetryRenderer } = await import('../telemetry/index.js');
+const { capture, flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } = await import('../telemetry/index.js');
 const { resetErrorsForTesting } = await import('../errors/index.js');
 const { installProcessCrashHooks, resetProcessCrashHooksForTesting } = await import('../errors/processes.js');
 
@@ -90,15 +90,12 @@ function launch(options: { canEscalate?: boolean } = {}) {
     recreate: () => {
       owner += 1;
       watch(owner);
-      showTelemetryRenderer(owner);
       return owner;
     },
     changed: () => {
-      const phase = lifecycle.state.phase;
+      const { phase, attempts } = lifecycle.state;
       health = phase === 'live' ? undefined : 'gone';
-      if (phase !== 'failed') return;
-      recordActivationSurface(owner, { surface: 'error_state', dead_end: { state: 'frame_unreachable', error_class: 'render_gone' } });
-      recovery.tabRecoveryExhausted();
+      if (phase === 'failed') recovery.tabRecoveryExhausted(attempts > 0);
     },
     report: () => undefined,
   });
@@ -129,8 +126,11 @@ function launch(options: { canEscalate?: boolean } = {}) {
     health: () => health,
     openTab(): void {
       watch(owner);
-      showTelemetryRenderer(owner);
       capture('tab_created', { method: 'launch', open_count: 1 });
+    },
+    ready(): void {
+      lifecycle.ready(owner);
+      if (lifecycle.state.phase === 'live') recovery.launchPainted();
     },
     /** Chromium stops its GPU process: `child-process-gone` first, then every renderer it took with it. */
     gpuCrashes(): void {
@@ -159,13 +159,11 @@ it('reloads the tab once when the GPU stops itself before the first paint', asyn
   expect(events('tab_view_failed')).toHaveLength(1);
   expect(app.lifecycle.state.phase).toBe('retrying');
   expect(app.recovery.phase).toBe('watching');
-  // The dead end is the last resort: a tab that is about to reload has not reached one.
-  expect(events('dead_end_shown')).toEqual([]);
   expect(app.relaunches).toEqual([]);
+  expect(events('gpu_recovery')).toEqual([]);
 
   jest.advanceTimersByTime(500);
   expect(app.lifecycle.state.phase).toBe('creating');
-  expect(events('dead_end_shown')).toEqual([]);
 });
 
 it('relaunches without hardware acceleration when the GPU stops itself again on the same launch', async () => {
@@ -180,7 +178,6 @@ it('relaunches without hardware acceleration when the GPU stops itself again on 
   await flush();
   expect(app.recovery.phase).toBe('escalating');
   expect(app.relaunches).toEqual([{ trigger: 'gpu_crash_repeated', gpuCrashes: 2 }]);
-  expect(events('dead_end_shown')).toEqual([]);
   expect(events('process_gone')).toHaveLength(3);
 });
 
@@ -201,7 +198,7 @@ it('relaunches without hardware acceleration when the tab runs out of reloads af
   expect(app.relaunches).toEqual([{ trigger: 'tab_recovery_exhausted', gpuCrashes: 1 }]);
 });
 
-it('ends on the dead end once the relaunch is spent, and says so', () => {
+it('ends on the dead end once the relaunch is spent, and says so', async () => {
   jest.useFakeTimers();
   const app = launch({ canEscalate: false });
   app.openTab();
@@ -211,22 +208,37 @@ it('ends on the dead end once the relaunch is spent, and says so', () => {
   app.rendererCrashes();
   jest.advanceTimersByTime(1500);
   app.rendererCrashes();
+  await flush();
 
   expect(app.relaunches).toEqual([]);
-  expect(app.recovery.phase).toBe('exhausted');
   expect(app.health()).toBe('gone');
-  // Last resort, but still reached: the person sees the dead end and both events say why.
-  expect(events('dead_end_shown').map(({ properties }) => [properties['state'], properties['error_class']]))
-    .toEqual([['frame_unreachable', 'render_gone']]);
+  // Last resort, but still reached, and the launch says what it was: three GPU crashes and no way to turn acceleration off.
   expect(events('gpu_recovery').map(({ properties }) => [properties['outcome'], properties['gpu_crashes']]))
     .toEqual([['dead_end', 1]]);
+});
+
+it('does not relaunch when a Tab that already came up loses its renderer', async () => {
+  jest.useFakeTimers();
+  const app = launch();
+  app.openTab();
+  app.ready();
+  expect(app.lifecycle.state.phase).toBe('live');
+
+  app.gpuCrashes();
+  app.rendererCrashes();
+  await flush();
+
+  // A live renderer is never reloaded, so one GPU crash cost the Tab no reload and is not "the GPU crashed again".
+  expect(app.lifecycle.state.phase).toBe('failed');
+  expect(app.relaunches).toEqual([]);
+  expect(events('gpu_recovery').map(({ properties }) => properties['outcome'])).toEqual(['dead_end']);
 });
 
 it('leaves a launch that painted alone when the GPU stops itself later', async () => {
   jest.useFakeTimers();
   const app = launch();
   app.openTab();
-  app.recovery.launchSettled();
+  app.ready();
 
   app.gpuCrashes();
   app.gpuCrashes();

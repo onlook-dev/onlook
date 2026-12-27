@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
-import { readSwitch } from '../env/dev-switches.js';
+import { ownsUserState } from '../env/dev-switches.js';
 import { ONBOARDING_SCREENS, isRecord } from '@studio/events';
 
 const CONTEXT_EVENTS = ['onboarding_screen_shown', 'workspace_creation_flow', 'agent_setup_step', 'project_creation_failed', 'project_setup_failed', 'project_created', 'project_folder_refused', 'dead_end_shown'] as const;
@@ -76,9 +76,8 @@ export function runningMarkerPath(): string {
   return join(stateRoot(), 'running');
 }
 
-// The single-instance lock is bypassed under `AGENT_HEADLESS`; a drive without its own `STUDIO_STATE_ROOT` would claim the real user's marker (ONL-2343).
 export function ownsRunningMarker(env?: NodeJS.ProcessEnv): boolean {
-  return readSwitch('stateRoot', env) !== undefined || readSwitch('agentHeadless', env) === undefined;
+  return ownsUserState(env);
 }
 
 export function claimRunningMarker(launchId: string, appVersion: string): RunningMarker | undefined {

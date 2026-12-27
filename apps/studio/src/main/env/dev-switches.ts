@@ -78,6 +78,11 @@ export function readProofSwitch(name: ProofSwitch, env: NodeJS.ProcessEnv = proc
   return env[name];
 }
 
+// The single-instance lock is bypassed under `AGENT_HEADLESS`; a drive without its own `STUDIO_STATE_ROOT` writes state the real user owns (ONL-2343).
+export function ownsUserState(env?: NodeJS.ProcessEnv): boolean {
+  return readSwitch('stateRoot', env) !== undefined || readSwitch('agentHeadless', env) === undefined;
+}
+
 /** electron-vite's dev server. Its own launcher sets it, not a harness, so it is not in the table. */
 export function rendererDevServerUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
   return readEnvSwitch('ELECTRON_RENDERER_URL', env);

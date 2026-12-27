@@ -4,9 +4,9 @@ import { IPC_SEND } from '@studio/events';
 import { setPageLifecycleState } from '../canvas/cdp.js';
 import { forgetCodeDirty, hasUnsavedCode } from '../code/dirty.js';
 import { captureError, recordNativeProcessCrash } from '../errors/index.js';
-import { noteTabRecoveryExhausted } from '../gpu/index.js';
+import { noteLaunchPainted, noteTabRecoveryExhausted } from '../gpu/index.js';
 import { onceView } from '../ipc/bridge.js';
-import { forgetTelemetryRenderer, recordActivationSurface, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
+import { forgetTelemetryRenderer, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { abandonSetupForRenderer } from '../telemetry/setup-step.js';
 import { protectAppContents } from '../window/host.js';
 import type { TabBook } from './book.js';
@@ -184,14 +184,10 @@ export class TabViewPool {
       recreate: () => this.recreate(tab, lifecycle),
       changed: () => {
         if (this.book.tabById(tab.id) !== tab) return;
-        const phase = lifecycle.state.phase;
+        const { phase, attempts } = lifecycle.state;
         this.setHealth(tab, phase === 'live' ? undefined : 'gone');
-        // `failed` is the one phase that shows a dead end: `creating` and `retrying` are still trying, and `gone` is a teardown (ONL-3632).
-        if (phase === 'failed') {
-          const renderer = tab.view?.webContents.id;
-          if (renderer !== undefined) recordActivationSurface(renderer, { surface: 'error_state', dead_end: { state: 'frame_unreachable', error_class: 'render_gone' } });
-          noteTabRecoveryExhausted();
-        }
+        // A Tab out of reloads is the last thing a GPU crash on this launch can be read from (ONL-3632).
+        if (phase === 'failed') noteTabRecoveryExhausted(attempts > 0);
         this.port.healthReported(tab);
         this.port.tabsChanged();
       },
@@ -245,7 +241,11 @@ export class TabViewPool {
 
   private observeHealth(tab: Tab, view: WebContentsView, lifecycle: TabViewLifecycle): void {
     const contents = view.webContents;
-    onceView(contents, IPC_SEND.uiReady, () => lifecycle.ready(contents.id));
+    onceView(contents, IPC_SEND.uiReady, () => {
+      lifecycle.ready(contents.id);
+      // A Tab that came up is this launch's first paint; `ready` alone does not report one when nothing had failed (ONL-3632).
+      if (lifecycle.state.phase === 'live') noteLaunchPainted();
+    });
     contents.once('destroyed', () => {
       if (tab.view === view) lifecycle.close();
     });

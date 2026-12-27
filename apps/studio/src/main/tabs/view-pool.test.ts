@@ -4,6 +4,7 @@ import type { WebContentsView } from 'electron';
 import { IPC_EMIT, IPC_SEND } from '@studio/events';
 import * as pageLifecycle from '../canvas/cdp.js';
 import * as errors from '../errors/index.js';
+import * as gpu from '../gpu/index.js';
 import { TabBook } from './book.js';
 import { testSelection } from './selection.test-support.js';
 import { SPARE_IDLE_MS } from './spare.js';
@@ -250,6 +251,29 @@ describe('recovering a tab renderer', () => {
     expect(tab.lifecycle?.state.phase).toBe('live');
     expect(tab.health).toBeUndefined();
     expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells the launch when a Tab came up, and when it ran out of reloads (ONL-3632)', () => {
+    const painted = spyOn(gpu, 'noteLaunchPainted').mockImplementation(() => undefined);
+    const exhausted = spyOn(gpu, 'noteTabRecoveryExhausted').mockImplementation(() => undefined);
+    spies.push(painted, exhausted);
+    const { replacements, fail, ready } = recoveryRig();
+    fail();
+    jest.advanceTimersByTime(500);
+    // Still reloading: neither a first paint nor the end of the ladder.
+    expect(painted).not.toHaveBeenCalled();
+    expect(exhausted).not.toHaveBeenCalled();
+    ready(replacements[0]!.contents);
+    expect(painted).toHaveBeenCalledTimes(1);
+
+    const second = recoveryRig();
+    second.fail();
+    jest.advanceTimersByTime(500);
+    second.fail(second.replacements[0]!.contents, 'crashed');
+    jest.advanceTimersByTime(1500);
+    second.fail(second.replacements[1]!.contents, 'crashed');
+    // Reloads were spent, which is what lets a GPU crash be read from this.
+    expect(exhausted.mock.calls.at(-1)).toEqual([true]);
   });
 
   it.each(['recovered', 'exhausted', 'cancelled'] as const)('reports a crashed retry after a launch failure once when %s', (outcome) => {

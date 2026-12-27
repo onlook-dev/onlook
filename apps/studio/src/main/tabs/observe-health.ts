@@ -18,19 +18,18 @@ export function observeTabHealth(contents: HealthContents, options: {
   projectFields: () => { project_id?: string };
   rendererGone?: (reason: RendererGoneReason, exitCode: number) => boolean;
 }): void {
-  const record = (event: TabHealthEvent, failure: TelemetryProperties<'tab_view_failed'>, error?: { owner: ErrorOwner; message: string; fields: LogFields }): boolean => {
-    if (!options.isLive()) return false;
+  const record = (event: TabHealthEvent, failure: TelemetryProperties<'tab_view_failed'>, error?: { owner: ErrorOwner; message: string; fields: LogFields }): void => {
+    if (!options.isLive()) return;
     options.setHealth(tabHealthAfter(options.health(), event));
     capture('tab_view_failed', { ...options.projectFields(), ...failure });
+    recordActivationSurface(contents.id, { surface: 'error_state', dead_end: { state: 'frame_unreachable', error_class: failure.reason === 'renderer-gone' ? 'render_gone' : 'load_failed' } });
     if (error) captureError(new Error(error.message), { owner: error.owner, subsystem: 'tabs', ...error.fields, ...options.projectFields() });
-    return true;
   };
   contents.on('render-process-gone', (_event, details) => {
     if (!options.isLive()) return;
     const reason = details.reason as RendererGoneReason;
     const owner = ownerForExit(reason);
     if (owner === undefined) log('tabs').info('tab view exited cleanly', { exit_reason: reason });
-    // No dead-end surface from here: whether the tab ends on one is the view lifecycle's answer, and it reports it on reaching `failed` (ONL-3632).
     record(
       { kind: 'render-process-gone', reason },
       { reason: 'renderer-gone', exit_reason: reason },
@@ -47,8 +46,7 @@ export function observeTabHealth(contents: HealthContents, options: {
       options.setHealth('failed');
       return;
     }
-    if (!record(event, { reason: 'load-failed', error_code: errorCode }, { owner: 'ours', message: `tab view failed to load: ${String(errorCode)}`, fields: { error_code: errorCode } })) return;
-    recordActivationSurface(contents.id, { surface: 'error_state', dead_end: { state: 'frame_unreachable', error_class: 'load_failed' } });
+    record(event, { reason: 'load-failed', error_code: errorCode }, { owner: 'ours', message: `tab view failed to load: ${String(errorCode)}`, fields: { error_code: errorCode } });
   });
   contents.on('did-finish-load', () => {
     if (!options.isLive()) return;

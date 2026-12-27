@@ -51,7 +51,7 @@ export function installProcessCrashHooks(
     const starter = service === 'dev_server';
     if (starter && reason === 'killed') return;
     const processClass: ProcessClass = details.type === 'GPU' ? 'gpu' : starter ? 'dev_server' : details.type === 'Utility' ? 'utility' : 'other';
-    // `crashed` only: a GPU process the system killed or that ran out of memory says nothing about this machine's drivers (ONL-3632).
+    // `crashed` only, which is the GPU process stopping itself on a failed check; the other reasons stay the scope of ONL-3632.
     if (processClass === 'gpu' && reason === 'crashed') gpuCrashed();
     void recordProcessExit({
       process_class: processClass, reason, exit_code: details.exitCode,

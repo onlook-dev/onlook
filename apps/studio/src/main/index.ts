@@ -102,7 +102,7 @@ import { hasLocalSignIns, onLocalSignInsChanged, registerAgentAppHandlers } from
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
 import { gpuSwitch } from './env/gpu.js';
-import { cancelGpuRecovery, noteLaunchSettled, startLaunchAcceleration } from './gpu/index.js';
+import { cancelGpuRecovery, noteLaunchPainted, startLaunchAcceleration } from './gpu/index.js';
 import { gpuTelemetry } from './telemetry/gpu.js';
 import { devSwitches, rendererDevServerUrl } from './env/dev-switches.js';
 import { headlessChromiumSwitches } from './env/headless.js';
@@ -264,8 +264,8 @@ function showWhenFilled(sources: readonly Electron.WebContents[], window: Electr
 function finishBoot(bootOutcome: FilledScreenOutcome, show: () => void): void {
   const headless = devSwitches.agentHeadless !== undefined;
   if (!headless) show();
-  // Whatever the outcome: the boot gate is the launch's whole budget for deciding about the GPU, and it has closed (ONL-3632).
-  noteLaunchSettled();
+  // Only a reported screen: the gate's 4 s timeout can expire while the Tab's own reloads are still running (ONL-3632).
+  if (bootOutcome === 'reported') noteLaunchPainted();
   noteAppShown({
     startupMs: Date.now() - processStartedAt,
     bootOutcome,
