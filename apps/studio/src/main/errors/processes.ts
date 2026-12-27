@@ -3,6 +3,7 @@ import { GONE_REASONS, type GoneReason, type ProcessClass, type ProcessGone } fr
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
 import { isStudioChromeSender } from '../ipc/roles.js';
 import { tabHost } from '../tabs/host.js';
+import { noteGpuCrash } from '../gpu/index.js';
 import { recordProcessExit } from './index.js';
 
 let installed = false;
@@ -25,7 +26,11 @@ function utilityService(...names: (string | undefined)[]): NonNullable<ProcessGo
   return 'unknown';
 }
 
-export function installProcessCrashHooks(target = electron.app, defersStartupCrash = (id: number) => tabHost()?.defersStartupCrash(id) === true): void {
+export function installProcessCrashHooks(
+  target = electron.app,
+  defersStartupCrash = (id: number) => tabHost()?.defersStartupCrash(id) === true,
+  gpuCrashed = noteGpuCrash,
+): void {
   if (installed) return;
   installed = true;
   const metadata = new WeakMap<WebContents, { id: number; type: ReturnType<WebContents['getType']> }>();
@@ -46,6 +51,8 @@ export function installProcessCrashHooks(target = electron.app, defersStartupCra
     const starter = service === 'dev_server';
     if (starter && reason === 'killed') return;
     const processClass: ProcessClass = details.type === 'GPU' ? 'gpu' : starter ? 'dev_server' : details.type === 'Utility' ? 'utility' : 'other';
+    // `crashed` only: a GPU process the system killed or that ran out of memory says nothing about this machine's drivers (ONL-3632).
+    if (processClass === 'gpu' && reason === 'crashed') gpuCrashed();
     void recordProcessExit({
       process_class: processClass, reason, exit_code: details.exitCode,
       ...(service === undefined ? {} : { utility_service: service }),

@@ -4,8 +4,9 @@ import { IPC_SEND } from '@studio/events';
 import { setPageLifecycleState } from '../canvas/cdp.js';
 import { forgetCodeDirty, hasUnsavedCode } from '../code/dirty.js';
 import { captureError, recordNativeProcessCrash } from '../errors/index.js';
+import { noteTabRecoveryExhausted } from '../gpu/index.js';
 import { onceView } from '../ipc/bridge.js';
-import { forgetTelemetryRenderer, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
+import { forgetTelemetryRenderer, recordActivationSurface, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { abandonSetupForRenderer } from '../telemetry/setup-step.js';
 import { protectAppContents } from '../window/host.js';
 import type { TabBook } from './book.js';
@@ -183,7 +184,14 @@ export class TabViewPool {
       recreate: () => this.recreate(tab, lifecycle),
       changed: () => {
         if (this.book.tabById(tab.id) !== tab) return;
-        this.setHealth(tab, lifecycle.state.phase === 'live' ? undefined : 'gone');
+        const phase = lifecycle.state.phase;
+        this.setHealth(tab, phase === 'live' ? undefined : 'gone');
+        // `failed` is the one phase that shows a dead end: `creating` and `retrying` are still trying, and `gone` is a teardown (ONL-3632).
+        if (phase === 'failed') {
+          const renderer = tab.view?.webContents.id;
+          if (renderer !== undefined) recordActivationSurface(renderer, { surface: 'error_state', dead_end: { state: 'frame_unreachable', error_class: 'render_gone' } });
+          noteTabRecoveryExhausted();
+        }
         this.port.healthReported(tab);
         this.port.tabsChanged();
       },

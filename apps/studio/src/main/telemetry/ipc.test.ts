@@ -231,7 +231,8 @@ describe('activation telemetry boundary (ONL-2686)', () => {
     contents.emit('did-fail-load', {}, -105, 'private message', 'secret-url', true);
     const failures = peekQueueForTesting().filter((row) => row.event === 'tab_view_failed');
     expect(failures.map((row) => row.properties['reason'])).toEqual(['renderer-gone', 'load-failed']);
-    expect(deadEnds()).toHaveLength(2);
+    // One, from the load failure: a renderer gone may still be reloaded, so its dead end is the view lifecycle's to report (ONL-3632).
+    expect(deadEnds().map((row) => row.properties['error_class'])).toEqual(['load_failed']);
     expect(JSON.stringify(failures)).not.toContain('secret-url');
     expect(JSON.stringify(failures)).not.toContain('private message');
     live = false;
