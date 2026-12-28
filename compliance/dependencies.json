@@ -4,20 +4,19 @@
     "version": "0.3.354",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
-    "textStatus": "preserved",
     "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-darwin-arm64/0.3.354",
+    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.354/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
         "text": "© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.\n"
       }
     ],
+    "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
+    "integrity": "sha512-wk7N+gGWy1ffNljaoHDk6VVg+xypvHz9mzkL7xy23hv6Ihs3cGQOpxGV4Gy0lwUqhKaMtLRrIuTC6QtNHhVkCg==",
     "surfaces": [
-      "main",
-      "preload",
-      "renderer",
-      "other-production-build"
+      "platform-sdk"
     ]
   },
   {
@@ -145,19 +144,20 @@
     "version": "0.3.354",
     "license": "SEE LICENSE IN LICENSE.md",
     "flag": "custom-or-compound-review",
+    "textStatus": "preserved",
     "source": "https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk-win32-x64/0.3.354",
-    "licenseSource": "https://unpkg.com/@anthropic-ai/claude-agent-sdk-win32-x64@0.3.354/LICENSE.md",
     "texts": [
       {
         "file": "LICENSE.md",
         "text": "© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.\n"
       }
     ],
-    "textStatus": "preserved",
     "evidence": "05246b0a81e4c66f70ba29226b47b577323e92ce050c6e6ab792b7d91d797a38",
-    "integrity": "sha512-GXK/g8HwsoCE/Hf8I3tzsgkxWW4h8izS6FE2VH+qesuVJzNT6JicEahGpE+ukP5dROIsFJFBQFmI+MExmR378g==",
     "surfaces": [
-      "platform-sdk"
+      "main",
+      "preload",
+      "renderer",
+      "other-production-build"
     ]
   },
   {
@@ -2568,7 +2568,7 @@
     "additionalNotices": [
       {
         "file": "LICENSES.chromium.html",
-        "sha256": "7ae82e97b8a60b9d97871e0e11a05285aea2d42bef665f93f6a4f415235839ed"
+        "sha256": "c971fa90cb787337e9df73773f3b43cd5621f035e53cded439bd927b3b759e0c"
       }
     ],
     "surfaces": [
@@ -2598,11 +2598,11 @@
   },
   {
     "name": "entities",
-    "version": "8.1.0",
+    "version": "9.0.0",
     "license": "BSD-2-Clause",
     "flag": "permissive",
     "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/entities/8.1.0",
+    "source": "https://registry.npmjs.org/entities/9.0.0",
     "texts": [
       {
         "file": "LICENSE",
@@ -3873,25 +3873,6 @@
     ]
   },
   {
-    "name": "noto-emoji-animation",
-    "version": "sha256-2d5db4bc9e75b025",
-    "license": "CC-BY-4.0",
-    "flag": "custom-or-compound-review",
-    "textStatus": "preserved",
-    "source": "https://googlefonts.github.io/noto-emoji-animation/",
-    "texts": [
-      {
-        "file": "CREDITS.txt",
-        "text": "Animated Noto Emoji by Google, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Unmodified Lottie files from https://googlefonts.github.io/noto-emoji-animation/\n"
-      }
-    ],
-    "evidence": "0664b4139fb080dc4c2aefedd866f4b503e7538348840941902bcda394f4615b",
-    "surfaces": [
-      "renderer",
-      "other-production-build"
-    ]
-  },
-  {
     "name": "object-assign",
     "version": "4.1.1",
     "license": "MIT",
@@ -3996,11 +3977,11 @@
   },
   {
     "name": "parse5",
-    "version": "8.0.1",
+    "version": "8.1.1",
     "license": "MIT",
     "flag": "permissive",
     "textStatus": "preserved",
-    "source": "https://registry.npmjs.org/parse5/8.0.1",
+    "source": "https://registry.npmjs.org/parse5/8.1.1",
     "texts": [
       {
         "file": "LICENSE",
@@ -4481,6 +4462,25 @@
       "main",
       "preload",
       "renderer",
+      "other-production-build"
+    ]
+  },
+  {
+    "name": "semver",
+    "version": "7.8.6",
+    "license": "ISC",
+    "flag": "permissive",
+    "textStatus": "preserved",
+    "source": "https://registry.npmjs.org/semver/7.8.6",
+    "texts": [
+      {
+        "file": "LICENSE",
+        "text": "The ISC License\n\nCopyright (c) Isaac Z. Schlueter and Contributors\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR\nIN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n"
+      }
+    ],
+    "evidence": "6b653ac968b2b59fa2351751059fa6d0562f0dcf4dd417ed53d560fa256c27b6",
+    "surfaces": [
+      "main",
       "other-production-build"
     ]
   },

@@ -5008,7 +5008,7 @@ electron@43.8.1
 License: MIT
 Review: permissive
 Source: https://registry.npmjs.org/electron/43.8.1
-Additional notice: LICENSES.chromium.html (audit snapshot SHA-256 7ae82e97b8a60b9d97871e0e11a05285aea2d42bef665f93f6a4f415235839ed; packaged copy is target-specific)
+Additional notice: LICENSES.chromium.html (audit snapshot SHA-256 c971fa90cb787337e9df73773f3b43cd5621f035e53cded439bd927b3b759e0c; packaged copy is target-specific)
 
 --- LICENSE ---
 Copyright (c) Electron contributors
@@ -5066,10 +5066,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 
 ========================================================================
-entities@8.1.0
+entities@9.0.0
 License: BSD-2-Clause
 Review: permissive
-Source: https://registry.npmjs.org/entities/8.1.0
+Source: https://registry.npmjs.org/entities/9.0.0
 
 --- LICENSE ---
 Copyright (c) Felix Böhm
@@ -7025,16 +7025,6 @@ IN THE SOFTWARE.
 
 
 ========================================================================
-noto-emoji-animation@sha256-2d5db4bc9e75b025
-License: CC-BY-4.0
-Review: custom-or-compound-review
-Source: https://googlefonts.github.io/noto-emoji-animation/
-
---- CREDITS.txt ---
-Animated Noto Emoji by Google, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Unmodified Lottie files from https://googlefonts.github.io/noto-emoji-animation/
-
-
-========================================================================
 object-assign@4.1.1
 License: MIT
 Review: permissive
@@ -7181,10 +7171,10 @@ THE SOFTWARE.
 
 
 ========================================================================
-parse5@8.0.1
+parse5@8.1.1
 License: MIT
 Review: permissive
-Source: https://registry.npmjs.org/parse5/8.0.1
+Source: https://registry.npmjs.org/parse5/8.1.1
 
 --- LICENSE ---
 Copyright (c) 2013-2019 Ivan Nikulin (ifaaan@gmail.com, https://github.com/inikulin)
@@ -8172,6 +8162,30 @@ semver@7.7.4
 License: ISC
 Review: permissive
 Source: https://registry.npmjs.org/semver/7.7.4
+
+--- LICENSE ---
+The ISC License
+
+Copyright (c) Isaac Z. Schlueter and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+
+========================================================================
+semver@7.8.6
+License: ISC
+Review: permissive
+Source: https://registry.npmjs.org/semver/7.8.6
 
 --- LICENSE ---
 The ISC License
