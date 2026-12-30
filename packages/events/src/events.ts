@@ -615,6 +615,8 @@ export interface AgentSnapshot {
   pen?: PenView;
   /** The person has sent the chat a message of their own; Studio's prompts never count. */
   hasUserMessage?: boolean;
+  /** The Project whose saved chat failed to load: no session runs there until the person retries or leaves it (ONL-3812). */
+  unloadedChatCwd?: string;
   midTurn: MidTurnPolicy;
   lastSeq: number;
   connection: AgentConnection;
@@ -650,6 +652,8 @@ export interface AgentStateEvent {
   pen?: PenView;
   /** The person has sent the chat a message of their own; Studio's prompts never count (ONL-2960). */
   hasUserMessage?: boolean;
+  /** As on `AgentSnapshot`; absent means the chat loaded, or there was none. */
+  unloadedChatCwd?: string;
 }
 
 /** The agent's own words for one change to a frame, as it reported them (ONL-2973). */

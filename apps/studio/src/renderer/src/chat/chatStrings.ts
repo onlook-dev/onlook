@@ -1,7 +1,7 @@
 import type { ChatStrings } from '@studio/chat-ui';
 import type { HarnessId } from '@studio/events';
 import { t } from '@studio/i18n';
-import { failureStrings } from './failureStrings.js';
+import { failureStrings, loadFailureStrings } from './failureStrings.js';
 import { formatFileSize } from './fileSize.js';
 import { penRowStrings } from './penRow.js';
 import { toolLineStrings } from './toolLineStrings.js';
@@ -118,6 +118,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
       hook_stopped: t('chat.error.reason.hookStopped'),
     },
     errorRetryAction: t('chat.error.retry'),
+    loadFailure: loadFailureStrings(),
     noticeStopAndResend: t('chat.notice.stopAndResend'),
     delivery: {
       steering: t('chat.delivery.steering'),

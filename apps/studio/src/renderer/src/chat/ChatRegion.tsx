@@ -43,6 +43,7 @@ import { ElementChips } from './ElementChips.js';
 import { FrameChips } from './FrameChips.js';
 import type { ArtifactAttachment, MessageAction, MessageActionRole, PromptAttachment, PromptRecallNextAction } from '@studio/events';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
+import { useChatLoadFailure } from './useChatLoadFailure.js';
 import { NewChatDialog } from './NewChatDialog.js';
 import { TouchedFilesCard } from './TouchedFilesCard.js';
 import { newChatRefusalFor } from './newChatRefusal.js';
@@ -532,7 +533,8 @@ export function ChatRegion(): React.JSX.Element {
     model.leave();
     return () => model.leave();
   }, [model, workspacePath]);
-  const refusal = newChatRefusalFor(session.state);
+  const loadFailure = useChatLoadFailure(session, () => showToast({ body: t('chat.newChat.failed'), type: 'info' }));
+  const refusal = loadFailure === undefined ? newChatRefusalFor(session.state) : undefined;
   const newChatRefusal =
     refusal === 'busy' ? t('chat.header.newBusy') : refusal === 'empty' ? t('chat.header.newEmpty') : undefined;
 
@@ -1077,7 +1079,7 @@ export function ChatRegion(): React.JSX.Element {
     [session.send, session.state.isStreaming],
   );
   const isBlankWelcomeOn = useFlag('blank-first-moment');
-  const welcomeSlot = isBlankWelcomeOn && workspace !== null && isBlankWorkspace(workspace)
+  const welcomeSlot = isBlankWelcomeOn && loadFailure === undefined && workspace !== null && isBlankWorkspace(workspace)
     ? <BlankChatWelcome path={workspace.workspacePath} onPick={sendWelcomeRow} />
     : undefined;
   const nextTaskPicks = useNextTaskPicks((store) => store.picks);
@@ -1274,9 +1276,7 @@ export function ChatRegion(): React.JSX.Element {
   return (
     <ChatPanelFrame
       harness={harnessId}
-      onNewChat={() => {
-        setNewChatOpen(true);
-      }}
+      onNewChat={loadFailure?.onNewChat ?? (() => setNewChatOpen(true))}
       newChatRefusal={newChatRefusal}
     >
       <NewChatDialog
@@ -1381,6 +1381,7 @@ export function ChatRegion(): React.JSX.Element {
         notices: {
           notificationSlot: <NotificationInvitation key={session.announcedSessionId} {...notificationControls} isHidden={isInviteTipOn} />,
           notice,
+          ...(loadFailure === undefined ? {} : { loadFailure }),
           onConnectionRemedy: runConnectionRemedy,
           connectionRemedyBusy,
           signIn: { slot: signInCard, placement: signInWhere, isHold: startHold !== null },

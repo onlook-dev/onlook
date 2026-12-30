@@ -23,7 +23,8 @@ import { noop, type Gallery } from './Showroom.js';
 type Moment =
   | 'retrying' | 'retry-cleared' | 'gave-up' | 'stopped-partway' | 'cards-then-529' | 'usage-limit' | 'usage-limit-not-now' | 'weekly-limit' | 'billing'
   | 'limit-unknown' | 'codex-limit' | 'weekly-no-switch' | 'too-many' | 'failed-silent' | 'key-refused' | 'cut-off' | 'crash' | 'crash-later'
-  | 'sign-in' | 'sign-in-not-now' | 'signing-in' | 'sign-in-paste-code' | 'sign-in-cannot-connect' | 'sign-in-fallback' | 'sign-in-no-turn';
+  | 'sign-in' | 'sign-in-not-now' | 'signing-in' | 'sign-in-paste-code' | 'sign-in-cannot-connect' | 'sign-in-fallback' | 'sign-in-no-turn'
+  | 'load-failed' | 'load-retrying';
 
 const SIGN_IN: Partial<Record<Moment, SetupState>> = {
   'sign-in': { harness: 'claude', state: 'not-signed-in' },
@@ -113,6 +114,9 @@ function moment(which: Moment, now: number): SessionState {
       return ended([ASKED, READS, crashed]);
     case 'crash-later':
       return ended([ASKED, READS, crashed, { kind: 'user', id: 'u2', text: 'Try the hero next.' }, { kind: 'assistant-text', id: 'a2', text: 'The hero now leads with the bread photo.', isStreaming: false, durationMs: 9_400 }]);
+    case 'load-failed':
+    case 'load-retrying':
+      return emptyState;
     case 'sign-in-no-turn':
       return ended(AUTH_ITEMS.slice(0, 3));
     case 'sign-in':
@@ -198,6 +202,7 @@ function ErrorFamilyRail({ which, width = REGION.end, hasBrowserChoices = false,
             onSwitchAgent: noop,
             onOpenBilling: noop,
             onStopAndResend: noop,
+            ...(which === 'load-failed' || which === 'load-retrying' ? { loadFailure: { isRetrying: which === 'load-retrying', onRetry: noop, onNewChat: noop } } : {}),
             dismissedNotices: dismissed,
             onDismissNotice: (id) => setDismissed((was) => new Set(was).add(id)),
             failureContext: { harness, plan: which === 'key-refused' ? 'api-key' : 'max', ...(which === 'weekly-no-switch' ? {} : { other: { ready: which === 'codex-limit' } }), hasBillingLink: true, now },
@@ -234,6 +239,8 @@ const MOMENTS: readonly { id: Moment; title: string }[] = [
   { id: 'sign-in-cannot-connect', title: 'Signing in, Claude unreachable' },
   { id: 'sign-in-fallback', title: 'Sign-in fell back to the Terminal' },
   { id: 'sign-in-no-turn', title: 'Signed out, no failed turn' },
+  { id: 'load-failed', title: 'Saved chat didn’t load' },
+  { id: 'load-retrying', title: 'Saved chat didn’t load, trying again' },
 ];
 
 export const ERROR_FAMILY_CATEGORY: Gallery['categories'][number] = {

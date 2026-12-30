@@ -215,7 +215,7 @@ it('keeps the accepted prompt available for Retry when Codex starts the turn aft
   expect(failure).toMatchObject({ code: 'api_error', apiErrorStatus: 503, retry: { text: 'Polish the notes layout.' } });
 });
 
-it('keeps a stable transcript writer through startup clear and releases it after close', async () => {
+it('keeps a stable transcript writer and releases it after close', async () => {
   const { session } = await openedSession();
   const client = new TranscriptClient(mkdtempSync(join(scratch, 'writer-')), new URL('../transcript-worker.ts', import.meta.url), () => {});
   const log = Reflect.get(session, 'log') as { events: StudioEvent[] };
@@ -236,9 +236,6 @@ it('keeps a stable transcript writer through startup clear and releases it after
     events.push({ type: 'message.user', seq: events.length + 1, text: 'Next prompt.' } as StudioEvent);
     client.write(session.cwd, 'appserver', session.events);
     expect(reads).toBeLessThanOrEqual(3);
-    await client.flush();
-    client.clear(session.cwd, 'appserver', source);
-    client.write(session.cwd, 'appserver', session.events);
     await client.flush();
     await session.close();
     client.write(session.cwd, 'appserver', session.events);

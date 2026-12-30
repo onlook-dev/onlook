@@ -200,7 +200,7 @@ import {
   seedPreference,
   usableAllowRules,
 } from './preferences.js';
-import { clearTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
+import { clearTranscript, releaseTranscript, restoredTranscript, setAsideTranscripts, writeTranscript } from './transcript.js';
 import {
   releaseAllPending,
   scheduleGc,
@@ -212,7 +212,7 @@ import {
 } from '../images/store.js';
 import { splitAttachments } from './prompt-content.js';
 import { draftImageIds, prependComposerDraft } from '../drafts/state.js';
-import { archiveChat, archivedImageIds } from './chat-history.js';
+import { archiveChat, archivedImageIds, archiveUnresumableChat } from './chat-history.js';
 import { AgentSession, type AgentSessionOptions } from './session.js';
 import { agentStream } from '../diagnostics/gate.js';
 import { recordingQuery } from './recorded-stream.js';
@@ -340,6 +340,8 @@ export class AgentHost {
   private readonly artifactReporters = projectMap<SampleToolReport>('agent.sample-reporter');
   /** A prompt waiting in main; it becomes a `message.user` row only once it is sent (ONL-2294). */
   private readonly pens = projectMap<PenSlot>('agent.pen');
+  /** Projects whose saved chat failed to load. No session runs in one, so nothing there can write or take a turn (ONL-3812). */
+  private readonly unloadedChats = projectMap<string>('agent.unloaded-chat');
   private readonly inspirationsOpened = new Set<string>();
   /** Workspaces with a verdict pass already scheduled on this falling edge (ONL-2519). */
   private readonly unreported = new Set<string>();
@@ -826,6 +828,7 @@ export class AgentHost {
       turnWaitedMs: state.turnWaitedMs ?? 0,
       ...(waiting === undefined ? {} : { pen: waiting }),
       hasUserMessage: hasUserMessage(this.sessions.get(cwd)?.events ?? []),
+      ...(this.unloadedChats.has(key) ? { unloadedChatCwd: cwd } : {}),
     };
     views.routeTo(cwd, IPC_EMIT.agentState, payload);
     if (changed) this.publishOtherSessionStates(key);
@@ -1092,6 +1095,7 @@ export class AgentHost {
 
   /** One queued step: a `requestStop`/`requestStart` pair's stop would see the start's generation and skip, keeping the live session (ONL-2198). */
   private async newChat(cwd: string): Promise<boolean> {
+    if (this.unloadedChats.has(projectKey(cwd))) return this.leaveUnloadedChat(cwd);
     // The renderer disables the control; these are the backstops (ONL-2198).
     const live = this.sessions.get(cwd);
     if (live === undefined || live.isStreaming) return false;
@@ -1123,6 +1127,54 @@ export class AgentHost {
       if (started && record !== undefined) recordChatNewStarted(record.repoIdentity, session);
     });
     return started;
+  }
+
+  /** The chat never reached a session, so its own file is the only copy to keep (ONL-3812). */
+  private async leaveUnloadedChat(cwd: string): Promise<boolean> {
+    const { key } = this.intend(cwd, true);
+    let started = false;
+    await this.lifecycle.run(key, async () => {
+      if (!this.unloadedChats.has(key)) return;
+      // Kept before anything is forgotten, so a failure here leaves the chat as it was.
+      const isKept = await this.archiveSavedChats(cwd);
+      this.frameQuotes.forget(cwd);
+      this.pendingHandoff.delete(key);
+      for (const harness of STORED_HARNESSES) {
+        forgetAllowRules(cwd, harness);
+        forgetSession(cwd, harness);
+      }
+      if (isKept) await this.startSession(cwd);
+      // It can't be read, or the worker can't clear it.
+      if (this.unloadedChats.has(key) && this.isWanted(cwd)) {
+        await setAsideTranscripts(cwd);
+        await this.startSession(cwd, undefined, true);
+      }
+      started = this.sessions.get(cwd) !== undefined;
+    });
+    return started;
+  }
+
+  /** False when one can't be read, so its file is what has to be kept (ONL-3812). */
+  private async archiveSavedChats(cwd: string): Promise<boolean> {
+    for (const harness of STORED_HARNESSES) {
+      const rows = await restoredTranscript(cwd, harness).catch(() => undefined);
+      if (rows === undefined) return false;
+      archiveUnresumableChat(cwd, harness, rows);
+    }
+    return true;
+  }
+
+  private holdUnloadedChat(cwd: string): void {
+    // The Tab may have closed while the read ran (ONL-2264).
+    if (!this.isWanted(cwd)) return;
+    const key = projectKey(cwd);
+    this.unloadedChats.set(key, cwd);
+    this.idleProcesses.forget(key);
+    this.publishState(cwd, undefined, backendState(undefined));
+  }
+
+  private releaseUnloadedChat(cwd: string): void {
+    if (this.unloadedChats.delete(projectKey(cwd))) this.publishState(cwd, undefined, backendState(undefined));
   }
 
   /** `newChat`'s order, with this Project's agent written between the stop and the start (ONL-2903). */
@@ -1212,6 +1264,7 @@ export class AgentHost {
   snapshot(req: AgentSnapshotRequest = {}, cwd: string | undefined): AgentSnapshot {
     const session = cwd === undefined ? undefined : this.sessions.get(cwd);
     const waiting = cwd === undefined ? undefined : penView(this.pen(cwd));
+    const unloaded = cwd === undefined ? undefined : this.unloadedChats.get(projectKey(cwd));
     return {
       sessionId: session?.id,
       cwd: session?.cwd,
@@ -1225,6 +1278,7 @@ export class AgentHost {
       turnWaitedMs: session?.turnWaitedMs ?? 0,
       ...(waiting === undefined ? {} : { pen: waiting }),
       hasUserMessage: hasUserMessage(session?.events ?? []),
+      ...(unloaded === undefined ? {} : { unloadedChatCwd: unloaded }),
       midTurn: session?.midTurn ?? 'steer',
       lastSeq: session?.lastSeq ?? 0,
       connection: this.verdictFor(cwd),
@@ -1472,7 +1526,7 @@ export class AgentHost {
   }
 
   /** Stops nothing (ONL-2243); every caller runs it inside the lifecycle queue, which gives the post-plan `isWanted` read its meaning. */
-  protected async startSession(cwd: string, requestedModel?: string): Promise<void> {
+  protected async startSession(cwd: string, requestedModel?: string, isSetAside = false): Promise<void> {
     const live = this.sessions.get(cwd);
     if (live !== undefined) {
       // The asking view may have read its snapshot before main mapped it here; the announce makes it read again (ONL-2456).
@@ -1504,7 +1558,10 @@ export class AgentHost {
     }
 
     // Before the choice, so a Project from before the Harness field reads its history off this thread (ONL-3441).
-    await prefetchProjectHarness(cwd);
+    if (!isSetAside && !(await prefetchProjectHarness(cwd))) {
+      this.holdUnloadedChat(cwd);
+      return;
+    }
     const harness = storedHarness(projectHarness(cwd));
     await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
 
@@ -1534,15 +1591,36 @@ export class AgentHost {
     const allowRules = held.length === 0 ? {} : { allowRules: held };
 
     // A transcript beside a fresh session shows a conversation the agent has no memory of (ONL-1913).
-    const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude') : [];
+    let restored: StudioEvent[];
+    try {
+      restored = isSetAside ? [] : await restoredTranscript(cwd, harness);
+    } catch {
+      this.holdUnloadedChat(cwd);
+      return;
+    }
     await holdStartForProof(cwd, 'restored');
     // The read left this thread, so the Tab may have closed while it ran (ONL-2264).
     if (!this.isWanted(cwd)) return;
+    if (!isResume) {
+      try {
+        archiveUnresumableChat(cwd, harness, restored);
+        await clearTranscript(cwd, harness);
+      } catch (error) {
+        // Set aside already, so nothing is lost by starting without the clear.
+        if (!isSetAside) {
+          logger.error('a chat its agent cannot resume could not be archived and cleared', { error });
+          this.holdUnloadedChat(cwd);
+          return;
+        }
+      }
+      if (!this.isWanted(cwd)) return;
+      restored = [];
+    }
     if (plan.kind === 'fresh') {
-      clearTranscript(cwd, 'claude');
       // GC, not a workspace-wide delete: the other runtime's drawer may reference blobs here (ONL-2124).
       scheduleGc();
     }
+    this.releaseUnloadedChat(cwd);
 
     // `welcome()` is skipped on a restore; the briefing is not.
     const names: WelcomeProject = {
@@ -1856,14 +1934,11 @@ export class AgentHost {
 
     // No transcript clear: only `thread/resume` knows whether the stored rows are honest (ONL-2124).
     if (plan.kind === 'appserver') {
-      const restoredAppServer = await restoredTranscript(cwd, 'appserver');
-      if (!this.isWanted(cwd)) return;
-
       const appserver = createAppServerSession({
         cwd,
         ...(model === undefined ? {} : { model }),
         ...effort,
-        ...(restoredAppServer.length > 0 ? { restoredEvents: restoredAppServer } : {}),
+        ...(restored.length > 0 ? { restoredEvents: restored } : {}),
         workspace: names,
         ...starter,
         tools: studioSinks,
@@ -2014,6 +2089,7 @@ export class AgentHost {
   }
 
   private async stopSession(cwd: string, stop: SessionStop): Promise<void> {
+    if (stop === 'destroyed') this.unloadedChats.delete(projectKey(cwd));
     this.idleProcesses.forget(projectKey(cwd));
     this.artifactReporters.delete(projectKey(cwd));
     const session = this.sessions.get(cwd);

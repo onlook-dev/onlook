@@ -3,6 +3,7 @@ import type { ImageSweep } from '../images/gc-worker.js';
 import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads';
 import type { SessionHarness } from './backend.js';
 import { STORED_HARNESSES } from './harness.js';
+import { mayHoldTranscript, setAsideProjectTranscripts } from './transcript-storage.js';
 import { transcriptKey, type TranscriptOperation, type TranscriptReply, type TranscriptRequest, type TranscriptRoots } from './transcript-protocol.js';
 
 interface Snapshot {
@@ -33,6 +34,9 @@ export class TranscriptClient {
   private readonly sealed = new Set<string>();
   private readonly generations = new Map<string, number>();
   private readonly readOnly = new Set<string>();
+  private readonly opened = new Set<string>();
+  private deaths = 0;
+  private loading: Promise<unknown> = Promise.resolve();
   private readonly pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   private error: string | undefined;
   private lifecycle: { phase: 'accepting' } | { phase: 'closing'; completion: Promise<void> } | { phase: 'closed'; completion?: Promise<void> } = { phase: 'accepting' };
@@ -63,10 +67,10 @@ export class TranscriptClient {
     this.report(error);
   }
 
-  private start(): Worker {
+  private start(first?: TranscriptRequest, isRetry = false): Worker {
     if (this.lifecycle.phase === 'closed') throw new Error('transcript client is closed');
     if (this.worker !== undefined) return this.worker;
-    const worker = new Worker(this.workerUrl, { workerData: { root: this.root } });
+    const worker = new Worker(this.workerUrl, { workerData: { root: this.root, opened: [...this.opened], isRetry, ...(first === undefined ? {} : { first }) } });
     this.worker = worker;
     this.rootVersion = -1;
     worker.unref();
@@ -92,6 +96,7 @@ export class TranscriptClient {
     const died = (error: string): void => {
       if (this.worker !== worker) return;
       this.worker = undefined;
+      this.deaths += 1;
       for (const snapshot of this.snapshots.values()) snapshot.phase = 'resync';
       this.failed(error);
       for (const waiting of this.pending.values()) waiting.reject(new Error(error));
@@ -129,6 +134,36 @@ export class TranscriptClient {
     });
   }
 
+  /** On a new worker this goes ahead of every chat still to be saved, so none of those can stop it (ONL-3812). */
+  private load(operation: TranscriptOperation, isRetry = false): Promise<unknown> {
+    if (this.worker !== undefined) return this.post(operation);
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      try {
+        this.start({ id, operation }, isRetry).ref();
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error);
+      }
+    });
+  }
+
+  /** One at a time, or a chat that kills the worker fails every other chat loading beside it (ONL-3812). */
+  private ask(operation: TranscriptOperation): Promise<unknown> {
+    const asked = this.loading.then(async () => {
+      const deaths = this.deaths;
+      try {
+        return await this.load(operation);
+      } catch (error) {
+        if (this.deaths === deaths) throw error;
+        return this.load(operation, true);
+      }
+    });
+    this.loading = asked.catch(() => undefined);
+    return asked;
+  }
+
   private sync(operation: TranscriptOperation): unknown {
     const worker = this.start();
     const { port1, port2 } = new MessageChannel();
@@ -137,6 +172,7 @@ export class TranscriptClient {
       worker.postMessage({ id: ++this.nextId, operation, port: port2, signal } satisfies TranscriptRequest, [port2]);
       if (Atomics.wait(new Int32Array(signal), 0, 0, 15_000) === 'timed-out') {
         this.worker = undefined;
+        this.deaths += 1;
         void worker.terminate();
         for (const waiting of this.pending.values()) waiting.reject(new Error('transcript worker did not respond'));
         this.pending.clear();
@@ -160,6 +196,14 @@ export class TranscriptClient {
     return [];
   }
 
+  private failedLoad(cwd: string, error: unknown): [] {
+    this.failed(error instanceof Error ? error.message : 'transcript read failed');
+    this.unreadable(cwd, error);
+    if (mayHoldTranscript(this.root, cwd)) throw error;
+    this.opened.add(cwd);
+    return [];
+  }
+
   read(cwd: string, harness: SessionHarness): StudioEvent[] {
     const cached = this.snapshots.get(transcriptKey(cwd, harness));
     if (cached !== undefined) return cached.events.slice();
@@ -170,26 +214,25 @@ export class TranscriptClient {
     }
   }
 
-  /** Off the calling thread: a chat saved by an older build is folded and rewritten there, not here (ONL-3441). */
+  /** Rejects when a saved chat could not be loaded, which must not pass for an empty one (ONL-3812). */
   async readRestore(cwd: string, harness: SessionHarness): Promise<StudioEvent[]> {
     const cached = this.snapshots.get(transcriptKey(cwd, harness));
     if (cached !== undefined) return cached.events.slice();
     try {
-      return (await this.post({ kind: 'read', cwd, harness }) as StudioEvent[]).slice();
+      const rows = (await this.ask({ kind: 'read', cwd, harness }) as StudioEvent[]).slice();
+      this.opened.add(cwd);
+      return rows;
     } catch (error) {
-      // `post` reports nothing of its own, and a chat that failed to load must not pass for empty.
-      this.failed(error instanceof Error ? error.message : 'transcript read failed');
-      return this.unreadable(cwd, error);
+      return this.failedLoad(cwd, error);
     }
   }
 
   /** Which saved chats an agent answered in, as an answer rather than as the chats themselves (ONL-3441). */
   async answered(cwd: string): Promise<SessionHarness[]> {
     try {
-      return await this.post({ kind: 'answered', cwd }) as SessionHarness[];
+      return await this.ask({ kind: 'answered', cwd }) as SessionHarness[];
     } catch (error) {
-      this.unreadable(cwd, error);
-      return [];
+      return this.failedLoad(cwd, error);
     }
   }
 
@@ -233,6 +276,7 @@ export class TranscriptClient {
 
   write(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0): void {
     if (this.lifecycle.phase !== 'accepting' || this.sealed.has(cwd) || this.retired.has(events)) return;
+    this.opened.add(cwd);
     let ready = true;
     try {
       this.start();
@@ -283,13 +327,29 @@ export class TranscriptClient {
     }
   }
 
-  clear(cwd: string, harness: SessionHarness, continuingSource?: readonly StudioEvent[]): void {
-    this.sync({ kind: 'clear', cwd, harness });
+  /** Rejects when a saved chat could not be cleared; with none saved, a worker that can't run has nothing to clear (ONL-3812). */
+  async clear(cwd: string, harness: SessionHarness): Promise<void> {
+    try {
+      await this.post({ kind: 'clear', cwd, harness });
+    } catch (error) {
+      this.failed(error instanceof Error ? error.message : 'transcript clear failed');
+      if (mayHoldTranscript(this.root, cwd)) throw error;
+    }
     const key = transcriptKey(cwd, harness);
     const owner = this.snapshots.get(key);
-    if (owner !== undefined && owner.source !== continuingSource) this.retired.add(owner.source);
+    if (owner !== undefined) this.retired.add(owner.source);
     this.snapshots.delete(key);
     this.dirty.delete(cwd);
+  }
+
+  /** On this thread: the chat being moved may be the one the worker cannot start beside (ONL-3812). */
+  async setAside(cwd: string): Promise<void> {
+    this.opened.add(cwd);
+    setAsideProjectTranscripts(this.root, cwd);
+    this.readOnly.delete(cwd);
+    if (this.worker === undefined) return;
+    // One already moving chats out of the shared file may have written this one before it died.
+    await this.post({ kind: 'set-aside', cwd }).catch(() => setAsideProjectTranscripts(this.root, cwd));
   }
 
   forget(cwd: string): void {

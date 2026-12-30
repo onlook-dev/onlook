@@ -15,7 +15,7 @@ import { CopyIcon, ForwardIcon } from '../icons/glyphs.js';
 
 import { REGION } from '../layout.js';
 import { RESTING_WORKSPACE } from '../restingMock.js';
-import { failureStrings } from '../chat/failureStrings.js';
+import { failureStrings, loadFailureStrings } from '../chat/failureStrings.js';
 import { toolLineStrings } from '../chat/toolLineStrings.js';
 import type { ModelChoice, SessionState, ToolCallView, TranscriptItem } from '@studio/events';
 import '../chat/chat.css';
@@ -147,6 +147,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
     hook_stopped: 'A hook stopped this turn.',
   },
   errorRetryAction: 'Retry',
+  loadFailure: loadFailureStrings(),
   noticeStopAndResend: 'Stop and send again',
   delivery: {
     steering: 'Queued',

@@ -39,6 +39,8 @@ const base: AgentSessionHandle = {
   interrupt: () => { trace.push('session.interrupt'); },
   dismissQuestion: () => Promise.resolve({ accepted: true }),
   resume: accepted,
+  isChatUnloaded: false,
+  retryLoad: accepted,
   newChat: accepted,
   switchAgent: accepted,
   respond: accepted,
@@ -182,6 +184,34 @@ describe('ChatRegion: stopped status', () => {
     await chat.state({ isStreaming: true, interrupted: false });
     await chat.state({ isStreaming: false });
     expect(useAgentStatusStore.getState().status.phase).toBe('done');
+  });
+});
+
+describe('ChatRegion: a chat that failed to load', () => {
+  const press = (chat: Mounted, id: string): Promise<void> => act(async () => { chat.container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!.click(); });
+  const dialogOpen = (chat: Mounted): boolean => chat.container.querySelector('dialog[open]') !== null;
+
+  it('tries again until the chat loads, one try at a time', async () => {
+    const answer = deferred<{ accepted: boolean }>();
+    const retryLoad = mock(() => answer.promise as never);
+    const chat = await mount({ session: { isChatUnloaded: true, retryLoad } });
+    await press(chat, 'chat-load-retry');
+    expect(panel?.loadFailure?.isRetrying).toBe(true);
+    await act(async () => { panel?.loadFailure?.onRetry(); panel?.loadFailure?.onNewChat(); });
+    expect(retryLoad).toHaveBeenCalledTimes(1);
+    await act(async () => answer.settle({ accepted: true }));
+    expect(panel?.loadFailure?.isRetrying).toBe(false);
+    await chat.set({ isChatUnloaded: false });
+    expect(panel?.loadFailure).toBeUndefined();
+  });
+
+  it.each(['chat-load-new-chat', 'chat-new'])('starts a new chat from %s with nothing to confirm, and says when it did not start', async (control) => {
+    const newChat = mock(async () => ({ accepted: false }) as never);
+    const chat = await mount({ session: { isChatUnloaded: true, newChat } });
+    await press(chat, control);
+    expect(newChat).toHaveBeenCalledTimes(1);
+    expect(dialogOpen(chat)).toBe(false);
+    expect(trace).toContain('toast That did not start. This chat is unchanged.');
   });
 });
 

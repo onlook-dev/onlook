@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeEach, expect, it } from 'bun:test';
 import { foldSessionState, type StudioEvent } from '@studio/events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { canonicalPath, setCanonicalPathMapper } from '../lib/canonical-path.js';
 import { readWithoutJournal } from './checkpoint-reader.test-support.js';
 import { EventLog } from './event-log.js';
@@ -252,7 +253,7 @@ it('preserves both ends of a conversation beyond 4,000 events across synchronous
   expect(saved.at(-1)?.seq).toBe(4_101);
 });
 
-it('migrates old Projects and keeps both Harness drawers and unloaded image roots', () => {
+it('migrates old Projects and keeps both Harness drawers and unloaded image roots', async () => {
   const other = join(root, 'unloaded');
   mkdirSync(other);
   writeFileSync(join(root, 'transcripts.json'), JSON.stringify({ version: 2, data: { byWorkspace: {
@@ -263,20 +264,20 @@ it('migrates old Projects and keeps both Harness drawers and unloaded image root
   expect(readTranscript(project, 'claude')).toHaveLength(2);
   expect(readTranscript(project, 'appserver')).toHaveLength(3);
   expect(readAllTranscripts()[`${canonicalPath(other)}::claude`]).toHaveLength(4);
-  clearTranscript(project, 'claude');
+  await clearTranscript(project, 'claude');
   resetTranscriptCache();
   expect(readTranscript(project, 'claude')).toEqual([]);
   expect(readTranscript(project, 'appserver')).toHaveLength(3);
 });
 
-it('leaves future shared source bytes unchanged on reads, saves, clear and reset', () => {
+it('leaves future shared source bytes unchanged on reads, saves, clear and reset', async () => {
   const source = join(root, 'transcripts.json');
   const bytes = '{"version":99,"data":{"byWorkspace":{}}}\n';
   writeFileSync(source, bytes);
   expect(readTranscript(project, 'claude')).toEqual([]);
   expect(transcriptRootsComplete()).toBe(false);
   writeTranscript(project, 'claude', rows(2));
-  clearTranscript(project, 'claude');
+  await clearTranscript(project, 'claude');
   resetTranscriptCache();
   expect(readFileSync(source, 'utf8')).toBe(bytes);
 });
@@ -406,27 +407,6 @@ it('folds a chat saved in the old format off the thread the chat runs on', async
   expect(new TranscriptStorage(root).read(canonicalPath(project), 'claude')).toHaveLength(121);
 });
 
-it('writes the whole session again after the chat it restored is cleared', async () => {
-  const errors: string[] = [];
-  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), error => errors.push(error));
-  try {
-    client.write(project, 'claude', rows(4));
-    await client.flush();
-    const restored = await client.readRestore(project, 'claude');
-    const log = new EventLog({ sessionId: 'cleared', cwd: project, emit: () => {} });
-    log.restore(restored);
-    expect(log.storedRows).toBe(4);
-    client.clear(project, 'claude', log.events);
-    log.forgetStoredRows();
-    log.push({ type: 'message.user', turnId: 't1', text: 'A brand new chat.' });
-    client.write(project, 'claude', log.events, log.storedRows);
-    await client.flush();
-    // Nothing is saved under those rows any more, so the save writes the session rather than a suffix.
-    expect(errors).toEqual([]);
-    expect(client.read(project, 'claude')).toHaveLength(log.events.length);
-  } finally { await client.close(); }
-});
-
 it('reports a chat it could not read instead of passing it off as empty', async () => {
   const errors: string[] = [];
   mkdirSync(join(root, 'transcripts'), { recursive: true });
@@ -434,10 +414,243 @@ it('reports a chat it could not read instead of passing it off as empty', async 
   writeFileSync(path, JSON.stringify({ version: 99, data: { cwd: canonicalPath(project), byHarness: {} } }));
   const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), error => errors.push(error));
   try {
-    expect(await client.readRestore(canonicalPath(project), 'claude')).toEqual([]);
+    await expect(client.readRestore(canonicalPath(project), 'claude')).rejects.toThrow('newer');
     expect(errors.some(error => error.includes('newer'))).toBe(true);
     expect(client.status().readOnlyProjects).toEqual([canonicalPath(project)]);
   } finally { await client.close().catch(() => undefined); }
+});
+
+const realWorker = new URL('./transcript-worker.ts', import.meta.url);
+/** The real worker with `setup` run first; `deaths` counts them so far, across the workers of one test. */
+function rigged(setup: string): URL {
+  const path = join(root, 'rigged.mjs');
+  writeFileSync(path, `
+    import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+    import { parentPort } from 'node:worker_threads';
+    import { TranscriptStorage } from ${JSON.stringify(new URL('./transcript-storage.ts', import.meta.url).href)};
+    const count = ${JSON.stringify(join(root, 'deaths'))};
+    const deaths = existsSync(count) ? Number(readFileSync(count, 'utf8')) : 0;
+    const die = () => { writeFileSync(count, String(deaths + 1)); process.exit(1); };
+    const before = (method, check) => {
+      const real = TranscriptStorage.prototype[method];
+      TranscriptStorage.prototype[method] = function (...args) { if (check(...args)) die(); return real.apply(this, args); };
+    };
+    ${setup}
+    await import(${JSON.stringify(realWorker.href)});
+  `);
+  return pathToFileURL(path);
+}
+const deaths = (): number => Number(readFileSync(join(root, 'deaths'), 'utf8'));
+
+function otherProject(): string {
+  const path = join(root, 'other');
+  mkdirSync(path);
+  return canonicalPath(path);
+}
+
+async function saveChat(cwd: string, saved: StudioEvent[]): Promise<string> {
+  const client = new TranscriptClient(root, realWorker, error => { throw new Error(error); });
+  client.write(cwd, 'claude', saved);
+  await client.close();
+  return transcriptFilePath(root, cwd);
+}
+
+it('loads a chat whose first read went down with the worker', async () => {
+  const cwd = canonicalPath(project);
+  await saveChat(cwd, rows(3));
+  const client = new TranscriptClient(root, rigged(`before('read', () => deaths === 0);`), () => {});
+  try { expect(await client.readRestore(cwd, 'claude')).toEqual(rows(3)); }
+  finally { await client.close(); }
+  expect(deaths()).toBe(1);
+});
+
+it('loads a healthy chat opened beside one that kills the worker every time it is read', async () => {
+  const cwd = canonicalPath(project);
+  const healthy = otherProject();
+  const path = await saveChat(cwd, rows(3));
+  const bytes = readFileSync(path, 'utf8');
+  await saveChat(healthy, rows(2));
+  const client = new TranscriptClient(root, rigged(`before('read', cwd => cwd === ${JSON.stringify(cwd)});`), () => {});
+  try {
+    const [bad, good] = await Promise.allSettled([client.readRestore(cwd, 'claude'), client.readRestore(healthy, 'claude')]);
+    expect(bad.status).toBe('rejected');
+    expect(good).toEqual({ status: 'fulfilled', value: rows(2) });
+  } finally { await client.close(); }
+  expect(readFileSync(path, 'utf8')).toBe(bytes);
+});
+
+it('loads a healthy chat while another chat’s unsaved rows kill every worker they are sent to', async () => {
+  const cwd = canonicalPath(project);
+  const healthy = otherProject();
+  await saveChat(healthy, rows(2));
+  const died = Promise.withResolvers<string>();
+  const client = new TranscriptClient(root, rigged(`before('patch', cwd => cwd === ${JSON.stringify(cwd)});`), error => died.resolve(error));
+  try {
+    client.write(cwd, 'claude', rows(3));
+    expect(await died.promise).toContain('exited');
+    expect(await client.readRestore(healthy, 'claude')).toEqual(rows(2));
+  } finally { await client.close().catch(() => undefined); }
+});
+
+it('loads a healthy chat when the worker cannot finish starting', async () => {
+  const cwd = canonicalPath(project);
+  await saveChat(cwd, rows(2));
+  const client = new TranscriptClient(root, rigged(`before('migrate', () => true);`), () => {});
+  try { expect(await client.readRestore(cwd, 'claude')).toEqual(rows(2)); }
+  finally { await client.close().catch(() => undefined); }
+});
+
+it('keeps rows only the journal holds when the load is retried beside an old shared file', async () => {
+  const cwd = canonicalPath(project);
+  const path = await saveChat(cwd, rows(3));
+  const { data } = JSON.parse(readFileSync(path, 'utf8')) as { data: { journalId: string } };
+  const late = { type: 'message.user', seq: 9, turnId: 't9', text: 'Only in the journal.', eventId: 'e9', ts: 9 } as StudioEvent;
+  appendFileSync(`${path}l`, `${JSON.stringify({ version: 1, cwd, journalId: data.journalId, harness: 'claude', start: 3, events: [late] })}\n`);
+  writeFileSync(join(root, 'transcripts.json'), JSON.stringify({ version: 2, data: { byWorkspace: { [`${cwd}::claude`]: rows(3), '/gone::nonsense': [] } } }));
+  const client = new TranscriptClient(root, rigged(`before('read', () => deaths === 0);`), () => {});
+  try {
+    const opened = await client.readRestore(cwd, 'claude');
+    expect(opened.map(event => 'text' in event ? event.text : '')).toEqual(['prompt', 'prompt', 'prompt', 'Only in the journal.']);
+    client.write(cwd, 'claude', [...opened, { ...late, seq: 10, turnId: 't10', eventId: 'e10', text: 'And one more.' } as StudioEvent]);
+    await client.flush();
+  } finally { await client.close(); }
+  expect((await restoredTranscript(project, 'claude')).slice(-2).map(event => 'text' in event ? event.text : '')).toEqual(['Only in the journal.', 'And one more.']);
+});
+
+it('loads a chat still in the old shared file on the first question a worker answers', async () => {
+  const cwd = canonicalPath(project);
+  writeFileSync(join(root, 'transcripts.json'), JSON.stringify({ version: 2, data: { byWorkspace: { [`${cwd}::claude`]: rows(3) } } }));
+  const client = new TranscriptClient(root, realWorker, () => {});
+  try { expect(await client.readRestore(cwd, 'claude')).toEqual(rows(3)); }
+  finally { await client.close(); }
+});
+
+it.each(['claude', 'appserver'] as const)('loads a chat the old shared file keeps under a name its folder no longer has (%s)', async (harness) => {
+  const cwd = canonicalPath(project);
+  symlinkSync(cwd, join(root, 'old-name'));
+  writeFileSync(join(root, 'transcripts.json'), JSON.stringify({ version: 2, data: { byWorkspace: { [`${join(root, 'old-name')}::${harness}`]: rows(3) } } }));
+  const client = new TranscriptClient(root, realWorker, () => {});
+  try { expect(await client.readRestore(cwd, harness)).toEqual(rows(3)); }
+  finally { await client.close(); }
+});
+
+it('leaves rows it missed in the old shared file, and saves over neither chat', async () => {
+  const cwd = canonicalPath(project);
+  const said = (text: string, seq: number): StudioEvent => ({ type: 'message.user', turnId: `t${String(seq)}`, eventId: `e${String(seq)}`, seq, ts: seq, text }) as StudioEvent;
+  const texts = (events: StudioEvent[]) => events.map(event => 'text' in event ? event.text : '');
+  await saveChat(cwd, [said('own', 1)]);
+  symlinkSync(cwd, join(root, 'old-name'));
+  writeFileSync(join(root, 'transcripts.json'), JSON.stringify({ version: 2, data: { byWorkspace: { [`${join(root, 'old-name')}::claude`]: [said('missed', 1)] } } }));
+  const client = new TranscriptClient(root, rigged(`before('migrate', () => deaths === 0);`), () => {});
+  try {
+    const restored = await client.readRestore(cwd, 'claude');
+    expect(texts(restored)).toEqual(['own']);
+    client.write(cwd, 'claude', [...restored, said('today', 2)], restored.length);
+    await client.flush();
+  } finally { await client.close(); }
+  expect(texts(await restoredTranscript(project, 'claude'))).toEqual(['own', 'today']);
+  expect(readFileSync(join(root, 'transcripts.json'), 'utf8')).toContain('missed');
+});
+
+it('keeps a chat it could not tell was in the old shared file, through a message typed in its place', async () => {
+  const cwd = canonicalPath(project);
+  const said = (text: string): StudioEvent => ({ type: 'message.user', turnId: 't1', eventId: 'e1', seq: 1, ts: 1, text }) as StudioEvent;
+  symlinkSync(cwd, join(root, 'old-name'));
+  writeFileSync(join(root, 'transcripts.json'), JSON.stringify({ version: 2, data: { byWorkspace: { [`${join(root, 'old-name')}::claude`]: [said('missed')] } } }));
+  const client = new TranscriptClient(root, rigged(`before('migrate', () => deaths < 2);`), () => {});
+  try {
+    expect(await client.readRestore(cwd, 'claude')).toEqual([]);
+    client.write(cwd, 'claude', [said('today')]);
+    await client.flush();
+  } finally { await client.close(); }
+  expect((await restoredTranscript(project, 'claude')).map(event => 'text' in event ? event.text : '')).toEqual(['today']);
+  expect(readFileSync(join(root, 'transcripts.json'), 'utf8')).toContain('missed');
+});
+
+it('opens empty when the worker is down and nothing was ever saved there', async () => {
+  const cwd = canonicalPath(project);
+  const client = new TranscriptClient(root, rigged(`before('read', () => true);`), () => {});
+  try { expect(await client.readRestore(cwd, 'claude')).toEqual([]); }
+  finally { await client.close().catch(() => undefined); }
+});
+
+it('leaves a damaged chat file where it is, then moves it aside whole when the person leaves it', async () => {
+  const cwd = canonicalPath(project);
+  const path = await saveChat(cwd, rows(3));
+  const bytes = readFileSync(path, 'utf8').slice(0, -20);
+  writeFileSync(path, bytes);
+  const client = new TranscriptClient(root, realWorker, () => {});
+  try {
+    await expect(client.readRestore(cwd, 'claude')).rejects.toThrow();
+    await expect(client.answered(cwd)).rejects.toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    await client.setAside(cwd);
+    client.write(cwd, 'claude', rows(1));
+  } finally { await client.close(); }
+  expect(await restoredTranscript(project, 'claude')).toEqual(rows(1));
+  const kept = readdirSync(join(root, 'transcripts')).filter(name => name.includes('.corrupt-'));
+  expect(kept.map(name => readFileSync(join(root, 'transcripts', name), 'utf8'))).toEqual([bytes]);
+  // Still counted, so the image sweep never takes what that chat shows.
+  expect(transcriptRootsComplete()).toBe(false);
+});
+
+it('refuses a damaged chat opened after another has already loaded', async () => {
+  const cwd = canonicalPath(project);
+  const healthy = otherProject();
+  await saveChat(healthy, rows(2));
+  const path = await saveChat(cwd, rows(3));
+  const bytes = readFileSync(path, 'utf8').slice(0, -20);
+  writeFileSync(path, bytes);
+  const client = new TranscriptClient(root, realWorker, () => {});
+  try {
+    expect(await client.readRestore(healthy, 'claude')).toEqual(rows(2));
+    await client.flush();
+    const [load] = await Promise.allSettled([client.readRestore(cwd, 'claude')]);
+    expect(load.status).toBe('rejected');
+  } finally { await client.close(); }
+  expect(readFileSync(path, 'utf8')).toBe(bytes);
+});
+
+it('counts a journal with no chat file beside it as a saved chat, and moves it aside too', async () => {
+  const cwd = canonicalPath(project);
+  const path = await saveChat(cwd, rows(3));
+  const { data } = JSON.parse(readFileSync(path, 'utf8')) as { data: { journalId: string } };
+  const journal = `${JSON.stringify({ version: 1, cwd, journalId: data.journalId, harness: 'claude', start: 0, events: rows(1) })}\n`;
+  writeFileSync(`${path}l`, journal);
+  const chat = readFileSync(path, 'utf8');
+  const kept = () => readdirSync(join(root, 'transcripts')).filter(name => name.includes('.corrupt-')).map(name => readFileSync(join(root, 'transcripts', name), 'utf8')).sort();
+  const client = new TranscriptClient(root, rigged(`before('read', () => true);`), () => {});
+  try {
+    await client.setAside(cwd);
+    expect(kept()).toEqual([chat, journal].sort());
+    writeFileSync(`${path}l`, journal);
+    const [load] = await Promise.allSettled([client.readRestore(cwd, 'claude')]);
+    expect(load.status).toBe('rejected');
+  } finally { await client.close().catch(() => undefined); }
+});
+
+it('saves again in a Project whose newer chat was set aside', async () => {
+  const cwd = canonicalPath(project);
+  mkdirSync(join(root, 'transcripts'), { recursive: true });
+  writeFileSync(transcriptFilePath(root, cwd), JSON.stringify({ version: 99, data: { cwd, byHarness: {} } }));
+  const client = new TranscriptClient(root, realWorker, () => {});
+  try {
+    const [load] = await Promise.allSettled([client.readRestore(cwd, 'claude')]);
+    expect(load.status).toBe('rejected');
+    await client.setAside(cwd);
+    expect(client.status().readOnlyProjects).toEqual([]);
+  } finally { await client.close(); }
+});
+
+it('starts clean after a chat the worker had since loaded is set aside', async () => {
+  const cwd = canonicalPath(project);
+  await saveChat(cwd, rows(3));
+  const client = new TranscriptClient(root, realWorker, () => {});
+  try {
+    await client.readRestore(cwd, 'claude');
+    await client.setAside(cwd);
+    expect(await client.readRestore(cwd, 'claude')).toEqual([]);
+  } finally { await client.close(); }
 });
 
 it('saves a session that opened before it restored, leading row and all', async () => {

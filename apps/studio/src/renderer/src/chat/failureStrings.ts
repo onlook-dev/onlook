@@ -1,4 +1,4 @@
-import type { ChatFailureStrings } from '@studio/chat-ui';
+import type { ChatFailureStrings, ChatLoadFailureStrings } from '@studio/chat-ui';
 import { t } from '@studio/i18n';
 import { formatReset } from './limitCopy.js';
 
@@ -66,5 +66,14 @@ export function failureStrings(agent: string, other: string): ChatFailureStrings
       tooManyStatus: t('chat.failureLine.tooManyStatus', { agent }),
     },
     formatWhen: (at, now, weekday) => formatReset(at, now, undefined, weekday),
+  };
+}
+
+export function loadFailureStrings(): ChatLoadFailureStrings {
+  return {
+    title: t('chat.loadFailed.title'),
+    body: t('chat.loadFailed.body'),
+    newChat: t('chat.loadFailed.newChat'),
+    retry: t('chat.loadFailed.retry'),
   };
 }

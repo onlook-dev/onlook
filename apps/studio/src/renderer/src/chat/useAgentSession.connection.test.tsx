@@ -19,6 +19,7 @@ async function mountSession(presenceRead: Promise<TabPresenceFacts> = Promise.re
   const requests: AgentSnapshotRequest[] = [];
   let announce!: Parameters<StudioBridge['onAgentSession']>[0];
   let connect!: Parameters<StudioBridge['onAgentConnection']>[0];
+  let tell!: Parameters<StudioBridge['onAgentState']>[0];
   let emit!: Parameters<StudioBridge['onAgentEvent']>[0];
   let show!: Parameters<StudioBridge['onTabOnScreen']>[0];
   let handle!: AgentSessionHandle;
@@ -26,7 +27,7 @@ async function mountSession(presenceRead: Promise<TabPresenceFacts> = Promise.re
     tabOnScreen: () => presenceRead,
     onTabOnScreen: (listen) => { show = listen; return () => {}; },
     onAgentEvent: (listen) => { emit = listen; return () => {}; },
-    onAgentState: () => () => {},
+    onAgentState: (listen) => { tell = listen; return () => {}; },
     onAgentSession: (listen) => { announce = listen; return () => {}; },
     onAgentConnection: (listen) => { connect = listen; return () => {}; },
     agentProbe: () => probe.promise,
@@ -48,13 +49,28 @@ async function mountSession(presenceRead: Promise<TabPresenceFacts> = Promise.re
   }
   const root = createRoot(document.createElement('div'));
   await act(async () => root.render(<Session />));
-  return { initial, probe, reads, requests, announce, connect, emit, show, current: () => handle, close: () => act(async () => root.unmount()) };
+  return { initial, probe, reads, requests, announce, connect, tell, emit, show, current: () => handle, close: () => act(async () => root.unmount()) };
 }
 
 function streamEvent(seq: number, delta = '', sessionId = 'session'): StudioEvent {
   const base = { sessionId, seq, eventId: `${sessionId}-${seq}`, ts: 1000 };
   return seq === 1 ? { ...base, type: 'text.start', blockId: 'reply' } : { ...base, type: 'text.delta', blockId: 'reply', delta };
 }
+
+it('hears a chat that failed to load from the first read or from main, for this Project only', async () => {
+  const session = await mountSession();
+  const state = { isStreaming: false, midTurn: 'steer' as const, cwd: '/project' };
+  try {
+    await act(async () => session.initial.settle({ ...snapshot('', 'claude'), sessionId: undefined, cwd: undefined, unloadedChatCwd: '/project' }));
+    expect(session.current().isChatUnloaded).toBe(true);
+    await act(async () => session.tell(state));
+    expect(session.current().isChatUnloaded).toBe(false);
+    await act(async () => session.tell({ ...state, unloadedChatCwd: '/project' }));
+    expect(session.current().isChatUnloaded).toBe(true);
+    await act(async () => session.tell({ ...state, cwd: '/other', unloadedChatCwd: '/other' }));
+    expect(session.current().isChatUnloaded).toBe(false);
+  } finally { await session.close(); }
+});
 
 describe('owned transcript reads', () => {
   it('shares initial-prefix recovery with a same-session announcement', async () => {

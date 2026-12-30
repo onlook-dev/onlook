@@ -50,6 +50,9 @@ export interface AgentSessionHandle {
   interrupt: (cause?: InterruptCause) => void;
   dismissQuestion: () => Promise<AgentCommandAcceptance>;
   resume: (method: ResumeMethod) => Promise<AgentCommandAcceptance>;
+  /** This Project's saved chat failed to load; nothing runs until `retryLoad` or `newChat` (ONL-3812). */
+  isChatUnloaded: boolean;
+  retryLoad: () => Promise<AgentCommandAcceptance>;
   newChat: () => Promise<AgentCommandAcceptance>;
   /** This Project only, through a new chat (ONL-2903). */
   switchAgent: (harness: HarnessId, entry: AgentSwitchEntry) => Promise<AgentCommandAcceptance>;
@@ -129,6 +132,7 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   // Host-owned too: no event names the waiting prompt, so the fold cannot produce it (ONL-2294).
   const [pen, setPen] = useState<PenView | undefined>(undefined);
   const [sessionCwd, setSessionCwd] = useState<string | undefined>(undefined);
+  const [unloadedChatCwd, setUnloadedChatCwd] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     // Shown until main says otherwise: a refused or slow presence read must leave the transcript flushing, never frozen.
@@ -230,12 +234,13 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
     let announcedConnectionPending = false;
 
     const offState = studio().onAgentState(
-      ({ isStreaming: streaming, midTurn: policy, questionParkedSince, turnWaitedMs, pen: waiting }) => {
+      ({ isStreaming: streaming, midTurn: policy, questionParkedSince, turnWaitedMs, pen: waiting, unloadedChatCwd: unloaded }) => {
         heard.streaming = true;
         setIsStreaming(streaming);
         setMidTurn(policy);
         setPause((previous) => samePause(previous, { questionParkedSince, turnWaitedMs }));
         setPen(waiting);
+        setUnloadedChatCwd(unloaded);
       },
     );
     const offConnection = studio().onAgentConnection((next) => {
@@ -276,6 +281,7 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
             }),
           );
           setPen(snapshot.pen);
+          setUnloadedChatCwd(snapshot.unloadedChatCwd);
         }
         if (!heard.connection && !announcedConnectionPending) setConnection(snapshot.connection);
         if (!heard.session) setSessionCwd(snapshot.cwd);
@@ -353,6 +359,11 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   );
   const resume = useCallback((method: ResumeMethod) => command({ type: 'turn.resume', method }), [command]);
   const dismissQuestion = useCallback(() => command({ type: 'question.dismiss' }), [command]);
+  const isChatUnloaded = unloadedChatCwd !== undefined && unloadedChatCwd === expectedCwd;
+  const retryLoad = useCallback(
+    (): Promise<AgentCommandAcceptance> => expectedCwd === undefined ? Promise.resolve({ accepted: false }) : command({ type: 'session.start', cwd: expectedCwd }),
+    [command, expectedCwd],
+  );
   const newChat = useCallback(() => command({ type: 'session.newChat' }), [command]);
   const switchAgent = useCallback((harness: HarnessId, entry: AgentSwitchEntry) => command({ type: 'session.switchHarness', harness, entry }), [command]);
   // The acceptance is returned, not swallowed: a refusal the renderer drops looks like a click that did nothing (ONL-2190).
@@ -397,6 +408,8 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       interrupt,
       dismissQuestion,
       resume,
+      isChatUnloaded,
+      retryLoad,
       newChat,
       switchAgent,
       respond,
@@ -405,6 +418,6 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       setEffort,
       setPermissionMode,
     }),
-    [state, connection, sessionCwd, view.sessionId, send, interrupt, resume, newChat, switchAgent, respond, startSession, setModel, setEffort, setPermissionMode],
+    [state, connection, sessionCwd, view.sessionId, send, interrupt, resume, isChatUnloaded, retryLoad, newChat, switchAgent, respond, startSession, setModel, setEffort, setPermissionMode],
   );
 }

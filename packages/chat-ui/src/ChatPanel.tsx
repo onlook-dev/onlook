@@ -242,6 +242,8 @@ export interface ChatPanelProps {
   /** Error rows whose composer notice was set aside with Not now; the host holds them (ONL-2973). */
   dismissedNotices?: ReadonlySet<string>;
   onDismissNotice?: (errorId: string) => void;
+  /** The Project's saved chat did not load; nothing can be sent until it does or a new chat starts (ONL-3812). */
+  loadFailure?: { isRetrying: boolean; onRetry: () => void; onNewChat: () => void };
   /** A signed-out turn's line; `pending` replaces it while the sign-in runs (ONL-2973). */
   signInLine?: { onSignIn: () => void; pending?: string; isRejected: boolean; isDisabled?: boolean };
   /** The sign-in notice was set aside with Not now and only the line remains. */
@@ -551,6 +553,7 @@ export function ChatPanel({
   onContinue,
   dismissedNotices,
   onDismissNotice,
+  loadFailure,
   signInLine,
   isSignInSetAside = false,
   onCopy,
@@ -673,7 +676,7 @@ export function ChatPanel({
     return reading.kind === 'notice' ? { id: item.id, reading } : undefined;
   }, [state.isStreaming, state.items, dismissedNotices, failedTurns, failure.context, strings]);
   const signInNotice = signInHere && !isSignInSetAside;
-  const isComposerHeld = signInNotice || standingNotice !== undefined;
+  const isComposerHeld = signInNotice || standingNotice !== undefined || loadFailure !== undefined;
   const isOverChatShown = composerSlots.overChat != null && !isQuestionOpen && !isOfferingNextTasks(nextTasks) && !isComposerHeld;
   const noticeAction = standingNotice?.reading.actions[0];
   const noticePrimary = noticeAction === undefined ? undefined : noticeButton(noticeAction, strings, failure, state.isStreaming || isAgentSwitching, 'chat-error');
@@ -1009,7 +1012,7 @@ export function ChatPanel({
           }}
           onStop={onInterrupt}
           isStopShown={action === 'stop'}
-          isDisabled={!isConnected}
+          isDisabled={!isConnected || loadFailure !== undefined}
           placeholder={
             !isConnected
               ? strings.composerPlaceholderDisconnected
@@ -1115,7 +1118,7 @@ export function ChatPanel({
               {composerNotice ? <VStack gap={1} style={COMPOSER_NOTICE_BAND}><Text size="sm" color="secondary">{composerNotice.message}</Text><Button label={composerNotice.actionLabel} variant="ghost" size="sm" isDisabled={composerNotice.onAction === undefined && !isConnected} onClick={() => { const act = composerNotice.onAction; if (act) act(); else void sendPrompt(composerValue.trim()); }} data-testid={composerNotice.testId ?? 'chat-send-anyway'} /></VStack> : null}
               <HStack
                 vAlign="center"
-                style={{ width: '100%', justifyContent: 'space-between' }}
+                style={{ width: '100%', justifyContent: 'space-between', ...(loadFailure === undefined ? {} : { visibility: 'hidden' }) }}
               >
                 {composerSlots.actions}
                 <HStack gap={2} style={{ marginInlineStart: 'auto' }}>
@@ -1178,7 +1181,17 @@ export function ChatPanel({
         />
           );
         }}</ComposerSlot>
-        {standingNotice === undefined || signInNotice ? null : (
+        {loadFailure === undefined ? null : (
+          <ComposerNotice
+            testId="chat-load-notice"
+            cause="load-failed"
+            title={strings.loadFailure.title}
+            body={strings.loadFailure.body}
+            dismiss={{ label: strings.loadFailure.newChat, onClick: loadFailure.onNewChat, isDisabled: loadFailure.isRetrying, testId: 'chat-load-new-chat' }}
+            primary={{ label: strings.loadFailure.retry, onClick: loadFailure.onRetry, isLoading: loadFailure.isRetrying, testId: 'chat-load-retry' }}
+          />
+        )}
+        {standingNotice === undefined || signInNotice || loadFailure !== undefined ? null : (
           <ComposerNotice
             testId="chat-error-notice"
             cause={standingNotice.reading.row.cause}

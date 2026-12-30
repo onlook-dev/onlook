@@ -36,6 +36,8 @@ const session: AgentSessionHandle = {
   interrupt: () => {},
   dismissQuestion: () => Promise.resolve({ accepted: true }),
   resume: accepted,
+  isChatUnloaded: false,
+  retryLoad: accepted,
   newChat: accepted,
   switchAgent: accepted,
   respond: accepted,

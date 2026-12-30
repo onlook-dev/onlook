@@ -11,24 +11,21 @@ import { answeredTranscripts } from './transcript.js';
 
 const neverAnswered = new Set<string>();
 const answeredChats = new Map<string, readonly SessionHarness[]>();
-const asking = new Map<string, Promise<void>>();
+const asking = new Map<string, Promise<boolean>>();
 const registrations = new Map<string, number>();
 
-/**
- * Awaited before a Project from before the Harness field picks one: reading its saved chats on this
- * thread holds the window for as long as they take to parse (ONL-3441).
- */
-export function prefetchProjectHarness(cwd: string): Promise<void> {
+/** Off this thread, which parsing a saved chat would hold (ONL-3441); false when one couldn't be read, which isn't having none (ONL-3812). */
+export function prefetchProjectHarness(cwd: string): Promise<boolean> {
   const key = canonicalPath(cwd);
-  if (answeredChats.has(key) || neverAnswered.has(key)) return Promise.resolve();
-  if (knownProject(cwd)?.harness !== undefined) return Promise.resolve();
+  if (answeredChats.has(key) || neverAnswered.has(key)) return Promise.resolve(true);
+  if (knownProject(cwd)?.harness !== undefined) return Promise.resolve(true);
   const asked = asking.get(key);
   if (asked !== undefined) return asked;
   const registration = registrations.get(key) ?? 0;
   const run = answeredTranscripts(cwd)
     // Not for the Project registered here since: its answer is about chats that are gone.
-    .then((answered) => { if ((registrations.get(key) ?? 0) === registration) answeredChats.set(key, answered); })
-    .catch(() => undefined)
+    .then((answered) => { if ((registrations.get(key) ?? 0) === registration) answeredChats.set(key, answered); return true; })
+    .catch(() => false)
     // Its own entry: a later ask for this path is a different question, still waiting on its answer.
     .finally(() => { if (asking.get(key) === run) asking.delete(key); });
   asking.set(key, run);

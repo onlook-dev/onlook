@@ -66,6 +66,13 @@ export interface ChatFailureStrings {
   formatWhen: (epochMs: number, now: number, weekday: boolean) => string;
 }
 
+export interface ChatLoadFailureStrings {
+  title: string;
+  body: string;
+  newChat: string;
+  retry: string;
+}
+
 /** A failed turn as one line: `{status}` and `{file}` are filled by `failureLine` (ONL-2973). */
 export interface ChatFailureLineStrings {
   overloaded: string;
@@ -217,6 +224,7 @@ export interface ChatStrings {
   /** A code absent here keeps the generic title (ONL-2495). */
   errorReason: ChatErrorReasonStrings;
   errorRetryAction: string;
+  loadFailure: ChatLoadFailureStrings;
   /** The silence notice's one action: stop the turn and send its message again (ONL-2903). */
   noticeStopAndResend: string;
 
