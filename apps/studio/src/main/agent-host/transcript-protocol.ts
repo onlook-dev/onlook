@@ -14,7 +14,8 @@ export type TranscriptOperation =
   | { kind: 'forget'; cwd: string }
   | { kind: 'reopen'; cwd: string }
   | { kind: 'set-aside'; cwd: string }
-  | { kind: 'flush'; settle?: boolean };
+  | { kind: 'flush' }
+  | { kind: 'settle' };
 
 export interface TranscriptRequest {
   id: number;

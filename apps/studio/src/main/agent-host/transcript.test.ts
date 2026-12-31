@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { canonicalPath, setCanonicalPathMapper } from '../lib/canonical-path.js';
-import { readWithoutJournal } from './checkpoint-reader.test-support.js';
+import { readWith253 } from './journal-reader.test-support.js';
 import { EventLog } from './event-log.js';
 import { TranscriptClient } from './transcript-client.js';
 import type { TranscriptOperation, TranscriptRoots } from './transcript-protocol.js';
@@ -302,7 +302,7 @@ it('keeps a prompt sent mid-reply when nothing ever ends that reply', async () =
   expect(foldSessionState(saved).items.map(item => item.kind)).toEqual(['assistant-text', 'user']);
 });
 
-it('hands a force-quit chat to a build that reads only the checkpoint', async () => {
+it('hands a force-quit chat to 2.5.3 whole', async () => {
   const path = transcriptFilePath(root, canonicalPath(project));
   const log = new EventLog({ sessionId: 'killed', cwd: project, emit: event => {
     if (event.type !== 'text.delta' && event.type !== 'thinking.delta') writeTranscript(project, 'claude', log.events, log.storedRows);
@@ -320,7 +320,7 @@ it('hands a force-quit chat to a build that reads only the checkpoint', async ()
   // Acknowledged, and then the app is killed: no clean quit, with a reply still streaming.
   await flushTranscripts();
 
-  const seen = readWithoutJournal(path);
+  const seen = readWith253(path);
   // Every row that finished, and none of the open block's chunks: those were never durable.
   expect(seen.map(event => event.type)).toEqual([
     'turn.started', 'message.user', 'text.start', 'text.end', 'tool.start', 'tool.end', 'message.user',

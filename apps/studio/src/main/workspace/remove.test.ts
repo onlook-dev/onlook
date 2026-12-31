@@ -940,7 +940,7 @@ describe('the stores a Remove forgets', () => {
     expect(readTranscript(worktree, 'claude')[0]).toMatchObject({ text: 'new conversation' });
     expect(readTranscript(canonical, 'appserver')[0]).toMatchObject({ text: 'new codex conversation' });
     expect(readTranscript(sibling, 'claude')[0]).toMatchObject({ text: 'sibling' });
-    expect(readFileSync(transcriptFilePath(stateRoot(), canonical), 'utf8')).toContain('new conversation');
+    expect(readFileSync(`${transcriptFilePath(stateRoot(), canonical)}l`, 'utf8')).toContain('new conversation');
   });
 
   it('allows removing and re-importing a linked worktree at its original path', async () => {
