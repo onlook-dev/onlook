@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, it, spyOn } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { foldSessionState, type StudioEvent } from '@studio/events';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,7 +7,9 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import * as stateFiles from '../state/file.js';
 import * as journalFiles from './transcript-journal.js';
 import { readWithoutJournal } from './checkpoint-reader.test-support.js';
-import { TranscriptStorage, transcriptFilePath } from './transcript-storage.js';
+import { sweepStoredImages } from '../images/gc-worker.js';
+import { readWith253 } from './journal-reader.test-support.js';
+import { FOLD_AT_QUIT_BYTES, TranscriptStorage, transcriptFilePath } from './transcript-storage.js';
 
 let root: string;
 let project: string;
@@ -23,6 +25,11 @@ afterAll(() => cleanupTempFixtures());
 
 function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: `prompt ${String(index)}` } as StudioEvent));
+}
+
+function setAside(): string[] {
+  const directory = join(root, 'transcripts');
+  return readdirSync(directory).filter(name => name.includes('.corrupt-')).map(name => readFileSync(join(directory, name), 'utf8'));
 }
 
 it.each(['claude', 'appserver'] as const)('keeps project definitions out of saved %s transcripts', (harness) => {
@@ -132,11 +139,11 @@ it('keeps the checkpointed chat when the journal beside it cannot be read', () =
   const first = new TranscriptStorage(root);
   first.patch(project, 'claude', 0, rows(3), 1);
   first.flush();
-  // What a crash between a record and the fold that absorbs it leaves, except unreadable.
+  first.settle();
   writeFileSync(journal, 'not a transcript journal\n');
   const restarted = new TranscriptStorage(root);
   expect(restarted.read(project, 'claude')).toEqual(rows(3));
-  expect(existsSync(journal)).toBe(false);
+  expect(readFileSync(journal, 'utf8')).toBe('');
   expect(readdirSync(join(root, 'transcripts')).some(name => name.includes('.corrupt-'))).toBe(true);
   restarted.patch(project, 'claude', 3, rows(1), 4);
   restarted.flush();
@@ -147,6 +154,7 @@ it('takes a cleared chat out of the saved file, not only out of the chat', () =>
   const storage = new TranscriptStorage(root);
   storage.patch(project, 'claude', 0, [{ type: 'message.user', seq: 1, turnId: 't1', text: 'A line only this chat had.' } as StudioEvent], 1);
   storage.flush();
+  storage.settle();
   expect(readFileSync(transcriptFilePath(root, project), 'utf8')).toContain('A line only this chat had.');
   storage.clear(project, 'claude');
   expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([]);
@@ -181,6 +189,7 @@ for (const operation of ['append', 'clear'] as const) {
       storage.patch(project, 'claude', 2, rows(1), 1);
       storage.patch(project, 'appserver', 3, rows(1), 2);
       storage.flush();
+      storage.settle();
     } else storage.clear(project, 'claude');
     const file = stateFiles.readStateFile(path, 1) as { kind: string; data: { journalId?: string } };
     expect(file.kind).toBe('data');
@@ -236,47 +245,43 @@ for (const operation of ['append', 'clear'] as const) {
   }
 }
 
-it('ignores records an older build left behind when it rewrote the checkpoint without the epoch', () => {
-  const path = transcriptFilePath(root, project);
-  const first = new TranscriptStorage(root);
-  first.patch(project, 'claude', 0, rows(2), 1);
-  first.flush();
-  first.patch(project, 'claude', 2, rows(1), 2);
-  first.flush();
-  const epoch = (stateFiles.readStateFile(path, 1) as { data: { journalId?: string } }).data.journalId;
-  // What a crash between a record and the fold that absorbs it leaves behind, written by its own writer.
-  journalFiles.appendJournal(`${path}l`, 0, { cwd: project, journalId: epoch, harness: 'claude', start: 3, events: rows(1) });
-  // What a build that ignores the journal leaves: its own rows in the checkpoint, no epoch, the journal untouched.
-  stateFiles.writeStateFile(path, 1, { cwd: project, byHarness: { claude: [...rows(2), ...rows(1), ...rows(1)] } });
-  const reopened = new TranscriptStorage(root);
-  expect(reopened.read(project, 'claude')).toHaveLength(4);
-  reopened.patch(project, 'claude', 4, rows(1), 3);
-  reopened.flush();
-  expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(5);
-  // The records it left are gone with the fold that replaced them, never replayed over the chat.
-  expect(existsSync(`${path}l`)).toBe(false);
-  expect(readWithoutJournal(path)).toHaveLength(5);
-});
-
-it('folds a record an interrupted fold left behind before the next save answers', () => {
+it('keeps the records a build that ignores them left unread, and never replays them over its chat', () => {
   const path = transcriptFilePath(root, project);
   const first = new TranscriptStorage(root);
   first.patch(project, 'claude', 0, rows(3), 1);
   first.flush();
-  const epoch = (stateFiles.readStateFile(path, 1) as { data: { journalId?: string } }).data.journalId;
-  // A completed row the journal took, and the fold behind it never absorbed.
-  journalFiles.appendJournal(`${path}l`, 0, { cwd: project, journalId: epoch, harness: 'claude', start: 3, events: rows(1) });
+  const records = readFileSync(`${path}l`, 'utf8');
+  // What that build leaves: its own rows in the main file, no epoch, the journal untouched.
+  stateFiles.writeStateFile(path, 1, { cwd: project, byHarness: { claude: rows(4) } });
   const reopened = new TranscriptStorage(root);
-  expect(reopened.read(project, 'claude')).toEqual([...rows(3), ...rows(1)]);
-  // A save with nothing of its own to append: the chat is mid-block, so no record is due.
-  reopened.patch(project, 'claude', 4, [
-    { type: 'text.start', seq: 5, blockId: 'b1' },
-    { type: 'text.delta', seq: 6, blockId: 'b1', delta: 'still writing' },
-  ] as StudioEvent[], 2);
-  expect(reopened.flush()).toEqual({ [project]: 2 });
-  // Whatever this save called saved is in the file a build without the journal reads.
-  expect(readWithoutJournal(path)).toEqual([...rows(3), ...rows(1)]);
-  expect(existsSync(`${path}l`)).toBe(false);
+  expect(reopened.read(project, 'claude')).toEqual(rows(4));
+  reopened.patch(project, 'claude', 4, rows(1), 3);
+  reopened.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...rows(4), ...rows(1)]);
+  expect(setAside()).toEqual([records]);
+  expect(reopened.rootsComplete()).toBe(false);
+});
+
+it('saves a small row to a long chat without reading or rewriting the rest of it', () => {
+  const path = transcriptFilePath(root, project);
+  const chat = rows(200).map((row) => ({ ...row, text: 'a line of the conversation. '.repeat(400) } as StudioEvent));
+  const earlier = new TranscriptStorage(root);
+  earlier.patch(project, 'claude', 0, chat, 1);
+  earlier.flush();
+  earlier.settle();
+
+  const storage = new TranscriptStorage(root);
+  expect(storage.read(project, 'claude')).toHaveLength(200);
+  const saved = statSync(path);
+  const reads = spyOn(stateFiles, 'readStateFile');
+  try {
+    storage.patch(project, 'claude', 200, rows(1), 2);
+    expect(storage.flush()).toEqual({ [project]: 2 });
+    expect(statSync(path).ino).toBe(saved.ino);
+    expect(statSync(`${path}l`).size).toBeLessThan(saved.size / 100);
+    expect(reads.mock.calls.filter(([file]) => file === path)).toEqual([]);
+  } finally { reads.mockRestore(); }
+  expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(201);
 });
 
 it('hands a chat saved here to a build that reads only the checkpoint', () => {
@@ -302,7 +307,7 @@ it('hands a chat saved here to a build that reads only the checkpoint', () => {
 });
 
 for (const chat of ['a new chat', 'an existing chat'] as const) {
-  it(`hands ${chat} to a build that reads only the checkpoint after a crash`, () => {
+  it(`hands ${chat} to 2.5.3 whole after a crash`, () => {
     const path = transcriptFilePath(root, project);
     const earlier = [
       { type: 'message.user', seq: 1, turnId: 't0', text: 'open the card' },
@@ -331,15 +336,15 @@ for (const chat of ['a new chat', 'an existing chat'] as const) {
 
     const settled: Array<StudioEvent['type']> = [...(chat === 'an existing chat' ? ['message.user', 'text.start', 'text.end'] as const : []),
       'message.user', 'text.start', 'text.end', 'tool.start', 'tool.end'];
-    const seen = readWithoutJournal(path);
+    const seen = readWith253(path);
     expect(seen.map(event => event.type)).toEqual(settled);
     expect(seen.find(event => event.type === 'text.end' && event.blockId === 'b1')).toMatchObject({ text: 'Done: the header stays put.' });
 
-    // That build takes a turn of its own and saves it the only way it knows: the checkpoint, no epoch.
-    const theirs = [...seen, { type: 'message.user', seq: 11, turnId: 't2', text: 'and the footer' } as StudioEvent];
+    // An older build still, which never reads the journal, takes a turn and saves it with no epoch.
+    const theirs = [...readWithoutJournal(path), { type: 'message.user', seq: 11, turnId: 't2', text: 'and the footer' } as StudioEvent];
     stateFiles.writeStateFile(path, 1, { cwd: project, byHarness: { claude: theirs } });
 
-    // Back on this build: everything either of them saved is still in the chat and still in the file.
+    // Back here: its turn is the chat, and the rows it never saw are kept beside it.
     const upgraded = new TranscriptStorage(root);
     expect(upgraded.read(project, 'claude')).toEqual(theirs);
     upgraded.patch(project, 'claude', theirs.length, [
@@ -347,7 +352,8 @@ for (const chat of ['a new chat', 'an existing chat'] as const) {
       { type: 'text.end', seq: 13, blockId: 'b2', text: 'Footer too.' },
     ] as StudioEvent[], 3);
     upgraded.flush();
-    expect(readWithoutJournal(path).map(event => event.type)).toEqual([...settled, 'message.user', 'text.start', 'text.end']);
+    expect(new TranscriptStorage(root).read(project, 'claude').map(event => event.type)).toEqual([...theirs.map(event => event.type), 'text.start', 'text.end']);
+    expect(setAside().join('')).toContain('one line changed');
   });
 }
 
@@ -368,8 +374,10 @@ for (const operation of ['flush', 'clear'] as const) {
       { type: 'thinking.start', seq: 4, blockId: 'thought' },
       { type: 'thinking.delta', seq: 5, blockId: 'thought', delta: 'pending thought' },
     ] as StudioEvent[], 2);
-    if (operation === 'flush') storage.flush();
-    else storage.clear(project, 'claude');
+    if (operation === 'flush') {
+      storage.flush();
+      storage.settle();
+    } else storage.clear(project, 'claude');
     const checkpoint = JSON.parse(readFileSync(path, 'utf8')) as { version: number; data: { byHarness: unknown } };
     expect(checkpoint.version).toBe(1);
     // A clear hands the Project's history to the checkpoint, so its own drawer ends up empty there, not upgraded.
@@ -457,7 +465,7 @@ it('retries a completed append before accepting a replacement after a lost ackno
   storage.patch(project, 'claude', 0, rows(4), 2);
   expect(storage.flush()[project]).toBe(2);
   expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(4));
-  // The record it retried is in the saved file, once, and the journal that carried it is gone.
+  storage.settle();
   expect(readWithoutJournal(transcriptFilePath(root, project))).toEqual(rows(4));
   expect(existsSync(`${transcriptFilePath(root, project)}l`)).toBe(false);
 });
@@ -468,37 +476,34 @@ it('appends completed blocks to the saved file and drops unfinished blocks after
   const history = rows(4_101);
   storage.patch(project, 'claude', 0, history, 1);
   storage.flush();
-  expect(readWithoutJournal(path)).toEqual(history);
+  expect(readWith253(path)).toEqual(history);
   const start = { type: 'text.start', seq: 4_102, blockId: 'b1' } as StudioEvent;
   storage.patch(project, 'claude', history.length, [start, { type: 'text.delta', seq: 4_103, blockId: 'b1', delta: 'unfinished' } as StudioEvent], 2);
   storage.flush();
-  // The block is still open, so nothing of it is stored and the file has not moved.
+  // The block is still open, so nothing of it is stored.
   expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(history);
-  expect(readWithoutJournal(path)).toEqual(history);
+  expect(readWith253(path)).toEqual(history);
   storage.patch(project, 'claude', history.length + 2, [{ type: 'text.end', seq: 4_104, blockId: 'b1', text: 'finished' } as StudioEvent], 3);
   storage.flush();
   const restored = new TranscriptStorage(root).read(project, 'claude');
   expect(restored.filter((event) => event.type === 'text.delta')).toEqual([]);
   expect(restored.at(-1)).toMatchObject({ type: 'text.end', text: 'finished' });
-  expect(readWithoutJournal(path).at(-1)).toMatchObject({ type: 'text.end', text: 'finished' });
+  expect(readWith253(path).at(-1)).toMatchObject({ type: 'text.end', text: 'finished' });
 });
 
 it('recovers a torn final JSONL transaction before appending again', () => {
-  const path = transcriptFilePath(root, project);
+  const journal = `${transcriptFilePath(root, project)}l`;
   const storage = new TranscriptStorage(root);
   storage.patch(project, 'claude', 0, rows(3), 1);
   storage.flush();
-  const journal = `${path}l`;
-  const epoch = (stateFiles.readStateFile(path, 1) as { data: { journalId?: string } }).data.journalId;
-  // A crash during the record after this one leaves the bytes it got as far as writing.
-  journalFiles.appendJournal(journal, 0, { cwd: project, journalId: epoch, harness: 'claude', start: 3, events: rows(1) });
+  // A kill during the next record leaves the bytes it got as far as writing.
   appendFileSync(journal, Buffer.from('{"events":["unfinished 🟢').subarray(0, -2));
   const recovered = new TranscriptStorage(root);
-  expect(recovered.read(project, 'claude')).toEqual([...rows(3), ...rows(1)]);
-  recovered.patch(project, 'claude', 4, rows(1), 2);
+  expect(recovered.read(project, 'claude')).toEqual(rows(3));
+  recovered.patch(project, 'claude', 3, rows(1), 2);
   recovered.flush();
-  expect(readFileSync(path, 'utf8')).not.toContain('unfinished');
-  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...rows(3), ...rows(1), ...rows(1)]);
+  expect(readFileSync(journal, 'utf8')).not.toContain('unfinished');
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...rows(3), ...rows(1)]);
 });
 
 it('keeps an open block volatile and the finished block beside it durable', () => {
@@ -629,6 +634,7 @@ it('writes only the changed Project and retains dirty work after a real append f
   storage.patch(project, 'claude', 0, rows(2), 1);
   storage.patch(other, 'claude', 0, rows(3), 2);
   storage.flush();
+  storage.settle();
   const untouched = readFileSync(transcriptFilePath(root, other), 'utf8');
   const previous = readFileSync(transcriptFilePath(root, project), 'utf8');
   const blocked = `${transcriptFilePath(root, project)}l`;
@@ -869,6 +875,7 @@ it('acknowledges a healthy dirty Project even when another dirty journal cannot 
   storage.patch(project, 'claude', 0, rows(2), 1);
   storage.patch(other, 'claude', 0, rows(3), 2);
   storage.flush();
+  storage.settle();
   const previous = readFileSync(transcriptFilePath(root, other), 'utf8');
   const blocked = `${transcriptFilePath(root, other)}l`;
   mkdirSync(blocked);
@@ -1195,8 +1202,8 @@ it('saves every Project it can when one of them cannot be written', () => {
   storage.patch(project, 'claude', 2, rows(1), 3);
   storage.patch(other, 'claude', 3, rows(1), 4);
   expect(storage.flush()).toEqual({ [other]: 4 });
-  expect(readWithoutJournal(transcriptFilePath(root, other))).toEqual([...rows(3), ...rows(1)]);
-  expect(() => storage.settle()).toThrow('newer');
+  expect(readWith253(transcriptFilePath(root, other))).toEqual([...rows(3), ...rows(1)]);
+  storage.settle();
   expect(existsSync(`${transcriptFilePath(root, other)}l`)).toBe(false);
   expect(readWithoutJournal(transcriptFilePath(root, other))).toEqual([...rows(3), ...rows(1)]);
 });
@@ -1227,20 +1234,449 @@ it('keeps a prompt sent while two blocks are open, and settles both later', () =
   expect(settled.at(-1)).toMatchObject({ text: 'a whole thought' });
 });
 
-it('folds the journal into the checkpoint before it outgrows the chat', () => {
-  const storage = new TranscriptStorage(root);
+it('keeps every row before a journal line it cannot read, and the whole journal beside them', () => {
   const journal = `${transcriptFilePath(root, project)}l`;
-  const sizes: number[] = [];
-  for (let turn = 1; turn <= 12; turn += 1) {
-    storage.patch(project, 'claude', turn - 1, [{
-      type: 'message.user', seq: turn, turnId: `t${String(turn)}`, text: 'a line of the conversation. '.repeat(4_000),
-    } as StudioEvent], turn);
+  const storage = new TranscriptStorage(root);
+  for (let count = 0; count < 9; count += 1) {
+    storage.patch(project, 'claude', count, rows(9).slice(count, count + 1), count + 1);
     storage.flush();
-    sizes.push(existsSync(journal) ? statSync(journal).size : 0);
   }
-  // Folded at least once on the way, and never allowed to reach twice its bound.
-  expect(sizes.slice(1).includes(0)).toBe(true);
-  expect(Math.max(...sizes)).toBeLessThan(2 << 20);
-  expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(12);
-  expect(readWithoutJournal(transcriptFilePath(root, project)).length).toBeGreaterThan(0);
+  const lines = readFileSync(journal, 'utf8').split('\n');
+  lines[5] = lines[5]!.slice(0, -4);
+  const damaged = lines.join('\n');
+  writeFileSync(journal, damaged);
+  const reopened = new TranscriptStorage(root);
+  expect(reopened.read(project, 'claude')).toEqual(rows(5));
+  expect(setAside()).toEqual([damaged]);
+  reopened.patch(project, 'claude', 5, rows(1), 10);
+  reopened.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...rows(5), ...rows(1)]);
+  expect(setAside()).toEqual([damaged]);
+});
+
+it('refuses to load a damaged main file, and keeps both files when a save replaces it', () => {
+  const path = transcriptFilePath(root, project);
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(5), 1);
+  storage.flush();
+  const records = readFileSync(`${path}l`, 'utf8');
+  writeFileSync(path, '{"version":1,"da');
+  const reopened = new TranscriptStorage(root);
+  expect(() => reopened.read(project, 'claude', 'refuse')).toThrow();
+  expect(readFileSync(`${path}l`, 'utf8')).toBe(records);
+  reopened.patch(project, 'claude', 0, rows(1), 2);
+  reopened.flush();
+  expect(setAside().sort()).toEqual(['{"version":1,"da', records].sort());
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(1));
+});
+
+it('writes the whole chat again when its main file is removed while it is loaded', () => {
+  const path = transcriptFilePath(root, project);
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(3), 1);
+  storage.flush();
+  storage.settle();
+  rmSync(path);
+  storage.patch(project, 'claude', 3, rows(1), 2);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...rows(3), ...rows(1)]);
+});
+
+it('adds only its new rows to the journal while a block stays open', () => {
+  const path = transcriptFilePath(root, project);
+  const journal = `${path}l`;
+  const row = (seq: number, rest: object): StudioEvent => ({ sessionId: 's', eventId: `e${String(seq)}`, seq, ts: seq, ...rest } as StudioEvent);
+  const events = [row(1, { type: 'text.start', blockId: 'b' }), row(2, { type: 'text.delta', blockId: 'b', delta: 'so far' })];
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, events, 1);
+  let smallest = Infinity;
+  let largest = 0;
+  for (let index = 0; index < 40; index += 1) {
+    const before = existsSync(journal) ? statSync(journal).size : 0;
+    events.push(row(events.length + 1, { type: 'message.user', turnId: 't1', text: 'x'.repeat(1_000) }));
+    storage.patch(project, 'claude', events.length - 1, events.slice(-1), index + 2);
+    storage.flush();
+    if (index === 0) continue;
+    smallest = Math.min(smallest, statSync(journal).size - before);
+    largest = Math.max(largest, statSync(journal).size - before);
+  }
+  expect(largest).toBeLessThan(smallest * 1.1);
+  const settled = [events[0]!, ...events.slice(2)];
+  expect(readWith253(path)).toMatchObject([...settled, { type: 'text.end', text: 'so far' }]);
+  // The event log drops a block's chunks when it ends, so every row after its start arrives again.
+  const end = row(events.length + 1, { type: 'text.end', blockId: 'b', text: 'whole' });
+  storage.patch(project, 'claude', 1, [...settled.slice(1), end], 99);
+  const before = statSync(journal).size;
+  storage.flush();
+  expect(statSync(journal).size - before).toBeLessThan(1_000);
+  expect(readWith253(path)).toEqual([...settled, end]);
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...settled, end]);
+});
+
+it('keeps every row whichever step of a fold a kill lands on', () => {
+  const path = transcriptFilePath(root, project);
+  const temporary = `${path}.${String(process.pid)}.tmp`;
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(3), 1);
+  storage.flush();
+  storage.settle();
+  storage.patch(project, 'claude', 3, rows(4).slice(3), 2);
+  storage.flush();
+  const before = { main: readFileSync(path), journal: readFileSync(`${path}l`) };
+  storage.settle();
+  const folded = readFileSync(path);
+  expect(existsSync(`${path}l`)).toBe(false);
+  const steps = [
+    { main: before.main, journal: before.journal, temporary: folded.subarray(0, 40) },
+    { main: before.main, journal: before.journal, temporary: folded },
+    { main: folded, journal: before.journal, temporary: undefined },
+    { main: folded, journal: undefined, temporary: undefined },
+  ];
+  for (const step of steps) {
+    for (const [file, bytes] of [[path, step.main], [`${path}l`, step.journal], [temporary, step.temporary]] as const) {
+      if (bytes === undefined) rmSync(file, { force: true });
+      else writeFileSync(file, bytes);
+    }
+    const reopened = new TranscriptStorage(root);
+    expect(reopened.read(project, 'claude')).toEqual(rows(4));
+    reopened.patch(project, 'claude', 4, rows(5).slice(4), 3);
+    reopened.flush();
+    expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(5));
+    expect(readWith253(path)).toEqual(rows(5));
+  }
+  expect(setAside()).toEqual([]);
+});
+
+it('folds the small chats at quit and leaves a large one whole in its two files', () => {
+  const storage = new TranscriptStorage(root);
+  const large = [{ type: 'message.user', seq: 1, text: 'x'.repeat(FOLD_AT_QUIT_BYTES) } as StudioEvent];
+  storage.patch(project, 'claude', 0, large, 1);
+  storage.patch(other, 'claude', 0, rows(3), 2);
+  storage.flush();
+  storage.settle();
+  expect(existsSync(`${transcriptFilePath(root, project)}l`)).toBe(true);
+  expect(existsSync(`${transcriptFilePath(root, other)}l`)).toBe(false);
+  expect(readWithoutJournal(transcriptFilePath(root, other))).toEqual(rows(3));
+  const reopened = new TranscriptStorage(root);
+  expect(reopened.read(project, 'claude')).toEqual(large);
+  expect(reopened.read(other, 'claude')).toEqual(rows(3));
+});
+
+it('leaves a newer journal alone while the old shared file still holds rows for its chat', () => {
+  const path = transcriptFilePath(root, project);
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(2), 1);
+  storage.flush();
+  appendFileSync(`${path}l`, '{"version":99}\n');
+  const saved = [readFileSync(path, 'utf8'), readFileSync(`${path}l`, 'utf8')];
+  legacy(2, { [`${project}::appserver`]: rows(3) });
+  expect(() => new TranscriptStorage(root).migrate()).toThrow('newer');
+  expect([readFileSync(path, 'utf8'), readFileSync(`${path}l`, 'utf8')]).toEqual(saved);
+  expect(existsSync(join(root, 'transcripts.json'))).toBe(true);
+});
+
+it('replaces rows written past an open block when another session reuses their ids', () => {
+  const row = (seq: number, rest: object): StudioEvent => ({ sessionId: 's', eventId: `e${String(seq)}`, seq, ts: seq, ...rest } as StudioEvent);
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, [row(1, { type: 'text.start', blockId: 'b' }), row(2, { type: 'message.user', turnId: 't1', text: 'first' })], 1);
+  storage.flush();
+  const replacement = [row(1, { type: 'message.user', turnId: 't1', text: 'second' }), row(2, { type: 'message.user', turnId: 't2', text: 'third' })];
+  storage.patch(project, 'claude', 0, replacement, 2);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(replacement);
+});
+
+it('saves without rewriting the chat while the old shared file keeps an entry nothing can move', () => {
+  const path = transcriptFilePath(root, project);
+  legacy(2, { [`${project}::claude`]: rows(3), [`${other}::unknown`]: rows(1) });
+  const storage = new TranscriptStorage(root);
+  storage.migrate();
+  const { ino } = statSync(path);
+  for (let count = 3; count < 6; count += 1) {
+    // A row from main carries its absent fields as undefined, and the saved one leaves them out.
+    storage.patch(project, 'claude', count, [{ ...rows(count + 1)[count]!, raw: undefined } as StudioEvent], count);
+    storage.flush();
+  }
+  expect(statSync(path).ino).toBe(ino);
+  expect(existsSync(join(root, 'transcripts.json'))).toBe(true);
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(6));
+});
+
+it('keeps a journal whose main file is gone when old rows move in beside it', () => {
+  const path = transcriptFilePath(root, project);
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(4), 1);
+  storage.flush();
+  const records = readFileSync(`${path}l`, 'utf8');
+  rmSync(path);
+  legacy(2, { [`${project}::claude`]: rows(2) });
+  new TranscriptStorage(root).migrate();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(2));
+  expect(setAside()).toEqual([records]);
+});
+
+it('answers that the chats it holds are all accounted for without reading them again', () => {
+  const path = transcriptFilePath(root, project);
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(3), 1);
+  storage.flush();
+  const reads = spyOn(stateFiles, 'readStateFile');
+  try {
+    expect(storage.rootsComplete()).toBe(true);
+    expect(reads.mock.calls.filter(([file]) => file === path)).toEqual([]);
+  } finally { reads.mockRestore(); }
+});
+
+const PICTURE = 'aaaaaaaaaaaa-11111111-1111-4111-8111-111111111111';
+
+function picture(seq: number): StudioEvent {
+  return { ...rows(seq)[seq - 1]!, attachments: [{ id: PICTURE }] } as StudioEvent;
+}
+
+/** Runs the real cleanup over one stored picture and answers whether it is still there. */
+function keepsPicture(storage: TranscriptStorage): boolean {
+  const directory = join(root, 'image-blobs', PICTURE.slice(0, 12));
+  const file = join(directory, PICTURE.slice(13));
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(file, 'picture');
+  const request = { root, canvasDir: join(root, 'canvas'), roots: [], signal: new SharedArrayBuffer(4), version: 0 };
+  sweepStoredImages(request, () => ({ roots: storage.roots(), complete: storage.rootsComplete() }));
+  return existsSync(file);
+}
+
+function savedChat(): { path: string; storage: TranscriptStorage } {
+  const storage = new TranscriptStorage(root);
+  // A row from main carries its absent fields as undefined, and the saved one leaves them out.
+  storage.patch(project, 'claude', 0, rows(2).map(row => ({ ...row, raw: undefined }) as StudioEvent), 1);
+  storage.flush();
+  return { path: transcriptFilePath(root, project), storage };
+}
+
+it('deletes only a picture no chat names, a journal a kill cut short included', () => {
+  const { path, storage } = savedChat();
+  expect(keepsPicture(storage)).toBe(false);
+  appendFileSync(`${path}l`, '{"events":["unfinished');
+  expect(keepsPicture(new TranscriptStorage(root))).toBe(false);
+  storage.patch(project, 'claude', 2, [picture(3)], 2);
+  expect(storage.rootsComplete()).toBe(true);
+  expect(keepsPicture(storage)).toBe(true);
+});
+
+it('deletes no picture once something else has written a chat it holds, the next save included', () => {
+  const { path, storage } = savedChat();
+  storage.settle();
+  stateFiles.writeStateFile(path, 1, { cwd: project, journalId: 'theirs', byHarness: { claude: [...rows(2), picture(3)] } });
+  expect(keepsPicture(storage)).toBe(true);
+  storage.patch(project, 'claude', 2, rows(3).slice(2), 2);
+  expect(storage.flush()).toEqual({ [project]: 2 });
+  expect(keepsPicture(storage)).toBe(true);
+});
+
+it('deletes no picture once something else has added to or emptied the journal of a chat it holds', () => {
+  const { storage } = savedChat();
+  const theirs = new TranscriptStorage(root);
+  theirs.patch(project, 'claude', 2, [picture(3)], 1);
+  theirs.flush();
+  expect(keepsPicture(storage)).toBe(true);
+  writeFileSync(`${transcriptFilePath(root, project)}l`, '');
+  expect(keepsPicture(storage)).toBe(true);
+});
+
+it('deletes no picture beside a chat that appeared after it started', () => {
+  const { storage } = savedChat();
+  storage.roots();
+  const theirs = new TranscriptStorage(root);
+  theirs.patch(other, 'claude', 0, [picture(1)], 1);
+  theirs.flush();
+  expect(keepsPicture(storage)).toBe(true);
+});
+
+it('deletes no picture while a chat cannot be read, whether it was loaded before or not', () => {
+  const { path, storage } = savedChat();
+  writeFileSync(path, '{"version":1,"da');
+  expect(keepsPicture(storage)).toBe(true);
+  expect(keepsPicture(new TranscriptStorage(root))).toBe(true);
+});
+
+it('deletes no picture while rows are set aside from a journal it could not read', () => {
+  const { path } = savedChat();
+  appendFileSync(`${path}l`, `{"broken ${PICTURE}\n`);
+  const reopened = new TranscriptStorage(root);
+  expect(reopened.read(project, 'claude')).toEqual(rows(2));
+  expect(setAside()).toHaveLength(1);
+  expect(keepsPicture(reopened)).toBe(true);
+  reopened.settle();
+  expect(keepsPicture(new TranscriptStorage(root))).toBe(true);
+});
+
+it('deletes no picture beside a journal whose main file is gone', () => {
+  const { path, storage } = savedChat();
+  rmSync(path);
+  expect(keepsPicture(storage)).toBe(true);
+  expect(keepsPicture(new TranscriptStorage(root))).toBe(true);
+});
+
+it('knows a chat it has just moved out of the old shared file', () => {
+  legacy(2, { [`${project}::claude`]: rows(2) });
+  const storage = new TranscriptStorage(root);
+  storage.migrate();
+  expect(storage.rootsComplete()).toBe(true);
+});
+
+it('saves a chat that could not be read at startup once the old shared file is moved', () => {
+  savedChat();
+  legacy(2, { [`${project}::claude`]: rows(1), [`${other}::unknown`]: rows(1) });
+  const path = transcriptFilePath(root, project);
+  const read = stateFiles.readStateFile;
+  let refused = false;
+  const reads = spyOn(stateFiles, 'readStateFile').mockImplementation((file, ...rest) => {
+    if (file !== path || refused) return read(file, ...rest);
+    refused = true;
+    throw new Error('EIO');
+  });
+  try {
+    const storage = new TranscriptStorage(root);
+    storage.migrate();
+    storage.patch(project, 'claude', 2, rows(3).slice(2), 2);
+    expect(storage.flush()).toEqual({ [project]: 2 });
+  } finally { reads.mockRestore(); }
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(3));
+});
+
+function alsoOpen(): TranscriptStorage {
+  const theirs = new TranscriptStorage(root);
+  theirs.read(project, 'claude');
+  return theirs;
+}
+
+function rowsSetAside(): StudioEvent[] {
+  const files = setAside().filter(text => text.startsWith('{')).map(text => JSON.parse(text) as { data: { byHarness: { claude?: StudioEvent[] } } });
+  return files.flatMap(file => file.data.byHarness.claude ?? []);
+}
+
+const theirRow = { ...rows(3)[2]!, text: 'theirs' } as StudioEvent;
+
+describe.each<[string, (path: string) => void, StudioEvent[]]>([
+  ['its journal is deleted', path => rmSync(`${path}l`), []],
+  ['its main file is deleted', path => rmSync(path), []],
+  ['a second Onlook folds its journal away', () => alsoOpen().settle(), []],
+  ['a second Onlook saves into it', () => {
+    const theirs = alsoOpen();
+    theirs.patch(project, 'claude', 2, [theirRow], 1);
+    theirs.flush();
+  }, [theirRow]],
+  ['a second Onlook saves into it and quits', () => {
+    const theirs = alsoOpen();
+    theirs.patch(project, 'claude', 2, [theirRow], 1);
+    theirs.flush();
+    theirs.settle();
+  }, [theirRow]],
+  ['its main file is replaced by a shorter one', path => {
+    stateFiles.writeStateFile(path, 1, { cwd: project, journalId: 'theirs', byHarness: { claude: rows(1) } });
+  }, []],
+  ['its journal is overwritten with something else', path => writeFileSync(`${path}l`, `${'x'.repeat(4000)}\n`), []],
+])('while a chat is open and %s', (_name, change, onlyTheirs) => {
+  it('saves every row, and keeps the ones only the other writer had', () => {
+    const { path, storage } = savedChat();
+    storage.patch(project, 'appserver', 0, rows(2), 1);
+    storage.flush();
+    change(path);
+    for (let count = 3; count < 6; count += 1) {
+      storage.patch(project, 'claude', count - 1, rows(count).slice(-1), count);
+      expect(storage.flush()).toEqual({ [project]: count });
+    }
+    const reopened = new TranscriptStorage(root);
+    expect(reopened.read(project, 'claude')).toEqual(rows(5));
+    expect(reopened.read(project, 'appserver')).toEqual(rows(2));
+    expect(rowsSetAside()).toEqual(onlyTheirs);
+  });
+
+  it('starts a new chat', () => {
+    const { path, storage } = savedChat();
+    storage.patch(project, 'appserver', 0, rows(2), 1);
+    storage.flush();
+    change(path);
+    storage.clear(project, 'claude');
+    const reopened = new TranscriptStorage(root);
+    expect(reopened.read(project, 'claude')).toEqual([]);
+    expect(reopened.read(project, 'appserver')).toEqual(rows(2));
+    expect(rowsSetAside()).toEqual(onlyTheirs);
+  });
+});
+
+it.each(['main file', 'journal'])('leaves a chat alone once a newer Onlook has written its %s', (file) => {
+  const { path, storage } = savedChat();
+  if (file === 'journal') appendFileSync(`${path}l`, '{"version":99}\n');
+  else writeFileSync(path, '{"version":99,"data":{}}');
+  const saved = [readFileSync(path, 'utf8'), readFileSync(`${path}l`, 'utf8')];
+  storage.patch(project, 'claude', 2, rows(3).slice(2), 2);
+  expect(() => storage.flush()).toThrow('newer');
+  expect([readFileSync(path, 'utf8'), readFileSync(`${path}l`, 'utf8')]).toEqual(saved);
+  expect(setAside()).toEqual([]);
+});
+
+it('never writes over a chat it could not load', () => {
+  const { path } = savedChat();
+  const saved = [readFileSync(path, 'utf8'), readFileSync(`${path}l`, 'utf8')];
+  const storage = new TranscriptStorage(root);
+  const journal = spyOn(journalFiles, 'readJournal').mockImplementation(() => { throw new Error('EIO'); });
+  try {
+    expect(() => { storage.patch(project, 'claude', 0, rows(1), 1); }).toThrow('EIO');
+    expect(storage.flush()).toEqual({});
+    storage.settle();
+  } finally { journal.mockRestore(); }
+  expect([readFileSync(path, 'utf8'), readFileSync(`${path}l`, 'utf8')]).toEqual(saved);
+});
+
+it('folds the other chats at quit when one cannot be folded', () => {
+  const { path, storage } = savedChat();
+  storage.patch(other, 'claude', 0, rows(20), 1);
+  storage.flush();
+  mkdirSync(`${path}.${String(process.pid)}.tmp`);
+  storage.settle();
+  expect(existsSync(`${path}l`)).toBe(true);
+  expect(existsSync(`${transcriptFilePath(root, other)}l`)).toBe(false);
+  const reopened = new TranscriptStorage(root);
+  expect(reopened.read(project, 'claude')).toEqual(rows(2));
+  expect(reopened.read(other, 'claude')).toEqual(rows(20));
+});
+
+it('saves without reading the chat again while the old shared file keeps an entry nothing can move', () => {
+  const path = transcriptFilePath(root, project);
+  legacy(2, { [`${project}::claude`]: rows(2), [`${other}::unknown`]: rows(1) });
+  const storage = new TranscriptStorage(root);
+  storage.migrate();
+  const reads = spyOn(stateFiles, 'readStateFile');
+  try {
+    storage.patch(project, 'claude', 2, rows(3).slice(2), 1);
+    storage.flush();
+    expect(reads.mock.calls.filter(([file]) => file === path)).toEqual([]);
+  } finally { reads.mockRestore(); }
+  legacy(2, { [`${other}::claude`]: rows(4) });
+  storage.patch(project, 'claude', 3, rows(4).slice(3), 2);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(other, 'claude')).toEqual(rows(4));
+});
+
+it('keeps a journal it cannot read before writing the chat over it', () => {
+  const { path, storage } = savedChat();
+  const unreadable = `${'x'.repeat(4000)}\n`;
+  writeFileSync(`${path}l`, unreadable);
+  storage.patch(project, 'claude', 2, rows(3).slice(2), 2);
+  storage.flush();
+  expect(setAside()).toEqual([unreadable]);
+});
+
+it('keeps what a second Onlook added when this one quits or writes the whole chat', () => {
+  const { path, storage } = savedChat();
+  const theirs = alsoOpen();
+  theirs.patch(project, 'claude', 2, [theirRow], 1);
+  theirs.flush();
+  const saved = readFileSync(`${path}l`, 'utf8');
+  storage.settle();
+  expect(readFileSync(`${path}l`, 'utf8')).toBe(saved);
+  storage.patch(project, 'claude', 0, rows(3), 2);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(3));
+  expect(setAside().join()).toContain('"text":"theirs"');
 });

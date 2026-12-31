@@ -372,12 +372,12 @@ export class TranscriptClient {
     this.sealed.delete(cwd);
   }
 
-  async flush(settle = false): Promise<void> {
+  async flush(): Promise<void> {
     if (this.worker === undefined && this.dirty.size === 0) return;
     const promised = new Map(this.dirty);
     try {
       const deliveries = Promise.all([...this.snapshots.values()].map(snapshot => snapshot.delivery));
-      const [, drained] = await Promise.all([deliveries, this.post({ kind: 'flush', settle })]);
+      const [, drained] = await Promise.all([deliveries, this.post({ kind: 'flush' })]);
       let revisions = drained as Record<string, number>;
       let resynced = false;
       for (const [key, snapshot] of this.snapshots) {
@@ -390,7 +390,7 @@ export class TranscriptClient {
         resynced = true;
         if (this.snapshots.get(key) === snapshot && snapshot.revision === revision) snapshot.phase = 'ready';
       }
-      if (resynced) revisions = await this.post({ kind: 'flush', settle }) as Record<string, number>;
+      if (resynced) revisions = await this.post({ kind: 'flush' }) as Record<string, number>;
       for (const [cwd, revision] of Object.entries(revisions)) {
         if ((this.dirty.get(cwd) ?? Infinity) <= revision) this.dirty.delete(cwd);
         this.readOnly.delete(cwd);
@@ -407,7 +407,10 @@ export class TranscriptClient {
   }
 
   reset(): void {
-    if (this.worker !== undefined || this.dirty.size > 0) this.sync({ kind: 'flush', settle: true });
+    if (this.worker !== undefined || this.dirty.size > 0) {
+      this.sync({ kind: 'flush' });
+      this.sync({ kind: 'settle' });
+    }
     this.lifecycle = { phase: 'closed' };
     const worker = this.worker;
     this.worker = undefined;
@@ -432,7 +435,9 @@ export class TranscriptClient {
       timer = setTimeout(() => reject(new Error(`transcript shutdown timed out after ${String(SHUTDOWN_DEADLINE_MS)} ms`)), SHUTDOWN_DEADLINE_MS);
     });
     try {
-      await Promise.race([this.flush(true), deadline]);
+      await Promise.race([this.flush(), deadline]);
+      // Every row is saved by now, so a fold that fails or runs out of time costs nothing (ONL-3797).
+      if (this.worker !== undefined) await Promise.race([this.post({ kind: 'settle' }), deadline]).catch(() => undefined);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'transcript shutdown failed';
       failure = new Error(`${message} (${String(this.dirty.size)} undrained Projects, ${String(this.pending.size)} pending requests)`);

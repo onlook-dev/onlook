@@ -24,6 +24,15 @@ function rememberVersion(key: string, stamp: string, version: number): void {
 const stampOf = (info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string => `${String(info.ino)}:${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}`;
 const fileStamp = (path: string): string => stampOf(statSync(path));
 
+export function stateFileStamp(path: string): string | undefined {
+  try {
+    return fileStamp(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
 export type StateFileRead =
   | { kind: 'missing' }
   | { kind: 'future'; version: number; data: unknown }

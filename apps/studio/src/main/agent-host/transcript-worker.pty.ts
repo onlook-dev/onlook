@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -257,9 +257,9 @@ test('real append failure remains pending and retries without acknowledging lost
   const client = new TranscriptClient(root, workerUrl, (error) => failures.push(error));
   client.write(cwd, 'claude', rows(3));
   await client.flush();
-  // The fold absorbed the first save's record, so the journal the next one needs is in the way.
   const path = `${transcriptFilePath(root, cwd)}l`;
-  assert.equal(existsSync(path), false);
+  const saved = readFileSync(path);
+  rmSync(path);
   mkdirSync(path);
   client.write(cwd, 'claude', rows(4));
   await assert.rejects(client.flush());
@@ -267,6 +267,7 @@ test('real append failure remains pending and retries without acknowledging lost
   assert.equal(client.status().pendingProjects, 1);
   assert.ok(failures.length > 0);
   rmSync(path, { recursive: true });
+  writeFileSync(path, saved);
   try {
     await client.flush();
     assert.equal(client.status().pendingProjects, 0);
@@ -360,5 +361,32 @@ test('GC image roots and the Node event loop stay responsive during an 8 MB save
     JSON.stringify = original;
     clearInterval(timer);
     await client.close();
+  }
+});
+
+test('quit saves every chat before it folds one, so a fold that never ends costs nothing', async () => {
+  const { root, cwd } = fixture();
+  const events = rows(2);
+  const stuck = join(root, 'stuck');
+  const slowFold = join(root, 'worker.mjs');
+  writeFileSync(slowFold, `import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const { renameSync } = fs;
+    fs.renameSync = (...paths) => {
+      if (fs.existsSync(${JSON.stringify(stuck)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+      return renameSync(...paths);
+    };
+    syncBuiltinESMExports();
+    await import(${JSON.stringify(workerUrl.href)});`);
+  const client = new TranscriptClient(root, pathToFileURL(slowFold), () => {});
+  try {
+    client.write(cwd, 'claude', events.slice(0, 1));
+    await client.flush();
+    client.write(cwd, 'claude', events);
+    writeFileSync(stuck, '');
+    await client.close();
+    assert.deepEqual(new TranscriptStorage(root).read(cwd, 'claude'), events);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
