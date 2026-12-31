@@ -1,14 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
 import {
   CLAUDE_LOGIN_COMMAND,
   DEFAULT_DEV_PORT,
   foldSessionState,
+  isUserSpoken,
   PROVIDER_DEFAULT_MODEL,
   type AgentConnection,
   type AgentConnectionStatus,
+  type AgentStateEvent,
   type ClaudeSetupStatus,
   type ClaudeSetupState,
   type ConnectorInventory,
@@ -45,7 +48,10 @@ import { installLandingProofHook, type LandingProofGlobal, type LandingProofHook
 import { AgentSession } from './session.js';
 import { SessionMap } from './session-map.js';
 import { preferenceFor, rememberAllowRules, rememberDefault, resetPreferencesCache } from './preferences.js';
-import { readTranscript, resetTranscriptCache, writeTranscript } from './transcript.js';
+import { TranscriptClient } from './transcript-client.js';
+import { canForgetProjectTranscripts, transcriptFilePath } from './transcript-storage.js';
+import { flushTranscripts, forgetProjectTranscripts, readTranscript, resetTranscriptCache, writeTranscript } from './transcript.js';
+import { canonicalPath } from '../lib/canonical-path.js';
 import { archiveChat, readArchivedChats, resetChatHistoryCache } from './chat-history.js';
 import {
   rememberAppServerThread,
@@ -2915,6 +2921,409 @@ describe("a stored 'default' is no model choice (ONL-2075)", () => {
     expect(startModel(undefined, 'sonnet')).toBe('sonnet');
     expect(startModel('opus[1m]', 'default')).toBe('opus[1m]');
     expect(startModel(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('a chat that fails to load is held until the person chooses (ONL-3812)', () => {
+  const SESSION = '3f0c1f9e-3812-4a7b-9b5e-0d6c1a2b3c4d';
+  const savedConfig = process.env['CLAUDE_CONFIG_DIR'];
+  let config: string;
+
+  beforeEach(() => {
+    config = mkdtempSync(join(tmpdir(), 'claude-config-'));
+    process.env['CLAUDE_CONFIG_DIR'] = config;
+    resetProjectHarnessCache();
+    resetTranscriptCache();
+  });
+  afterEach(() => {
+    if (savedConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = savedConfig;
+    rmSync(config, { recursive: true, force: true });
+    resetTranscriptCache();
+  });
+
+  async function damaged(name: string, agent: 'claude' | 'codex' | 'unrecorded') {
+    const [cwd] = registerWorkspaces(`unloaded-${name}-${agent}`, ['w']) as [string];
+    // Unrecorded: only the saved chat says it was ChatGPT's, and the Settings default is Claude.
+    const harness = agent === 'claude' ? 'claude' : 'appserver';
+    writeTranscript(cwd, harness, [row('message.user', cwd, 1), { ...row('message.user', cwd, 2), type: 'text.start', blockId: 'b1' } as StudioEvent, { ...row('message.user', cwd, 3), type: 'text.end', blockId: 'b1', text: 'An answer' } as StudioEvent]);
+    await flushTranscripts();
+    resetTranscriptCache();
+    if (agent !== 'unrecorded') setProjectHarness(cwd, agent);
+    if (harness === 'appserver') rememberAppServerThread(cwd, 'thread-1');
+    else {
+      rememberSession(cwd, SESSION);
+      const folder = join(config, 'projects', canonicalPath(cwd).replace(/[^a-zA-Z0-9]/g, '-'));
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, `${SESSION}.jsonl`), `${JSON.stringify({ type: 'user', uuid: SESSION, parentUuid: null, isSidechain: false, sessionId: SESSION, cwd: canonicalPath(cwd), version: '2.1.0', timestamp: '2026-12-01T00:00:00.000Z', message: { role: 'user', content: 'hello' } })}\n`);
+    }
+    const path = transcriptFilePath(process.env['STUDIO_STATE_ROOT']!, canonicalPath(cwd));
+    const whole = readFileSync(path, 'utf8');
+    const bytes = whole.slice(0, -20);
+    writeFileSync(path, bytes);
+    const made: ReturnType<typeof fakeSession>[] = [];
+    const host = new AgentHost(false, new SessionMap(), (c, picked, _tools, emit) => {
+      const next = fakeSession(c, picked, { emit });
+      made.push(next);
+      return next.session;
+    });
+    return { cwd, harness, path, whole, bytes, made, host } as const;
+  }
+
+  /** Claude's session file is gone, or Codex has no thread recorded; the saved chat itself reads fine. */
+  async function unresumable(name: string, agent: 'claude' | 'codex', origin: 'user' | 'studio' = 'user') {
+    const [cwd] = registerWorkspaces(`unresumable-${name}-${agent}`, ['w']) as [string];
+    resetChatHistoryCache();
+    resetSessionsCache();
+    const harness = agent === 'codex' ? 'appserver' : 'claude';
+    writeTranscript(cwd, harness, [
+      { ...row('message.user', cwd, 1, 'e', origin), text: 'A month of work' } as StudioEvent,
+      { ...row('message.user', cwd, 2), type: 'text.end', blockId: 'b1', text: 'An answer' } as StudioEvent,
+    ]);
+    await flushTranscripts();
+    resetTranscriptCache();
+    setProjectHarness(cwd, agent);
+    if (agent === 'claude') rememberSession(cwd, SESSION);
+    const made: ReturnType<typeof fakeSession>[] = [];
+    const host = new AgentHost(false, new SessionMap(), (c, picked, _tools, emit) => {
+      const next = fakeSession(c, picked, { emit });
+      made.push(next);
+      return next.session;
+    });
+    return { cwd, harness, path: transcriptFilePath(process.env['STUDIO_STATE_ROOT']!, canonicalPath(cwd)), made, host } as const;
+  }
+
+  test.each(['claude', 'codex', 'unrecorded'] as const)('nothing runs or writes in it, and a retry that loads it carries on (%s)', async (agent) => {
+    const { cwd, harness, path, whole, bytes, made, host } = await damaged('held', agent);
+    const told: (string | undefined)[] = [];
+    views.register(9_812, cwd, { send: (channel, payload) => { if (channel === 'agent:state') told.push((payload as AgentStateEvent).unloadedChatCwd); } });
+
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+    expect(told).toEqual([cwd]);
+
+    for (const command of [
+      { type: 'prompt', text: 'From the composer, the canvas or a next task' },
+      { type: 'turn.resume', method: 'play-button' },
+      { type: 'inspiration.start', frameId: 'frame' },
+      { type: 'session.switchHarness', harness: agent === 'codex' ? 'claude' : 'codex', entry: 'menu' },
+    ] as const) expect((await host.command(command, cwd)).accepted).toBe(false);
+    expect(await host.studioPrompt(cwd, 'A turn Onlook starts itself')).toBe(false);
+    host.prepareSession(cwd);
+    await host.command({ type: 'session.start', cwd }, cwd);
+    await flushTranscripts();
+    expect(made).toEqual([]);
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+
+    // Closing the Tab, and opening it again.
+    await host.releaseWorkspace(cwd);
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBeUndefined();
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+
+    writeFileSync(path, whole);
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBeUndefined();
+    expect(told.at(-1)).toBeUndefined();
+    expect(made.map((entry) => entry.session.harness)).toEqual([harness]);
+    expect(readTranscript(cwd, harness)).toHaveLength(3);
+    expect((await host.command({ type: 'prompt', text: 'And on we go' }, cwd)).accepted).toBe(true);
+    views.unregister(9_812);
+    await host.dispose();
+  });
+
+  test.each(['claude', 'codex', 'unrecorded'] as const)('a new chat keeps its file whole and starts fresh (%s)', async (agent) => {
+    const { cwd, path, bytes, made, host } = await damaged('left', agent);
+    await host.command({ type: 'session.start', cwd }, cwd);
+
+    expect(await host.command({ type: 'session.newChat' }, cwd)).toEqual({ accepted: true });
+
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBeUndefined();
+    expect(made).toHaveLength(1);
+    expect(storedClaudeSession(cwd)).toBeUndefined();
+    expect(storedAppServerThread(cwd)).toBeUndefined();
+    made[0]!.push(row('message.user', cwd, 1));
+    await flushTranscripts();
+    const kept = readdirSync(dirname(path)).filter((name) => name.includes('.corrupt-'));
+    expect(kept.map((name) => readFileSync(join(dirname(path), name), 'utf8'))).toEqual([bytes]);
+    expect(readTranscript(cwd, made[0]!.session.harness)).toHaveLength(1);
+    await host.dispose();
+  });
+
+  test.each(['claude', 'codex'] as const)('a chat its agent cannot resume is archived, once, before it is cleared (%s)', async (agent) => {
+    const { cwd, harness, made, host } = await unresumable('kept', agent);
+
+    await host.command({ type: 'session.start', cwd }, cwd);
+    made[0]!.push(row('session.welcome', cwd, 1));
+
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBeUndefined();
+    expect(readTranscript(cwd, harness).some(isUserSpoken)).toBe(false);
+    expect(readArchivedChats(cwd, harness).map((chat) => chat.events.map((event) => 'text' in event ? event.text : event.type))).toEqual([['A month of work', 'An answer']]);
+    await host.dispose();
+  });
+
+  test('an unresumable chat with nothing the user said takes no place in the archive', async () => {
+    const { cwd, made, host } = await unresumable('unsaid', 'claude', 'studio');
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(made).toHaveLength(1);
+    expect(readArchivedChats(cwd, 'claude')).toEqual([]);
+    await host.dispose();
+  });
+
+  test.each(['claude', 'codex'] as const)('a chat New chat already archived takes no second place (%s)', async (agent) => {
+    const { cwd, harness, made, host } = await unresumable('once', agent);
+    await host.command({ type: 'session.start', cwd }, cwd);
+    made[0]!.push({ ...row('message.user', cwd, 1), text: 'The next chat', ts: 5 } as StudioEvent);
+
+    await host.command({ type: 'session.newChat' }, cwd);
+    expect(readArchivedChats(cwd, harness)).toHaveLength(2);
+    await host.dispose();
+  });
+
+  test.each(['claude', 'codex'] as const)('an unresumable chat that cannot be read is held, not cleared (%s)', async (agent) => {
+    const { cwd, path, made, host } = await unresumable('unread', agent);
+    const bytes = readFileSync(path, 'utf8').slice(0, -20);
+    writeFileSync(path, bytes);
+
+    await host.command({ type: 'session.start', cwd }, cwd);
+
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+    expect(made).toEqual([]);
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    await host.dispose();
+  });
+
+  test('an unresumable chat that cannot be archived is held through every retry until it can be', async () => {
+    const { cwd, path, made, host } = await unresumable('unarchived', 'claude');
+    const bytes = readFileSync(path, 'utf8');
+    chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o500);
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        await host.command({ type: 'session.start', cwd }, cwd);
+        expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+        expect(made).toEqual([]);
+        expect(readFileSync(path, 'utf8')).toBe(bytes);
+      }
+    } finally { chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o700); }
+
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(made).toHaveLength(1);
+    expect(readArchivedChats(cwd, 'claude')).toHaveLength(1);
+    await host.dispose();
+  });
+
+  const setAside = (path: string) => readdirSync(dirname(path)).filter((name) => name.includes('.corrupt-')).map((name) => readFileSync(join(dirname(path), name), 'utf8'));
+  const texts = (events: readonly StudioEvent[]) => events.flatMap((event) => 'text' in event ? [event.text] : []);
+  const sharedFile = (entries: Record<string, unknown>) => {
+    const path = join(process.env['STUDIO_STATE_ROOT']!, 'transcripts.json');
+    writeFileSync(path, JSON.stringify({ version: 2, data: { byWorkspace: entries } }));
+    return path;
+  };
+
+  /** Every worker dies as it starts to move chats out of the old shared file, until `recover`. */
+  function workerDiesMigrating() {
+    const path = join(process.env['STUDIO_STATE_ROOT']!, 'dies.mjs');
+    writeFileSync(path, `import { TranscriptStorage } from ${JSON.stringify(new URL('./transcript-storage.ts', import.meta.url).href)};
+      TranscriptStorage.prototype.migrate = () => process.exit(1);
+      await import(${JSON.stringify(new URL('./transcript-worker.ts', import.meta.url).href)});`);
+    const clients = new Map<TranscriptClient, unknown>();
+    const start = Reflect.get(TranscriptClient.prototype, 'start') as (...args: unknown[]) => unknown;
+    Reflect.set(TranscriptClient.prototype, 'start', function (this: TranscriptClient, ...args: unknown[]) {
+      if (!clients.has(this)) clients.set(this, Reflect.get(this, 'workerUrl'));
+      Reflect.set(this, 'workerUrl', pathToFileURL(path));
+      return start.call(this, ...args);
+    });
+    return { recover: () => {
+      Reflect.set(TranscriptClient.prototype, 'start', start);
+      for (const [client, url] of clients) Reflect.set(client, 'workerUrl', url);
+    } };
+  }
+
+  test.each(['claude', 'codex'] as const)('an old shared file the worker dies on holds only the chats it names, and a new chat always gets out (%s)', async (agent) => {
+    const { cwd, harness, path, made, host } = await unresumable('dies', agent);
+    const root = dirname(dirname(cwd));
+    const [named, empty] = ['named', 'empty'].map((name) => {
+      const at = join(root, name, 'main');
+      mkdirSync(at, { recursive: true });
+      rememberProject({ ...knownProject(cwd)!, workspacePath: at, workspaceName: name });
+      setProjectHarness(at, agent);
+      return at;
+    }) as [string, string];
+    const shared = sharedFile({ [`${canonicalPath(named)}::${harness}`]: [{ ...row('message.user', named, 1), text: 'Never moved' }] });
+    const bytes = readFileSync(shared, 'utf8');
+    const { recover } = workerDiesMigrating();
+    try {
+      await host.command({ type: 'session.start', cwd: empty }, empty);
+      expect(made.map((entry) => entry.session.cwd)).toEqual([empty]);
+
+      // It loads, and only the clear needs a worker that lives; `named` has nothing but its rows in the shared file.
+      for (const held of [cwd, named]) {
+        await host.command({ type: 'session.start', cwd: held }, held);
+        expect(host.snapshot({}, held).unloadedChatCwd).toBe(held);
+        expect(await host.command({ type: 'session.newChat' }, held)).toEqual({ accepted: true });
+        expect(host.snapshot({}, held).unloadedChatCwd).toBeUndefined();
+        expect(made.at(-1)?.session.cwd).toBe(held);
+      }
+      expect(texts(readArchivedChats(cwd, harness)[0]!.events)).toEqual(['A month of work', 'An answer']);
+      expect(setAside(path)).toHaveLength(1);
+      expect(readFileSync(shared, 'utf8')).toBe(bytes);
+    } finally { recover(); }
+    await host.dispose();
+  });
+
+  test.each(['claude', 'codex'] as const)('a chat only in the old shared file outlives a new chat started while the worker was dying (%s)', async (agent) => {
+    const { cwd, harness, path, made, host } = await unresumable('recovers', agent);
+    rmSync(path);
+    const shared = sharedFile({ [`${canonicalPath(cwd)}::${harness}`]: [{ ...row('message.user', cwd, 1), turnId: 't1', text: 'A month of work' }] });
+    const { recover } = workerDiesMigrating();
+    try {
+      await host.command({ type: 'session.start', cwd }, cwd);
+      expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+      expect(await host.command({ type: 'session.newChat' }, cwd)).toEqual({ accepted: true });
+    } finally { recover(); }
+
+    made[0]!.push({ ...row('message.user', cwd, 1), turnId: 't1', text: 'New words' } as StudioEvent);
+    await flushTranscripts();
+    expect(texts(readTranscript(cwd, harness))).toEqual(['New words']);
+    resetTranscriptCache();
+    expect(texts(readTranscript(cwd, harness))).toEqual(['New words']);
+    expect(readFileSync(shared, 'utf8')).toContain('A month of work');
+    await host.dispose();
+  });
+
+  test('a new chat that could not be archived leaves the chat to be archived later, not cleared', async () => {
+    const { cwd, whole, path, made, host } = await damaged('unarchived-new', 'claude');
+    writeFileSync(path, whole);
+    await host.command({ type: 'session.start', cwd }, cwd);
+    (made[0]!.session.events as StudioEvent[]).push(...readTranscript(cwd, 'claude'));
+    chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o500);
+    const [refused] = await Promise.allSettled([host.command({ type: 'session.newChat' }, cwd)]);
+    chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o700);
+    expect(refused.status).toBe('rejected');
+    await host.releaseWorkspace(cwd);
+    rmSync(join(config, 'projects'), { recursive: true, force: true });
+
+    await host.command({ type: 'session.start', cwd }, cwd);
+    resetChatHistoryCache();
+    expect(readArchivedChats(cwd, 'claude')).toHaveLength(1);
+    await host.dispose();
+  });
+
+  test.each(['claude', 'codex'] as const)('a chat that never moved out of the old shared file is kept when its Project is cleared (%s)', async (agent) => {
+    const { cwd, harness, path, made, host } = await unresumable('stuck', agent);
+    rmSync(path);
+    const key = `${canonicalPath(cwd)}::${harness}`;
+    const stuck = [{ ...row('message.user', cwd, 1), text: 'A month of work' }, { type: 'text.end' }];
+    const shared = sharedFile({ [key]: stuck });
+
+    await host.command({ type: 'session.start', cwd }, cwd);
+
+    expect(made).toHaveLength(1);
+    expect(readFileSync(shared, 'utf8')).not.toContain('A month of work');
+    expect(setAside(path).map((kept) => (JSON.parse(kept) as { data: unknown }).data)).toEqual([{ byWorkspace: { [key]: stuck } }]);
+    await host.dispose();
+
+    expect(canForgetProjectTranscripts(process.env['STUDIO_STATE_ROOT']!, canonicalPath(cwd))).toBe(true);
+    forgetProjectTranscripts(cwd);
+    expect(setAside(path)).toEqual([]);
+  });
+
+  test('a new chat archives a chat that reads, and leaves the other agent’s where it is', async () => {
+    const { cwd, path, made, host } = await unresumable('both', 'claude');
+    writeTranscript(cwd, 'appserver', [{ ...row('message.user', cwd, 1), text: 'With ChatGPT' } as StudioEvent]);
+    await flushTranscripts();
+    resetTranscriptCache();
+    chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o500);
+    try { await host.command({ type: 'session.start', cwd }, cwd); }
+    finally { chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o700); }
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+
+    expect(await host.command({ type: 'session.newChat' }, cwd)).toEqual({ accepted: true });
+
+    expect(made).toHaveLength(1);
+    expect(setAside(path)).toEqual([]);
+    expect(texts(readTranscript(cwd, 'appserver'))).toEqual(['With ChatGPT']);
+    expect(readTranscript(cwd, 'claude')).toEqual([]);
+    expect(readArchivedChats(cwd, 'claude').map((chat) => texts(chat.events))).toEqual([['A month of work', 'An answer']]);
+    await host.dispose();
+  });
+
+  test.each(['claude', 'codex'] as const)('a new chat that fails on a full disk leaves the chat whole and resumable (%s)', async (agent) => {
+    const { cwd, harness, path, whole, bytes, made, host } = await damaged('full-disk', agent);
+    await host.command({ type: 'session.start', cwd }, cwd);
+
+    chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o500);
+    const [refused] = await Promise.allSettled([host.command({ type: 'session.newChat' }, cwd)]);
+    chmodSync(process.env['STUDIO_STATE_ROOT']!, 0o700);
+
+    expect(refused.status).toBe('rejected');
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    expect(agent === 'claude' ? storedClaudeSession(cwd) : storedAppServerThread(cwd)).toBe(agent === 'claude' ? SESSION : 'thread-1');
+
+    writeFileSync(path, whole);
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(made).toHaveLength(1);
+    expect(readTranscript(cwd, harness)).toHaveLength(3);
+    await host.dispose();
+  });
+
+  test('a new chat stopped before its file is moved shows the notice again on the next launch', async () => {
+    const { cwd, path, bytes, made, host } = await damaged('stopped', 'claude');
+    await host.command({ type: 'session.start', cwd }, cwd);
+    chmodSync(dirname(path), 0o500);
+    const [stopped] = await Promise.allSettled([host.command({ type: 'session.newChat' }, cwd)]);
+    chmodSync(dirname(path), 0o700);
+    expect(stopped.status).toBe('rejected');
+    // Forgotten first: a file moved while its session stays would reopen as an empty chat the agent remembers.
+    expect(storedClaudeSession(cwd)).toBeUndefined();
+    resetTranscriptCache();
+
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+    expect(made).toEqual([]);
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    await host.dispose();
+  });
+
+  test('a shared file too damaged to clear a chat out of is left alone, and a new chat still starts', async () => {
+    const { cwd, path, made, host } = await unresumable('shared-damaged', 'claude');
+    const shared = sharedFile({ [`${canonicalPath(cwd)}::claude`]: [row('message.user', cwd, 1)] });
+    const bytes = readFileSync(shared, 'utf8').slice(0, -5);
+    writeFileSync(shared, bytes);
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(host.snapshot({}, cwd).unloadedChatCwd).toBe(cwd);
+
+    expect(await host.command({ type: 'session.newChat' }, cwd)).toEqual({ accepted: true });
+
+    expect(made).toHaveLength(1);
+    expect(setAside(path)).toHaveLength(1);
+    expect(readArchivedChats(cwd, 'claude')).toHaveLength(1);
+    expect(readFileSync(shared, 'utf8')).toBe(bytes);
+    await host.dispose();
+  });
+
+  test('a second click on Start new chat leaves the chat the first one started alone', async () => {
+    const { cwd, path, bytes } = await damaged('twice', 'claude');
+    const made: ReturnType<typeof fakeSession>[] = [];
+    const host = new AgentHost(false, new SessionMap(), (c, picked, _tools, emit) => {
+      const next = fakeSession(c, picked, { emit });
+      made.push(next);
+      rememberSession(c, 'started-by-the-first-click');
+      return next.session;
+    });
+    await host.command({ type: 'session.start', cwd }, cwd);
+
+    await Promise.all([host.command({ type: 'session.newChat' }, cwd), host.command({ type: 'session.newChat' }, cwd)]);
+    made[0]!.push({ ...row('message.user', cwd, 1), text: 'New words' } as StudioEvent);
+    await flushTranscripts();
+
+    expect(made).toHaveLength(1);
+    expect(storedClaudeSession(cwd)).toBe('started-by-the-first-click');
+    expect(texts(readTranscript(cwd, 'claude'))).toEqual(['New words']);
+    expect(setAside(path)).toEqual([bytes]);
+    await host.dispose();
   });
 });
 

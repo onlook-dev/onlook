@@ -49,7 +49,7 @@ interface SetupInput extends AsWritten<'setupRepo' | 'setupLive' | 'setupCanvas'
 }
 
 interface NoticesInput
-  extends AsWritten<'notificationSlot' | 'dismissedNotices' | 'onDismissNotice' | 'onConnectionRemedy' | 'isSignInSetAside' | 'failureContext' | 'onSwitchAgent' | 'onOpenBilling'> {
+  extends AsWritten<'notificationSlot' | 'dismissedNotices' | 'onDismissNotice' | 'loadFailure' | 'onConnectionRemedy' | 'isSignInSetAside' | 'failureContext' | 'onSwitchAgent' | 'onOpenBilling'> {
   notice?: Props['notice'];
   connectionRemedyBusy?: Props['connectionRemedyBusy'];
   signIn?: { slot: ReactNode; placement: NonNullable<Props['signInPlacement']>; isHold?: boolean };

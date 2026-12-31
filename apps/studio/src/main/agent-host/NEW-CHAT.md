@@ -6,7 +6,7 @@
 archive the rows -> forget both stored records and the always-allow grants -> stop the old session -> start a fresh one
 ```
 
-The order matters. Each Harness clears its transcript when a new session starts (Claude in `startSession`, Codex inside the new session object), so the archive is written first. A write that throws leaves the old session live and resumable, with its grants intact.
+The order matters. `startSession` clears the transcript before it makes the new session, so the archive is written first. A write that throws leaves the old session live and resumable, with its grants intact.
 
 Forgetting is what makes the chat new. Without it, `planSession` returns the stored Claude record and `storedAppServerThread` hands Codex a thread id, so the agent remembers a chat the user was told is gone. Both Harnesses' records are forgotten, since a Project that switches Harness later would otherwise resume the other one. Always-allow grants outlive the CLI process that took them, and this is the only control that clears them; the confirm dialog says so (ONL-2933).
 
@@ -21,6 +21,20 @@ archive the rows -> forget both stored records and the always-allow grants -> st
 ```
 
 It refuses mid-turn, when the requested Harness is already running, and under a `STUDIO_HARNESS` pin, which outranks the Project's own choice. Each refusal comes before the archive. A chat with nothing the user said is not archived but still switches. The Harness being left names where it saved the chat (`AgentBackend.transcriptPath`), and the next user prompt carries that path once, in context only the model sees.
+
+## When the agent can't resume a chat
+
+`startSession` clears a saved chat when Claude no longer has its session, or when no Codex thread is recorded for the Project. It archives the chat first, unless New chat or a switch already did, and then starts empty. Claude Code deletes its own sessions after 30 days by default, so this happens to anyone who comes back to a Project later than that. A chat that can't be read, archived or cleared is held (ONL-3812).
+
+Start new chat on a held chat keeps it before anything else changes:
+
+```
+archive every chat that reads -> forget both stored records and the always-allow grants -> start
+```
+
+If a chat can't be read, or that start can't clear it, the Project's file is renamed and the start runs again without reading it. The rename comes after the records are forgotten, so quitting partway shows the notice again. A chat still in the old shared `transcripts.json` gets a copy under the same name before a clear takes it out of there. Once a Project is open, rows still in that file stay there, because the next save would write over them. Both chats number their turns from `t1`, so once the new one has a turn, later launches leave the old rows in that file too: on disk, but not on screen.
+
+Codex refusing a thread it was asked to resume is not this case: those rows stay on screen and on disk.
 
 ## What counts as a conversation
 

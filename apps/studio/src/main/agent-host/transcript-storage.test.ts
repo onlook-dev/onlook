@@ -1079,6 +1079,18 @@ it('prepends old history to a disjoint new session and preserves a cleared drawe
   });
 });
 
+it('keeps a chat that moved in after its file was set aside', () => {
+  legacy(2, { [`${project}::claude`]: rows(3) });
+  const storage = new TranscriptStorage(root);
+  storage.migrate();
+  storage.setAside(project);
+  storage.patch(project, 'claude', 0, rows(1), 1);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(1);
+  const kept = readdirSync(join(root, 'transcripts')).filter(name => name.includes('.corrupt-'));
+  expect(kept.map(name => (JSON.parse(readFileSync(join(root, 'transcripts', name), 'utf8')) as { data: { byHarness: { claude: unknown[] } } }).data.byHarness.claude.length)).toEqual([3]);
+});
+
 it('retains conflicting history instead of choosing an order that reverses an existing conversation', () => {
   const old = [message('old-1', 'first', 1), message('old-2', 'second', 2)];
   const storage = new TranscriptStorage(root);

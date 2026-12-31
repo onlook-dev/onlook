@@ -280,9 +280,6 @@ export class EventLog {
   /** How many leading rows the transcript already holds, so a save appends under them (ONL-3441). */
   get storedRows(): number { return this.stored; }
 
-  /** Nothing of this session is saved any more, so the next save writes all of it. */
-  forgetStoredRows(): void { this.stored = 0; }
-
   private readonly liveQuota = new Map<StudioEvent['type'], StudioEvent>();
 
   since(sinceSeq?: number): StudioEvent[] {

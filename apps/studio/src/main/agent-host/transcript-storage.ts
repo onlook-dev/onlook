@@ -1,7 +1,7 @@
 import type { StudioEvent } from '@studio/events';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { EventImageRoots } from '../images/event-roots.js';
@@ -85,6 +85,48 @@ export function canForgetProjectTranscripts(root: string, cwd: string): boolean 
     readJournal(`${transcriptFilePath(root, cwd)}l`, project);
     return true;
   } catch { return false; }
+}
+
+/** Whether a chat that failed to load has anything saved to fail on. */
+export function mayHoldTranscript(root: string, cwd: string): boolean {
+  const path = transcriptFilePath(root, cwd);
+  return existsSync(path) || existsSync(`${path}l`) || isNamedInSharedFile(root, cwd);
+}
+
+/** A guess, by text, since parsing the file may be what kills the worker: it misses a folder renamed since, so a chat must survive a wrong answer (ONL-3812). */
+function isNamedInSharedFile(root: string, cwd: string): boolean {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(join(root, 'transcripts.json'));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+  const name = JSON.stringify(/[\\/][^\\/]+[\\/][^\\/]+$/.exec(cwd)?.[0] ?? cwd).slice(1, -1);
+  return bytes.includes(`${name}"`) || bytes.includes(`${name}::`);
+}
+
+/** Whether the Project's own chat already holds every row of its entry in the old shared file, though a restore gives rows new ids. */
+function holdsRows(saved: StudioEvent[], entry: unknown): boolean {
+  const said = (rows: StudioEvent[]): string[] => eventKeys(rows.map(row => ({ ...row, eventId: '', sessionId: '' })));
+  try {
+    const kept = new Set(said(saved));
+    return said(compactCompletedBlocks(eventsFrom(entry))).every(row => kept.has(row));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a load can go ahead of the move out of the old shared file: only once that move killed a worker, and for a chat with a file of its own to show (ONL-3812). */
+export function canLoadBeforeMove(root: string, cwd: string, isRetry: boolean): boolean {
+  return !existsSync(join(root, 'transcripts.json')) || (isRetry && existsSync(transcriptFilePath(root, cwd)) && !isNamedInSharedFile(root, cwd));
+}
+
+/** Under the quarantine name, so the image sweep and a removed Project both still count it (ONL-3812). */
+export function setAsideProjectTranscripts(root: string, cwd: string): void {
+  const path = transcriptFilePath(root, cwd);
+  for (const file of [path, `${path}l`]) {
+    if (existsSync(file)) renameSync(file, `${path}.corrupt-${randomUUID()}`);
+  }
 }
 
 function recoverProjectFile(path: string): ReturnType<typeof readStateFile> {
@@ -173,6 +215,9 @@ function mergeEvents(legacy: StudioEvent[], current: StudioEvent[]): StudioEvent
   });
 }
 
+/** A person's load refuses, so they are told; a save quarantines, so it is not lost (ONL-3812). */
+type DamagedFile = 'quarantine' | 'refuse';
+
 export class TranscriptStorage {
   private readonly root: string;
   private readonly projects = new Map<string, ProjectTranscripts>();
@@ -183,17 +228,19 @@ export class TranscriptStorage {
   private readonly cursors = new Map<string, { phase: 'ready' | 'resync'; input: number; output: number; held: number }>();
   private readonly imageRoots = new Map<string, EventImageRoots>();
   private readonly converted = new Set<string>();
+  /** Open without what the old shared file may still hold for them: the next save would write over rows moved in now, so they stay in that file (ONL-3812). */
+  private readonly opened = new Set<string>();
   private loaded = false;
 
   constructor(root: string) {
     this.root = root;
   }
 
-  private loadProject(cwd: string): ProjectTranscripts {
+  private loadProject(cwd: string, damaged: DamagedFile = 'quarantine'): ProjectTranscripts {
     const cached = this.projects.get(cwd);
     if (cached !== undefined) return cached;
     const path = transcriptFilePath(this.root, cwd);
-    const file = recoverProjectFile(path);
+    const file = damaged === 'refuse' ? readStateFile(path, TRANSCRIPT_FILE_VERSION) : recoverProjectFile(path);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
     let needsCheckpoint = false;
     const onLegacy = (): void => { needsCheckpoint = true; };
@@ -297,6 +344,10 @@ export class TranscriptStorage {
           const rows = legacyProject.byHarness[harness];
           if (rows !== undefined) project.byHarness[harness] = mergeEvents(rows, current?.byHarness[harness] ?? []);
         }
+        if (this.opened.has(cwd) && !isDeepStrictEqual(current, project)) {
+          complete = false;
+          continue;
+        }
         this.projects.set(cwd, project);
         if (!isDeepStrictEqual(current, project)) {
           for (const harness of STORED_HARNESSES) {
@@ -340,9 +391,8 @@ export class TranscriptStorage {
     }
   }
 
-  read(cwd: string, harness: SessionHarness): StudioEvent[] {
-    this.initialise();
-    const project = this.loadProject(cwd);
+  read(cwd: string, harness: SessionHarness, damaged?: DamagedFile): StudioEvent[] {
+    const project = this.loadProject(cwd, damaged);
     const stored = project.byHarness[harness];
     if (stored === undefined) return [];
     const folded = compactCompletedBlocks(stored);
@@ -358,9 +408,8 @@ export class TranscriptStorage {
   }
 
   /** Answered here: handing a whole chat over to ask which runtime ran in it holds the window (ONL-3441). */
-  answered(cwd: string): SessionHarness[] {
-    this.initialise();
-    const project = this.loadProject(cwd);
+  answered(cwd: string, damaged?: DamagedFile): SessionHarness[] {
+    const project = this.loadProject(cwd, damaged);
     return STORED_HARNESSES.filter(harness => hasAgentAnswer(project.byHarness[harness] ?? []));
   }
 
@@ -444,7 +493,7 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     if (recoverProjectFile(path).kind === 'future') throw new Error('newer transcript Project is read-only');
     const project = this.loadProject(cwd);
-    this.pruneLegacy(cwd, harness);
+    this.pruneLegacy(cwd, { harness, saved: project.byHarness[harness] ?? [] });
     this.prepareJournal(cwd, project);
     this.append(cwd, { cwd, journalId: project.journalId, harness, start: 0, events: [] });
     project.byHarness[harness] = [];
@@ -457,11 +506,11 @@ export class TranscriptStorage {
     this.dirty.delete(cwd);
   }
 
-  private pruneLegacy(cwd: string, onlyHarness?: SessionHarness): void {
+  private pruneLegacy(cwd: string, cleared?: { harness: SessionHarness; saved: StudioEvent[] }): void {
     const sourcePath = join(this.root, 'transcripts.json');
     const source = readStateFile(sourcePath, 2);
     if (source.kind === 'future') {
-      if (onlyHarness !== undefined) return;
+      if (cleared !== undefined) return;
       throw new Error('newer transcript source is read-only');
     }
     if (source.kind === 'data') {
@@ -475,14 +524,42 @@ export class TranscriptStorage {
         const delimiter = key.lastIndexOf('::');
         const harness = delimiter < 0 ? 'claude' : key.slice(delimiter + 2);
         if (!isStoredHarness(harness)) return true;
-        if (onlyHarness !== undefined && harness !== onlyHarness) return true;
+        if (cleared !== undefined && harness !== cleared.harness) return true;
         return canonicalPath(delimiter < 0 ? key : key.slice(0, delimiter)) !== canonical;
       }));
       if (Object.keys(byWorkspace).length !== Object.keys(data.byWorkspace).length) {
+        // An entry that never moved is a chat's only copy (ONL-3812).
+        const unmoved = cleared === undefined ? [] : Object.entries(data.byWorkspace).filter(([key, rows]) => !(key in byWorkspace) && !holdsRows(cleared.saved, rows));
+        if (unmoved.length > 0) {
+          const aside = `${transcriptFilePath(this.root, cwd)}.corrupt-${randomUUID()}`;
+          writeStateFile(aside, TRANSCRIPT_FILE_VERSION, { byWorkspace: Object.fromEntries(unmoved) });
+        }
         const record = JSON.parse(readFileSync(sourcePath, 'utf8')) as Record<string, unknown>;
         const pruned = 'data' in record ? { ...record, data: { ...data, byWorkspace } } : { ...record, byWorkspace };
         if (!writeStateFile(sourcePath, source.version, pruned, { inline: true })) throw new Error('transcript source pruning refused');
       }
+    }
+  }
+
+  open(cwd: string): void {
+    this.opened.add(cwd);
+  }
+
+  /** Again, on this thread: the move out of the shared file may have written the chat since the first rename (ONL-3812). */
+  setAside(cwd: string): void {
+    setAsideProjectTranscripts(this.root, cwd);
+    this.unload(cwd);
+    this.open(cwd);
+  }
+
+  private unload(cwd: string): void {
+    this.projects.delete(cwd);
+    this.journals.delete(cwd);
+    this.converted.delete(cwd);
+    this.dirty.delete(cwd);
+    for (const harness of STORED_HARNESSES) {
+      this.cursors.delete(transcriptKey(cwd, harness));
+      this.imageRoots.delete(transcriptKey(cwd, harness));
     }
   }
 
@@ -496,12 +573,7 @@ export class TranscriptStorage {
     if (!canForgetProjectTranscripts(this.root, cwd)) throw new Error('newer transcript Project is read-only');
     this.pruneLegacy(cwd);
     this.sealed.add(cwd);
-    this.projects.delete(cwd);
-    this.journals.delete(cwd);
-    this.converted.delete(cwd);
-    for (const harness of STORED_HARNESSES) this.cursors.delete(transcriptKey(cwd, harness));
-    for (const harness of STORED_HARNESSES) this.imageRoots.delete(transcriptKey(cwd, harness));
-    this.dirty.delete(cwd);
+    this.unload(cwd);
     for (const path of paths) {
       if (path.endsWith('.jsonl')) { rmSync(path, { force: true }); continue; }
       if (!eraseStateFile(path, TRANSCRIPT_FILE_VERSION)) throw new Error('transcript forget refused');

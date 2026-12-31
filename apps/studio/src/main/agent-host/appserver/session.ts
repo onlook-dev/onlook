@@ -82,7 +82,6 @@ import { createAppServerTurnState, handleAppServerFrame, mergeRateLimits, publis
 import { filledStr, obj } from '../coerce.js';
 import type { AppServerQuotaOwner, AppServerTurnState } from './translate.js';
 import { rememberAppServerThread, storedAppServerThread } from '../sessions.js';
-import { clearTranscript } from '../transcript.js';
 import { scheduleGc } from '../../images/store.js';
 import { AppServerTransport } from './transport.js';
 import type { SpawnOptions, TransportHandlers } from './transport.js';
@@ -1406,8 +1405,6 @@ export class AppServerSession implements AgentBackend {
       const message = this.promptedBeforeThread ? t('chat.codex.cannotContinueAfterPrompt') : t('chat.codex.cannotContinue');
       if (marked !== true) this.log.push({ type: 'session.boundary', message, threadId: lost });
     } else if (!resumed) {
-      clearTranscript(this.cwd, 'appserver', this.log.events);
-      this.log.forgetStoredRows();
       // GC, not a workspace delete: the Claude drawer may still reference these images (ONL-2124).
       scheduleGc();
       if (this.opts.workspace) this.welcome(this.opts.workspace);

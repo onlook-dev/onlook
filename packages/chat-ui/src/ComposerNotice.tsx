@@ -8,6 +8,7 @@ export interface ComposerNoticeButton {
   label: string;
   onClick: () => void;
   isDisabled?: boolean;
+  isLoading?: boolean;
   testId: string;
 }
 
@@ -88,7 +89,7 @@ export function ComposerNotice({
         <NoticeButtons
           dismiss={dismiss}
           primary={primary === undefined ? undefined : (
-            <Button label={primary.label} variant="primary" size="sm" isDisabled={primary.isDisabled ?? false} onClick={primary.onClick} data-testid={primary.testId} />
+            <Button label={primary.label} variant="primary" size="sm" isDisabled={primary.isDisabled ?? false} isLoading={primary.isLoading ?? false} onClick={primary.onClick} data-testid={primary.testId} />
           )}
         />
       </NoticeCard>

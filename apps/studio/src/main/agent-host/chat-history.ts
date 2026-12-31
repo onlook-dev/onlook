@@ -1,4 +1,4 @@
-import type { StudioEvent } from '@studio/events';
+import { isUserSpoken, type StudioEvent } from '@studio/events';
 import { imageIdsInEvents } from '../images/store.js';
 import { log } from '../log/index.js';
 import { defineDomain } from '../state/store.js';
@@ -111,15 +111,37 @@ export function archiveChat(
     archivedAt: new Date().toISOString(),
     events: chat.events.filter((row) => !isQuotaEvent(row)),
   };
-  domain.update((state) => {
-    // Sanitised, never spread: an unguarded shape written back throws on every later read.
-    const byWorkspace: Record<string, StoredArchivedChat[]> = {};
-    for (const stored of Object.keys(workspaces(state))) {
-      byWorkspace[stored] = chatsAt(state, stored).map(encodeChat);
-    }
-    byWorkspace[key] = [...(byWorkspace[key] ?? []), encodeChat(entry)].slice(-MAX_ARCHIVED_CHATS);
-    return { byWorkspace };
+  try {
+    domain.update((state) => {
+      // Sanitised, never spread: an unguarded shape written back throws on every later read.
+      const byWorkspace: Record<string, StoredArchivedChat[]> = {};
+      for (const stored of Object.keys(workspaces(state))) {
+        byWorkspace[stored] = chatsAt(state, stored).map(encodeChat);
+      }
+      byWorkspace[key] = [...(byWorkspace[key] ?? []), encodeChat(entry)].slice(-MAX_ARCHIVED_CHATS);
+      return { byWorkspace };
+    });
+  } catch (error) {
+    // A failed save stays in the cache, where it would pass for archived and let the chat be cleared (ONL-3812).
+    resetChatHistoryCache();
+    throw error;
+  }
+}
+
+// A restore renumbers rows, so an event id doesn't survive one; when it was said does.
+const spokenRows = (events: readonly StudioEvent[]): string[] =>
+  events.flatMap((event) => event.type === 'message.user' && isUserSpoken(event) ? [`${String(event.ts)} ${event.text}`] : []);
+
+/** For a chat its agent can't resume. Skips one with nothing the user said, and one New chat or a switch already archived: either would push out a real chat (ONL-3812). */
+export function archiveUnresumableChat(cwd: string, harness: SessionHarness, events: readonly StudioEvent[]): void {
+  const spoken = spokenRows(events);
+  if (spoken.length === 0) return;
+  const isArchived = readArchivedChats(cwd, harness).some((chat) => {
+    const kept = new Set(spokenRows(chat.events));
+    return spoken.every((said) => kept.has(said));
   });
+  if (isArchived) return;
+  archiveChat(cwd, harness, { sessionId: events[0]!.sessionId, events });
 }
 
 /** A GC root: without it the sweep takes an archived chat's blobs seconds after the new chat starts. */

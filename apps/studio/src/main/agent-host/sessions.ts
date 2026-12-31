@@ -111,11 +111,17 @@ export function rememberAppServerThread(cwd: string, threadId: string, model?: s
 export function forgetSession(cwd: string, harness: SessionHarness): void {
   const key = harnessKey(cwd, harness);
   if (domain.read().byWorkspace[key] === undefined) return;
-  domain.update((state) => {
-    const byWorkspace = { ...state.byWorkspace };
-    delete byWorkspace[key];
-    return { byWorkspace };
-  });
+  try {
+    domain.update((state) => {
+      const byWorkspace = { ...state.byWorkspace };
+      delete byWorkspace[key];
+      return { byWorkspace };
+    });
+  } catch (error) {
+    // The cache would go on saying forgotten, and the next start would not resume the chat (ONL-3812).
+    void domain.reset();
+    throw error;
+  }
 }
 
 /** Unvalidated; the caller falls back to a fresh thread when `thread/resume` refuses it. */
